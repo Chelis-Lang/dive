@@ -10,21 +10,26 @@ name: ci
 # Push to main runs the same jobs. Branch protection is not strict, so a
 # merged PR can still meet a main it was never tested against; the push run
 # checks the merged result, and it is also the only run whose rust-cache
-# entries every PR can restore (PR caches are scoped to their own ref).
+# entries every PR can restore (PR caches are scoped to their own ref). A
+# newer push to main cancels an older run: the newest main contains it.
+#
+# Hosted CI runs once per merge-ready head (ADR 0166): a draft PR skips both
+# gates, and its `No AI authorship markers` check fails until the PR is
+# marked ready for review, which runs everything.
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
-  workflow_dispatch:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -59,11 +64,19 @@ jobs:
             # New branch, force push, or manual run: scan full history.
             scripts/check-ai-markers.sh all "$SHA"
           fi
+      - name: Require a ready pull request
+        # Drafts skip the gates below; this keeps a draft head from showing
+        # every required check as passed.
+        if: ${{ github.event.pull_request.draft }}
+        run: |
+          echo "::error::Draft pull requests do not run CI; mark it ready for review to run the required checks."
+          exit 1
 
   workspace-gate:
     # Required check name; must match `cargo xtask protect-main`.
     # Mirrored locally by `cargo xtask gate --fast`.
     name: Workspace gate
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     # Hosted-runner measurements reached 22m30s in nextest (including its
     # build), with all tests passing. Leave bounded time for the remaining
@@ -143,6 +156,7 @@ jobs:
     # default profile on core-smoke.txt. Never runs TLC. The whole CM1 list and
     # the validation-smoke corpus run in `cargo xtask gate --full`.
     name: Conformance gate
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:

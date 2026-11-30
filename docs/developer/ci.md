@@ -1,8 +1,8 @@
 # CI
 
-`.github/workflows/ci.yml` runs three jobs on every PR and every push to
-`main`. Their names are the required checks applied by `cargo xtask
-protect-main`:
+`.github/workflows/ci.yml` runs three jobs on every ready (non-draft) PR and
+every push to `main`. Their names are the required checks applied by `cargo
+xtask protect-main`:
 
 - **No AI authorship markers**: `scripts/check-ai-markers.sh` over the pushed
   or PR commits.
@@ -24,7 +24,16 @@ protect-main`:
   name `engine: core`.
 
 The push run on `main` checks the merged result (branch protection is not
-strict) and saves the rust-cache entries that PR runs restore.
+strict) and saves the rust-cache entries that PR runs restore. A newer push to
+`main` cancels an older run, since the newer commit contains it.
+
+Hosted CI runs once per merge-ready head
+([ADR 0166](../decisions/0166-hosted-ci-once-per-ready-head.md)). Iterate
+locally with `cargo xtask gate --fast` and open the PR as a draft: a draft
+skips both gates, and its `No AI authorship markers` check fails with an
+explicit message so a draft head never shows every required check as passed.
+Marking the PR ready for review runs all three jobs. Never use
+`workflow_dispatch` to exercise CI; `ci.yml` has no dispatch trigger.
 
 The Workspace job has a bounded 35-minute ceiling. Hosted runs have completed
 all selected tests yet reached the previous 25-minute ceiling before the
@@ -301,7 +310,9 @@ reported on #379). `known_findings_still_reproduce` fails once it is fixed.
 `.github/workflows/conformance.yml` runs the small or deep tier, including the
 TLC self-checks, on manual dispatch. Its `baseline` job runs nightly (and on a
 small-tier dispatch): the same two corpus runs as the full gate, against the
-committed baselines. It is not a required check.
+committed baselines. It is not a required check. A nightly whose `main` commit
+already passed a nightly skips the baseline job; after a failed nightly the
+next one always runs.
 
 ## Corpus baselines
 
