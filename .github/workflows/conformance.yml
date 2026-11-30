@@ -4,7 +4,8 @@ name: conformance
 # chosen tier (default small). Nightly, the `baseline` job alone runs dive's
 # small tier on Core, the default engine, in both profiles and fails on any
 # regression against the committed Core baselines in conformance/baselines/
-# (`run --baseline`). The
+# (`run --baseline`), unless the last successful nightly already checked the
+# same main commit (ADR 0166). The
 # dispatched `conformance` job runs the pinned TLC against the
 # committed goldens, with worker-count invariance (charter rule 7) and the
 # Examples manifest cross-check. Then runs dive under --compat=tlc (`dive
@@ -89,9 +90,41 @@ jobs:
           path: ${{ runner.temp }}/frontend-campaign
           if-no-files-found: error
           retention-days: 30
+  freshness:
+    # A nightly whose main commit already passed a nightly has nothing new to
+    # check. A failed or missing previous nightly always runs again, so a red
+    # nightly stays red until a re-run is green.
+    name: Nightly freshness
+    if: ${{ github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          last="$(gh api "repos/$GH_REPO/actions/workflows/conformance.yml/runs?event=schedule&status=success&branch=main&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // ""')"
+          if [ "$last" = "$SHA" ]; then
+            echo "main ($SHA) already passed the nightly; nothing new to check"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "main is $SHA; last successful nightly checked '${last:-none}'"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
   baseline:
     name: Small-tier regression check (baselines)
-    if: ${{ github.event_name == 'schedule' || (inputs.scope != 'frontend' && inputs.tier == 'small') }}
+    needs: [freshness]
+    if: >-
+      ${{ !cancelled() && (
+        (github.event_name == 'schedule' && needs.freshness.result == 'success' && needs.freshness.outputs.run == 'true')
+        || (github.event_name == 'workflow_dispatch' && inputs.scope != 'frontend' && inputs.tier == 'small')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
