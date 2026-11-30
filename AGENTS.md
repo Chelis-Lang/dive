@@ -257,8 +257,10 @@ within its actual source/scope; do not relabel it as a newer source or replace
 implementation progress with additional prerequisite splits.
 
 **Testing tiers** (charter §Engineering practice):
-- *Fast:* CI's `Workspace gate` and `Conformance gate`, on every PR and push to
-  `main` (`cargo xtask gate --fast` locally).
+- *Fast:* CI's `Workspace gate` and `Conformance gate`, on every ready PR and
+  push to `main` (`cargo xtask gate --fast` locally). Draft PRs skip both gates
+  (ADR 0166): iterate locally on a draft and mark it ready once the fast gate
+  passes.
 - *Standard:* `cargo xtask gate --full`, on the integrated milestone candidate
   and before releases. Every gate model must fully agree. `.github/workflows/conformance.yml`
   runs the same small tier, plus the TLC self-checks, on manual dispatch.
