@@ -83,9 +83,9 @@ fn zero_tiny_logs_equal_memory_at_all_worker_widths_and_chaos() {
                             continue;
                         }
                         if name == "TmRandom" {
-                            // Only the retired reference engine drew RandomSubset
-                            // in Next (#791, #910); core_random pins the refusal.
-                            refused::assert_refused(&reference, report.exit_code(), "RandomSubset");
+                            // Its constant-level invariant draws at start-up, so
+                            // Core refuses the draw in Init; core_random pins it.
+                            refused::assert_refused(&reference, report.exit_code(), "ASSUMEs drew");
                             continue;
                         }
                         assert_ne!(reference["verdict"], "unsupported", "{name}");

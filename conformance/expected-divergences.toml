@@ -318,6 +318,89 @@ generated_count_pair = { expected = 1357252, actual = 293361 }
 justification = "D-002: the default profile draws Edges once at start-up from dive's seeded streams (seed 0: 22040 distinct, 293361 generated, depth 6) instead of TLC's java.util.Random (79550/1357252/6); --compat=tlc reproduces TLC's counts exactly. Success and depth agree; no validation is excused."
 link = "docs/divergences.md#registry"
 
+# D-002: dive's own random streams, drawn by RandomSubset and
+# RandomSetOfSubsets in Init and Next (conformance/corpus/random-subset).
+# Under --compat=tlc every model of the corpus agrees with TLC's counts.
+[[divergence]]
+id = "d002-random-subset-rsactions"
+pattern = "specifications/RsActions/RsActions.cfg"
+profile = "dive"
+expected_verdict = "success"
+fields = ["counts.distinct_states", "counts.depth"]
+generated_count_pair = { expected = 59, actual = 67 }
+justification = "D-002: the default profile draws from dive's seeded streams (seed 0: 33 distinct, 67 generated, depth 13) instead of TLC's java.util.Random (29/59/8); --compat=tlc reproduces TLC's counts exactly. Success agrees; no validation is excused."
+link = "docs/divergences.md#registry"
+
+[[divergence]]
+id = "d002-random-subset-rsequal"
+pattern = "specifications/RsEqual/RsEqual.cfg"
+profile = "dive"
+expected_verdict = "success"
+fields = ["counts.distinct_states", "counts.depth"]
+generated_count_pair = { expected = 19, actual = 27 }
+justification = "D-002: the default profile draws from dive's seeded streams (seed 0: 13 distinct, 27 generated, depth 8) instead of TLC's java.util.Random (9/19/6); --compat=tlc reproduces TLC's counts exactly. Success agrees; no validation is excused."
+link = "docs/divergences.md#registry"
+
+[[divergence]]
+id = "d002-random-subset-rsexists"
+pattern = "specifications/RsExists/RsExists.cfg"
+profile = "dive"
+expected_verdict = "success"
+fields = ["counts.distinct_states", "counts.depth"]
+generated_count_pair = { expected = 34, actual = 37 }
+justification = "D-002: the default profile draws from dive's seeded streams (seed 0: 12 distinct, 37 generated, depth 4) instead of TLC's java.util.Random (11/34/5); --compat=tlc reproduces TLC's counts exactly. Success agrees; no validation is excused."
+link = "docs/divergences.md#registry"
+
+[[divergence]]
+id = "d002-random-subset-rsfunctions"
+pattern = "specifications/RsFunctions/RsFunctions.cfg"
+profile = "dive"
+expected_verdict = "success"
+fields = ["counts.distinct_states", "counts.depth"]
+generated_count_pair = { expected = 532, actual = 492 }
+justification = "D-002: the default profile draws from dive's seeded streams (seed 0: 240 distinct, 492 generated, depth 11) instead of TLC's java.util.Random (260/532/12); --compat=tlc reproduces TLC's counts exactly. Success agrees; no validation is excused."
+link = "docs/divergences.md#registry"
+
+[[divergence]]
+id = "d002-random-subset-rsinit"
+pattern = "specifications/RsInit/RsInit.cfg"
+profile = "dive"
+expected_verdict = "success"
+fields = ["counts.distinct_states"]
+generated_count_pair = { expected = 9, actual = 8 }
+justification = "D-002: the default profile draws from dive's seeded streams (seed 0: 6 distinct, 8 generated, depth 5) instead of TLC's java.util.Random (7/9/5); --compat=tlc reproduces TLC's counts exactly. Success agrees; no validation is excused."
+link = "docs/divergences.md#registry"
+
+[[divergence]]
+id = "d002-random-subset-rsnext"
+pattern = "specifications/RsNext/RsNext.cfg"
+profile = "dive"
+expected_verdict = "success"
+fields = ["counts.distinct_states", "counts.depth"]
+generated_count_pair = { expected = 19, actual = 21 }
+justification = "D-002: the default profile draws from dive's seeded streams (seed 0: 10 distinct, 21 generated, depth 6) instead of TLC's java.util.Random (9/19/4); --compat=tlc reproduces TLC's counts exactly. Success agrees; no validation is excused."
+link = "docs/divergences.md#registry"
+
+[[divergence]]
+id = "d002-random-subset-rssetforms"
+pattern = "specifications/RsSetForms/RsSetForms.cfg"
+profile = "dive"
+expected_verdict = "success"
+fields = ["counts.distinct_states", "counts.depth"]
+generated_count_pair = { expected = 583, actual = 718 }
+justification = "D-002: the default profile draws from dive's seeded streams (seed 0: 419 distinct, 718 generated, depth 8) instead of TLC's java.util.Random (348/583/7); --compat=tlc reproduces TLC's counts exactly. Success agrees; no validation is excused."
+link = "docs/divergences.md#registry"
+
+[[divergence]]
+id = "d002-random-subset-rssetofsubsets"
+pattern = "specifications/RsSetOfSubsets/RsSetOfSubsets.cfg"
+profile = "dive"
+expected_verdict = "success"
+fields = ["counts.distinct_states", "counts.depth"]
+generated_count_pair = { expected = 45, actual = 50 }
+justification = "D-002: the default profile draws from dive's seeded streams (seed 0: 24 distinct, 50 generated, depth 10) instead of TLC's java.util.Random (21/45/4); --compat=tlc reproduces TLC's counts exactly. Success agrees; no validation is excused."
+link = "docs/divergences.md#registry"
+
 # D-005: exact declared-symmetry temporal run, fully unreduced by default.
 # Numeric equality alone is insufficient: the strict native reader must also
 # observe the bound whole-run unreduced policy. Never counted as agreement.

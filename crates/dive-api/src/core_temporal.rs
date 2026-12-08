@@ -147,7 +147,9 @@ pub(crate) fn static_refusal(
         return Some("Print or PrintT with temporal properties (core)".into());
     }
     if prepared.plan.effects.draws {
-        return Some("RandomElement with temporal properties (core)".into());
+        return Some(
+            "RandomElement or a Randomization operator with temporal properties (core)".into(),
+        );
     }
     if prepared.plan.effects.registers {
         return Some("TLCSet or TLCGet with temporal properties (core)".into());

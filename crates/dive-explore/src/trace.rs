@@ -25,28 +25,66 @@ pub struct TraceState {
     /// The state's values, as persistent handles of the run's store; empty
     /// handles are unassigned variables.
     pub values: Vec<Handle>,
+    /// What the random operators drew, in order, while the generator ran
+    /// from the start of the step up to this state's emission: hints for
+    /// the independent validator, which checks each against its own
+    /// evaluation. Empty for a plan that does not draw.
+    pub draws: Vec<Handle>,
 }
 
-// Action, canonical reported row, and optional actual construction-view row.
-type Captured = (usize, Vec<Handle>, Vec<Handle>);
+/// One captured emission.
+struct Captured {
+    action: usize,
+    /// The reported row.
+    values: Vec<Handle>,
+    /// The actual construction-view row, when it differs.
+    views: Vec<Handle>,
+    /// The step's draws up to the emission.
+    draws: Vec<Handle>,
+}
 
-/// Captures the emission at one ordinal.
-struct Capture {
-    want: u32,
+/// Which emission a replay keeps.
+#[derive(Clone, Copy)]
+enum Want<'a> {
+    /// The one at this ordinal.
+    Ordinal(u32),
+    /// The first with these values, from this action when one is named:
+    /// the unlogged last state of a counterexample.
+    State(Option<usize>, &'a [Handle]),
+}
+
+/// Captures one emission.
+struct Capture<'a> {
+    want: Want<'a>,
     seen: u32,
     action: usize,
     got: Option<Captured>,
 }
 
-impl Sink for Capture {
+impl Sink for Capture<'_> {
     fn emit(&mut self, m: &mut Machine, _code: &Code) -> Result<(), Error> {
-        if self.seen == self.want {
-            let views = Vec::new();
+        let found = match self.want {
+            Want::Ordinal(want) => self.seen == want,
+            Want::State(action, values) => {
+                action.is_none_or(|action| action == self.action)
+                    && values.len() == m.s1.len()
+                    && values
+                        .iter()
+                        .zip(&m.s1)
+                        .all(|(&a, &b)| a.is_empty() == b.is_empty() && m.heap.eq(a, b))
+            }
+        };
+        if found {
             let mut values = Vec::with_capacity(m.s1.len());
             for &h in &m.s1 {
                 values.push(if h.is_empty() { h } else { m.heap.intern(h)? });
             }
-            self.got = Some((self.action, values, views));
+            self.got = Some(Captured {
+                action: self.action,
+                values,
+                views: Vec::new(),
+                draws: m.random_log.clone().unwrap_or_default(),
+            });
             return Err(Error::stop());
         }
         self.seen += 1;
@@ -58,8 +96,10 @@ fn run(
     m: &mut Machine,
     code: &Code,
     actions: &[Action],
-    want: u32,
+    want: Want<'_>,
 ) -> Result<Option<Captured>, Error> {
+    // A drawing plan logs the step's draws for the trace document.
+    m.random_log = m.draw.is_some().then(Vec::new);
     let mut sink = Capture {
         want,
         seen: 0,
@@ -86,18 +126,8 @@ fn run(
     Ok(sink.got)
 }
 
-/// Replays `path` (root first) and returns its states.
-///
-/// # Errors
-/// An internal error when the replay does not reach a recorded ordinal, or
-/// an evaluation error the replay raised.
-pub fn replay(
-    plan: &Plan,
-    store: &Arc<Store>,
-    opts: Opts,
-    warn: bool,
-    path: &[TraceStep],
-) -> Result<Vec<TraceState>, Error> {
+/// A machine for replay: memoization off.
+fn machine(plan: &Plan, store: &Arc<Store>, opts: Opts, warn: bool) -> Machine {
     let keys: Vec<usize> = plan
         .code
         .sites
@@ -110,33 +140,108 @@ pub fn replay(
     };
     let mut m = Machine::new(Arc::clone(store), plan.vars.len(), opts, Memo::new(&keys));
     m.warn = warn;
+    m
+}
+
+/// Runs the generator of one step: `Init` without a source, else `Next`
+/// from `source` at depth `depth`. `identity` is the source's reported row,
+/// the key of its random stream.
+fn step(
+    m: &mut Machine,
+    plan: &Plan,
+    source: Option<(&[Handle], &[Handle])>,
+    depth: usize,
+    want: Want<'_>,
+) -> Result<Option<Captured>, Error> {
+    if let Some((source, identity)) = source {
+        m.s0.copy_from_slice(source);
+        crate::start_stream(m, plan, Some(identity))?;
+        // The predecessor's level (initial states are level 1).
+        m.level = i64::try_from(depth).unwrap_or(i64::MAX);
+        run(m, &plan.code, &plan.next, want)
+    } else {
+        crate::start_stream(m, plan, None)?;
+        m.level = 0;
+        run(m, &plan.code, &plan.init, want)
+    }
+}
+
+/// Replays `path` (root first) and returns its states.
+///
+/// # Errors
+/// An internal error when the replay does not reach a recorded ordinal, or
+/// an evaluation error the replay raised.
+pub fn replay(
+    plan: &Plan,
+    store: &Arc<Store>,
+    opts: Opts,
+    warn: bool,
+    path: &[TraceStep],
+) -> Result<Vec<TraceState>, Error> {
+    let mut m = machine(plan, store, opts, warn);
     let mut out: Vec<TraceState> = Vec::with_capacity(path.len());
     let mut source_views = Vec::new();
-    for step in path {
-        let got = if let Some(prev) = out.last() {
-            m.s0.copy_from_slice(if source_views.is_empty() {
-                &prev.values
+    for at in path {
+        let source = out.last().map(|prev| {
+            let row = if source_views.is_empty() {
+                &prev.values[..]
             } else {
-                &source_views
-            });
-            crate::start_stream(&mut m, plan, Some(&prev.values))?;
-            // The predecessor's level (initial states are level 1).
-            m.level = i64::try_from(out.len()).unwrap_or(i64::MAX);
-            run(&mut m, &plan.code, &plan.next, step.ordinal)?
-                .map(|(a, v, views)| (Some(a), v, views))
-        } else {
-            crate::start_stream(&mut m, plan, None)?;
-            m.level = 0;
-            run(&mut m, &plan.code, &plan.init, step.ordinal)?.map(|(_, v, views)| (None, v, views))
-        };
-        let Some((action, values, views)) = got else {
+                &source_views[..]
+            };
+            (row, &prev.values[..])
+        });
+        let got = step(&mut m, plan, source, out.len(), Want::Ordinal(at.ordinal))?;
+        let Some(got) = got else {
             return Err(Error::internal(format!(
                 "trace replay did not reach ordinal {} of state {}",
-                step.ordinal, step.id
+                at.ordinal, at.id
             )));
         };
-        source_views = views;
-        out.push(TraceState { action, values });
+        source_views = got.views;
+        out.push(TraceState {
+            action: (!out.is_empty()).then_some(got.action),
+            values: got.values,
+            draws: got.draws,
+        });
     }
     Ok(out)
+}
+
+/// What a drawing plan drew for the unlogged last state of a
+/// counterexample: `values`, emitted by `action` from the last of `before`
+/// (by `Init` when `before` is empty). Nothing for a plan that does not
+/// draw.
+///
+/// # Errors
+/// An internal error when the replayed generator does not emit the state,
+/// or an evaluation error the replay raised.
+pub(crate) fn last_draws(
+    plan: &Plan,
+    store: &Arc<Store>,
+    opts: Opts,
+    warn: bool,
+    before: &[TraceState],
+    action: Option<usize>,
+    values: &[Handle],
+) -> Result<Vec<Handle>, Error> {
+    if !plan.effects.draws {
+        return Ok(Vec::new());
+    }
+    let mut m = machine(plan, store, opts, warn);
+    let source = before
+        .last()
+        .map(|prev| (&prev.values[..], &prev.values[..]));
+    // An initial state carries no action index.
+    let action = action.filter(|_| source.is_some());
+    step(
+        &mut m,
+        plan,
+        source,
+        before.len(),
+        Want::State(action, values),
+    )?
+    .map(|got| got.draws)
+    .ok_or_else(|| {
+        Error::internal("trace replay did not regenerate the last state of a drawing plan")
+    })
 }

@@ -1467,7 +1467,7 @@ impl Explorer<'_> {
             // TLC's checks draw from the expansion's stream, which the
             // trace rebuild replays without them.
             return Err(Error::unsupported(
-                "RandomElement in an invariant, constraint or implied action (M1 core)",
+                "RandomElement or a Randomization operator in an invariant, constraint or implied action (M1 core)",
             ));
         }
         if r.is_ok() && m.thunks_released(forced) {
@@ -2205,7 +2205,21 @@ fn reconstruct(
         }
     };
     if let Some((action, values)) = end.last {
-        states.push(TraceState { action, values });
+        let draws = trace::last_draws(
+            plan,
+            store,
+            config.opts,
+            config.warn,
+            &states,
+            action,
+            &values,
+        )
+        .map_err(|e| e.message().to_owned())?;
+        states.push(TraceState {
+            action,
+            values,
+            draws,
+        });
     }
     Ok(states)
 }

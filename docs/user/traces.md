@@ -37,7 +37,9 @@ on the last state. If it reaches output or cannot decide the search, the
 deadlock claim is `unsupported`.
 
 `unsupported` names what could not be checked; it is never a decision. These
-always give it: executed random draws (`RandomElement`, `Randomization`),
+always give it: a random draw (`RandomElement`, `Randomization`) that the
+document's recorded `draws` do not settle and that has too many results to
+try each, a random draw under a deadlock or `ENABLED` claim,
 register access after Init, missing finite deadlock or `ENABLED` covers,
 effects, and unknown closing evidence. Decoding a document is separate from
 validating it, and the trace format has known representation gaps: a checker

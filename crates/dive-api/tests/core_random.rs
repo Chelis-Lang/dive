@@ -1,5 +1,6 @@
-//! `RandomElement` on the new core (`docs/developer/core/03-value-model.md`
-//! §6.1): the core draws from `dive-stdlib`'s streams, the start-up
+//! `RandomElement`, `RandomSubset` and `RandomSetOfSubsets` on the new core
+//! (`docs/developer/core/03-value-model.md` §6.1): the core draws from
+//! `dive-stdlib`'s streams, the start-up
 //! stream for `Init` and, for each expanded state, the stream TLC seeds with
 //! the state's fingerprint. So at every seed and in both profiles a run the
 //! core completes gives the agreed result (`support/agreed.rs`): verdict, counts,
@@ -10,7 +11,8 @@
 //! What the core does not run is refused by name: a draw in `Init` after
 //! start-up drew (TLC's trace rebuild restarts that stream, D-002), a
 //! `LET`-bound draw used in more than one conjunct (TLC draws it again at
-//! each, fixture `RndLetRedraw`) and `RandomSubset`.
+//! each, fixture `RndLetRedraw`) and a printed draw TLC may hold in another
+//! form (fixture `RndNext`).
 #![allow(clippy::expect_used, clippy::panic, reason = "test fixtures")]
 #[path = "support/agreed.rs"]
 mod agreed;
@@ -29,10 +31,10 @@ const SEEDS: &[i64] = &[0, 7, -3, i64::MAX];
 const REFUSED: &[(&str, &str)] = &[
     ("RndBfs", "more than one conjunct"),
     ("RndLetRedraw", "more than one conjunct"),
-    ("RndNext", "RandomSubset"),
+    ("RndNext", "printing a set of consecutive integers"),
     ("RndStartup", "ASSUMEs drew"),
     ("RndTraceAssume", "ASSUMEs drew"),
-    ("TmRandom", "RandomSubset"),
+    ("TmRandom", "ASSUMEs drew"),
     // The binder refuses random streams under VIEW or SYMMETRY.
     ("RdView", "randomness under VIEW is not supported"),
 ];
@@ -237,4 +239,235 @@ fn compat_draws_match_tlc() {
             assert_eq!(printed, tlc_printed(&transcript), "{name}");
         }
     }
+}
+
+/// `RandomSubset` and `RandomSetOfSubsets` in `Init` and `Next`
+/// (`conformance/corpus/random-subset`): under `--compat=tlc` at seed 0 the
+/// core gives the pinned TLC's verdict, property and counts; in both
+/// profiles the verdict is the golden's and a seed replays at any width.
+#[test]
+fn subset_draws_match_the_pinned_tlc_and_replay() {
+    let corpus = repo().join("conformance/corpus/random-subset/specifications");
+    let goldens = repo()
+        .join("conformance/golden")
+        .join(ORACLE)
+        .join("random-subset/specifications");
+    let mut models = 0;
+    for entry in std::fs::read_dir(&corpus).expect("corpus") {
+        let dir = entry.expect("entry").path();
+        let name = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .expect("name")
+            .to_owned();
+        let spec = dir.join(format!("{name}.tla"));
+        let golden: Value = serde_json::from_str(
+            &std::fs::read_to_string(goldens.join(&name).join(format!("{name}.cfg.json")))
+                .expect("golden"),
+        )
+        .expect("golden JSON");
+        let want = &golden["result"];
+        let verdict = match want["verdict"].as_str() {
+            Some("safety-violation") => "invariant-violation",
+            other => other.expect("verdict"),
+        };
+        let tlc = run(&spec, true, 0, 1);
+        assert_eq!(tlc["verdict"], verdict, "{name}: {tlc:#}");
+        assert_eq!(tlc["exit"], want["exit_code"], "{name}");
+        assert_eq!(tlc["property"], want["violated_property"], "{name}");
+        let (got, counts) = (&tlc["statistics"], &want["counts"]);
+        assert_eq!(got["distinct"], counts["distinct_states"], "{name}");
+        assert_eq!(got["generated"], counts["states_generated"], "{name}");
+        assert_eq!(
+            got["left_on_queue"], counts["states_left_on_queue"],
+            "{name}"
+        );
+        assert_eq!(got["depth"], counts["depth"], "{name}");
+        assert_eq!(
+            tlc["counterexample"]["length"], want["trace"]["length"],
+            "{name}"
+        );
+        for compat in [false, true] {
+            let first = run(&spec, compat, 7, 1);
+            let again = run(&spec, compat, 7, 4);
+            assert_eq!(first["verdict"], verdict, "{name}: {first:#}");
+            assert_eq!(observed(&first), observed(&again), "{name}");
+            assert_eq!(again["options"]["workers"]["used"], 1, "{name}");
+            assert!(
+                again["options"]["workers"]["reason"]
+                    .as_str()
+                    .is_some_and(|r| r.contains("Randomization")),
+                "{name}: {again:#}"
+            );
+        }
+        models += 1;
+    }
+    assert_eq!(models, 13);
+}
+
+/// What a search does not draw stays a named refusal: a draw in a state
+/// check, and a draw while a temporal property's graph is captured.
+#[test]
+fn subset_draws_outside_init_and_next_refuse_by_name() {
+    let dir = std::env::temp_dir().join(format!("dive-core-random-subset-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("private directory");
+    let head = "EXTENDS Naturals, Randomization\nVARIABLE x\nInit == x = 0\n";
+    for (name, body, cfg, word) in [
+        (
+            "RsConstraint",
+            "Next == x' = (x + 1) % 4\nCon == x \\in RandomSubset(3, 0..3)\n",
+            "INIT Init\nNEXT Next\nCONSTRAINT Con\n",
+            "in an invariant, constraint or implied action",
+        ),
+        (
+            "RsTemporal",
+            "Next == x' \\in RandomSubset(2, 0..3)\nSpec == Init /\\ [][Next]_x\nLive == <>(x = 3)\n",
+            "SPECIFICATION Spec\nPROPERTY Live\n",
+            "graph capture with random operators",
+        ),
+    ] {
+        let spec = dir.join(format!("{name}.tla"));
+        std::fs::write(
+            &spec,
+            format!("---- MODULE {name} ----\n{head}{body}====\n"),
+        )
+        .expect("module");
+        std::fs::write(spec.with_extension("cfg"), cfg).expect("config");
+        for compat in [false, true] {
+            let report = run(&spec, compat, 0, 1);
+            assert_eq!(report["verdict"], "unsupported", "{name}: {report:#}");
+            assert!(
+                report["message"].as_str().is_some_and(|m| m.contains(word)),
+                "{name}: {report:#}"
+            );
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// The independent validation of `document` against `spec`.
+fn validation(spec: &Path, compat_tlc: bool, document: &Value) -> dive_api::trace::Validation {
+    let model = dive_api::trace::SpecModel::load(
+        spec,
+        &spec.with_extension("cfg"),
+        &dive_api::trace::TraceOptions {
+            compat_tlc,
+            run: Some((0, 0)),
+            ..Default::default()
+        },
+    )
+    .expect("trace model");
+    let trace = dive_api::trace::TraceDoc::from_json(document).expect("trace document");
+    model.validate(&trace).validation
+}
+
+/// A counterexample whose steps drew carries each step's draws, so the
+/// independent validator confirms it when the draw is not the direct
+/// right-hand side of an assignment: bound by `LET`, or the argument of
+/// another operator. The record carries no trust. A changed state is invalid
+/// whatever the record says, and where the validator cannot try every result
+/// itself (`BigLet`), a forged or missing record leaves the trace
+/// unvalidated, never valid.
+#[test]
+fn a_counterexample_records_its_draws_for_independent_validation() {
+    use dive_api::trace::Validation;
+    let dir = std::env::temp_dir().join(format!("dive-core-random-draws-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("private directory");
+    let head = "EXTENDS Naturals, Randomization, TLC\nVARIABLES x, n\nInit == x = 1 /\\ n = 0\n";
+    for (name, next, per_step, complete) in [
+        (
+            "DrawLet",
+            "LET s == RandomSubset(2, 1..6) IN x' \\in s /\\ n' = n + 1",
+            1,
+            true,
+        ),
+        (
+            "DrawNested",
+            "x' = RandomElement(RandomSubset(2, 1..6)) /\\ n' = n + 1",
+            2,
+            true,
+        ),
+        (
+            "BigLet",
+            "LET s == RandomSubset(3, 1..40) IN x' \\in s /\\ n' = n + 1",
+            1,
+            false,
+        ),
+    ] {
+        let spec = dir.join(format!("{name}.tla"));
+        std::fs::write(
+            &spec,
+            format!("---- MODULE {name} ----\n{head}Next == {next}\nInv == n < 3\n====\n"),
+        )
+        .expect("module");
+        std::fs::write(
+            spec.with_extension("cfg"),
+            "INIT Init\nNEXT Next\nINVARIANT Inv\n",
+        )
+        .expect("config");
+        for compat in [false, true] {
+            let wide = run(&spec, compat, 0, 4);
+            let report = run(&spec, compat, 0, 1);
+            assert_eq!(
+                report["counterexample"]["trace"], wide["counterexample"]["trace"],
+                "{name}: {wide:#}"
+            );
+            assert_eq!(
+                report["verdict"], "invariant-violation",
+                "{name}: {report:#}"
+            );
+            let document = report["counterexample"]["trace"].clone();
+            let states = document["states"].as_array().expect("states");
+            assert_eq!(states.len(), 4, "{name}: {document:#}");
+            assert!(states[0].get("draws").is_none(), "{name}: {document:#}");
+            for state in &states[1..] {
+                assert_eq!(
+                    state["draws"].as_array().map(Vec::len),
+                    Some(per_step),
+                    "{name}: {document:#}"
+                );
+            }
+            assert_eq!(
+                validation(&spec, compat, &document),
+                Validation::Valid,
+                "{name}: {document:#}"
+            );
+
+            // A state no draw gives, with the record kept.
+            let mut changed = document.clone();
+            changed["states"][2]["values"]["x"] = Value::from(99);
+            let outcome = validation(&spec, compat, &changed);
+            assert!(!outcome.is_valid(), "{name}: {outcome:?}");
+            assert_eq!(
+                matches!(outcome, Validation::Invalid(_)),
+                complete,
+                "{name}: {outcome:?}"
+            );
+
+            // A forged record that would give that state.
+            changed["states"][2]["draws"][0] = serde_json::json!({"set": [98, 99]});
+            if per_step == 2 {
+                changed["states"][2]["draws"][1] = Value::from(99);
+            }
+            let outcome = validation(&spec, compat, &changed);
+            assert!(!outcome.is_valid(), "{name}: {outcome:?}");
+            assert_eq!(
+                matches!(outcome, Validation::Invalid(_)),
+                complete,
+                "{name}: {outcome:?}"
+            );
+
+            // A forged record beside the reported states proves nothing
+            // either way: the states alone decide.
+            let mut forged = document.clone();
+            forged["states"][2]["draws"][0] = serde_json::json!({"set": [98, 99]});
+            let outcome = validation(&spec, compat, &forged);
+            assert_eq!(outcome.is_valid(), complete, "{name}: {outcome:?}");
+            assert!(
+                !matches!(outcome, Validation::Invalid(_)),
+                "{name}: {outcome:?}"
+            );
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
 }
