@@ -722,8 +722,13 @@ mod tests {
         assert!(draw(&search).is_ok());
         assert_eq!(search.refusal(), None);
         search.seal(true);
-        let error = draw(&search).expect_err("a sealed search offers nothing");
-        assert!(error.message.contains(UNFORESEEN_DRAW), "{}", error.message);
+        let sealed = draw(&search);
+        assert!(
+            sealed
+                .as_ref()
+                .is_err_and(|error| error.message.contains(UNFORESEEN_DRAW)),
+            "{sealed:?}"
+        );
         search.seal(false);
         assert!(
             search
