@@ -45,7 +45,7 @@
 //! ```
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use dive_eval::ConstBinding;
@@ -55,56 +55,163 @@ pub use dive_ir::{DefId, ExprId, Ir};
 
 pub mod finite;
 
-/// Why no document was produced: the input was rejected, or it uses a
-/// feature the symbolic engine does not model.
+/// Why no document or report was produced.
+///
+/// `Display` prints the same text for every class: the message the exporter
+/// prints.
 ///
 /// ```
-/// use dive_api::symbolic::{self, InputFormat};
+/// use dive_api::symbolic::{self, ExportError, InputFormat};
 ///
 /// let analysis = dive_api::dive_sema::analyze_source(
 ///     "Flag.tla",
 ///     "---- MODULE Flag ----\nVARIABLE on\nInit == on = FALSE\nNext == on' = ~on\n====\n",
 ///     &dive_api::dive_sema::Options::default(),
 /// );
-/// let error = symbolic::export(&analysis, "INIT Init\nNEXT Next\nVIEW on\n", InputFormat::Safety)
-///     .unwrap_err();
-/// assert_eq!(
-///     error.message(),
-///     "symbolic checking admits safety invariants and deadlock only"
-/// );
+/// let refused = symbolic::export(&analysis, "INIT Init\nNEXT Next\nVIEW on\n", InputFormat::Safety);
+/// let Err(ExportError::Unsupported { feature }) = refused else {
+///     return Err("expected a named refusal".into());
+/// };
+/// assert_eq!(feature, "symbolic checking admits safety invariants and deadlock only");
+///
+/// let rejected = symbolic::export(&analysis, "INIT Missing\nNEXT Next\n", InputFormat::Safety);
+/// assert!(matches!(rejected, Err(ExportError::Rejected { .. })));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExportError {
-    message: String,
+#[non_exhaustive]
+pub enum ExportError {
+    /// A file could not be read.
+    Io {
+        /// The file.
+        path: PathBuf,
+        /// The system's error text.
+        message: String,
+    },
+    /// The specification or configuration has errors, or the model cannot
+    /// be bound.
+    Rejected {
+        /// What is wrong.
+        message: String,
+    },
+    /// The model is valid but uses something the symbolic engine does not
+    /// model. Nothing was approximated.
+    Unsupported {
+        /// The feature, as the exporter names it.
+        feature: String,
+    },
+    /// A supplied finite predicate is malformed: not the expected JSON
+    /// shape, the wrong width, an unreadable value, or duplicate or
+    /// inadmissible rows.
+    Candidate {
+        /// What is wrong.
+        message: String,
+    },
+    /// The finite check did not establish its claim: a target invariant is
+    /// false, the predicate is not closed or misses an initial state, an
+    /// admitted state deadlocks, or evaluation raised an error.
+    Failed {
+        /// What failed.
+        message: String,
+    },
+    /// A size limit of finite induction was reached.
+    Limit {
+        /// The limit.
+        message: String,
+    },
+    /// An internal invariant did not hold. This is a bug in dive.
+    Internal {
+        /// What did not hold.
+        message: String,
+    },
 }
 
 impl ExportError {
     /// The reason, as the exporter prints it.
+    ///
+    /// ```
+    /// use dive_api::symbolic::ExportError;
+    ///
+    /// let error = ExportError::Unsupported { feature: "VIEW".into() };
+    /// assert_eq!(error.message(), "VIEW");
+    /// assert_eq!(error.to_string(), "VIEW");
+    /// ```
     #[must_use]
     pub fn message(&self) -> &str {
-        &self.message
+        match self {
+            Self::Unsupported { feature: message }
+            | Self::Io { message, .. }
+            | Self::Rejected { message }
+            | Self::Candidate { message }
+            | Self::Failed { message }
+            | Self::Limit { message }
+            | Self::Internal { message } => message,
+        }
+    }
+
+    /// The same class of error with `prefix` before its message.
+    fn prefixed(mut self, prefix: &str) -> Self {
+        match &mut self {
+            Self::Unsupported { feature: message }
+            | Self::Io { message, .. }
+            | Self::Rejected { message }
+            | Self::Candidate { message }
+            | Self::Failed { message }
+            | Self::Limit { message }
+            | Self::Internal { message } => message.insert_str(0, prefix),
+        }
+        self
     }
 }
 
 impl std::fmt::Display for ExportError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
+        f.write_str(self.message())
     }
 }
 
 impl std::error::Error for ExportError {}
 
-impl From<String> for ExportError {
-    fn from(message: String) -> Self {
-        Self { message }
+fn io(path: &Path, error: &std::io::Error) -> ExportError {
+    ExportError::Io {
+        path: path.to_path_buf(),
+        message: error.to_string(),
     }
 }
 
-impl From<&str> for ExportError {
-    fn from(message: &str) -> Self {
-        Self {
-            message: message.to_owned(),
-        }
+fn rejected(message: impl Into<String>) -> ExportError {
+    ExportError::Rejected {
+        message: message.into(),
+    }
+}
+
+fn unsupported(feature: impl Into<String>) -> ExportError {
+    ExportError::Unsupported {
+        feature: feature.into(),
+    }
+}
+
+fn candidate(message: impl Into<String>) -> ExportError {
+    ExportError::Candidate {
+        message: message.into(),
+    }
+}
+
+fn failed(message: impl Into<String>) -> ExportError {
+    ExportError::Failed {
+        message: message.into(),
+    }
+}
+
+fn limit(message: impl Into<String>) -> ExportError {
+    ExportError::Limit {
+        message: message.into(),
+    }
+}
+
+fn internal(message: impl Into<String>) -> ExportError {
+    ExportError::Internal {
+        message: message.into(),
     }
 }
 
@@ -314,24 +421,27 @@ mod overrides {
     }
 }
 
-fn role(m: &dive_model::Model, p: &dive_model::Pred) -> Result<ExprId, String> {
+fn role(m: &dive_model::Model, p: &dive_model::Pred) -> Result<ExprId, ExportError> {
     let def = m.ir.def(p.scope.def());
     if p.scope.has_substitutions() || def.source.is_some() || !def.params.is_empty() {
-        return Err("unsupported captured role".to_string());
+        return Err(unsupported("unsupported captured role"));
     }
     for i in 0..def.frame.len() {
-        let slot = dive_ir::Slot(u32::try_from(i).map_err(|e| e.to_string())?);
+        let slot = dive_ir::Slot(u32::try_from(i).map_err(|e| internal(e.to_string()))?);
         let view = m
             .evaluator
             .scope_slot(&p.scope, dive_ir::LocalRef { up: 0, slot });
         if !matches!(view, dive_eval::SlotView::Unset) {
-            return Err("unsupported bound role slot".into());
+            return Err(unsupported("unsupported bound role slot"));
         }
     }
     Ok(p.expr)
 }
 
-fn named(m: &dive_model::Model, roles: &[dive_model::Named]) -> Result<Vec<NamedExpr>, String> {
+fn named(
+    m: &dive_model::Model,
+    roles: &[dive_model::Named],
+) -> Result<Vec<NamedExpr>, ExportError> {
     roles
         .iter()
         .map(|x| {
@@ -343,7 +453,7 @@ fn named(m: &dive_model::Model, roles: &[dive_model::Named]) -> Result<Vec<Named
         .collect()
 }
 
-fn check_config(cfg: &dive_config::ModelConfig, orbits: bool) -> Result<(), String> {
+fn check_config(cfg: &dive_config::ModelConfig, orbits: bool) -> Result<(), ExportError> {
     if (!orbits && !cfg.properties.is_empty())
         || !cfg.action_constraints.is_empty()
         || cfg.view.is_some()
@@ -353,53 +463,84 @@ fn check_config(cfg: &dive_config::ModelConfig, orbits: bool) -> Result<(), Stri
         || cfg.rl_reward.is_some()
         || !cfg.possible.is_empty()
     {
-        return Err("symbolic checking admits safety invariants and deadlock only".into());
+        return Err(unsupported(
+            "symbolic checking admits safety invariants and deadlock only",
+        ));
     }
     if cfg.constants.iter().any(|entry| {
         !matches!(entry,
         dive_config::ConstantEntry::Assignment { args, module: None, .. } if args.is_empty())
     }) {
-        return Err("unsupported scoped or operator constant binding".into());
+        return Err(unsupported(
+            "unsupported scoped or operator constant binding",
+        ));
     }
     Ok(())
 }
 
-fn constants(m: &dive_model::Model, orbits: bool) -> Result<Vec<Constant>, String> {
+fn constants(m: &dive_model::Model, orbits: bool) -> Result<Vec<Constant>, ExportError> {
     let mut constants = Vec::new();
     for &decl in m.ir.consts() {
         let c = m.ir.decl(decl);
-        let binding = m.evaluator.constant_binding(c.constant.ok_or("constant")?);
+        let binding = m
+            .evaluator
+            .constant_binding(c.constant.ok_or_else(|| internal("constant"))?);
         constants.push(match binding {
-            Some(ConstBinding::Value(v)) => Constant::Value(dive_trace::value_json::to_json(
-                &v,
-                m.evaluator.options().ctx,
-            )?),
+            Some(ConstBinding::Value(v)) => Constant::Value(
+                dive_trace::value_json::to_json(&v, m.evaluator.options().ctx)
+                    .map_err(unsupported)?,
+            ),
             None if orbits => Constant::Unbound {
                 unbound: c.name.clone(),
             },
-            _ => return Err(format!("unsupported constant binding {}", c.name)),
+            _ => {
+                return Err(unsupported(format!(
+                    "unsupported constant binding {}",
+                    c.name
+                )));
+            }
         });
     }
     Ok(constants)
 }
 
-fn bind(ir: &Arc<Ir>, config: &str, format: InputFormat) -> Result<SymbolicInput, String> {
+fn value_overrides(
+    m: &dive_model::Model,
+) -> Result<BTreeMap<DefId, serde_json::Value>, ExportError> {
+    let ctx = m.evaluator.options().ctx;
+    let mut overrides = BTreeMap::new();
+    for (i, _) in m.ir.defs().iter().enumerate() {
+        let id = DefId(u32::try_from(i).map_err(|e| internal(e.to_string()))?);
+        if m.evaluator.redirected(id) != id {
+            return Err(unsupported("unsupported operator substitution"));
+        }
+        if let Some(v) = m.evaluator.value_override(id) {
+            overrides.insert(
+                id,
+                dive_trace::value_json::to_json(&v, ctx).map_err(unsupported)?,
+            );
+        }
+    }
+    Ok(overrides)
+}
+
+fn bind(ir: &Arc<Ir>, config: &str, format: InputFormat) -> Result<SymbolicInput, ExportError> {
     let orbits = format == InputFormat::OrbitProof;
     let cfg = dive_config::parse(config)
         .into_config()
-        .ok_or("invalid configuration")?;
+        .ok_or_else(|| rejected("invalid configuration"))?;
     check_config(&cfg, orbits)?;
     let m = dive_model::bind_reachable(ir.clone(), &cfg, &dive_model::BindOptions::tlc())
-        .map_err(|e| format!("{e:?}"))?;
+        .map_err(|e| rejected(format!("{e:?}")))?;
     let symmetry = m
         .prepare_symmetry(
             &cfg,
             dive_model::symmetry::Mode::Checked,
             dive_model::symmetry::Limits::default(),
         )
-        .map_err(|e| format!("{e:?}"))?;
+        .map_err(|e| rejected(format!("{e:?}")))?;
     if symmetry.as_ref().is_some_and(|p| !p.warnings.is_empty()) {
-        return Err("symmetry startup warning".into());
+        return Err(unsupported("symmetry startup warning"));
     }
     let symmetry_flag = m.symmetry.as_ref().map(|name| format!("SYMMETRY {name}"));
     if let Some(reason) = m
@@ -407,23 +548,28 @@ fn bind(ir: &Arc<Ir>, config: &str, format: InputFormat) -> Result<SymbolicInput
         .iter()
         .find(|reason| Some(&reason.feature) != symmetry_flag.as_ref())
     {
-        return Err(reason.feature.clone());
+        return Err(unsupported(reason.feature.clone()));
     }
     if !m.output.is_empty() {
-        return Err(format!("unsupported startup diagnostic {:?}", m.output));
+        return Err(unsupported(format!(
+            "unsupported startup diagnostic {:?}",
+            m.output
+        )));
     }
     if !m.temporals.is_empty()
         || (!orbits && !m.implied_actions.is_empty())
         || !m.implied_inits.is_empty()
         || !m.implied_temporals.is_empty()
     {
-        return Err("temporal or implied obligations".into());
+        return Err(unsupported("temporal or implied obligations"));
     }
     if m.init.len() != 1 || m.stateful_checking().is_some() {
-        return Err("unsupported initial-role multiplicity or stateful operator".into());
+        return Err(unsupported(
+            "unsupported initial-role multiplicity or stateful operator",
+        ));
     }
     let init = role(&m, &m.init[0].pred)?;
-    let next = role(&m, m.next.as_ref().ok_or("missing NEXT")?)?;
+    let next = role(&m, m.next.as_ref().ok_or_else(|| rejected("missing NEXT"))?)?;
     let invariants = named(&m, &m.invariants)?;
     let assumptions = m
         .assumptions
@@ -441,7 +587,6 @@ fn bind(ir: &Arc<Ir>, config: &str, format: InputFormat) -> Result<SymbolicInput
         .iter()
         .map(|p| role(&m, &p.pred))
         .collect::<Result<Vec<_>, _>>()?;
-    let ctx = m.evaluator.options().ctx;
     let symmetry = symmetry.and_then(|p| p.reduction).map(|r| Symmetry {
         atoms: r
             .universe()
@@ -451,16 +596,7 @@ fn bind(ir: &Arc<Ir>, config: &str, format: InputFormat) -> Result<SymbolicInput
         maps: r.maps().iter().map(|map| map.images().to_vec()).collect(),
     });
     let constants = constants(&m, orbits)?;
-    let mut overrides = BTreeMap::new();
-    for (i, _) in ir.defs().iter().enumerate() {
-        let id = DefId(u32::try_from(i).map_err(|e| e.to_string())?);
-        if m.evaluator.redirected(id) != id {
-            return Err("unsupported operator substitution".into());
-        }
-        if let Some(v) = m.evaluator.value_override(id) {
-            overrides.insert(id, dive_trace::value_json::to_json(&v, ctx)?);
-        }
-    }
+    let overrides = value_overrides(&m)?;
     let step_properties = if orbits {
         Some(named(&m, &m.implied_actions)?)
     } else {
@@ -484,12 +620,15 @@ fn bind(ir: &Arc<Ir>, config: &str, format: InputFormat) -> Result<SymbolicInput
     })
 }
 
-fn lower(analysis: &dive_sema::Analysis) -> Result<Arc<Ir>, String> {
+fn lower(analysis: &dive_sema::Analysis) -> Result<Arc<Ir>, ExportError> {
     if !analysis.accepted() {
-        return Err(format!("semantic analysis: {:?}", analysis.diagnostics()));
+        return Err(rejected(format!(
+            "semantic analysis: {:?}",
+            analysis.diagnostics()
+        )));
     }
     Ok(Arc::new(
-        dive_ir::lower(analysis).map_err(|e| format!("{e:?}"))?,
+        dive_ir::lower(analysis).map_err(|e| rejected(format!("{e:?}")))?,
     ))
 }
 
@@ -533,7 +672,7 @@ pub fn export(
     config: &str,
     format: InputFormat,
 ) -> Result<SymbolicInput, ExportError> {
-    Ok(bind(&lower(analysis)?, config, format)?)
+    bind(&lower(analysis)?, config, format)
 }
 
 /// Reads a module and a model configuration from disk and builds the
@@ -546,7 +685,7 @@ pub fn export(
 ///
 /// ```no_run
 /// use dive_api::symbolic::{self, InputFormat};
-/// use std::path::Path;
+/// use std::path::{Path, PathBuf};
 ///
 /// let input = symbolic::export_file(
 ///     Path::new("Spec.tla"),
@@ -562,8 +701,8 @@ pub fn export_file(
     format: InputFormat,
 ) -> Result<SymbolicInput, ExportError> {
     let analysis = dive_sema::analyze_file(module, &dive_sema::Options::default())
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| io(module, &e))?;
     let ir = lower(&analysis)?;
-    let config = std::fs::read_to_string(config).map_err(|e| e.to_string())?;
-    Ok(bind(&ir, &config, format)?)
+    let text = std::fs::read_to_string(config).map_err(|e| io(config, &e))?;
+    bind(&ir, &text, format)
 }

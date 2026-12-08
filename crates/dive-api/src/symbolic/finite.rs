@@ -46,25 +46,30 @@ use dive_value::Value as TlaValue;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{ExportError, sorted_ir};
+use super::{
+    ExportError, candidate, failed, internal, io, limit, rejected, sorted_ir, unsupported,
+};
 
 const MAX_STATES: usize = 100_000;
 const MAX_GENERATED: u64 = 5_000_000;
 
-fn lower(analysis: &dive_sema::Analysis) -> Result<Arc<Ir>, String> {
+fn lower(analysis: &dive_sema::Analysis) -> Result<Arc<Ir>, ExportError> {
     if !analysis.accepted() {
-        return Err(format!("rejected source: {:?}", analysis.diagnostics()));
+        return Err(rejected(format!(
+            "rejected source: {:?}",
+            analysis.diagnostics()
+        )));
     }
     Ok(Arc::new(
-        dive_ir::lower(analysis).map_err(|error| format!("{error:?}"))?,
+        dive_ir::lower(analysis).map_err(|error| rejected(format!("{error:?}")))?,
     ))
 }
 
-fn load(ir: Arc<Ir>, text: &str) -> Result<Model, String> {
+fn load(ir: Arc<Ir>, text: &str) -> Result<Model, ExportError> {
     let cfg = dive_config::parse(text)
         .into_config()
-        .ok_or("invalid finite safety configuration")?;
-    let unsupported = [
+        .ok_or_else(|| rejected("invalid finite safety configuration"))?;
+    let refused = [
         ("SPECIFICATION", cfg.specification.is_some()),
         ("SYMMETRY", cfg.symmetry.is_some()),
         ("VIEW", cfg.view.is_some()),
@@ -76,8 +81,10 @@ fn load(ir: Arc<Ir>, text: &str) -> Result<Model, String> {
         ("RL_REWARD", cfg.rl_reward.is_some()),
         ("POSSIBLE", !cfg.possible.is_empty()),
     ];
-    if let Some((feature, _)) = unsupported.into_iter().find(|(_, present)| *present) {
-        return Err(format!("{feature} is unsupported in finite induction"));
+    if let Some((feature, _)) = refused.into_iter().find(|(_, present)| *present) {
+        return Err(unsupported(format!(
+            "{feature} is unsupported in finite induction"
+        )));
     }
     if cfg.constants.iter().any(|entry| {
         !matches!(
@@ -85,32 +92,38 @@ fn load(ir: Arc<Ir>, text: &str) -> Result<Model, String> {
             dive_config::ConstantEntry::Assignment { args, module: None, .. } if args.is_empty()
         )
     }) {
-        return Err("finite induction requires unscoped value constant assignments".into());
-    }
-    let model = dive_model::bind_reachable(ir, &cfg, &BindOptions::dive())
-        .map_err(|error| format!("{error:?}"))?;
-    if let Some(unsupported) = model.unsupported.first() {
-        return Err(unsupported.feature.clone());
-    }
-    if let Some(stateful) = model.stateful_checking() {
-        return Err(format!("{stateful} is unsupported in finite induction"));
-    }
-    if !model.assumptions.is_empty() {
-        return Err("ASSUME is unsupported in finite induction".into());
-    }
-    if !model.output.is_empty() || dive_runtime::admission::effectful(&model) {
-        return Err(
-            "finite induction requires pure bound definitions and no startup diagnostics".into(),
-        );
-    }
-    if let Some(operator) = representation_observer(&model) {
-        return Err(format!(
-            "finite induction refuses representation-sensitive {}",
-            operator.qualified_name()
+        return Err(unsupported(
+            "finite induction requires unscoped value constant assignments",
         ));
     }
+    let model = dive_model::bind_reachable(ir, &cfg, &BindOptions::dive())
+        .map_err(|error| rejected(format!("{error:?}")))?;
+    if let Some(reason) = model.unsupported.first() {
+        return Err(unsupported(reason.feature.clone()));
+    }
+    if let Some(stateful) = model.stateful_checking() {
+        return Err(unsupported(format!(
+            "{stateful} is unsupported in finite induction"
+        )));
+    }
+    if !model.assumptions.is_empty() {
+        return Err(unsupported("ASSUME is unsupported in finite induction"));
+    }
+    if !model.output.is_empty() || dive_runtime::admission::effectful(&model) {
+        return Err(unsupported(
+            "finite induction requires pure bound definitions and no startup diagnostics",
+        ));
+    }
+    if let Some(operator) = representation_observer(&model) {
+        return Err(unsupported(format!(
+            "finite induction refuses representation-sensitive {}",
+            operator.qualified_name()
+        )));
+    }
     if model.invariants.is_empty() || model.init_actions.is_empty() || model.actions.is_empty() {
-        return Err("finite induction requires bound INIT, NEXT and INVARIANT roles".into());
+        return Err(unsupported(
+            "finite induction requires bound INIT, NEXT and INVARIANT roles",
+        ));
     }
     Ok(model)
 }
@@ -180,16 +193,16 @@ fn variables(model: &Model) -> Vec<String> {
         .collect()
 }
 
-fn action_manifest(model: &Model, action: &Action) -> Result<ActionManifest, String> {
+fn action_manifest(model: &Model, action: &Action) -> Result<ActionManifest, ExportError> {
     let ActionName::Def(id) = action.name() else {
-        return Err("an action has no resolved definition name".into());
+        return Err(unsupported("an action has no resolved definition name"));
     };
     let ctx = model.evaluator.options().ctx;
     let bindings = action
         .params()
         .iter()
-        .map(|(name, value)| Ok((name.clone(), to_json(value, ctx)?)))
-        .collect::<Result<Vec<_>, String>>()?;
+        .map(|(name, value)| Ok((name.clone(), to_json(value, ctx).map_err(unsupported)?)))
+        .collect::<Result<Vec<_>, ExportError>>()?;
     Ok(ActionManifest {
         bindings,
         label: action.label().to_owned(),
@@ -197,44 +210,49 @@ fn action_manifest(model: &Model, action: &Action) -> Result<ActionManifest, Str
     })
 }
 
-fn state_json(model: &Model, row: &StateVals) -> Result<Vec<Value>, String> {
+fn state_json(model: &Model, row: &StateVals) -> Result<Vec<Value>, ExportError> {
     let ctx = model.evaluator.options().ctx;
     row.iter()
-        .map(|slot| to_json(slot.as_ref().ok_or("incomplete state")?, ctx))
+        .map(|slot| {
+            let value = slot.as_ref().ok_or_else(|| internal("incomplete state"))?;
+            to_json(value, ctx).map_err(unsupported)
+        })
         .collect()
 }
 
-fn decode(model: &Model, row: &Value) -> Result<StateVals, String> {
+fn decode(model: &Model, row: &Value) -> Result<StateVals, ExportError> {
     let ctx = model.evaluator.options().ctx;
-    let values = row.as_array().ok_or("expected a finite predicate row")?;
+    let values = row
+        .as_array()
+        .ok_or_else(|| candidate("expected a finite predicate row"))?;
     if values.len() != model.ir.vars().len() {
-        return Err("wrong width in finite predicate".into());
+        return Err(candidate("wrong width in finite predicate"));
     }
     values
         .iter()
-        .map(|v| from_json(v, &model.names, ctx).map(Some))
+        .map(|v| from_json(v, &model.names, ctx).map(Some).map_err(candidate))
         .collect()
 }
 
-fn satisfies(model: &Model, propositions: &[Named], row: &StateVals) -> Result<(), String> {
+fn satisfies(model: &Model, propositions: &[Named], row: &StateVals) -> Result<(), ExportError> {
     let state = St::state(Arc::clone(row));
     for proposition in propositions {
         if !model
             .eval_boolean(&proposition.pred, &state)
-            .map_err(|error| format!("{error:?}"))?
+            .map_err(|error| failed(format!("{error:?}")))?
         {
-            return Err(format!("false predicate {}", proposition.name));
+            return Err(failed(format!("false predicate {}", proposition.name)));
         }
     }
     Ok(())
 }
 
-fn admitted(model: &Model, row: &StateVals) -> Result<bool, String> {
+fn admitted(model: &Model, row: &StateVals) -> Result<bool, ExportError> {
     let state = St::state(Arc::clone(row));
     for constraint in &model.constraints {
         if !model
             .eval_boolean(&constraint.pred, &state)
-            .map_err(|error| format!("{error:?}"))?
+            .map_err(|error| failed(format!("{error:?}")))?
         {
             return Ok(false);
         }
@@ -252,10 +270,10 @@ struct Coverage {
 }
 
 impl Coverage {
-    fn emit(&mut self) -> Result<(), String> {
+    fn emit(&mut self) -> Result<(), ExportError> {
         self.generated += 1;
         if self.generated > MAX_GENERATED {
-            return Err("finite induction generated-state limit".into());
+            return Err(limit("finite induction generated-state limit"));
         }
         Ok(())
     }
@@ -273,7 +291,7 @@ impl Candidate {
         model: &Model,
         rows: Option<Vec<StateVals>>,
         retain_boundary: bool,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, ExportError> {
         let mut candidate = Self {
             rows: Vec::new(),
             members: HashSet::new(),
@@ -282,38 +300,40 @@ impl Candidate {
         };
         if let Some(rows) = rows {
             if rows.is_empty() || rows.len() > MAX_STATES {
-                return Err("invalid number of finite predicate rows".into());
+                return Err(super::candidate("invalid number of finite predicate rows"));
             }
             for row in rows {
                 if !admitted(model, &row)? || !candidate.members.insert(Arc::clone(&row)) {
-                    return Err("ineligible or duplicate finite predicate row".into());
+                    return Err(super::candidate(
+                        "ineligible or duplicate finite predicate row",
+                    ));
                 }
                 satisfies(model, &model.invariants, &row)
-                    .map_err(|reason| format!("target implication: {reason}"))?;
+                    .map_err(|reason| reason.prefixed("target implication: "))?;
                 candidate.rows.push(row);
             }
         }
         Ok(candidate)
     }
 
-    fn retain_boundary(&mut self, row: StateVals) -> Result<(), String> {
+    fn retain_boundary(&mut self, row: StateVals) -> Result<(), ExportError> {
         if let Some(boundary) = &mut self.retained_boundary {
             boundary.insert(row);
             if boundary.len() > MAX_STATES {
-                return Err("finite induction boundary row limit".into());
+                return Err(limit("finite induction boundary row limit"));
             }
         }
         Ok(())
     }
 
-    fn require_or_extend(&mut self, row: StateVals, reason: &str) -> Result<(), String> {
+    fn require_or_extend(&mut self, row: StateVals, reason: &str) -> Result<(), ExportError> {
         if self.fixed {
             if !self.members.contains(&row) {
-                return Err(reason.to_owned());
+                return Err(failed(reason));
             }
         } else if self.members.insert(Arc::clone(&row)) {
             if self.rows.len() == MAX_STATES {
-                return Err("finite induction state limit".into());
+                return Err(limit("finite induction state limit"));
             }
             self.rows.push(row);
         }
@@ -325,8 +345,8 @@ fn initial(
     model: &Model,
     candidate: &mut Candidate,
     coverage: &mut Coverage,
-) -> Result<(), String> {
-    let mut failure: Result<(), String> = Ok(());
+) -> Result<(), ExportError> {
+    let mut failure: Result<(), ExportError> = Ok(());
     model
         .evaluator
         .init_states(&model.init_actions, &mut |edge| {
@@ -335,7 +355,7 @@ fn initial(
                 coverage.initial += 1;
                 let row: StateVals = edge.state.into();
                 if !edge.complete() {
-                    return Err("incomplete Init".into());
+                    return Err(failed("incomplete Init"));
                 }
                 satisfies(model, &model.invariants, &row)?;
                 if admitted(model, &row)? {
@@ -351,10 +371,10 @@ fn initial(
                 Flow::Stop
             }
         })
-        .map_err(|error| format!("Init generation: {error:?}"))?;
+        .map_err(|error| failed(format!("Init generation: {error:?}")))?;
     failure?;
     if coverage.initial == 0 || candidate.rows.is_empty() {
-        return Err("empty finite initial question".into());
+        return Err(failed("empty finite initial question"));
     }
     Ok(())
 }
@@ -363,7 +383,7 @@ fn exact_cover(
     model: &Model,
     rows: Option<Vec<StateVals>>,
     packed: bool,
-) -> Result<FiniteCover, String> {
+) -> Result<FiniteCover, ExportError> {
     let mut coverage = Coverage {
         action: vec![(0, 0); model.actions.len()],
         ..Coverage::default()
@@ -373,7 +393,7 @@ fn exact_cover(
     while let Some(source) = candidate.rows.get(coverage.expansions).cloned() {
         let mut ordinal = 0;
         for (index, action) in model.actions.iter().enumerate() {
-            let mut failure: Result<(), String> = Ok(());
+            let mut failure: Result<(), ExportError> = Ok(());
             let outcome = model
                 .evaluator
                 .next_states(action, &source, ordinal, &mut |edge| {
@@ -382,11 +402,11 @@ fn exact_cover(
                         coverage.action[index].0 += 1;
                         let row: StateVals = edge.state.into();
                         if !edge.complete() {
-                            return Err("incomplete successor".into());
+                            return Err(failed("incomplete successor"));
                         }
                         // The claimed safety statement includes generated boundary states.
                         satisfies(model, &model.invariants, &row)
-                            .map_err(|reason| format!("target successor: {reason}"))?;
+                            .map_err(|reason| reason.prefixed("target successor: "))?;
                         if !admitted(model, &row)? {
                             coverage.outside += 1;
                             coverage.action[index].1 += 1;
@@ -400,17 +420,17 @@ fn exact_cover(
                         Flow::Stop
                     }
                 })
-                .map_err(|error| format!("{}: {error:?}", action.label()))?;
-            failure.map_err(|error| format!("{}: {error}", action.label()))?;
+                .map_err(|error| failed(format!("{}: {error:?}", action.label())))?;
+            failure.map_err(|error| error.prefixed(&format!("{}: ", action.label())))?;
             ordinal += outcome.emitted;
         }
         if ordinal == 0 && model.settings.check_deadlock {
-            return Err("deadlock at an admitted prestate".into());
+            return Err(failed("deadlock at an admitted prestate"));
         }
         coverage.expansions += 1;
     }
     if !model.take_output().is_empty() {
-        return Err("finite induction produced diagnostics".into());
+        return Err(unsupported("finite induction produced diagnostics"));
     }
     let actions = model
         .actions
@@ -426,7 +446,7 @@ fn exact_cover(
                 outside,
             })
         })
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect::<Result<Vec<_>, ExportError>>()?;
     let states = if candidate.fixed || packed {
         None
     } else {
@@ -465,13 +485,18 @@ fn names(roles: &[Named]) -> Vec<String> {
 
 type Column = HashMap<TlaValue, usize>;
 
-fn encode_codes(rows: &[StateVals], columns: &mut [Column]) -> Result<Vec<Vec<usize>>, String> {
+fn encode_codes(
+    rows: &[StateVals],
+    columns: &mut [Column],
+) -> Result<Vec<Vec<usize>>, ExportError> {
     rows.iter()
         .map(|row| {
             row.iter()
                 .zip(columns.iter_mut())
                 .map(|(value, column)| {
-                    let value = value.as_ref().ok_or("incomplete retained value")?;
+                    let value = value
+                        .as_ref()
+                        .ok_or_else(|| internal("incomplete retained value"))?;
                     let next = column.len();
                     Ok(*column.entry(value.clone()).or_insert(next))
                 })
@@ -488,7 +513,7 @@ fn encode_table(
     model: &Model,
     inside: &[StateVals],
     outside: &HashSet<StateVals>,
-) -> Result<Table, String> {
+) -> Result<Table, ExportError> {
     let mut boundary: Vec<_> = outside.iter().cloned().collect();
     let ctx = model.evaluator.options().ctx;
     // A stable encoding must exclude HashSet iteration order.
@@ -511,7 +536,7 @@ fn encode_table(
     for column in columns {
         let mut ordered = vec![Value::Null; column.len()];
         for (value, index) in column {
-            ordered[index] = to_json(&value, ctx)?;
+            ordered[index] = to_json(&value, ctx).map_err(unsupported)?;
         }
         dictionaries.push(ordered);
     }
@@ -522,38 +547,46 @@ fn encode_table(
     })
 }
 
-fn decode_table(model: &Model, table: &Value, boundary: bool) -> Result<Vec<StateVals>, String> {
+fn decode_table(
+    model: &Model,
+    table: &Value,
+    boundary: bool,
+) -> Result<Vec<StateVals>, ExportError> {
     let ctx = model.evaluator.options().ctx;
     let values = table["columns"]
         .as_array()
-        .ok_or("missing finite predicate columns")?;
+        .ok_or_else(|| candidate("missing finite predicate columns"))?;
     if values.len() != model.ir.vars().len() {
-        return Err("wrong number of finite predicate columns".into());
+        return Err(candidate("wrong number of finite predicate columns"));
     }
     let columns = values
         .iter()
         .map(|column| {
-            let values = column.as_array().ok_or("invalid finite predicate column")?;
+            let values = column
+                .as_array()
+                .ok_or_else(|| candidate("invalid finite predicate column"))?;
             if values.len() > 2 * MAX_STATES {
-                return Err("finite predicate column limit".into());
+                return Err(limit("finite predicate column limit"));
             }
             values
                 .iter()
-                .map(|value| from_json(value, &model.names, ctx))
+                .map(|value| from_json(value, &model.names, ctx).map_err(candidate))
                 .collect::<Result<Vec<_>, _>>()
         })
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect::<Result<Vec<_>, ExportError>>()?;
     let raw = table[if boundary { "boundary" } else { "inside" }]
         .as_array()
-        .ok_or("missing finite predicate rows")?;
+        .ok_or_else(|| candidate("missing finite predicate rows"))?;
     if raw.len() > MAX_STATES {
-        return Err("finite predicate row limit".into());
+        return Err(limit("finite predicate row limit"));
     }
     raw.iter()
         .map(|code| {
-            let code = code.as_array().ok_or("expected finite predicate code")?;
+            let code = code
+                .as_array()
+                .ok_or_else(|| candidate("expected finite predicate code"))?;
             if code.len() != columns.len() {
-                return Err("wrong width in finite predicate code".into());
+                return Err(candidate("wrong width in finite predicate code"));
             }
             code.iter()
                 .zip(&columns)
@@ -563,14 +596,14 @@ fn decode_table(model: &Model, table: &Value, boundary: bool) -> Result<Vec<Stat
                         .and_then(|index| dictionary.get(index))
                         .cloned()
                         .map(Some)
-                        .ok_or_else(|| "invalid finite predicate index".to_owned())
+                        .ok_or_else(|| candidate("invalid finite predicate index"))
                 })
                 .collect()
         })
         .collect()
 }
 
-fn bound_question(model: &Model) -> Result<BoundQuestion, String> {
+fn bound_question(model: &Model) -> Result<BoundQuestion, ExportError> {
     let ctx = model.evaluator.options().ctx;
     let constants = model
         .ir
@@ -578,21 +611,25 @@ fn bound_question(model: &Model) -> Result<BoundQuestion, String> {
         .iter()
         .map(|decl| {
             let decl = model.ir.decl(*decl);
-            let id = decl.constant.ok_or("expected constant declaration")?;
+            let id = decl
+                .constant
+                .ok_or_else(|| internal("expected constant declaration"))?;
             let Some(ConstBinding::Value(value)) = model.evaluator.constant_binding(id) else {
-                return Err("expected bound constant value".into());
+                return Err(unsupported("expected bound constant value"));
             };
-            to_json(&value, ctx)
+            to_json(&value, ctx).map_err(unsupported)
         })
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect::<Result<Vec<_>, ExportError>>()?;
     let mut value_overrides = Vec::new();
     for (index, _) in model.ir.defs().iter().enumerate() {
-        let id = DefId(u32::try_from(index).map_err(|error| error.to_string())?);
+        let id = DefId(u32::try_from(index).map_err(|error| internal(error.to_string()))?);
         if model.evaluator.redirected(id) != id {
-            return Err("operator redirection is unsupported in finite induction".into());
+            return Err(unsupported(
+                "operator redirection is unsupported in finite induction",
+            ));
         }
         if let Some(value) = model.evaluator.value_override(id) {
-            value_overrides.push((id, to_json(&value, ctx)?));
+            value_overrides.push((id, to_json(&value, ctx).map_err(unsupported)?));
         }
     }
     let pred = |pred: &dive_model::Pred| ScopedExpr {
@@ -623,19 +660,19 @@ fn bound_question(model: &Model) -> Result<BoundQuestion, String> {
     })
 }
 
-fn target_checks(model: &Model, table: &Value) -> Result<usize, String> {
+fn target_checks(model: &Model, table: &Value) -> Result<usize, ExportError> {
     let (inside, boundary) = (
         decode_table(model, table, false)?,
         decode_table(model, table, true)?,
     );
     if inside.is_empty() {
-        return Err("empty finite predicate".into());
+        return Err(candidate("empty finite predicate"));
     }
     for row in inside.iter().chain(&boundary) {
         satisfies(model, &model.invariants, row)?;
     }
     if !model.take_output().is_empty() {
-        return Err("finite target evaluation produced diagnostics".into());
+        return Err(unsupported("finite target evaluation produced diagnostics"));
     }
     Ok(model.invariants.len())
 }
@@ -988,9 +1025,9 @@ impl FiniteQuestion {
     /// A file cannot be read, or [`FiniteQuestion::bind`] refuses the model.
     pub fn load(module: &Path, config: &Path) -> Result<Self, ExportError> {
         let analysis = dive_sema::analyze_file(module, &dive_sema::Options::default())
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| io(module, &error))?;
         let ir = lower(&analysis)?;
-        let text = std::fs::read_to_string(config).map_err(|error| error.to_string())?;
+        let text = std::fs::read_to_string(config).map_err(|error| io(config, &error))?;
         let model = load(ir, &text)?;
         Ok(Self { model })
     }
@@ -1009,7 +1046,7 @@ impl FiniteQuestion {
     /// A target invariant is false on a generated state, an admitted state
     /// deadlocks while deadlock is checked, or a size limit is reached.
     pub fn cover(&self) -> Result<FiniteCover, ExportError> {
-        Ok(exact_cover(&self.model, None, false)?)
+        exact_cover(&self.model, None, false)
     }
 
     /// Checks that `rows`, a JSON array with one array of values per state,
@@ -1020,12 +1057,14 @@ impl FiniteQuestion {
     /// As [`FiniteQuestion::cover`]; also when `rows` is malformed, is not
     /// closed, or leaves out an initial state.
     pub fn cover_rows(&self, rows: &Value) -> Result<FiniteCover, ExportError> {
-        let rows = rows.as_array().ok_or("expected finite predicate rows")?;
+        let rows = rows
+            .as_array()
+            .ok_or_else(|| candidate("expected finite predicate rows"))?;
         let rows = rows
             .iter()
             .map(|row| decode(&self.model, row))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(exact_cover(&self.model, Some(rows), false)?)
+        exact_cover(&self.model, Some(rows), false)
     }
 
     /// Computes the cover as [`FiniteQuestion::cover`] does and reports it as

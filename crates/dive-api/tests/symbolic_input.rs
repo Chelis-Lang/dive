@@ -1,127 +1,199 @@
-//! `dive_api::symbolic` writes the documents the pre-API exporter printed.
+//! `dive_api::symbolic` writes the documents the symbolic worker reads.
 //!
-//! `fixtures/symbolic-input/expected/` holds the output of the
-//! `symbolic_input` and `finite_induction` examples as they were before
-//! their logic moved into the library, run from this crate's directory on
-//! the fixture models. Each document's `ir` object is stored once per module
-//! (`<Module>.ir.json`) and replaced in the document by the string `"<ir>"`;
-//! `Swap` and `scripts/symbolic/fixtures/ReplayTiny` extend `TLC`, so their
-//! IR is not kept.
+//! `fixtures/symbolic-input/expected/` holds every document of the fixture
+//! models, byte for byte. Each document's `ir` object is replaced by the
+//! string `"<ir>"` and stored once per module (`<Module>.ir.json`); `Swap`
+//! and `scripts/symbolic/fixtures/ReplayTiny` extend `TLC`, so their IR is
+//! not kept. The files were first written by the `symbolic_input` and
+//! `finite_induction` examples as they were before their logic moved into
+//! the library. After an intended format change, rewrite them with
+//!
+//! ```sh
+//! cargo test -p dive-api --test symbolic_input -- --ignored regenerate
+//! ```
 
-use dive_api::symbolic::finite::{FiniteCover, FiniteQuestion, Table, TargetChecks};
-use dive_api::symbolic::{Constant, DefId, InputFormat, SymbolicInput, export, export_file};
+use dive_api::symbolic::finite::{FiniteCover, FiniteQuestion};
+use dive_api::symbolic::{
+    Constant, DefId, ExportError, InputFormat, Ir, SymbolicInput, export, export_file,
+};
 use std::path::{Path, PathBuf};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const FIXTURES: &str = "tests/fixtures/symbolic-input";
+const REPLAY: &str = "../../scripts/symbolic/fixtures";
+const IR: &str = "\"<ir>\"";
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(FIXTURES).join(name)
 }
 
-fn read(name: &str) -> Result<String> {
-    Ok(std::fs::read_to_string(fixture("expected").join(name))?)
+fn expected(name: &str) -> PathBuf {
+    fixture("expected").join(name)
 }
 
-/// The expected document: the stored one with its IR put back.
-fn expected(name: &str, ir: &str) -> Result<String> {
-    let document = read(&format!("{name}.json"))?;
-    Ok(document.trim_end().replacen("\"<ir>\"", ir.trim_end(), 1))
-}
-
-fn input(module: &str, config: &str, format: InputFormat) -> Result<SymbolicInput> {
-    Ok(export_file(&fixture(module), &fixture(config), format)?)
-}
+/// One stored file: its name and its bytes.
+type Stored = (String, String);
 
 /// Serialises `value`, checks that it reads back to the same value and
-/// writes the same bytes again, and returns the JSON.
-fn round_trip<T>(value: &T) -> Result<String>
+/// writes the same bytes again, and returns the JSON with the IR cut out.
+fn document<T>(name: &str, value: &T, ir: Option<&Ir>) -> Result<Stored>
 where
     T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
 {
     let json = serde_json::to_string(value)?;
     let back: T = serde_json::from_str(&json)?;
-    assert_eq!(&back, value);
-    assert_eq!(serde_json::to_string(&back)?, json);
-    Ok(json)
+    assert_eq!(&back, value, "{name}");
+    assert_eq!(serde_json::to_string(&back)?, json, "{name}");
+    let json = match ir {
+        Some(ir) => {
+            let cut = json.replacen(&ir_json(ir)?, IR, 1);
+            assert_ne!(cut, json, "{name}");
+            cut
+        }
+        None => json,
+    };
+    Ok((format!("{name}.json"), json + "\n"))
 }
 
-#[test]
-fn safety_documents_match_the_exporter() -> Result {
-    for (name, module, config, format, ir) in [
-        (
-            "Toggle",
-            "Toggle.tla",
-            "Toggle.cfg",
-            InputFormat::Safety,
-            "Toggle.ir.json",
-        ),
+fn ir_json(ir: &Ir) -> Result<String> {
+    Ok(serde_json::to_string(&serde_json::to_value(ir)?)?)
+}
+
+fn safety(dir: &str, module: &str, config: &str, format: InputFormat) -> Result<SymbolicInput> {
+    let dir = Path::new(dir);
+    Ok(export_file(
+        &dir.join(format!("{module}.tla")),
+        &dir.join(format!("{config}.cfg")),
+        format,
+    )?)
+}
+
+/// Every stored file, built by the typed API.
+fn documents() -> Result<Vec<Stored>> {
+    let mut stored = Vec::new();
+    for (name, dir, module, config, format) in [
+        ("Toggle", FIXTURES, "Toggle", "Toggle", InputFormat::Safety),
         (
             "Toggle.orbit",
-            "Toggle.tla",
-            "Toggle.cfg",
+            FIXTURES,
+            "Toggle",
+            "Toggle",
             InputFormat::OrbitProof,
-            "Toggle.ir.json",
         ),
         (
             "ToggleOrbit.orbit",
-            "Toggle.tla",
-            "ToggleOrbit.cfg",
+            FIXTURES,
+            "Toggle",
+            "ToggleOrbit",
             InputFormat::OrbitProof,
-            "Toggle.ir.json",
+        ),
+        ("Lanes", FIXTURES, "Lanes", "Lanes", InputFormat::Safety),
+        ("Swap", FIXTURES, "Swap", "Swap", InputFormat::Safety),
+        (
+            "Swap.orbit",
+            FIXTURES,
+            "Swap",
+            "Swap",
+            InputFormat::OrbitProof,
         ),
         (
-            "Lanes",
-            "Lanes.tla",
-            "Lanes.cfg",
+            "ReplayTiny",
+            REPLAY,
+            "ReplayTiny",
+            "ReplayTiny",
             InputFormat::Safety,
-            "Lanes.ir.json",
+        ),
+        (
+            "ReplayTiny.orbit",
+            REPLAY,
+            "ReplayTiny",
+            "ReplayTiny",
+            InputFormat::OrbitProof,
         ),
     ] {
-        let json = round_trip(&input(module, config, format)?)?;
-        assert_eq!(json, expected(name, &read(ir)?)?, "{name}");
+        let input = safety(dir, module, config, format)?;
+        stored.push(document(name, &input, Some(&input.ir))?);
+        if name == module && module != "Swap" && module != "ReplayTiny" {
+            stored.push((format!("{module}.ir.json"), ir_json(&input.ir)? + "\n"));
+        }
     }
+
+    let question = FiniteQuestion::load(&fixture("Lanes.tla"), &fixture("Lanes.cfg"))?;
+    let cover = question.cover()?;
+    let rows = serde_json::to_value(&cover.states)?;
+    let produced = question.produce()?;
+    let ir = produced.binding.as_ref().ok_or("no binding")?.ir.clone();
+    let table = serde_json::to_value(&produced.table)?;
+    stored.push(("Lanes.rows.json".into(), format!("{rows}\n")));
+    stored.push(("Lanes.table.json".into(), format!("{table}\n")));
+    stored.push(document("Lanes.cover", &cover, None)?);
+    stored.push(document(
+        "Lanes.cover-rows",
+        &question.cover_rows(&rows)?,
+        None,
+    )?);
+    stored.push(document("Lanes.produce", &produced, Some(&ir))?);
+    stored.push(document(
+        "Lanes.check",
+        &question.check(&table)?,
+        Some(&ir),
+    )?);
+    stored.push(document(
+        "Lanes.freeze",
+        &question.freeze(&table)?,
+        Some(&ir),
+    )?);
+    stored.push(document(
+        "Lanes.targets",
+        &question.targets(&table)?,
+        Some(&ir),
+    )?);
+    Ok(stored)
+}
+
+#[test]
+fn documents_match_the_stored_bytes() -> Result {
+    let documents = documents()?;
+    for (name, json) in &documents {
+        assert_eq!(json, &std::fs::read_to_string(expected(name))?, "{name}");
+    }
+    let mut on_disk = std::fs::read_dir(fixture("expected"))?
+        .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+        .collect::<Result<Vec<_>>>()?;
+    let mut built: Vec<_> = documents.into_iter().map(|(name, _)| name).collect();
+    on_disk.sort();
+    built.sort();
+    assert_eq!(on_disk, built);
     Ok(())
 }
 
 #[test]
-fn symmetry_and_overrides_match_the_exporter() -> Result {
-    for (name, format) in [
-        ("Swap", InputFormat::Safety),
-        ("Swap.orbit", InputFormat::OrbitProof),
-    ] {
-        let input = input("Swap.tla", "Swap.cfg", format)?;
-        let ir = serde_json::to_string(&serde_json::to_value(&*input.ir)?)?;
-        assert_eq!(round_trip(&input)?, expected(name, &ir)?, "{name}");
-        let symmetry = input.symmetry.ok_or("no symmetry")?;
-        assert_eq!(symmetry.atoms, ["p1", "p2", "p3"]);
-        assert_eq!(symmetry.maps.len(), 5);
-        assert_eq!(input.overrides.len(), 1);
-        assert_eq!(input.specification.as_deref(), Some("Spec"));
-        assert!(input.explicit_deadlock);
+#[ignore = "rewrites the expected fixtures from the typed API"]
+fn regenerate() -> Result {
+    for (name, json) in documents()? {
+        std::fs::write(expected(&name), json)?;
     }
     Ok(())
 }
 
-/// The fixture of the symbolic differential suite's replay test.
+/// The documents rely on `serde_json` writing object keys in sorted order,
+/// which its `preserve_order` feature would change.
 #[test]
-fn replay_fixture_matches_the_exporter() -> Result {
-    let fixtures = Path::new("../../scripts/symbolic/fixtures");
-    for (name, format) in [
-        ("ReplayTiny", InputFormat::Safety),
-        ("ReplayTiny.orbit", InputFormat::OrbitProof),
-    ] {
-        let input = export_file(
-            &fixtures.join("ReplayTiny.tla"),
-            &fixtures.join("ReplayTiny.cfg"),
-            format,
-        )?;
-        let ir = serde_json::to_string(&serde_json::to_value(&*input.ir)?)?;
-        assert_eq!(round_trip(&input)?, expected(name, &ir)?, "{name}");
-        assert_eq!(input.constraints.len(), 1);
-        assert!(input.symmetry.is_some());
-    }
+fn serde_json_objects_are_sorted() {
+    let object = serde_json::json!({"b": 0, "a": 0});
+    assert_eq!(object.to_string(), r#"{"a":0,"b":0}"#);
+}
+
+#[test]
+fn symmetry_and_overrides_are_exported() -> Result {
+    let input = safety(FIXTURES, "Swap", "Swap", InputFormat::Safety)?;
+    let symmetry = input.symmetry.ok_or("no symmetry")?;
+    assert_eq!(symmetry.atoms, ["p1", "p2", "p3"]);
+    assert_eq!(symmetry.maps.len(), 5);
+    assert_eq!(input.overrides.len(), 1);
+    assert_eq!(input.specification.as_deref(), Some("Spec"));
+    assert!(input.explicit_deadlock);
     Ok(())
 }
 
@@ -134,110 +206,117 @@ fn source_text_exports_like_the_file() -> Result {
         &dive_api::dive_sema::Options::default(),
     );
     let config = std::fs::read_to_string(fixture("Toggle.cfg"))?;
-    let from_text = export(&analysis, &config, InputFormat::Safety)?;
     assert_eq!(
-        serde_json::to_string(&from_text)?,
-        expected("Toggle", &read("Toggle.ir.json")?)?
+        export(&analysis, &config, InputFormat::Safety)?,
+        safety(FIXTURES, "Toggle", "Toggle", InputFormat::Safety)?
     );
     Ok(())
 }
 
 #[test]
 fn override_keys_are_written_in_string_order() -> Result {
-    let mut input = input("Toggle.tla", "Toggle.cfg", InputFormat::Safety)?;
+    let mut input = safety(FIXTURES, "Toggle", "Toggle", InputFormat::Safety)?;
     for id in [2, 10, 9] {
         input.overrides.insert(DefId(id), serde_json::json!(id));
     }
     input.constants.push(Constant::Unbound {
         unbound: "N".into(),
     });
-    let json = round_trip(&input)?;
+    let (_, json) = document("edited", &input, None)?;
     assert!(json.contains(r#""overrides":{"10":10,"2":2,"9":9}"#));
     assert!(json.contains(r#"{"unbound":"N"}]"#));
     Ok(())
 }
 
 #[test]
-fn refusals_keep_the_exporter_messages() {
-    let refused = |module: &str, config: &str, format| {
-        export_file(&fixture(module), &fixture(config), format)
-            .map(|_| ())
-            .map_err(|error| error.to_string())
+fn errors_are_classified_and_keep_the_exporter_messages() -> Result {
+    let export = |module: &str, config: &str, format| {
+        export_file(&fixture(module), &fixture(config), format).map(|_| ())
     };
+    let refused = export("Toggle.tla", "ToggleOrbit.cfg", InputFormat::Safety);
     assert_eq!(
-        refused("Toggle.tla", "ToggleOrbit.cfg", InputFormat::Safety),
+        refused,
+        Err(ExportError::Unsupported {
+            feature: "symbolic checking admits safety invariants and deadlock only".into()
+        })
+    );
+    assert_eq!(
+        refused.map_err(|error| error.to_string()),
         Err("symbolic checking admits safety invariants and deadlock only".into())
     );
-    assert!(refused("Missing.tla", "Toggle.cfg", InputFormat::Safety).is_err());
-    assert!(refused("Toggle.tla", "Missing.cfg", InputFormat::Safety).is_err());
-    assert_eq!(
-        FiniteQuestion::load(&fixture("Toggle.tla"), &fixture("Toggle.cfg"))
-            .map(|_| ())
-            .map_err(|error| error.to_string()),
-        Err("ASSUME is unsupported in finite induction".into())
-    );
-    assert_eq!(
-        FiniteQuestion::load(&fixture("Swap.tla"), &fixture("Swap.cfg"))
-            .map(|_| ())
-            .map_err(|error| error.to_string()),
-        Err("SPECIFICATION is unsupported in finite induction".into())
-    );
-}
 
-#[test]
-fn finite_reports_match_the_exporter() -> Result {
-    let question = FiniteQuestion::load(&fixture("Lanes.tla"), &fixture("Lanes.cfg"))?;
-    let ir = read("Lanes.ir.json")?;
-    let table = serde_json::from_str(&read("Lanes.table.json")?)?;
-    let rows = serde_json::from_str(&read("Lanes.rows.json")?)?;
+    let missing = std::fs::read(fixture("Missing.cfg"))
+        .err()
+        .ok_or("Missing.cfg exists")?
+        .to_string();
+    for (module, config, path) in [
+        ("Missing.tla", "Toggle.cfg", "Missing.tla"),
+        ("Toggle.tla", "Missing.cfg", "Missing.cfg"),
+    ] {
+        assert_eq!(
+            export(module, config, InputFormat::Safety),
+            Err(ExportError::Io {
+                path: fixture(path),
+                message: missing.clone()
+            })
+        );
+    }
 
-    let cover: FiniteCover = question.cover()?;
-    assert_eq!(round_trip(&cover)?, expected("Lanes.cover", &ir)?);
-    assert_eq!(serde_json::to_value(&cover.states)?, rows);
-    assert_eq!(
-        round_trip(&question.cover_rows(&rows)?)?,
-        expected("Lanes.cover-rows", &ir)?
+    let analysis = dive_api::dive_sema::analyze_source(
+        "Toggle.tla",
+        &std::fs::read_to_string(fixture("Toggle.tla"))?,
+        &dive_api::dive_sema::Options::default(),
     );
+    for config in ["INIT Init\nNEXT\n", "INIT Absent\nNEXT Next\n"] {
+        let rejected = dive_api::symbolic::export(&analysis, config, InputFormat::Safety);
+        assert!(
+            matches!(rejected, Err(ExportError::Rejected { .. })),
+            "{rejected:?}"
+        );
+    }
 
-    let produced = question.produce()?;
-    assert_eq!(round_trip(&produced)?, expected("Lanes.produce", &ir)?);
-    let produced_table: Table = produced.table.ok_or("no table")?;
-    assert_eq!(serde_json::to_value(&produced_table)?, table);
-
-    assert_eq!(
-        round_trip(&question.check(&table)?)?,
-        expected("Lanes.check", &ir)?
-    );
-    assert_eq!(
-        round_trip(&question.freeze(&table)?)?,
-        expected("Lanes.freeze", &ir)?
-    );
-    let targets: TargetChecks = question.targets(&table)?;
-    assert_eq!(round_trip(&targets)?, expected("Lanes.targets", &ir)?);
+    for (module, feature) in [
+        ("Toggle", "ASSUME is unsupported in finite induction"),
+        ("Swap", "SPECIFICATION is unsupported in finite induction"),
+    ] {
+        let refused = FiniteQuestion::load(
+            &fixture(&format!("{module}.tla")),
+            &fixture(&format!("{module}.cfg")),
+        )
+        .map(|_| ());
+        assert_eq!(
+            refused,
+            Err(ExportError::Unsupported {
+                feature: feature.into()
+            })
+        );
+    }
     Ok(())
 }
 
 #[test]
 fn finite_checks_refuse_a_wrong_predicate() -> Result {
     let question = FiniteQuestion::load(&fixture("Lanes.tla"), &fixture("Lanes.cfg"))?;
-    let message = |result: std::result::Result<FiniteCover, _>| {
-        result
-            .map(|_| ())
-            .map_err(|error: dive_api::symbolic::ExportError| error.to_string())
-    };
-    // One state of four: its successors leave the predicate.
+    let unit = |result: std::result::Result<FiniteCover, ExportError>| result.map(|_| ());
+    // One state of four: the other initial state is missing.
     let open = serde_json::json!([[0, {"model": "a"}]]);
     assert_eq!(
-        message(question.cover_rows(&open)),
-        Err("Init inclusion".into())
+        unit(question.cover_rows(&open)),
+        Err(ExportError::Failed {
+            message: "Init inclusion".into()
+        })
     );
     assert_eq!(
-        message(question.cover_rows(&serde_json::json!({}))),
-        Err("expected finite predicate rows".into())
+        unit(question.cover_rows(&serde_json::json!({}))),
+        Err(ExportError::Candidate {
+            message: "expected finite predicate rows".into()
+        })
     );
     assert_eq!(
-        message(question.check(&serde_json::json!({"columns": []}))),
-        Err("wrong number of finite predicate columns".into())
+        unit(question.check(&serde_json::json!({"columns": []}))),
+        Err(ExportError::Candidate {
+            message: "wrong number of finite predicate columns".into()
+        })
     );
     Ok(())
 }
