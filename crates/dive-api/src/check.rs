@@ -2023,6 +2023,7 @@ impl CheckReport {
                         witnesses: Vec::new(),
                         draws: Vec::new(),
                         startup_draws: Vec::new(),
+                        ending_draws: Vec::new(),
                         run: None,
                     };
                     doc["error_witness"] = witness.to_json();
@@ -2338,6 +2339,14 @@ fn trace_doc(
     if draws.iter().all(Vec::is_empty) {
         draws.clear();
     }
+    let ending_draws = match (&ending, &r.counterexample) {
+        (Ending::Deadlock, Some(counterexample)) => counterexample
+            .ending_draws
+            .iter()
+            .map(|v| dive_trace::value_json::to_json(v, ctx))
+            .collect::<Result<Vec<_>, _>>()?,
+        _ => Vec::new(),
+    };
     let doc = dive_trace::TraceDoc {
         variables: r.var_names.clone(),
         states,
@@ -2350,6 +2359,7 @@ fn trace_doc(
         witnesses: Vec::new(),
         draws,
         startup_draws: Vec::new(),
+        ending_draws,
         run: None,
     };
     Ok(doc.to_json())

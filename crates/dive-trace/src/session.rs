@@ -877,6 +877,10 @@ impl Session {
         }
         let choices = Arc::new(crate::choices::Search::default());
         choices.set_startup(&doc.header().startup_draws);
+        // The first path of a deadlock's expansion with a successor that
+        // needed a draw: the ending is undecided unless another path
+        // refutes it.
+        let mut drawn = None;
         for _ in 0..crate::choices::MAX_ATTEMPTS {
             if let Some(control) = control {
                 control
@@ -894,6 +898,33 @@ impl Session {
             // is dropped before another source binding begins. A new host cache
             // domain alone would not isolate mutable normalization histories.
             let result = self.read_finite_attempt(doc, control, scope, Some(&choices))?;
+            // A deadlock of a relation that draws: this attempt searched one
+            // path of the last state's expansion. The ending stands when
+            // every path is searched without a successor, and is undecided
+            // when one has a successor that needed a draw; a refuted one
+            // leaves the search to another reproduction of the steps.
+            if choices.refusal().is_none() && choices.ending_open() {
+                let undecided = choices.ending_undecided();
+                if undecided || result.0.validation.is_valid() {
+                    let more = choices.advance_ending();
+                    if drawn.is_none() && !undecided {
+                        if more {
+                            continue;
+                        }
+                        return Ok(result);
+                    }
+                    let first = drawn.take().unwrap_or(result);
+                    if more {
+                        drawn = Some(first);
+                        continue;
+                    }
+                    return Ok(first);
+                }
+                if matches!(result.0.validation, Validation::Invalid(_)) {
+                    choices.abandon_ending();
+                    drawn = None;
+                }
+            }
             if !matches!(result.0.validation, Validation::Invalid(_))
                 || choices.refusal().is_some()
                 || !choices.advance()
@@ -974,6 +1005,32 @@ impl Session {
                     ));
                 }
             };
+            if let Some(choices) = choices {
+                let ctx = model.evaluator.options().ctx;
+                let draws = doc
+                    .header()
+                    .ending_draws
+                    .iter()
+                    .map(|draw| crate::value_json::from_json(draw, &model.names, ctx))
+                    .collect::<Result<Vec<_>, _>>();
+                match draws {
+                    Ok(draws) => choices.set_ending_draws(draws),
+                    Err(detail) => {
+                        return Ok((
+                            Report {
+                                validation: Validation::Invalid(crate::Failure {
+                                    state: doc.logical_length().saturating_sub(1),
+                                    check: crate::Check::Shape,
+                                    detail: format!("an ending draw: {detail}"),
+                                }),
+                                notes: Vec::new(),
+                                length: doc.logical_length(),
+                            },
+                            None,
+                        ));
+                    }
+                }
+            }
             let (report, retry) = crate::validate::validate_finite_private_controlled(
                 &model,
                 &host,

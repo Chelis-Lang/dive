@@ -1315,7 +1315,16 @@ pub(crate) fn safety_result(
             .as_ref()
             .map_err(Clone::clone)
             .and_then(|t| counterexample(model, store, t))
-        {
+            .and_then(|mut cx| {
+                let ctx = model.evaluator.options().ctx;
+                let mut heap = dive_core::Heap::new(Arc::clone(store), false, false);
+                cx.ending_draws = out
+                    .ending_draws
+                    .iter()
+                    .map(|&h| to_value(&mut heap, model, h, ctx))
+                    .collect::<Result<_, _>>()?;
+                Ok(cx)
+            }) {
             Ok(cx) => r.counterexample = Some(cx),
             Err(message) => {
                 r.verdict = Verdict::InternalError {
@@ -1921,7 +1930,10 @@ pub(crate) fn counterexample(
             draws,
         });
     }
-    Ok(dive_runtime::Counterexample { states })
+    Ok(dive_runtime::Counterexample {
+        states,
+        ending_draws: Vec::new(),
+    })
 }
 
 /// The action's name in traces.

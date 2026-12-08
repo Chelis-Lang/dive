@@ -225,6 +225,10 @@ pub const DEADLOCK_UNSUPPORTED: &str = "deadlock: ENABLED of the next-state rela
 /// model was bound, under an order where names compare by encounter.
 pub const RUNTIME_NAMES_UNSUPPORTED: &str = "runtime string encounter order: decoding the trace or checking it created a string or model value that was not interned when the model was bound, and its order relative to other names depends on evaluations outside the trace";
 
+/// The reason given for a deadlock ending that some result of a random
+/// operator turns into a step.
+pub const DRAWN_DEADLOCK_UNSUPPORTED: &str = "deadlock: the next-state relation has a successor of the last state for some result of a random operator, and the trace's recorded draws (`ending_draws`) do not rule it out; every other check passed";
+
 /// The reason given when a check draws a random value.
 pub const RANDOM_UNSUPPORTED: &str = "a random draw: the value depends on the checking run's stream position, which only the successor generator determines, so the independent validator cannot check it";
 
@@ -784,7 +788,13 @@ impl<'a> Run<'a> {
                 return self.sampled_deadlock(&trace.states[last], last, what);
             }
             Goal::Deadlock | Goal::Terminal => {
-                if let Some(next) = &m.next {
+                let drawn = match &m.next {
+                    Some(next) => self.drawn_ending(next, trace, last, what)?,
+                    None => DrawnEnding::Declined,
+                };
+                if let DrawnEnding::Decided(decided) = drawn {
+                    decided
+                } else if let Some(next) = &m.next {
                     match crate::enabled::deadlock_successor(m, next, &trace.states[last]) {
                         Ok(false) => None,
                         Ok(true) => {
@@ -1378,6 +1388,70 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
+    /// A deadlock or terminal state of a next-state relation that draws, on
+    /// one path of the last state's expansion ([`crate::choices`]): the
+    /// session calls this once for every path, and the ending stands when
+    /// none has a successor. `None` leaves the ending to `ENABLED`: the
+    /// relation does not draw, no search replays draws, or its shape is
+    /// outside the ordered relation.
+    fn drawn_ending(
+        &mut self,
+        next: &Pred,
+        trace: &Trace,
+        last: usize,
+        what: &str,
+    ) -> Result<DrawnEnding, Stop> {
+        let m = self.model;
+        let Some(choices) = self.host.choices.clone() else {
+            return Ok(DrawnEnding::Declined);
+        };
+        if !m
+            .ir
+            .node(next.expr)
+            .effects
+            .intersects(dive_ir::Effects::IMPURE)
+        {
+            return Ok(DrawnEnding::Declined);
+        }
+        self.poll(Some(last), Some(Check::Ending))?;
+        // The last state is the source: its level, as for a step out of it.
+        self.host.set_replay_level(last.saturating_add(1));
+        choices.begin_ending();
+        match crate::initial::successor(m, &trace.states[last], &choices) {
+            Ok(None) => {
+                choices.abandon_ending();
+                Ok(DrawnEnding::Declined)
+            }
+            Ok(Some(false)) => {
+                if m.has_runtime_names() {
+                    return Ok(DrawnEnding::Decided(Some(
+                        crate::RUNTIME_NAMES_UNSUPPORTED.to_owned(),
+                    )));
+                }
+                if choices.ending_drew() {
+                    self.notes.insert(if choices.ending_recorded() {
+                        format!("The {what} holds for the draws the trace records for the last state (`ending_draws`); another result of a random operator may allow a step")
+                    } else {
+                        format!("The {what} holds for every result of the random operators evaluated on the last state")
+                    });
+                }
+                Ok(DrawnEnding::Decided(None))
+            }
+            // A step that needs no draw refutes the ending whatever was
+            // drawn; one that needs a draw only shows that the ending
+            // depends on it.
+            Ok(Some(true)) if choices.ending_successor() => Ok(DrawnEnding::Decided(Some(
+                DRAWN_DEADLOCK_UNSUPPORTED.to_owned(),
+            ))),
+            Ok(Some(true)) => Err(invalid(
+                last,
+                Check::Ending,
+                format!("the claimed {what} has a successor"),
+            )),
+            Err(error) => Err(self.evaluation_refusal(&error, Some(last), Check::Ending)),
+        }
+    }
+
     /// A simulation deadlock. TLC's simulator keeps only the successors that
     /// satisfy every `CONSTRAINT` and then every `ACTION_CONSTRAINT`, stopping
     /// at the first false one (`SimulationWorker.addElement`, `isInModel` and
@@ -1534,6 +1608,14 @@ impl<'a> Run<'a> {
             },
         }
     }
+}
+
+/// What one path of a drawing relation's expansion says about an ending.
+enum DrawnEnding {
+    /// Not a search that replays draws: `ENABLED` decides the ending.
+    Declined,
+    /// No successor on this path (`None`), or why the ending is undecided.
+    Decided(Option<String>),
 }
 
 /// What regenerating a claimed simulation deadlock's successors found.

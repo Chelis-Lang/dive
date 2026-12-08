@@ -7,6 +7,7 @@ are in git history.
 
 - A multi-worker temporal `dive check` report gives the reason its serial phases use one thread: `core.temporal_workers.reason` in JSON, a `Reason:` line under the human header. The field is an optional addition to report schema 4. See [temporal checking](docs/user/temporal.md).
 - `dive check` draws `Randomization!RandomSubset` and `RandomSetOfSubsets` in `Init` and `Next`, where it refused them by name. `--seed` replays the run, and `--compat=tlc` gives TLC's draws and counts for a fixed `-seed` and `-fp`. A counterexample lists what each step drew, so `dive validate-trace` confirms it. See [D-002](docs/tlc-differences.md#d-002-randomness-is-always-replayable).
+- `dive validate-trace` now confirms a deadlock of a specification whose `Next` draws with `RandomElement` or `RandomSubset`, where it answered `unsupported`. A `dive check` deadlock lists what `Next` drew on the last state under `ending_draws`, an optional addition to the trace format. See [counterexample traces](docs/user/traces.md).
 
 ### Performance
 

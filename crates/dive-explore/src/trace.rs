@@ -51,6 +51,9 @@ enum Want<'a> {
     /// The first with these values, from this action when one is named:
     /// the unlogged last state of a counterexample.
     State(Option<usize>, &'a [Handle]),
+    /// Any: the expansion of a deadlocked state emits none, so the whole
+    /// of it runs and its draws are logged.
+    Any,
 }
 
 /// Captures one emission.
@@ -73,6 +76,7 @@ impl Sink for Capture<'_> {
                         .zip(&m.s1)
                         .all(|(&a, &b)| a.is_empty() == b.is_empty() && m.heap.eq(a, b))
             }
+            Want::Any => true,
         };
         if found {
             let mut values = Vec::with_capacity(m.s1.len());
@@ -244,4 +248,31 @@ pub(crate) fn last_draws(
     .ok_or_else(|| {
         Error::internal("trace replay did not regenerate the last state of a drawing plan")
     })
+}
+
+/// What a drawing plan drew, in order, while `Next` was evaluated on the
+/// last of `states` and emitted nothing: the expansion of a deadlocked
+/// state. Nothing for a plan that does not draw.
+///
+/// # Errors
+/// An internal error when the replayed expansion emits a successor, or an
+/// evaluation error the replay raised.
+pub(crate) fn expansion_draws(
+    plan: &Plan,
+    store: &Arc<Store>,
+    opts: Opts,
+    warn: bool,
+    states: &[TraceState],
+) -> Result<Vec<Handle>, Error> {
+    let Some(last) = states.last().filter(|_| plan.effects.draws) else {
+        return Ok(Vec::new());
+    };
+    let mut m = machine(plan, store, opts, warn);
+    let source = Some((&last.values[..], &last.values[..]));
+    if step(&mut m, plan, source, states.len(), Want::Any)?.is_some() {
+        return Err(Error::internal(
+            "trace replay generated a successor of a deadlocked state",
+        ));
+    }
+    Ok(m.random_log.take().unwrap_or_default())
 }
