@@ -4,6 +4,12 @@
 //! index with a complement bit. Index 0 is the true terminal. As in CUDD, a
 //! high edge is never complemented, which makes the representation canonical.
 //!
+//! The arena and the unique table are made of atomics, so that the threads of
+//! one image share them: each thread runs its own interpreter, finds or
+//! inserts nodes with a compare-and-swap on the bucket head, and keeps its
+//! computed results in a private slice of the cache. Everything else,
+//! collection included, runs on one thread with exclusive access.
+//!
 //! Operations are a small interpreter over an explicit task stack and a value
 //! stack, so recursion depth is bounded by heap, not by the thread stack, and
 //! a budget or cancellation abort only has to clear two vectors. Nodes are
@@ -13,7 +19,10 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Instant;
 
 use num_bigint::BigUint;
 
@@ -42,12 +51,19 @@ const MAX_CUBES: usize = 1 << 12;
 /// Bytes a node costs: its record and its unique-table slot.
 const NODE_BYTES: usize = 24;
 const MIN_CACHE_LOG2: u8 = 12;
-/// Measured image time after which a worker pool first balances its loads.
+/// Measured image time after which the actions are first dealt out again.
 const FIRST_DEAL_SECONDS: f64 = 0.25;
 const INITIAL_CACHE_LOG2: u8 = 16;
 const DEFAULT_MAX_CACHE_LOG2: u8 = 22;
 /// Tasks between two polls of the cancellation hook.
 const POLL_MASK: u32 = (1 << 12) - 1;
+/// Nodes per arena segment.
+const SEGMENT_LOG2: u32 = 16;
+const SEGMENT: usize = 1 << SEGMENT_LOG2;
+/// Arena slots an interpreter claims at a time.
+const BLOCK: u32 = 1 << 10;
+/// New nodes an image thread counts privately before it reports them.
+const COUNT_BATCH: usize = 64;
 
 const OP_AND: u32 = 1;
 const OP_XOR: u32 = 2;
@@ -63,13 +79,377 @@ const OP_MASK: u32 = 0xF;
 /// Largest renaming tag that fits beside `OP_IMAGE`.
 const MAX_IMAGE_ID: u32 = (1 << 28) - 1;
 
+/// One arena slot. A slot is written by the thread that claimed it and read
+/// by others only after it is linked into a bucket.
+struct Node {
+    var: AtomicU32,
+    low: AtomicU32,
+    high: AtomicU32,
+    /// Next node in the unique-table bucket, or next free slot.
+    next: AtomicU32,
+}
+
+impl Node {
+    const fn free() -> Self {
+        Self {
+            var: AtomicU32::new(FREE),
+            low: AtomicU32::new(TRUE),
+            high: AtomicU32::new(TRUE),
+            next: AtomicU32::new(0),
+        }
+    }
+}
+
+/// What reading a slot of a missing segment yields: a terminal.
+static NO_NODE: Node = Node {
+    var: AtomicU32::new(TERMINAL),
+    low: AtomicU32::new(TRUE),
+    high: AtomicU32::new(TRUE),
+    next: AtomicU32::new(0),
+};
+
 #[derive(Clone, Copy)]
 struct NodeRec {
     var: u32,
     low: u32,
     high: u32,
-    /// Next node in the unique-table bucket, or next free slot.
-    next: u32,
+}
+
+/// The node arena and the unique table: everything image threads share.
+struct Store {
+    /// Segments of `SEGMENT` slots, made when a block in them is claimed.
+    segments: Box<[OnceLock<Box<[Node; SEGMENT]>>]>,
+    /// Unique table: head node of each bucket, 0 for none.
+    buckets: Vec<AtomicU32>,
+    /// First slot no interpreter has claimed; a multiple of `BLOCK`.
+    bump: AtomicU32,
+    /// Heads of the free-slot chains a collection left, `BLOCK` slots each.
+    free_chains: Mutex<Vec<u32>>,
+    in_use: AtomicUsize,
+    peak: AtomicUsize,
+    budget: usize,
+    /// An image thread wants garbage collected: the others stop at their
+    /// next action.
+    pause: AtomicBool,
+}
+
+impl Store {
+    fn new(budget: usize) -> Self {
+        let slots = (budget + 64 * ix(BLOCK)).min(MAX_NODES);
+        let store = Self {
+            segments: (0..slots.div_ceil(SEGMENT))
+                .map(|_| OnceLock::new())
+                .collect(),
+            buckets: (0..1 << 10).map(|_| AtomicU32::new(0)).collect(),
+            bump: AtomicU32::new(BLOCK),
+            free_chains: Mutex::new(Vec::new()),
+            in_use: AtomicUsize::new(0),
+            peak: AtomicUsize::new(0),
+            budget,
+            pause: AtomicBool::new(false),
+        };
+        store.node_in_new_segment(0).var.store(TERMINAL, Relaxed);
+        store
+    }
+
+    fn capacity(&self) -> usize {
+        self.segments.len() * SEGMENT
+    }
+
+    #[inline]
+    fn node(&self, index: u32) -> &Node {
+        match self
+            .segments
+            .get(ix(index >> SEGMENT_LOG2))
+            .and_then(OnceLock::get)
+        {
+            Some(segment) => &segment[ix(index) & (SEGMENT - 1)],
+            None => &NO_NODE,
+        }
+    }
+
+    /// The slot at `index`, whose segment is made if it is missing.
+    fn node_in_new_segment(&self, index: u32) -> &Node {
+        let Some(segment) = self.segments.get(ix(index >> SEGMENT_LOG2)) else {
+            return &NO_NODE;
+        };
+        if segment.get().is_none() {
+            let slots: Box<[Node]> = (0..SEGMENT).map(|_| Node::free()).collect();
+            if let Ok(slots) = slots.try_into() {
+                // Another thread may have made it meanwhile: that one stays.
+                let _ = segment.set(slots);
+            }
+        }
+        self.node(index)
+    }
+
+    #[inline]
+    fn var(&self, index: u32) -> u32 {
+        self.node(index).var.load(Relaxed)
+    }
+
+    #[inline]
+    fn rec(&self, index: u32) -> NodeRec {
+        let node = self.node(index);
+        NodeRec {
+            var: node.var.load(Relaxed),
+            low: node.low.load(Relaxed),
+            high: node.high.load(Relaxed),
+        }
+    }
+
+    /// The node `(var, low, high)` in the bucket chain from `index` up to,
+    /// and not including, `until`.
+    #[inline]
+    fn find(&self, mut index: u32, until: u32, var: u32, low: u32, high: u32) -> Option<u32> {
+        while index != until && index != 0 {
+            let node = self.node(index);
+            if node.var.load(Relaxed) == var
+                && node.low.load(Relaxed) == low
+                && node.high.load(Relaxed) == high
+            {
+                return Some(index);
+            }
+            index = node.next.load(Relaxed);
+        }
+        None
+    }
+
+    fn free_chains(&self) -> std::sync::MutexGuard<'_, Vec<u32>> {
+        self.free_chains
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn rebuild_buckets(&mut self, size: usize) {
+        self.buckets = (0..size).map(|_| AtomicU32::new(0)).collect();
+        let mask = size - 1;
+        for index in 1..*self.bump.get_mut() {
+            let node = self.node(index);
+            let var = node.var.load(Relaxed);
+            if var == FREE {
+                continue;
+            }
+            let hash = hash3(var, node.low.load(Relaxed), node.high.load(Relaxed));
+            let bucket = &self.buckets[slot(hash, mask)];
+            node.next.store(bucket.load(Relaxed), Relaxed);
+            bucket.store(index, Relaxed);
+        }
+    }
+}
+
+/// What one interpreter owns: its stacks, the substitution it is running and
+/// the arena slots it has claimed.
+struct Local {
+    tasks: Vec<Task>,
+    values: Vec<u32>,
+    /// Per-variable table of the running rename (variable) or compose (edge).
+    table: Vec<u32>,
+    /// Deepest level the running rename or compose changes.
+    table_max: u32,
+    /// Distinguishes the cache entries of different renames and composes.
+    call_id: u32,
+    /// The running `and_exists` relabels its result with `table`.
+    relabel: bool,
+    cancel: Option<CancelHook>,
+    ticks: u32,
+    /// Head of a claimed chain of free slots, 0 for none.
+    free: u32,
+    /// A claimed slot that lost the race for its node, 0 for none.
+    returned: u32,
+    /// Claimed slots that were never used: `block_next..block_end`.
+    block_next: u32,
+    block_end: u32,
+    /// New nodes not yet added to the store's count.
+    uncounted: usize,
+}
+
+impl Local {
+    fn new(var_count: usize, cancel: Option<CancelHook>) -> Self {
+        Self {
+            tasks: Vec::new(),
+            values: Vec::new(),
+            table: vec![KEEP; var_count],
+            table_max: 0,
+            call_id: 0,
+            relabel: false,
+            cancel,
+            ticks: 0,
+            free: 0,
+            returned: 0,
+            block_next: 0,
+            block_end: 0,
+            uncounted: 0,
+        }
+    }
+
+    /// Forget the claimed slots: a collection has taken them back.
+    fn forget_slots(&mut self) {
+        self.free = 0;
+        self.returned = 0;
+        self.block_next = 0;
+        self.block_end = 0;
+    }
+}
+
+/// How an interpreter reaches the store and its cache: alone, or as one of
+/// the threads of an image.
+trait Home {
+    /// No other interpreter is running.
+    const ALONE: bool;
+
+    fn store(&self) -> &Store;
+
+    fn cache(&self) -> &[CacheEntry];
+
+    fn cache_mut(&mut self) -> &mut [CacheEntry];
+
+    /// Count one new node, unless the budget is spent.
+    fn count(&mut self, local: &mut Local) -> Result<(), Abort>;
+
+    /// Take back the count of a node that was not inserted after all.
+    fn uncount(&mut self, local: &mut Local);
+
+    /// Let the tables follow the node count, where that is possible.
+    fn settle(&mut self);
+}
+
+/// Exclusive access: the tables can grow during an operation.
+struct Alone<'a> {
+    store: &'a mut Store,
+    cache: &'a mut Vec<CacheEntry>,
+    max_cache: usize,
+}
+
+impl Home for Alone<'_> {
+    const ALONE: bool = true;
+
+    #[inline]
+    fn store(&self) -> &Store {
+        self.store
+    }
+
+    #[inline]
+    fn cache(&self) -> &[CacheEntry] {
+        self.cache
+    }
+
+    #[inline]
+    fn cache_mut(&mut self) -> &mut [CacheEntry] {
+        self.cache
+    }
+
+    #[inline]
+    fn count(&mut self, _local: &mut Local) -> Result<(), Abort> {
+        let budget = self.store.budget;
+        let in_use = self.store.in_use.get_mut();
+        if *in_use >= budget {
+            return Err(Abort::Budget);
+        }
+        *in_use += 1;
+        let in_use = *in_use;
+        let peak = self.store.peak.get_mut();
+        *peak = (*peak).max(in_use);
+        Ok(())
+    }
+
+    fn uncount(&mut self, _local: &mut Local) {
+        *self.store.in_use.get_mut() -= 1;
+    }
+
+    #[inline]
+    fn settle(&mut self) {
+        let in_use = *self.store.in_use.get_mut();
+        if in_use > self.store.buckets.len() {
+            self.store.rebuild_buckets(self.store.buckets.len() * 2);
+        }
+        // Keep about one cache entry per node: results are reused across
+        // operations, between one frontier's image and the next.
+        if in_use > self.cache.len() && self.cache.len() < self.max_cache {
+            grow_cache(self.cache, self.max_cache);
+        }
+    }
+}
+
+/// One thread of an image: the store is shared and keeps its size, and the
+/// cache is this thread's slice of the engine's.
+struct Shared<'a> {
+    store: &'a Store,
+    cache: &'a mut [CacheEntry],
+}
+
+impl Shared<'_> {
+    /// Add the privately counted nodes to the store's count.
+    fn report(&self, local: &mut Local) {
+        if local.uncounted > 0 {
+            let in_use = self.store.in_use.fetch_add(local.uncounted, Relaxed) + local.uncounted;
+            self.store.peak.fetch_max(in_use, Relaxed);
+            local.uncounted = 0;
+        }
+    }
+}
+
+impl Home for Shared<'_> {
+    const ALONE: bool = false;
+
+    #[inline]
+    fn store(&self) -> &Store {
+        self.store
+    }
+
+    #[inline]
+    fn cache(&self) -> &[CacheEntry] {
+        self.cache
+    }
+
+    #[inline]
+    fn cache_mut(&mut self) -> &mut [CacheEntry] {
+        self.cache
+    }
+
+    #[inline]
+    fn count(&mut self, local: &mut Local) -> Result<(), Abort> {
+        if local.uncounted >= COUNT_BATCH {
+            self.report(local);
+        }
+        if self.store.in_use.load(Relaxed) + local.uncounted >= self.store.budget {
+            return Err(Abort::Budget);
+        }
+        local.uncounted += 1;
+        Ok(())
+    }
+
+    fn uncount(&mut self, local: &mut Local) {
+        if local.uncounted > 0 {
+            local.uncounted -= 1;
+        } else {
+            self.store.in_use.fetch_sub(1, Relaxed);
+        }
+    }
+
+    #[inline]
+    fn settle(&mut self) {}
+}
+
+/// Double `cache`, up to `max_cache` entries.
+fn grow_cache(cache: &mut Vec<CacheEntry>, max_cache: usize) {
+    // In place, so that the old and the new table are never both
+    // resident. A slot grows with the hash, so an entry moves up or stays;
+    // walking down from the top, it never lands on one not yet moved.
+    let old = cache.len();
+    let size = (old * 2).min(max_cache);
+    cache.resize(size, CacheEntry::default());
+    for index in (0..old).rev() {
+        let entry = cache[index];
+        if entry.op != 0 {
+            let hash = hash3(entry.a, entry.b, entry.c ^ entry.op.rotate_left(28));
+            let at = cache_slot(hash, size);
+            if at != index {
+                cache[index] = CacheEntry::default();
+                cache[at] = entry;
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -164,86 +544,31 @@ fn hash3(a: u32, b: u32, c: u32) -> u64 {
     h ^ (h >> 32)
 }
 
-struct Engine {
-    nodes: Vec<NodeRec>,
-    /// Unique table: head node of each bucket, 0 for none.
-    buckets: Vec<u32>,
-    free_head: u32,
-    in_use: usize,
-    peak: usize,
-    budget: usize,
-    cache: Vec<CacheEntry>,
-    max_cache: usize,
-    tasks: Vec<Task>,
-    values: Vec<u32>,
-    /// Per-variable table of the running rename (variable) or compose (edge).
-    table: Vec<u32>,
-    /// Deepest level the running rename or compose changes.
-    table_max: u32,
-    /// Distinguishes the cache entries of different renames and composes.
-    call_id: u32,
-    /// The running `and_exists` relabels its result with `table`.
-    relabel: bool,
-    next_id: u32,
-    cancel: Option<CancelHook>,
-    ticks: u32,
-    gc_trigger: usize,
-    gc_threshold: usize,
-    gc_runs: u64,
+/// An interpreter at work: its own state and the way it reaches the store.
+struct Run<'a, H> {
+    home: H,
+    st: &'a mut Local,
 }
 
-impl Engine {
-    fn new(var_count: usize, config: &Config) -> Self {
-        let max_cache = config
-            .planned_cache_entries(size_of::<CacheEntry>(), DEFAULT_MAX_CACHE_LOG2)
-            .clamp(1 << MIN_CACHE_LOG2, 1 << 30);
-        let gc_threshold = config.planned_gc_threshold(NODE_BYTES, MIN_GC_TRIGGER);
-        Self {
-            nodes: vec![NodeRec {
-                var: TERMINAL,
-                low: TRUE,
-                high: TRUE,
-                next: 0,
-            }],
-            buckets: vec![0; 1 << 10],
-            free_head: 0,
-            in_use: 0,
-            peak: 0,
-            budget: config
-                .node_budget
-                .unwrap_or(MAX_NODES - 1)
-                .min(MAX_NODES - 1),
-            cache: vec![CacheEntry::default(); (1 << INITIAL_CACHE_LOG2).min(max_cache)],
-            max_cache,
-            tasks: Vec::new(),
-            values: Vec::new(),
-            table: vec![KEEP; var_count],
-            table_max: 0,
-            call_id: 0,
-            relabel: false,
-            next_id: 0,
-            cancel: config.cancel.clone(),
-            ticks: 0,
-            gc_trigger: gc_threshold.min(
-                config
-                    .node_budget
-                    .map_or(usize::MAX, |budget| budget - budget / 8),
-            ),
-            gc_threshold,
-            gc_runs: 0,
-        }
-    }
+/// The interpreter of an operation outside an image: alone on the store.
+type Solo<'a> = Run<'a, Alone<'a>>;
 
+impl<H: Home> Run<'_, H> {
     #[inline]
     fn level(&self, edge: u32) -> u32 {
-        self.nodes[ix(edge >> 1)].var
+        self.home.store().var(edge >> 1)
     }
 
-    /// Cofactors of `edge` for the variable at `level`, which is at or above
-    /// the edge's own level.
+    /// The node `edge` points to.
     #[inline]
-    fn cofactors(&self, edge: u32, level: u32) -> (u32, u32) {
-        let node = self.nodes[ix(edge >> 1)];
+    fn rec(&self, edge: u32) -> NodeRec {
+        self.home.store().rec(edge >> 1)
+    }
+
+    /// Cofactors of `edge`, whose node is `node`, for the variable at
+    /// `level`, which is at or above the edge's own level.
+    #[inline]
+    fn split(node: NodeRec, edge: u32, level: u32) -> (u32, u32) {
         if node.var == level {
             let complement = edge & 1;
             (node.low ^ complement, node.high ^ complement)
@@ -252,10 +577,15 @@ impl Engine {
         }
     }
 
+    #[inline]
+    fn cofactors(&self, edge: u32, level: u32) -> (u32, u32) {
+        Self::split(self.rec(edge), edge, level)
+    }
+
     /// The rest of a positive cube below its top variable.
     #[inline]
     fn cube_rest(&self, cube: u32) -> u32 {
-        self.nodes[ix(cube >> 1)].high
+        self.home.store().node(cube >> 1).high.load(Relaxed)
     }
 
     /// Drop the leading cube variables above `level`.
@@ -267,104 +597,102 @@ impl Engine {
         cube
     }
 
+    /// A slot for a new node: one this interpreter has claimed, else a chain
+    /// of free slots, else a fresh block of the arena.
+    fn claim(&mut self) -> Result<u32, Abort> {
+        let store = self.home.store();
+        let st = &mut *self.st;
+        if st.returned != 0 {
+            return Ok(std::mem::take(&mut st.returned));
+        }
+        if st.free == 0 && st.block_next == st.block_end {
+            if let Some(chain) = store.free_chains().pop() {
+                st.free = chain;
+            } else {
+                let start = store.bump.fetch_add(BLOCK, Relaxed);
+                if ix(start) + ix(BLOCK) > store.capacity() {
+                    store.bump.fetch_sub(BLOCK, Relaxed);
+                    return Err(Abort::Budget);
+                }
+                store.node_in_new_segment(start);
+                st.block_next = start;
+                st.block_end = start + BLOCK;
+            }
+        }
+        if st.free != 0 {
+            let index = st.free;
+            st.free = store.node(index).next.load(Relaxed);
+            return Ok(index);
+        }
+        let index = st.block_next;
+        st.block_next += 1;
+        Ok(index)
+    }
+
     fn make(&mut self, var: u32, low: u32, high: u32) -> Result<u32, Abort> {
         if low == high {
             return Ok(low);
         }
         let complement = high & 1;
         let (low, high) = (low ^ complement, high ^ complement);
-        let bucket = slot(hash3(var, low, high), self.buckets.len() - 1);
-        let mut index = self.buckets[bucket];
-        while index != 0 {
-            let node = &self.nodes[ix(index)];
-            if node.var == var && node.low == low && node.high == high {
-                return Ok((index << 1) | complement);
+        let store = self.home.store();
+        let at = slot(hash3(var, low, high), store.buckets.len() - 1);
+        let mut head = store.buckets[at].load(Acquire);
+        if let Some(index) = store.find(head, 0, var, low, high) {
+            return Ok((index << 1) | complement);
+        }
+        self.home.count(self.st)?;
+        let index = match self.claim() {
+            Ok(index) => index,
+            Err(abort) => {
+                self.home.uncount(self.st);
+                return Err(abort);
             }
-            index = node.next;
-        }
-        if self.in_use >= self.budget {
-            return Err(Abort::Budget);
-        }
-        let record = NodeRec {
-            var,
-            low,
-            high,
-            next: self.buckets[bucket],
         };
-        let index = if self.free_head == 0 {
-            let index = u32::try_from(self.nodes.len())
-                .ok()
-                .filter(|&index| ix(index) < MAX_NODES)
-                .ok_or(Abort::Budget)?;
-            self.nodes.push(record);
-            index
-        } else {
-            let index = self.free_head;
-            self.free_head = self.nodes[ix(index)].next;
-            self.nodes[ix(index)] = record;
-            index
-        };
-        self.buckets[bucket] = index;
-        self.in_use += 1;
-        self.peak = self.peak.max(self.in_use);
-        if self.in_use > self.buckets.len() {
-            self.rebuild_buckets(self.buckets.len() * 2);
-        }
-        // Keep about one cache entry per node: results are reused across
-        // operations, between one frontier's image and the next.
-        if self.in_use > self.cache.len() && self.cache.len() < self.max_cache {
-            self.grow_cache();
-        }
-        Ok((index << 1) | complement)
-    }
-
-    fn rebuild_buckets(&mut self, size: usize) {
-        self.buckets.clear();
-        self.buckets.resize(size, 0);
-        let mask = size - 1;
-        for index in 1..self.nodes.len() {
-            let node = self.nodes[index];
-            if node.var == FREE {
-                continue;
+        let store = self.home.store();
+        let node = store.node(index);
+        node.var.store(var, Relaxed);
+        node.low.store(low, Relaxed);
+        node.high.store(high, Relaxed);
+        let bucket = &store.buckets[at];
+        loop {
+            node.next.store(head, Relaxed);
+            if H::ALONE {
+                bucket.store(index, Relaxed);
+                break;
             }
-            let bucket = slot(hash3(node.var, node.low, node.high), mask);
-            self.nodes[index].next = self.buckets[bucket];
-            // The arena never exceeds MAX_NODES, so the index fits.
-            self.buckets[bucket] = u32::try_from(index).unwrap_or(0);
-        }
-    }
-
-    fn grow_cache(&mut self) {
-        // In place, so that the old and the new table are never both
-        // resident. A slot grows with the hash, so an entry moves up or stays;
-        // walking down from the top, it never lands on one not yet moved.
-        let old = self.cache.len();
-        let size = (old * 2).min(self.max_cache);
-        self.cache.resize(size, CacheEntry::default());
-        for index in (0..old).rev() {
-            let entry = self.cache[index];
-            if entry.op != 0 {
-                let hash = hash3(entry.a, entry.b, entry.c ^ entry.op.rotate_left(28));
-                let at = cache_slot(hash, size);
-                if at != index {
-                    self.cache[index] = CacheEntry::default();
-                    self.cache[at] = entry;
+            match bucket.compare_exchange(head, index, AcqRel, Acquire) {
+                Ok(_) => break,
+                Err(now) => {
+                    // Other threads linked nodes in front of `head`. If one
+                    // of them is this node, the slot goes back unused.
+                    if let Some(found) = store.find(now, head, var, low, high) {
+                        node.var.store(FREE, Relaxed);
+                        self.st.returned = index;
+                        self.home.uncount(self.st);
+                        return Ok((found << 1) | complement);
+                    }
+                    head = now;
                 }
             }
         }
+        self.home.settle();
+        Ok((index << 1) | complement)
     }
 
     #[inline]
     fn cached(&self, op: u32, a: u32, b: u32, c: u32) -> Option<u32> {
+        let cache = self.home.cache();
         let hash = hash3(a, b, c ^ op.rotate_left(28));
-        let entry = &self.cache[cache_slot(hash, self.cache.len())];
+        let entry = &cache[cache_slot(hash, cache.len())];
         (entry.op == op && entry.a == a && entry.b == b && entry.c == c).then_some(entry.result)
     }
 
     #[inline]
     fn remember(&mut self, op: u32, a: u32, b: u32, c: u32, result: u32) {
-        let at = cache_slot(hash3(a, b, c ^ op.rotate_left(28)), self.cache.len());
-        self.cache[at] = CacheEntry {
+        let cache = self.home.cache_mut();
+        let at = cache_slot(hash3(a, b, c ^ op.rotate_left(28)), cache.len());
+        cache[at] = CacheEntry {
             a,
             b,
             c,
@@ -375,7 +703,8 @@ impl Engine {
 
     #[inline]
     fn pop(&mut self) -> Result<u32, Abort> {
-        self.values
+        self.st
+            .values
             .pop()
             .ok_or(Abort::Internal("value stack underflow"))
     }
@@ -390,22 +719,22 @@ impl Engine {
 
     /// Run `task` to completion and return its result.
     fn execute(&mut self, task: Task) -> Result<u32, Abort> {
-        self.tasks.clear();
-        self.values.clear();
-        self.tasks.push(task);
+        self.st.tasks.clear();
+        self.st.values.clear();
+        self.st.tasks.push(task);
         let result = self.drain();
         if result.is_err() {
-            self.tasks.clear();
-            self.values.clear();
+            self.st.tasks.clear();
+            self.st.values.clear();
         }
         result
     }
 
     fn drain(&mut self) -> Result<u32, Abort> {
-        while let Some(task) = self.tasks.pop() {
-            self.ticks = self.ticks.wrapping_add(1);
-            if self.ticks & POLL_MASK == 0
-                && let Some(cancel) = &self.cancel
+        while let Some(task) = self.st.tasks.pop() {
+            self.st.ticks = self.st.ticks.wrapping_add(1);
+            if self.st.ticks & POLL_MASK == 0
+                && let Some(cancel) = &self.st.cancel
                 && cancel()
             {
                 return Err(Abort::Cancelled);
@@ -413,7 +742,7 @@ impl Engine {
             self.step(task)?;
         }
         let result = self.pop()?;
-        if self.values.is_empty() {
+        if self.st.values.is_empty() {
             Ok(result)
         } else {
             Err(Abort::Internal("value stack not empty"))
@@ -423,28 +752,28 @@ impl Engine {
     fn step(&mut self, task: Task) -> Result<(), Abort> {
         match task {
             Task::And(f, g) => self.and(f, g)?,
-            Task::Push(value) => self.values.push(value),
+            Task::Push(value) => self.st.values.push(value),
             Task::AndBuild(f, g) => {
                 let result = self.build(self.level(f).min(self.level(g)))?;
                 self.remember(OP_AND, f, g, 0, result);
-                self.values.push(result);
+                self.st.values.push(result);
             }
             Task::Xor(f, g) => self.xor(f, g),
             Task::XorBuild(f, g) => {
                 let result = self.build(self.level(f).min(self.level(g)))?;
                 self.remember(OP_XOR, f, g, 0, result);
-                self.values.push(result);
+                self.st.values.push(result);
             }
             Task::Ite(f, g, h) => self.ite(f, g, h),
             Task::IteBuild(f, g, h) => {
                 let var = self.level(f).min(self.level(g)).min(self.level(h));
                 let result = self.build(var)?;
                 self.remember(OP_ITE, f, g, h, result);
-                self.values.push(result);
+                self.st.values.push(result);
             }
             Task::Not => {
                 let value = self.pop()?;
-                self.values.push(value ^ 1);
+                self.st.values.push(value ^ 1);
             }
             Task::Exist(..)
             | Task::ExistBuild(..)
@@ -460,7 +789,7 @@ impl Engine {
             | Task::AndExistsDone(..) => self.quantifier_step(task)?,
             Task::Rename(f) => self.walk(f, OP_RENAME),
             Task::RenameBuild(f) => {
-                let var = self.table[ix(self.level(f))];
+                let var = self.st.table[ix(self.level(f))];
                 let var = if var == KEEP { self.level(f) } else { var };
                 let high = self.pop()?;
                 let low = self.pop()?;
@@ -470,8 +799,8 @@ impl Engine {
                     return Err(Abort::Unordered);
                 }
                 let result = self.make(var, low, high)?;
-                self.remember(OP_RENAME, f, self.call_id, 0, result);
-                self.values.push(result);
+                self.remember(OP_RENAME, f, self.st.call_id, 0, result);
+                self.st.values.push(result);
             }
             Task::RenameTop => {
                 let value = self.pop()?;
@@ -482,17 +811,17 @@ impl Engine {
                 let high = self.pop()?;
                 let low = self.pop()?;
                 let var = self.level(f);
-                let replacement = match self.table[ix(var)] {
+                let replacement = match self.st.table[ix(var)] {
                     KEEP => self.make(var, FALSE, TRUE)?,
                     edge => edge,
                 };
-                self.tasks.push(Task::ComposeDone(f));
-                self.tasks.push(Task::Ite(replacement, high, low));
+                self.st.tasks.push(Task::ComposeDone(f));
+                self.st.tasks.push(Task::Ite(replacement, high, low));
             }
             Task::ComposeDone(f) => {
                 let result = self.pop()?;
-                self.remember(OP_COMPOSE, f, self.call_id, 0, result);
-                self.values.push(result);
+                self.remember(OP_COMPOSE, f, self.st.call_id, 0, result);
+                self.st.values.push(result);
             }
         }
         Ok(())
@@ -504,40 +833,40 @@ impl Engine {
             Task::ExistBuild(f, cube) => {
                 let result = self.build(self.level(f))?;
                 self.remember(OP_EXIST, f, cube, 0, result);
-                self.values.push(result);
+                self.st.values.push(result);
             }
             Task::ExistMid(f, cube) => {
                 let low = self.pop()?;
                 if low == TRUE {
                     self.remember(OP_EXIST, f, cube, 0, TRUE);
-                    self.values.push(TRUE);
+                    self.st.values.push(TRUE);
                 } else {
                     let (_, f1) = self.cofactors(f, self.level(f));
-                    self.tasks.push(Task::ExistOr(f, cube, low));
-                    self.tasks.push(Task::Exist(f1, self.cube_rest(cube)));
+                    self.st.tasks.push(Task::ExistOr(f, cube, low));
+                    self.st.tasks.push(Task::Exist(f1, self.cube_rest(cube)));
                 }
             }
             Task::ExistOr(f, cube, low) => {
                 let high = self.pop()?;
                 if let Some(result) = self.disjoin(low, high, Task::ExistDone(f, cube)) {
                     self.remember(OP_EXIST, f, cube, 0, result);
-                    self.values.push(result);
+                    self.st.values.push(result);
                 }
             }
             Task::ExistDone(f, cube) => {
                 let result = self.pop()? ^ 1;
                 self.remember(OP_EXIST, f, cube, 0, result);
-                self.values.push(result);
+                self.st.values.push(result);
             }
             Task::ExistKeep(f, cube) => {
                 let result = self.pop()?;
                 self.remember(OP_EXIST, f, cube, 0, result);
-                self.values.push(result);
+                self.st.values.push(result);
             }
             Task::AndExists(f, g, cube) => self.and_exists(f, g, cube)?,
             Task::AndExistsBuild(f, g, cube) => {
                 let top = self.level(f).min(self.level(g));
-                let result = if self.relabel {
+                let result = if self.st.relabel {
                     let var = self.label(top);
                     let high = self.pop()?;
                     let low = self.pop()?;
@@ -549,19 +878,20 @@ impl Engine {
                     self.build(top)?
                 };
                 self.remember(self.product_op(), f, g, cube, result);
-                self.values.push(result);
+                self.st.values.push(result);
             }
             Task::AndExistsMid(f, g, cube) => {
                 let low = self.pop()?;
                 if low == TRUE {
                     self.remember(self.product_op(), f, g, cube, TRUE);
-                    self.values.push(TRUE);
+                    self.st.values.push(TRUE);
                 } else {
                     let top = self.level(f).min(self.level(g));
                     let (_, f1) = self.cofactors(f, top);
                     let (_, g1) = self.cofactors(g, top);
-                    self.tasks.push(Task::AndExistsOr(f, g, cube, low));
-                    self.tasks
+                    self.st.tasks.push(Task::AndExistsOr(f, g, cube, low));
+                    self.st
+                        .tasks
                         .push(Task::AndExists(f1, g1, self.cube_rest(cube)));
                 }
             }
@@ -569,18 +899,18 @@ impl Engine {
                 let high = self.pop()?;
                 if let Some(result) = self.disjoin(low, high, Task::AndExistsDone(f, g, cube)) {
                     self.remember(self.product_op(), f, g, cube, result);
-                    self.values.push(result);
+                    self.st.values.push(result);
                 }
             }
             Task::AndExistsDone(f, g, cube) => {
                 let result = self.pop()? ^ 1;
                 self.remember(self.product_op(), f, g, cube, result);
-                self.values.push(result);
+                self.st.values.push(result);
             }
             Task::AndExistsKeep(f, g, cube) => {
                 let result = self.pop()?;
                 self.remember(self.product_op(), f, g, cube, result);
-                self.values.push(result);
+                self.st.values.push(result);
             }
             _ => return Err(Abort::Internal("not a quantifier task")),
         }
@@ -603,39 +933,40 @@ impl Engine {
 
     fn and(&mut self, f: u32, g: u32) -> Result<(), Abort> {
         if let Some(result) = Self::and_trivial(f, g) {
-            self.values.push(result);
+            self.st.values.push(result);
             return Ok(());
         }
         let (f, g) = if f < g { (f, g) } else { (g, f) };
         if let Some(result) = self.cached(OP_AND, f, g, 0) {
-            self.values.push(result);
+            self.st.values.push(result);
             return Ok(());
         }
-        let top = self.level(f).min(self.level(g));
-        let (f0, f1) = self.cofactors(f, top);
-        let (g0, g1) = self.cofactors(g, top);
+        let (nf, ng) = (self.rec(f), self.rec(g));
+        let top = nf.var.min(ng.var);
+        let (f0, f1) = Self::split(nf, f, top);
+        let (g0, g1) = Self::split(ng, g, top);
         // Settle trivial branches here; most of the tasks they would cost
         // are spent on them.
         match (Self::and_trivial(f0, g0), Self::and_trivial(f1, g1)) {
             (Some(low), Some(high)) => {
                 let result = self.make(top, low, high)?;
                 self.remember(OP_AND, f, g, 0, result);
-                self.values.push(result);
+                self.st.values.push(result);
             }
             (Some(low), None) => {
-                self.values.push(low);
-                self.tasks.push(Task::AndBuild(f, g));
-                self.tasks.push(Task::And(f1, g1));
+                self.st.values.push(low);
+                self.st.tasks.push(Task::AndBuild(f, g));
+                self.st.tasks.push(Task::And(f1, g1));
             }
             (None, Some(high)) => {
-                self.tasks.push(Task::AndBuild(f, g));
-                self.tasks.push(Task::Push(high));
-                self.tasks.push(Task::And(f0, g0));
+                self.st.tasks.push(Task::AndBuild(f, g));
+                self.st.tasks.push(Task::Push(high));
+                self.st.tasks.push(Task::And(f0, g0));
             }
             (None, None) => {
-                self.tasks.push(Task::AndBuild(f, g));
-                self.tasks.push(Task::And(f1, g1));
-                self.tasks.push(Task::And(f0, g0));
+                self.st.tasks.push(Task::AndBuild(f, g));
+                self.st.tasks.push(Task::And(f1, g1));
+                self.st.tasks.push(Task::And(f0, g0));
             }
         }
         Ok(())
@@ -647,31 +978,32 @@ impl Engine {
         let (f, g) = (f & !1, g & !1);
         let (f, g) = if f < g { (f, g) } else { (g, f) };
         if f == g {
-            return self.values.push(FALSE ^ complement);
+            return self.st.values.push(FALSE ^ complement);
         }
         if f == TRUE {
-            return self.values.push(g ^ 1 ^ complement);
+            return self.st.values.push(g ^ 1 ^ complement);
         }
         if let Some(result) = self.cached(OP_XOR, f, g, 0) {
-            return self.values.push(result ^ complement);
+            return self.st.values.push(result ^ complement);
         }
-        let top = self.level(f).min(self.level(g));
-        let (f0, f1) = self.cofactors(f, top);
-        let (g0, g1) = self.cofactors(g, top);
+        let (nf, ng) = (self.rec(f), self.rec(g));
+        let top = nf.var.min(ng.var);
+        let (f0, f1) = Self::split(nf, f, top);
+        let (g0, g1) = Self::split(ng, g, top);
         if complement == 1 {
-            self.tasks.push(Task::Not);
+            self.st.tasks.push(Task::Not);
         }
-        self.tasks.push(Task::XorBuild(f, g));
-        self.tasks.push(Task::Xor(f1, g1));
-        self.tasks.push(Task::Xor(f0, g0));
+        self.st.tasks.push(Task::XorBuild(f, g));
+        self.st.tasks.push(Task::Xor(f1, g1));
+        self.st.tasks.push(Task::Xor(f0, g0));
     }
 
     fn ite(&mut self, f: u32, mut g: u32, mut h: u32) {
         if f == TRUE {
-            return self.values.push(g);
+            return self.st.values.push(g);
         }
         if f == FALSE {
-            return self.values.push(h);
+            return self.st.values.push(h);
         }
         if g == f {
             g = TRUE;
@@ -684,43 +1016,44 @@ impl Engine {
             h = TRUE;
         }
         if g == h {
-            return self.values.push(g);
+            return self.st.values.push(g);
         }
         // Two-operand forms.
         if g == TRUE {
-            self.tasks.push(Task::Not);
-            return self.tasks.push(Task::And(f ^ 1, h ^ 1));
+            self.st.tasks.push(Task::Not);
+            return self.st.tasks.push(Task::And(f ^ 1, h ^ 1));
         }
         if g == FALSE {
-            return self.tasks.push(Task::And(f ^ 1, h));
+            return self.st.tasks.push(Task::And(f ^ 1, h));
         }
         if h == FALSE {
-            return self.tasks.push(Task::And(f, g));
+            return self.st.tasks.push(Task::And(f, g));
         }
         if h == TRUE {
-            self.tasks.push(Task::Not);
-            return self.tasks.push(Task::And(f, g ^ 1));
+            self.st.tasks.push(Task::Not);
+            return self.st.tasks.push(Task::And(f, g ^ 1));
         }
         if g == h ^ 1 {
-            return self.tasks.push(Task::Xor(f, h));
+            return self.st.tasks.push(Task::Xor(f, h));
         }
         // Canonical triple: regular condition and regular then-branch.
         let (f, g, h) = if f & 1 == 1 { (f ^ 1, h, g) } else { (f, g, h) };
         let complement = g & 1;
         let (g, h) = (g ^ complement, h ^ complement);
         if let Some(result) = self.cached(OP_ITE, f, g, h) {
-            return self.values.push(result ^ complement);
+            return self.st.values.push(result ^ complement);
         }
-        let top = self.level(f).min(self.level(g)).min(self.level(h));
-        let (f0, f1) = self.cofactors(f, top);
-        let (g0, g1) = self.cofactors(g, top);
-        let (h0, h1) = self.cofactors(h, top);
+        let (nf, ng, nh) = (self.rec(f), self.rec(g), self.rec(h));
+        let top = nf.var.min(ng.var).min(nh.var);
+        let (f0, f1) = Self::split(nf, f, top);
+        let (g0, g1) = Self::split(ng, g, top);
+        let (h0, h1) = Self::split(nh, h, top);
         if complement == 1 {
-            self.tasks.push(Task::Not);
+            self.st.tasks.push(Task::Not);
         }
-        self.tasks.push(Task::IteBuild(f, g, h));
-        self.tasks.push(Task::Ite(f1, g1, h1));
-        self.tasks.push(Task::Ite(f0, g0, h0));
+        self.st.tasks.push(Task::IteBuild(f, g, h));
+        self.st.tasks.push(Task::Ite(f1, g1, h1));
+        self.st.tasks.push(Task::Ite(f0, g0, h0));
     }
 
     /// Finish a quantified level whose two branch results are known.
@@ -728,8 +1061,8 @@ impl Engine {
         if let Some(result) = Self::and_trivial(low ^ 1, high ^ 1) {
             return Some(result ^ 1);
         }
-        self.tasks.push(done);
-        self.tasks.push(Task::And(low ^ 1, high ^ 1));
+        self.st.tasks.push(done);
+        self.st.tasks.push(Task::And(low ^ 1, high ^ 1));
         None
     }
 
@@ -746,19 +1079,19 @@ impl Engine {
         match (low, high) {
             (Ok(low), Ok(high)) => return self.make(top, low, high).map(Some),
             (Ok(low), Err(high)) => {
-                self.values.push(low);
-                self.tasks.push(build);
-                self.tasks.push(high);
+                self.st.values.push(low);
+                self.st.tasks.push(build);
+                self.st.tasks.push(high);
             }
             (Err(low), Ok(high)) => {
-                self.tasks.push(build);
-                self.tasks.push(Task::Push(high));
-                self.tasks.push(low);
+                self.st.tasks.push(build);
+                self.st.tasks.push(Task::Push(high));
+                self.st.tasks.push(low);
             }
             (Err(low), Err(high)) => {
-                self.tasks.push(build);
-                self.tasks.push(high);
-                self.tasks.push(low);
+                self.st.tasks.push(build);
+                self.st.tasks.push(high);
+                self.st.tasks.push(low);
             }
         }
         Ok(None)
@@ -766,36 +1099,37 @@ impl Engine {
 
     fn exist(&mut self, f: u32, cube: u32) -> Result<(), Abort> {
         if f <= FALSE {
-            self.values.push(f);
+            self.st.values.push(f);
             return Ok(());
         }
-        let top = self.level(f);
+        let nf = self.rec(f);
+        let top = nf.var;
         let cube = self.cube_from(cube, top);
         if cube == TRUE {
-            self.values.push(f);
+            self.st.values.push(f);
             return Ok(());
         }
         if let Some(result) = self.cached(OP_EXIST, f, cube, 0) {
-            self.values.push(result);
+            self.st.values.push(result);
             return Ok(());
         }
-        let (f0, f1) = self.cofactors(f, top);
+        let (f0, f1) = Self::split(nf, f, top);
         let settled = if self.level(cube) == top {
             let rest = self.cube_rest(cube);
             if f0 == TRUE || f1 == TRUE {
                 Some(TRUE)
             } else if f0 == FALSE {
                 // The other branch alone is the result.
-                self.tasks.push(Task::ExistKeep(f, cube));
-                self.tasks.push(Task::Exist(f1, rest));
+                self.st.tasks.push(Task::ExistKeep(f, cube));
+                self.st.tasks.push(Task::Exist(f1, rest));
                 None
             } else if f1 == FALSE {
-                self.tasks.push(Task::ExistKeep(f, cube));
-                self.tasks.push(Task::Exist(f0, rest));
+                self.st.tasks.push(Task::ExistKeep(f, cube));
+                self.st.tasks.push(Task::Exist(f0, rest));
                 None
             } else {
-                self.tasks.push(Task::ExistMid(f, cube));
-                self.tasks.push(Task::Exist(f0, rest));
+                self.st.tasks.push(Task::ExistMid(f, cube));
+                self.st.tasks.push(Task::Exist(f0, rest));
                 None
             }
         } else {
@@ -810,7 +1144,7 @@ impl Engine {
         };
         if let Some(result) = settled {
             self.remember(OP_EXIST, f, cube, 0, result);
-            self.values.push(result);
+            self.st.values.push(result);
         }
         Ok(())
     }
@@ -829,42 +1163,43 @@ impl Engine {
 
     fn and_exists(&mut self, f: u32, g: u32, cube: u32) -> Result<(), Abort> {
         if let Some(result) = Self::and_exists_trivial(f, g) {
-            self.values.push(result);
+            self.st.values.push(result);
             return Ok(());
         }
         // The one-operand and unquantified forms are not relabelled as they
         // are built, so a relabelling product renames their result.
         if f == TRUE || f == g {
-            if self.relabel {
-                self.tasks.push(Task::RenameTop);
+            if self.st.relabel {
+                self.st.tasks.push(Task::RenameTop);
             }
-            self.tasks.push(Task::Exist(g, cube));
+            self.st.tasks.push(Task::Exist(g, cube));
             return Ok(());
         }
         if g == TRUE {
-            if self.relabel {
-                self.tasks.push(Task::RenameTop);
+            if self.st.relabel {
+                self.st.tasks.push(Task::RenameTop);
             }
-            self.tasks.push(Task::Exist(f, cube));
+            self.st.tasks.push(Task::Exist(f, cube));
             return Ok(());
         }
         let (f, g) = if f < g { (f, g) } else { (g, f) };
-        let top = self.level(f).min(self.level(g));
+        let (nf, ng) = (self.rec(f), self.rec(g));
+        let top = nf.var.min(ng.var);
         let cube = self.cube_from(cube, top);
         if cube == TRUE {
-            if self.relabel {
-                self.tasks.push(Task::RenameTop);
+            if self.st.relabel {
+                self.st.tasks.push(Task::RenameTop);
             }
-            self.tasks.push(Task::And(f, g));
+            self.st.tasks.push(Task::And(f, g));
             return Ok(());
         }
         let op = self.product_op();
         if let Some(result) = self.cached(op, f, g, cube) {
-            self.values.push(result);
+            self.st.values.push(result);
             return Ok(());
         }
-        let (f0, f1) = self.cofactors(f, top);
-        let (g0, g1) = self.cofactors(g, top);
+        let (f0, f1) = Self::split(nf, f, top);
+        let (g0, g1) = Self::split(ng, g, top);
         let low = Self::and_exists_trivial(f0, g0);
         let high = Self::and_exists_trivial(f1, g1);
         let settled = if self.level(cube) == top {
@@ -874,24 +1209,28 @@ impl Engine {
                 (Some(_), Some(_)) => Some(FALSE),
                 // One branch is empty: the other alone is the result.
                 (Some(_), None) => {
-                    self.tasks.push(Task::AndExistsKeep(f, g, cube));
-                    self.tasks.push(Task::AndExists(f1, g1, rest));
+                    self.st.tasks.push(Task::AndExistsKeep(f, g, cube));
+                    self.st.tasks.push(Task::AndExists(f1, g1, rest));
                     None
                 }
                 (None, Some(_)) => {
-                    self.tasks.push(Task::AndExistsKeep(f, g, cube));
-                    self.tasks.push(Task::AndExists(f0, g0, rest));
+                    self.st.tasks.push(Task::AndExistsKeep(f, g, cube));
+                    self.st.tasks.push(Task::AndExists(f0, g0, rest));
                     None
                 }
                 (None, None) => {
-                    self.tasks.push(Task::AndExistsMid(f, g, cube));
-                    self.tasks.push(Task::AndExists(f0, g0, rest));
+                    self.st.tasks.push(Task::AndExistsMid(f, g, cube));
+                    self.st.tasks.push(Task::AndExists(f0, g0, rest));
                     None
                 }
             }
         } else {
             self.branch(
-                if self.relabel { self.label(top) } else { top },
+                if self.st.relabel {
+                    self.label(top)
+                } else {
+                    top
+                },
                 low.ok_or(Task::AndExists(f0, g0, cube)),
                 high.ok_or(Task::AndExists(f1, g1, cube)),
                 Task::AndExistsBuild(f, g, cube),
@@ -899,7 +1238,7 @@ impl Engine {
         };
         if let Some(result) = settled {
             self.remember(op, f, g, cube, result);
-            self.values.push(result);
+            self.st.values.push(result);
         }
         Ok(())
     }
@@ -907,8 +1246,8 @@ impl Engine {
     /// The cache operation of the running relational product.
     #[inline]
     fn product_op(&self) -> u32 {
-        if self.relabel {
-            OP_IMAGE | (self.call_id << 4)
+        if self.st.relabel {
+            OP_IMAGE | (self.st.call_id << 4)
         } else {
             OP_AND_EXISTS
         }
@@ -917,7 +1256,7 @@ impl Engine {
     /// The variable the running renaming gives to `level`.
     #[inline]
     fn label(&self, level: u32) -> u32 {
-        match self.table[ix(level)] {
+        match self.st.table[ix(level)] {
             KEEP => level,
             var => var,
         }
@@ -934,8 +1273,8 @@ impl Engine {
         }
         self.begin_substitution(id);
         for &(from, to) in target {
-            self.table[ix(from)] = self.make(to, FALSE, TRUE)?;
-            self.table_max = self.table_max.max(from);
+            self.st.table[ix(from)] = self.make(to, FALSE, TRUE)?;
+            self.st.table_max = self.st.table_max.max(from);
         }
         self.execute(Task::Compose(f))
     }
@@ -943,8 +1282,8 @@ impl Engine {
     fn begin_renaming(&mut self, id: u32, target: &[(u32, u32)]) {
         self.begin_substitution(id);
         for &(from, to) in target {
-            self.table[ix(from)] = to;
-            self.table_max = self.table_max.max(from);
+            self.st.table[ix(from)] = to;
+            self.st.table_max = self.st.table_max.max(from);
         }
     }
 
@@ -960,9 +1299,9 @@ impl Engine {
     ) -> Result<u32, Abort> {
         if id <= MAX_IMAGE_ID {
             self.begin_renaming(id, target);
-            self.relabel = true;
+            self.st.relabel = true;
             let outcome = self.execute(Task::AndExists(f, g, cube));
-            self.relabel = false;
+            self.st.relabel = false;
             match outcome {
                 Err(Abort::Unordered) => {}
                 outcome => return outcome,
@@ -977,24 +1316,94 @@ impl Engine {
     fn walk(&mut self, f: u32, op: u32) {
         let complement = f & 1;
         let f = f ^ complement;
-        if self.level(f) > self.table_max {
-            return self.values.push(f ^ complement);
+        if self.level(f) > self.st.table_max {
+            return self.st.values.push(f ^ complement);
         }
-        if let Some(result) = self.cached(op, f, self.call_id, 0) {
-            return self.values.push(result ^ complement);
+        if let Some(result) = self.cached(op, f, self.st.call_id, 0) {
+            return self.st.values.push(result ^ complement);
         }
-        let node = self.nodes[ix(f >> 1)];
+        let node = self.home.store().rec(f >> 1);
         if complement == 1 {
-            self.tasks.push(Task::Not);
+            self.st.tasks.push(Task::Not);
         }
         if op == OP_RENAME {
-            self.tasks.push(Task::RenameBuild(f));
-            self.tasks.push(Task::Rename(node.high));
-            self.tasks.push(Task::Rename(node.low));
+            self.st.tasks.push(Task::RenameBuild(f));
+            self.st.tasks.push(Task::Rename(node.high));
+            self.st.tasks.push(Task::Rename(node.low));
         } else {
-            self.tasks.push(Task::ComposeBuild(f));
-            self.tasks.push(Task::Compose(node.high));
-            self.tasks.push(Task::Compose(node.low));
+            self.st.tasks.push(Task::ComposeBuild(f));
+            self.st.tasks.push(Task::Compose(node.high));
+            self.st.tasks.push(Task::Compose(node.low));
+        }
+    }
+
+    /// Start a rename or compose whose cache entries carry the tag `id`.
+    fn begin_substitution(&mut self, id: u32) {
+        self.st.table.fill(KEEP);
+        self.st.table_max = 0;
+        self.st.call_id = id;
+    }
+}
+
+/// The store, the computed cache and the interpreters that work on them.
+struct Engine {
+    store: Store,
+    cache: Vec<CacheEntry>,
+    max_cache: usize,
+    /// The interpreter of every operation outside an image.
+    local: Local,
+    /// The interpreters of the image threads.
+    workers: Vec<Local>,
+    next_id: u32,
+    gc_trigger: usize,
+    gc_threshold: usize,
+    gc_runs: u64,
+}
+
+impl Engine {
+    fn new(var_count: usize, config: &Config) -> Self {
+        let max_cache = config
+            .planned_cache_entries(size_of::<CacheEntry>(), DEFAULT_MAX_CACHE_LOG2)
+            .clamp(1 << MIN_CACHE_LOG2, 1 << 30);
+        let gc_threshold = config.planned_gc_threshold(NODE_BYTES, MIN_GC_TRIGGER);
+        let budget = config
+            .node_budget
+            .unwrap_or(MAX_NODES - 1)
+            .min(MAX_NODES - 1);
+        let mut local = Local::new(var_count, config.cancel.clone());
+        // The first block is claimed at creation; slot 0 is the terminal.
+        local.block_next = 1;
+        local.block_end = BLOCK;
+        Self {
+            store: Store::new(budget),
+            cache: vec![CacheEntry::default(); (1 << INITIAL_CACHE_LOG2).min(max_cache)],
+            max_cache,
+            local,
+            workers: Vec::new(),
+            next_id: 0,
+            gc_trigger: gc_threshold.min(
+                config
+                    .node_budget
+                    .map_or(usize::MAX, |budget| budget - budget / 8),
+            ),
+            gc_threshold,
+            gc_runs: 0,
+        }
+    }
+
+    fn in_use(&self) -> usize {
+        self.store.in_use.load(Relaxed)
+    }
+
+    /// The interpreter for one operation with the store to itself.
+    fn solo(&mut self) -> Solo<'_> {
+        Run {
+            home: Alone {
+                store: &mut self.store,
+                cache: &mut self.cache,
+                max_cache: self.max_cache,
+            },
+            st: &mut self.local,
         }
     }
 
@@ -1010,15 +1419,57 @@ impl Engine {
         (self.next_id, wrapped)
     }
 
-    /// Start a rename or compose whose cache entries carry the tag `id`.
-    fn begin_substitution(&mut self, id: u32) {
-        self.table.fill(KEEP);
-        self.table_max = 0;
-        self.call_id = id;
+    /// Size the unique table for the nodes in use, as an operation alone on
+    /// the store does while it runs: the threads of an image cannot.
+    fn make_room(&mut self) {
+        let wanted = self.in_use().next_power_of_two();
+        if self.store.buckets.len() < wanted {
+            self.store.rebuild_buckets(wanted);
+        }
+    }
+
+    /// One round of an image: thread `i` computes the images of the actions
+    /// `rounds[i].0` and their union with `rounds[i].1`, until all are done
+    /// or one of the threads asks for a pause. `None` is a thread that
+    /// panicked.
+    fn round(
+        &mut self,
+        source: u32,
+        jobs: &[Job],
+        rounds: &[(Vec<usize>, u32)],
+    ) -> Vec<Option<Worked>> {
+        self.make_room();
+        let gc_trigger = self.gc_trigger;
+        *self.store.pause.get_mut() = false;
+        let store = &self.store;
+        let slice = self.cache.len() / rounds.len().max(1);
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = self
+                .workers
+                .iter_mut()
+                .zip(self.cache.chunks_mut(slice))
+                .zip(rounds)
+                .map(|((st, cache), (mine, union))| {
+                    scope.spawn(move || {
+                        let run = Run {
+                            home: Shared { store, cache },
+                            st,
+                        };
+                        run.work(source, jobs, mine, *union, gc_trigger)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().ok())
+                .collect()
+        })
     }
 
     fn collect(&mut self, roots: &Roots) {
-        let mut marked = vec![0u64; self.nodes.len() / 64 + 1];
+        let old_end = *self.store.bump.get_mut();
+        let end = old_end;
+        let mut marked = vec![0u64; ix(end) / 64 + 1];
         let mut stack: Vec<u32> = roots.lock().keys().copied().collect();
         while let Some(index) = stack.pop() {
             let word = &mut marked[ix(index) / 64];
@@ -1027,7 +1478,7 @@ impl Engine {
                 continue;
             }
             *word |= bit;
-            let node = self.nodes[ix(index)];
+            let node = self.store.rec(index);
             stack.push(node.low >> 1);
             stack.push(node.high >> 1);
         }
@@ -1050,230 +1501,213 @@ impl Engine {
                 *entry = CacheEntry::default();
             }
         }
+        let is_marked = |index: u32| marked[ix(index) / 64] & (1u64 << (index % 64)) != 0;
         let mut live = 0;
-        for index in 1..self.nodes.len() {
-            if marked[index / 64] & (1u64 << (index % 64)) == 0 {
-                self.nodes[index].var = FREE;
-            } else {
+        let mut top = 0;
+        for index in 1..end {
+            if is_marked(index) {
                 live += 1;
+                top = index;
             }
         }
         // Release a free tail so a shrunken diagram also shrinks the arena.
-        while self.nodes.last().is_some_and(|node| node.var == FREE) {
-            self.nodes.pop();
-        }
-        self.free_head = 0;
-        for index in (1..self.nodes.len()).rev() {
-            if self.nodes[index].var == FREE {
-                self.nodes[index].next = self.free_head;
-                self.free_head = u32::try_from(index).unwrap_or(0);
+        let end = (top / BLOCK + 1) * BLOCK;
+        let first_unused = ix(end).div_ceil(SEGMENT);
+        for segment in self.store.segments.iter_mut().skip(first_unused) {
+            if segment.take().is_none() {
+                break;
             }
         }
-        if self.nodes.capacity() > self.nodes.len() * 2 {
-            self.nodes.shrink_to_fit();
+        // Slots past the new end are claimed as unused ones next time.
+        let kept = u32::try_from(first_unused * SEGMENT).unwrap_or(u32::MAX);
+        for index in end..old_end.min(kept) {
+            self.store.node(index).var.store(FREE, Relaxed);
         }
-        self.in_use = live;
+        *self.store.bump.get_mut() = end;
+        // Chain the free slots, lowest indices in the chain claimed first.
+        let mut chains = Vec::new();
+        let (mut head, mut length) = (0, 0);
+        for index in (1..end).rev() {
+            if is_marked(index) {
+                continue;
+            }
+            let node = self.store.node(index);
+            node.var.store(FREE, Relaxed);
+            node.next.store(head, Relaxed);
+            head = index;
+            length += 1;
+            if length == BLOCK {
+                chains.push(head);
+                (head, length) = (0, 0);
+            }
+        }
+        if head != 0 {
+            chains.push(head);
+        }
+        *self.store.free_chains() = chains;
+        self.local.forget_slots();
+        for worker in &mut self.workers {
+            worker.forget_slots();
+        }
+        *self.store.in_use.get_mut() = live;
         let size = live.next_power_of_two().max(1 << 10);
-        self.rebuild_buckets(size);
+        self.store.rebuild_buckets(size);
         self.gc_trigger = (live * 2).max(self.gc_threshold);
-        if self.gc_trigger > self.budget {
+        let budget = self.store.budget;
+        if self.gc_trigger > budget {
             // Collect before the budget does it the expensive way, by
             // aborting an operation, but not on every operation.
-            self.gc_trigger = (self.budget - self.budget / 8).max(live + self.budget / 16);
+            self.gc_trigger = (budget - budget / 8).max(live + budget / 16);
         }
         self.gc_runs += 1;
     }
 }
 
-/// A shared diagram outside any engine, children before parents. An edge is
-/// a node's position plus one with the complement bit below it; 0 and 1 are
-/// the constants, as inside an engine.
-#[derive(Default)]
-struct Transfer {
-    /// `[variable, low, high]`.
-    nodes: Vec<[u32; 3]>,
-    roots: Vec<u32>,
+/// One action of an image, as edges and levels.
+struct Job {
+    guard: u32,
+    parts: Vec<JobPart>,
 }
 
-impl Engine {
-    fn export_transfer(&self, roots: &[u32]) -> Transfer {
-        let mut position: IdMap<u32, u32> = IdMap::default();
-        let mut nodes: Vec<[u32; 3]> = Vec::new();
-        let mut stack = Vec::new();
-        let place = |position: &IdMap<u32, u32>, edge: u32| {
-            if edge <= FALSE {
-                Some(edge)
-            } else {
-                position.get(&(edge >> 1)).map(|at| (at << 1) | (edge & 1))
-            }
-        };
-        for &root in roots {
-            stack.push(root);
-            while let Some(&edge) = stack.last() {
-                if place(&position, edge).is_some() {
-                    stack.pop();
-                    continue;
-                }
-                let node = self.nodes[ix(edge >> 1)];
-                match (place(&position, node.low), place(&position, node.high)) {
-                    (Some(low), Some(high)) => {
-                        nodes.push([node.var, low, high]);
-                        // The arena holds fewer than 2^31 nodes.
-                        position.insert(edge >> 1, u32::try_from(nodes.len()).unwrap_or(0));
-                        stack.pop();
-                    }
-                    (low, high) => {
-                        if high.is_none() {
-                            stack.push(node.high);
-                        }
-                        if low.is_none() {
-                            stack.push(node.low);
-                        }
-                    }
-                }
-            }
-        }
-        let roots = roots
-            .iter()
-            .map(|&root| place(&position, root).unwrap_or(FALSE))
-            .collect();
-        Transfer { nodes, roots }
-    }
-
-    fn import_transfer(&mut self, transfer: &Transfer) -> Result<Vec<u32>, Abort> {
-        let mut edges = Vec::with_capacity(transfer.nodes.len() + 1);
-        edges.push(TRUE);
-        let malformed = Abort::Internal("malformed transfer");
-        for &[var, low, high] in &transfer.nodes {
-            let low = *edges.get(ix(low >> 1)).ok_or(malformed)? ^ (low & 1);
-            let high = *edges.get(ix(high >> 1)).ok_or(malformed)? ^ (high & 1);
-            edges.push(self.make(var, low, high)?);
-        }
-        transfer
-            .roots
-            .iter()
-            .map(|&root| Ok(*edges.get(ix(root >> 1)).ok_or(malformed)? ^ (root & 1)))
-            .collect()
-    }
+struct JobPart {
+    relation: u32,
+    cube: u32,
+    /// Cache tag and sorted level pairs of the renaming.
+    id: u32,
+    target: Vec<(u32, u32)>,
 }
 
-/// Private managers that compute the images of disjoint groups of actions,
-/// one group a thread.
-struct ImagePool {
-    workers: Vec<NativeManager>,
-    /// Each worker's actions, in its own manager.
-    loads: Vec<Vec<ImageAction<NativeBdd>>>,
-    /// The caller's actions the workers were loaded with.
+/// Which image thread computes which action.
+struct Deal {
+    /// The actions that were dealt out.
     signature: Vec<u32>,
     /// Handles to those actions' diagrams. While they live, no other
     /// function can take over an edge named in `signature`.
     _held: Vec<NativeBdd>,
-    /// The worker that computes each action's image.
+    threads: usize,
     owner: Vec<usize>,
     /// Seconds each action's images have taken so far.
     cost: Vec<f64>,
     /// Total seconds at which the actions are dealt out again.
-    next_deal: f64,
+    redeal_at: f64,
 }
 
-type Joined<T> = Vec<Result<T, BddError>>;
-
-fn join_all<T>(handles: Vec<std::thread::ScopedJoinHandle<'_, Result<T, BddError>>>) -> Joined<T> {
-    handles
-        .into_iter()
-        .map(|handle| {
-            handle
-                .join()
-                .unwrap_or(Err(BddError::Internal("image worker panicked")))
-        })
-        .collect()
-}
-
-impl ImagePool {
-    /// One layer: images per worker, pairwise merges, and the union as a
-    /// transfer out of the first worker.
-    fn run(&mut self, sources: &Transfer) -> Result<Transfer, BddError> {
-        let owner = &self.owner;
-        let images: Joined<(NativeBdd, Vec<(usize, f64)>)> = std::thread::scope(|scope| {
-            let handles = self
-                .workers
-                .iter_mut()
-                .zip(&self.loads)
-                .enumerate()
-                .map(|(index, (worker, load))| {
-                    scope.spawn(move || {
-                        let states = worker.transfer_in(sources)?;
-                        worker.image_owned(&states[0], load, owner, index)
-                    })
-                })
-                .collect();
-            join_all(handles)
-        });
-        let mut unions = Vec::with_capacity(images.len());
-        for image in images {
-            let (union, seconds) = image?;
-            for (action, seconds) in seconds {
-                self.cost[action] += seconds;
-            }
-            unions.push(Some(union));
-        }
-        self.rebalance();
-
-        // Merge worker `i + stride` into worker `i`, doubling the stride.
-        let mut stride = 1;
-        while stride < self.workers.len() {
-            let merged: Joined<()> = std::thread::scope(|scope| {
-                let handles = self
-                    .workers
-                    .chunks_mut(2 * stride)
-                    .zip(unions.chunks_mut(2 * stride))
-                    .filter(|(workers, _)| workers.len() > stride)
-                    .map(|(workers, unions)| {
-                        scope.spawn(move || {
-                            let (into, from) = workers.split_at_mut(stride);
-                            let (kept, moved) = unions.split_at_mut(stride);
-                            let lost = BddError::Internal("image union lost");
-                            let moved = moved[0].take().ok_or(lost.clone())?;
-                            let transfer = from[0].transfer_out(&[&moved])?;
-                            drop(moved);
-                            let arrived = into[0].transfer_in(&transfer)?;
-                            let own = kept[0].take().ok_or(lost)?;
-                            kept[0] = Some(into[0].or(&own, &arrived[0])?);
-                            Ok(())
-                        })
-                    })
-                    .collect();
-                join_all(handles)
-            });
-            merged.into_iter().collect::<Result<(), _>>()?;
-            stride *= 2;
-        }
-        let union = unions
-            .first_mut()
-            .and_then(Option::take)
-            .ok_or(BddError::Internal("image union lost"))?;
-        self.workers[0].transfer_out(&[&union])
-    }
-
-    /// Deal the actions out again, longest first to the least loaded worker,
+impl Deal {
+    /// Deal the actions out again, longest first to the least loaded thread,
     /// each time the measured work has grown tenfold. Between two deals an
-    /// action stays where it is: its worker holds the computed results of
-    /// its earlier images, which a move would forfeit.
+    /// action stays where it is: its thread's slice of the cache holds the
+    /// computed results of its earlier images, which a move would forfeit.
     fn rebalance(&mut self) {
         let total: f64 = self.cost.iter().sum();
-        if total < self.next_deal {
+        if total < self.redeal_at {
             return;
         }
-        self.next_deal = total * 10.0;
+        self.redeal_at = total * 10.0;
         let mut order: Vec<usize> = (0..self.cost.len()).collect();
         order.sort_by(|a, b| self.cost[*b].total_cmp(&self.cost[*a]));
-        let mut load = vec![0.0f64; self.workers.len()];
+        let mut load = vec![0.0f64; self.threads];
         for action in order {
             let idle = (0..load.len())
                 .min_by(|a, b| load[*a].total_cmp(&load[*b]))
                 .unwrap_or(0);
             load[idle] += self.cost[action];
             self.owner[action] = idle;
+        }
+    }
+}
+
+/// What an image thread hands back when it stops.
+struct Worked {
+    /// The union of the images this thread has computed, in every round.
+    union: u32,
+    /// The actions it finished in this round and the seconds each took.
+    finished: Vec<(usize, f64)>,
+    /// Why it stopped before the last of its actions, if an operation failed.
+    abort: Option<Abort>,
+}
+
+impl Run<'_, Shared<'_>> {
+    fn or(&mut self, f: u32, g: u32) -> Result<u32, Abort> {
+        Ok(self.execute(Task::And(f ^ 1, g ^ 1))? ^ 1)
+    }
+
+    fn image_of(&mut self, states: u32, job: &Job) -> Result<u32, Abort> {
+        let mut image = self.execute(Task::And(states, job.guard))?;
+        for part in &job.parts {
+            image = self.product_renamed(image, part.relation, part.cube, part.id, &part.target)?;
+        }
+        Ok(image)
+    }
+
+    /// The images of `mine` and their union with `union`, as a balanced
+    /// tree. Stops early when another thread asks for a collection.
+    fn images(
+        &mut self,
+        states: u32,
+        jobs: &[Job],
+        mine: &[usize],
+        union: u32,
+        gc_trigger: usize,
+        finished: &mut Vec<(usize, f64)>,
+    ) -> Result<u32, Abort> {
+        // Unions of 2^rank images each, ranks falling: a binary counter.
+        let mut pending: Vec<(u32, u32)> = Vec::new();
+        for &action in mine {
+            let store = self.home.store;
+            if store.pause.load(Relaxed) {
+                break;
+            }
+            // Stop for a collection, or for a larger unique table once the
+            // buckets hold two nodes each.
+            let in_use = store.in_use.load(Relaxed);
+            if in_use >= gc_trigger || in_use > 2 * store.buckets.len() {
+                store.pause.store(true, Relaxed);
+                break;
+            }
+            let started = Instant::now();
+            let (mut image, mut rank) = (self.image_of(states, &jobs[action])?, 0);
+            while let Some(&(other, _)) = pending.last().filter(|&&(_, below)| below == rank) {
+                pending.pop();
+                image = self.or(other, image)?;
+                rank += 1;
+            }
+            pending.push((image, rank));
+            finished.push((action, started.elapsed().as_secs_f64()));
+        }
+        pending
+            .into_iter()
+            .rev()
+            .try_fold(union, |union, (image, _)| self.or(union, image))
+    }
+
+    /// One round of an image thread.
+    fn work(
+        mut self,
+        states: u32,
+        jobs: &[Job],
+        mine: &[usize],
+        union: u32,
+        gc_trigger: usize,
+    ) -> Worked {
+        let mut finished = Vec::new();
+        let outcome = self.images(states, jobs, mine, union, gc_trigger, &mut finished);
+        self.home.report(self.st);
+        match outcome {
+            Ok(union) => Worked {
+                union,
+                finished,
+                abort: None,
+            },
+            // The images of this round are lost with the union they were
+            // in: the actions count as not done.
+            Err(abort) => {
+                self.home.store.pause.store(true, Relaxed);
+                Worked {
+                    union,
+                    finished: Vec::new(),
+                    abort: Some(abort),
+                }
+            }
         }
     }
 }
@@ -1294,7 +1728,7 @@ impl Dag for Engine {
     }
 
     fn expand(&self, edge: u32) -> Option<(u32, u32, u32)> {
-        let node = self.nodes[ix(edge >> 1)];
+        let node = self.store.rec(edge >> 1);
         (node.var != TERMINAL).then(|| {
             let complement = edge & 1;
             (node.var, node.low ^ complement, node.high ^ complement)
@@ -1420,8 +1854,7 @@ pub struct NativeManager {
     /// Cache tags of renamings by sorted pair list, so that a renaming
     /// repeated on every image reuses its earlier results.
     renames: HashMap<Vec<(u32, u32)>, u32>,
-    config: Config,
-    pool: Option<Box<ImagePool>>,
+    deal: Option<Deal>,
 }
 
 impl fmt::Debug for NativeManager {
@@ -1453,7 +1886,7 @@ impl NativeManager {
     fn error(&self, abort: Abort) -> BddError {
         match abort {
             Abort::Budget => BddError::NodeBudgetExceeded {
-                budget: self.engine.budget,
+                budget: self.engine.store.budget,
             },
             Abort::Cancelled => BddError::Cancelled,
             Abort::Unordered => BddError::Internal("unordered rename not retried"),
@@ -1466,17 +1899,17 @@ impl NativeManager {
     /// retry, if it runs into the node budget.
     fn run(
         &mut self,
-        mut operation: impl FnMut(&mut Engine) -> Result<u32, Abort>,
+        mut operation: impl FnMut(&mut Solo<'_>) -> Result<u32, Abort>,
     ) -> Result<NativeBdd, BddError> {
-        if self.engine.in_use >= self.engine.gc_trigger {
+        if self.engine.in_use() >= self.engine.gc_trigger {
             self.engine.collect(&self.roots);
         }
-        let mut outcome = operation(&mut self.engine);
+        let mut outcome = operation(&mut self.engine.solo());
         if matches!(outcome, Err(Abort::Budget)) {
-            let before = self.engine.in_use;
+            let before = self.engine.in_use();
             self.engine.collect(&self.roots);
-            if self.engine.in_use < before {
-                outcome = operation(&mut self.engine);
+            if self.engine.in_use() < before {
+                outcome = operation(&mut self.engine.solo());
             }
         }
         match outcome {
@@ -1534,34 +1967,6 @@ impl NativeManager {
         self.run(|engine| engine.product_renamed(f, g, cube, id, &target))
     }
 
-    /// Copy the diagrams of `roots` out of this manager.
-    fn transfer_out(&self, roots: &[&NativeBdd]) -> Result<Transfer, BddError> {
-        let edges = roots
-            .iter()
-            .map(|root| self.edge(root))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(self.engine.export_transfer(&edges))
-    }
-
-    /// Build the diagrams of `transfer` in this manager.
-    fn transfer_in(&mut self, transfer: &Transfer) -> Result<Vec<NativeBdd>, BddError> {
-        if self.engine.in_use >= self.engine.gc_trigger {
-            self.engine.collect(&self.roots);
-        }
-        let mut outcome = self.engine.import_transfer(transfer);
-        if matches!(outcome, Err(Abort::Budget)) {
-            self.engine.collect(&self.roots);
-            outcome = self.engine.import_transfer(transfer);
-        }
-        match outcome {
-            Ok(edges) => Ok(edges
-                .into_iter()
-                .map(|edge| NativeBdd::new(edge, &self.roots))
-                .collect()),
-            Err(abort) => Err(self.error(abort)),
-        }
-    }
-
     /// The image of `states` under `actions`, on this thread.
     fn image_here(
         &mut self,
@@ -1597,110 +2002,139 @@ impl NativeManager {
         Ok(signature)
     }
 
-    /// Worker managers that each hold every action, so that an action can
-    /// move to another worker when the loads drift apart.
-    fn build_pool(
-        &self,
-        actions: &[ImageAction<NativeBdd>],
-        threads: usize,
-        signature: Vec<u32>,
-    ) -> Result<Box<ImagePool>, BddError> {
-        let mut config = self.config.clone();
-        // The workers share the plan the caller made for one manager.
-        let floor = self.engine.gc_threshold.min(MIN_GC_TRIGGER);
-        config.gc_threshold = Some((self.engine.gc_threshold / threads).max(floor));
-        let shift = u8::try_from(threads.next_power_of_two().ilog2()).unwrap_or(0);
-        let cache = u8::try_from(self.engine.max_cache.ilog2()).unwrap_or(MIN_CACHE_LOG2);
-        config.cache_log2 = Some(cache.saturating_sub(shift).max(INITIAL_CACHE_LOG2));
-        let mut roots = Vec::new();
-        for action in actions {
-            roots.push(&action.guard);
-            roots.extend(action.parts.iter().map(|part| &part.relation));
-        }
-        let transfer = self.transfer_out(&roots)?;
-        let mut workers = Vec::with_capacity(threads);
-        let mut loads = Vec::with_capacity(threads);
-        for _ in 0..threads {
-            let mut manager = Self::from_order(self.names.iter().cloned(), config.clone())?;
-            let mut built = manager.transfer_in(&transfer)?.into_iter();
-            let missing = BddError::Internal("transfer lost a root");
-            let mut load = Vec::with_capacity(actions.len());
-            for action in actions {
-                let guard = built.next().ok_or(missing.clone())?;
-                let parts = action
-                    .parts
-                    .iter()
-                    .map(|part| {
-                        Ok(crate::ImagePart {
-                            relation: built.next().ok_or(missing.clone())?,
-                            quantify: part.quantify.clone(),
-                            rename: part.rename.clone(),
-                        })
-                    })
-                    .collect::<Result<Vec<_>, BddError>>()?;
-                load.push(ImageAction { guard, parts });
-            }
-            workers.push(manager);
-            loads.push(load);
-        }
-        Ok(Box::new(ImagePool {
-            workers,
-            loads,
-            signature,
-            _held: roots.into_iter().cloned().collect(),
-            owner: (0..actions.len()).map(|action| action % threads).collect(),
-            cost: vec![0.0; actions.len()],
-            next_deal: FIRST_DEAL_SECONDS,
-        }))
-    }
-
-    /// The image of `states` under the actions of `load` that `owner` gives
-    /// to `worker`, and the seconds each of them took.
-    fn image_owned(
+    /// The actions as edges, cubes and renamings, with handles that keep the
+    /// cubes alive.
+    fn jobs(
         &mut self,
-        states: &NativeBdd,
-        load: &[ImageAction<NativeBdd>],
-        owner: &[usize],
-        worker: usize,
-    ) -> Result<(NativeBdd, Vec<(usize, f64)>), BddError> {
-        let mut union = Union::default();
-        let mut seconds = Vec::new();
-        for (index, action) in load.iter().enumerate() {
-            if owner[index] != worker {
-                continue;
+        actions: &[ImageAction<NativeBdd>],
+    ) -> Result<(Vec<Job>, Vec<NativeBdd>), BddError> {
+        let mut jobs = Vec::with_capacity(actions.len());
+        let mut held = Vec::new();
+        for action in actions {
+            let mut parts = Vec::with_capacity(action.parts.len());
+            for part in &action.parts {
+                let cube = self.var_set(&part.quantify)?;
+                held.push(NativeBdd::new(cube, &self.roots));
+                let (id, target) = self.renaming(&part.rename)?;
+                parts.push(JobPart {
+                    relation: self.edge(&part.relation)?,
+                    cube,
+                    id,
+                    target,
+                });
             }
-            let started = std::time::Instant::now();
-            let image = self.image_here(states, std::slice::from_ref(action))?;
-            union.push(self, image)?;
-            seconds.push((index, started.elapsed().as_secs_f64()));
+            jobs.push(Job {
+                guard: self.edge(&action.guard)?,
+                parts,
+            });
         }
-        Ok((union.finish(self)?, seconds))
+        Ok((jobs, held))
     }
 
-    /// The image of `states` under `actions` on `threads` worker managers.
+    /// The image of `states` under `actions` on `threads` threads that share
+    /// the node store.
     ///
-    /// Each worker computes the union of its actions' images in its own
-    /// manager; the unions are then merged pairwise, also in parallel, and
-    /// the last one is copied back. The function computed does not depend on
-    /// which worker owns which action.
-    fn image_pooled(
+    /// Each thread computes the union of its actions' images with its own
+    /// interpreter and its own slice of the computed cache. Garbage is
+    /// collected between rounds: a thread that sees the node count pass the
+    /// trigger, or runs into the budget, asks the others to stop after their
+    /// current action. The function computed does not depend on which thread
+    /// owns which action.
+    fn image_shared(
         &mut self,
         states: &NativeBdd,
         actions: &[ImageAction<NativeBdd>],
         threads: usize,
     ) -> Result<NativeBdd, BddError> {
         let signature = self.signature(actions)?;
-        let mut pool = match self.pool.take() {
-            Some(pool) if pool.workers.len() == threads && pool.signature == signature => pool,
-            _ => self.build_pool(actions, threads, signature)?,
+        let mut deal = match self.deal.take() {
+            Some(deal) if deal.threads == threads && deal.signature == signature => deal,
+            _ => Deal {
+                signature,
+                _held: actions
+                    .iter()
+                    .flat_map(|action| {
+                        std::iter::once(&action.guard)
+                            .chain(action.parts.iter().map(|part| &part.relation))
+                    })
+                    .cloned()
+                    .collect(),
+                threads,
+                owner: (0..actions.len()).map(|action| action % threads).collect(),
+                cost: vec![0.0; actions.len()],
+                redeal_at: FIRST_DEAL_SECONDS,
+            },
         };
-        let sources = self.transfer_out(&[states])?;
-        let outcome = pool.run(&sources);
-        let merged = outcome.and_then(|image| self.transfer_in(&image));
-        self.pool = Some(pool);
-        merged?
-            .pop()
-            .ok_or(BddError::Internal("transfer lost a root"))
+        let source = self.edge(states)?;
+        let (jobs, _cubes) = self.jobs(actions)?;
+        let var_count = self.names.len();
+        let cancel = self.engine.local.cancel.clone();
+        self.engine
+            .workers
+            .resize_with(threads, || Local::new(var_count, cancel.clone()));
+
+        let mut done = vec![false; actions.len()];
+        // Nodes in use after the last collection that a failed round forced.
+        let mut stuck_at = None;
+        // Each thread's union so far, rooted across collections.
+        let mut unions: Vec<NativeBdd> = (0..threads).map(|_| self.constant(false)).collect();
+        while done.iter().any(|done| !done) {
+            if self.engine.in_use() >= self.engine.gc_trigger {
+                self.engine.collect(&self.roots);
+            }
+            let rounds: Vec<(Vec<usize>, u32)> = unions
+                .iter()
+                .enumerate()
+                .map(|(thread, union)| {
+                    let mine = (0..jobs.len())
+                        .filter(|&action| deal.owner[action] == thread && !done[action])
+                        .collect();
+                    (mine, union.edge)
+                })
+                .collect();
+            let worked = self.engine.round(source, &jobs, &rounds);
+
+            let mut progressed = false;
+            let mut failure = None;
+            for (thread, worked) in worked.into_iter().enumerate() {
+                let Some(worked) = worked else {
+                    self.deal = None;
+                    return Err(BddError::Internal("image thread panicked"));
+                };
+                unions[thread] = NativeBdd::new(worked.union, &self.roots);
+                for (action, seconds) in worked.finished {
+                    done[action] = true;
+                    deal.cost[action] += seconds;
+                    progressed = true;
+                }
+                failure = failure.or(worked.abort);
+            }
+            match failure {
+                None => {}
+                Some(Abort::Budget) => {
+                    // Collect and try again; give up when a round finishes
+                    // no action and starts from no fewer nodes than the
+                    // failed round before it.
+                    self.engine.collect(&self.roots);
+                    let live = self.engine.in_use();
+                    if progressed {
+                        stuck_at = None;
+                    } else if stuck_at.is_some_and(|earlier| live >= earlier) {
+                        return Err(self.error(Abort::Budget));
+                    } else {
+                        stuck_at = Some(live);
+                    }
+                }
+                Some(abort) => return Err(self.error(abort)),
+            }
+        }
+        deal.rebalance();
+        self.deal = Some(deal);
+        let mut union = Union::default();
+        for image in unions {
+            union.push(self, image)?;
+        }
+        union.finish(self)
     }
 
     /// The positive cube of `vars`, as an edge that stays rooted.
@@ -1725,7 +2159,7 @@ impl NativeManager {
 }
 
 /// The positive cube of sorted, distinct `levels`.
-fn positive_cube(engine: &mut Engine, levels: &[u32]) -> Result<u32, Abort> {
+fn positive_cube(engine: &mut Solo<'_>, levels: &[u32]) -> Result<u32, Abort> {
     levels
         .iter()
         .rev()
@@ -1758,8 +2192,7 @@ impl BddManager for NativeManager {
             by_name,
             cubes: HashMap::new(),
             renames: HashMap::new(),
-            config,
-            pool: None,
+            deal: None,
         })
     }
 
@@ -1861,8 +2294,8 @@ impl BddManager for NativeManager {
         self.run(|engine| {
             engine.begin_substitution(id);
             for (&level, &edge) in &replacement {
-                engine.table[ix(level)] = edge;
-                engine.table_max = engine.table_max.max(level);
+                engine.st.table[ix(level)] = edge;
+                engine.st.table_max = engine.st.table_max.max(level);
             }
             engine.execute(Task::Compose(f))
         })
@@ -1934,28 +2367,20 @@ impl BddManager for NativeManager {
         actions: &[ImageAction<NativeBdd>],
         threads: usize,
     ) -> Result<NativeBdd, BddError> {
-        let threads = threads.min(actions.len());
+        let threads = threads.min(actions.len()).min(1 << MIN_CACHE_LOG2);
         if threads > 1 {
-            self.image_pooled(states, actions, threads)
+            self.image_shared(states, actions, threads)
         } else {
             self.image_here(states, actions)
         }
     }
 
     fn stats(&self) -> Stats {
-        let mut stats = Stats {
-            nodes: self.engine.in_use,
-            peak_nodes: self.engine.peak,
+        Stats {
+            nodes: self.engine.in_use(),
+            peak_nodes: self.engine.store.peak.load(Relaxed),
             gc_runs: self.engine.gc_runs,
-        };
-        // The peaks of the image workers need not coincide; their sum bounds
-        // what was held at once.
-        for worker in self.pool.iter().flat_map(|pool| &pool.workers) {
-            stats.nodes += worker.engine.in_use;
-            stats.peak_nodes += worker.engine.peak;
-            stats.gc_runs += worker.engine.gc_runs;
         }
-        stats
     }
 
     fn collect_garbage(&mut self) {
