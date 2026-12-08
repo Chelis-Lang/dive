@@ -81,8 +81,48 @@ const OP_MASK: u32 = 0xF;
 /// Largest renaming tag that fits beside `OP_IMAGE`.
 const MAX_IMAGE_ID: u32 = (1 << 28) - 1;
 
-/// One arena slot. A slot is written by the thread that claimed it and read
-/// by others only after it is linked into a bucket.
+/// One slot of the plain arena.
+#[derive(Clone, Copy)]
+struct PlainNode {
+    var: u32,
+    low: u32,
+    high: u32,
+    /// Next node in the unique-table bucket, or next free slot.
+    next: u32,
+}
+
+/// The node arena and unique table of a manager whose images run on one
+/// thread: plain memory, one owner.
+struct Plain {
+    nodes: Vec<PlainNode>,
+    /// Unique table: head node of each bucket, 0 for none.
+    buckets: Vec<u32>,
+    free_head: u32,
+    in_use: usize,
+    peak: usize,
+    budget: usize,
+}
+
+impl Plain {
+    fn rebuild_buckets(&mut self, size: usize) {
+        self.buckets.clear();
+        self.buckets.resize(size, 0);
+        let mask = size - 1;
+        for index in 1..self.nodes.len() {
+            let node = self.nodes[index];
+            if node.var == FREE {
+                continue;
+            }
+            let bucket = slot(hash3(node.var, node.low, node.high), mask);
+            self.nodes[index].next = self.buckets[bucket];
+            // The arena never exceeds MAX_NODES, so the index fits.
+            self.buckets[bucket] = u32::try_from(index).unwrap_or(0);
+        }
+    }
+}
+
+/// One slot of the shared arena. A slot is written by the thread that claimed
+/// it and read by others only after it is linked into a bucket.
 struct Node {
     var: AtomicU32,
     low: AtomicU32,
@@ -124,7 +164,7 @@ struct NodeRec {
     high: u32,
 }
 
-/// The node arena and the unique table: everything image threads share.
+/// The node arena and the unique table that image threads share.
 struct Store {
     /// Segments of `SEGMENT` slots, made when a block in them is claimed.
     segments: Box<[OnceLock<Box<[Node; SEGMENT]>>; SEGMENTS]>,
@@ -218,6 +258,36 @@ impl Store {
         None
     }
 
+    /// A slot for a new node: one the interpreter `st` has claimed, else a
+    /// chain of free slots, else a fresh block of the arena.
+    fn claim(&self, st: &mut Local) -> Result<u32, Abort> {
+        if st.returned != 0 {
+            return Ok(std::mem::take(&mut st.returned));
+        }
+        if st.free == 0 && st.block_next == st.block_end {
+            if let Some(chain) = self.free_chains().pop() {
+                st.free = chain;
+            } else {
+                let start = self.bump.fetch_add(BLOCK, Relaxed);
+                if ix(start) + ix(BLOCK) > self.capacity {
+                    self.bump.fetch_sub(BLOCK, Relaxed);
+                    return Err(Abort::Budget);
+                }
+                self.node_in_new_segment(start);
+                st.block_next = start;
+                st.block_end = start + BLOCK;
+            }
+        }
+        if st.free != 0 {
+            let index = st.free;
+            st.free = self.node(index).next.load(Relaxed);
+            return Ok(index);
+        }
+        let index = st.block_next;
+        st.block_next += 1;
+        Ok(index)
+    }
+
     fn free_chains(&self) -> std::sync::MutexGuard<'_, Vec<u32>> {
         self.free_chains
             .lock()
@@ -295,17 +365,122 @@ impl Local {
     }
 }
 
-/// How an interpreter reaches the store and its cache: alone, or as one of
-/// the threads of an image.
+/// How an interpreter reaches the nodes and its computed cache.
 trait Home {
+    /// The variable of the node at `index`.
+    fn var(&self, index: u32) -> u32;
+
+    fn rec(&self, index: u32) -> NodeRec;
+
+    /// The high child of the node at `index`.
+    fn high(&self, index: u32) -> u32;
+
+    fn cache(&self) -> &[CacheEntry];
+
+    fn cache_mut(&mut self) -> &mut [CacheEntry];
+
+    /// The index of the node `(var, low, high)`, which is made if the unique
+    /// table does not hold it. `high` is a regular edge.
+    fn node(&mut self, local: &mut Local, var: u32, low: u32, high: u32) -> Result<u32, Abort>;
+}
+
+/// A plain store and the cache of its one interpreter.
+struct Single {
+    store: Plain,
+    cache: Vec<CacheEntry>,
+    max_cache: usize,
+}
+
+impl Home for Single {
+    #[inline]
+    fn var(&self, index: u32) -> u32 {
+        self.store.nodes[ix(index)].var
+    }
+
+    #[inline]
+    fn rec(&self, index: u32) -> NodeRec {
+        let node = &self.store.nodes[ix(index)];
+        NodeRec {
+            var: node.var,
+            low: node.low,
+            high: node.high,
+        }
+    }
+
+    #[inline]
+    fn high(&self, index: u32) -> u32 {
+        self.store.nodes[ix(index)].high
+    }
+
+    #[inline]
+    fn cache(&self) -> &[CacheEntry] {
+        &self.cache
+    }
+
+    #[inline]
+    fn cache_mut(&mut self) -> &mut [CacheEntry] {
+        &mut self.cache
+    }
+
+    fn node(&mut self, _local: &mut Local, var: u32, low: u32, high: u32) -> Result<u32, Abort> {
+        let store = &mut self.store;
+        let bucket = slot(hash3(var, low, high), store.buckets.len() - 1);
+        let mut index = store.buckets[bucket];
+        while index != 0 {
+            let node = &store.nodes[ix(index)];
+            if node.var == var && node.low == low && node.high == high {
+                return Ok(index);
+            }
+            index = node.next;
+        }
+        if store.in_use >= store.budget {
+            return Err(Abort::Budget);
+        }
+        let record = PlainNode {
+            var,
+            low,
+            high,
+            next: store.buckets[bucket],
+        };
+        let index = if store.free_head == 0 {
+            let index = u32::try_from(store.nodes.len())
+                .ok()
+                .filter(|&index| ix(index) < MAX_NODES)
+                .ok_or(Abort::Budget)?;
+            store.nodes.push(record);
+            index
+        } else {
+            let index = store.free_head;
+            store.free_head = store.nodes[ix(index)].next;
+            store.nodes[ix(index)] = record;
+            index
+        };
+        store.buckets[bucket] = index;
+        store.in_use += 1;
+        store.peak = store.peak.max(store.in_use);
+        if store.in_use > store.buckets.len() {
+            store.rebuild_buckets(store.buckets.len() * 2);
+        }
+        // Keep about one cache entry per node: results are reused across
+        // operations, between one frontier's image and the next.
+        if store.in_use > self.cache.len() && self.cache.len() < self.max_cache {
+            grow_cache(&mut self.cache, self.max_cache);
+        }
+        Ok(index)
+    }
+}
+
+/// How an interpreter reaches the shared store and its cache: alone, or as
+/// one of the threads of an image.
+trait Reach {
     /// No other interpreter is running.
     const ALONE: bool;
 
     fn store(&self) -> &Store;
 
-    fn cache(&self) -> &[CacheEntry];
+    fn entries(&self) -> &[CacheEntry];
 
-    fn cache_mut(&mut self) -> &mut [CacheEntry];
+    fn entries_mut(&mut self) -> &mut [CacheEntry];
 
     /// Count one new node, unless the budget is spent.
     fn count(&mut self, local: &mut Local) -> Result<(), Abort>;
@@ -317,29 +492,105 @@ trait Home {
     fn settle(&mut self);
 }
 
-/// Exclusive access: the tables can grow during an operation.
-struct Alone<'a> {
-    store: &'a mut Store,
-    cache: &'a mut Vec<CacheEntry>,
-    max_cache: usize,
-}
-
-impl Home for Alone<'_> {
-    const ALONE: bool = true;
+impl<R: Reach> Home for R {
+    #[inline]
+    fn var(&self, index: u32) -> u32 {
+        self.store().var(index)
+    }
 
     #[inline]
-    fn store(&self) -> &Store {
-        self.store
+    fn rec(&self, index: u32) -> NodeRec {
+        self.store().rec(index)
+    }
+
+    #[inline]
+    fn high(&self, index: u32) -> u32 {
+        self.store().node(index).high.load(Relaxed)
     }
 
     #[inline]
     fn cache(&self) -> &[CacheEntry] {
-        self.cache
+        self.entries()
     }
 
     #[inline]
     fn cache_mut(&mut self) -> &mut [CacheEntry] {
-        self.cache
+        self.entries_mut()
+    }
+
+    fn node(&mut self, local: &mut Local, var: u32, low: u32, high: u32) -> Result<u32, Abort> {
+        let store = self.store();
+        let at = slot(hash3(var, low, high), store.buckets.len() - 1);
+        let mut head = store.buckets[at].load(Acquire);
+        if let Some(index) = store.find(head, 0, var, low, high) {
+            return Ok(index);
+        }
+        self.count(local)?;
+        let store = self.store();
+        let index = match store.claim(local) {
+            Ok(index) => index,
+            Err(abort) => {
+                self.uncount(local);
+                return Err(abort);
+            }
+        };
+        let node = store.node(index);
+        node.var.store(var, Relaxed);
+        node.low.store(low, Relaxed);
+        node.high.store(high, Relaxed);
+        let bucket = &store.buckets[at];
+        loop {
+            node.next.store(head, Relaxed);
+            if R::ALONE {
+                bucket.store(index, Relaxed);
+                break;
+            }
+            // The release makes the three fields visible to whoever reads
+            // the bucket from now on.
+            match bucket.compare_exchange(head, index, AcqRel, Acquire) {
+                Ok(_) => break,
+                Err(now) => {
+                    // Other threads linked nodes in front of `head`. If one
+                    // of them is this node, the slot goes back unused.
+                    if let Some(found) = store.find(now, head, var, low, high) {
+                        node.var.store(FREE, Relaxed);
+                        local.returned = index;
+                        self.uncount(local);
+                        return Ok(found);
+                    }
+                    head = now;
+                }
+            }
+        }
+        self.settle();
+        Ok(index)
+    }
+}
+
+/// The shared store and the whole cache, between two images: the tables can
+/// grow during an operation.
+struct Alone {
+    store: Store,
+    cache: Vec<CacheEntry>,
+    max_cache: usize,
+}
+
+impl Reach for Alone {
+    const ALONE: bool = true;
+
+    #[inline]
+    fn store(&self) -> &Store {
+        &self.store
+    }
+
+    #[inline]
+    fn entries(&self) -> &[CacheEntry] {
+        &self.cache
+    }
+
+    #[inline]
+    fn entries_mut(&mut self) -> &mut [CacheEntry] {
+        &mut self.cache
     }
 
     #[inline]
@@ -369,7 +620,7 @@ impl Home for Alone<'_> {
         // Keep about one cache entry per node: results are reused across
         // operations, between one frontier's image and the next.
         if in_use > self.cache.len() && self.cache.len() < self.max_cache {
-            grow_cache(self.cache, self.max_cache);
+            grow_cache(&mut self.cache, self.max_cache);
         }
     }
 }
@@ -392,7 +643,7 @@ impl Shared<'_> {
     }
 }
 
-impl Home for Shared<'_> {
+impl Reach for Shared<'_> {
     const ALONE: bool = false;
 
     #[inline]
@@ -401,12 +652,12 @@ impl Home for Shared<'_> {
     }
 
     #[inline]
-    fn cache(&self) -> &[CacheEntry] {
+    fn entries(&self) -> &[CacheEntry] {
         self.cache
     }
 
     #[inline]
-    fn cache_mut(&mut self) -> &mut [CacheEntry] {
+    fn entries_mut(&mut self) -> &mut [CacheEntry] {
         self.cache
     }
 
@@ -548,24 +799,21 @@ fn hash3(a: u32, b: u32, c: u32) -> u64 {
 }
 
 /// An interpreter at work: its own state and the way it reaches the store.
-struct Run<'a, H> {
+struct Run<H> {
     home: H,
-    st: &'a mut Local,
+    st: Local,
 }
 
-/// The interpreter of an operation outside an image: alone on the store.
-type Solo<'a> = Run<'a, Alone<'a>>;
-
-impl<H: Home> Run<'_, H> {
+impl<H: Home> Run<H> {
     #[inline]
     fn level(&self, edge: u32) -> u32 {
-        self.home.store().var(edge >> 1)
+        self.home.var(edge >> 1)
     }
 
     /// The node `edge` points to.
     #[inline]
     fn rec(&self, edge: u32) -> NodeRec {
-        self.home.store().rec(edge >> 1)
+        self.home.rec(edge >> 1)
     }
 
     /// Cofactors of `edge`, whose node is `node`, for the variable at
@@ -588,7 +836,7 @@ impl<H: Home> Run<'_, H> {
     /// The rest of a positive cube below its top variable.
     #[inline]
     fn cube_rest(&self, cube: u32) -> u32 {
-        self.home.store().node(cube >> 1).high.load(Relaxed)
+        self.home.high(cube >> 1)
     }
 
     /// Drop the leading cube variables above `level`.
@@ -600,86 +848,14 @@ impl<H: Home> Run<'_, H> {
         cube
     }
 
-    /// A slot for a new node: one this interpreter has claimed, else a chain
-    /// of free slots, else a fresh block of the arena.
-    fn claim(&mut self) -> Result<u32, Abort> {
-        let store = self.home.store();
-        let st = &mut *self.st;
-        if st.returned != 0 {
-            return Ok(std::mem::take(&mut st.returned));
-        }
-        if st.free == 0 && st.block_next == st.block_end {
-            if let Some(chain) = store.free_chains().pop() {
-                st.free = chain;
-            } else {
-                let start = store.bump.fetch_add(BLOCK, Relaxed);
-                if ix(start) + ix(BLOCK) > store.capacity {
-                    store.bump.fetch_sub(BLOCK, Relaxed);
-                    return Err(Abort::Budget);
-                }
-                store.node_in_new_segment(start);
-                st.block_next = start;
-                st.block_end = start + BLOCK;
-            }
-        }
-        if st.free != 0 {
-            let index = st.free;
-            st.free = store.node(index).next.load(Relaxed);
-            return Ok(index);
-        }
-        let index = st.block_next;
-        st.block_next += 1;
-        Ok(index)
-    }
-
     fn make(&mut self, var: u32, low: u32, high: u32) -> Result<u32, Abort> {
         if low == high {
             return Ok(low);
         }
         let complement = high & 1;
-        let (low, high) = (low ^ complement, high ^ complement);
-        let store = self.home.store();
-        let at = slot(hash3(var, low, high), store.buckets.len() - 1);
-        let mut head = store.buckets[at].load(Acquire);
-        if let Some(index) = store.find(head, 0, var, low, high) {
-            return Ok((index << 1) | complement);
-        }
-        self.home.count(self.st)?;
-        let index = match self.claim() {
-            Ok(index) => index,
-            Err(abort) => {
-                self.home.uncount(self.st);
-                return Err(abort);
-            }
-        };
-        let store = self.home.store();
-        let node = store.node(index);
-        node.var.store(var, Relaxed);
-        node.low.store(low, Relaxed);
-        node.high.store(high, Relaxed);
-        let bucket = &store.buckets[at];
-        loop {
-            node.next.store(head, Relaxed);
-            if H::ALONE {
-                bucket.store(index, Relaxed);
-                break;
-            }
-            match bucket.compare_exchange(head, index, AcqRel, Acquire) {
-                Ok(_) => break,
-                Err(now) => {
-                    // Other threads linked nodes in front of `head`. If one
-                    // of them is this node, the slot goes back unused.
-                    if let Some(found) = store.find(now, head, var, low, high) {
-                        node.var.store(FREE, Relaxed);
-                        self.st.returned = index;
-                        self.home.uncount(self.st);
-                        return Ok((found << 1) | complement);
-                    }
-                    head = now;
-                }
-            }
-        }
-        self.home.settle();
+        let index = self
+            .home
+            .node(&mut self.st, var, low ^ complement, high ^ complement)?;
         Ok((index << 1) | complement)
     }
 
@@ -1325,7 +1501,7 @@ impl<H: Home> Run<'_, H> {
         if let Some(result) = self.cached(op, f, self.st.call_id, 0) {
             return self.st.values.push(result ^ complement);
         }
-        let node = self.home.store().rec(f >> 1);
+        let node = self.home.rec(f >> 1);
         if complement == 1 {
             self.st.tasks.push(Task::Not);
         }
@@ -1348,14 +1524,192 @@ impl<H: Home> Run<'_, H> {
     }
 }
 
-/// The store, the computed cache and the interpreters that work on them.
-struct Engine {
-    store: Store,
-    cache: Vec<CacheEntry>,
-    max_cache: usize,
-    /// The interpreter of every operation outside an image.
-    local: Local,
-    /// The interpreters of the image threads.
+/// A store with its cache, as the engine sees them between two operations.
+trait Owner: Home {
+    type Store: Arena;
+
+    fn arena(&self) -> &Self::Store;
+
+    fn arena_mut(&mut self) -> &mut Self::Store;
+}
+
+impl Owner for Single {
+    type Store = Plain;
+
+    fn arena(&self) -> &Plain {
+        &self.store
+    }
+
+    fn arena_mut(&mut self) -> &mut Plain {
+        &mut self.store
+    }
+}
+
+impl Owner for Alone {
+    type Store = Store;
+
+    fn arena(&self) -> &Store {
+        &self.store
+    }
+
+    fn arena_mut(&mut self) -> &mut Store {
+        &mut self.store
+    }
+}
+
+/// A node store as the engine sees it between two operations.
+trait Arena {
+    fn rec(&self, index: u32) -> NodeRec;
+
+    fn in_use(&self) -> usize;
+
+    fn peak(&self) -> usize;
+
+    fn budget(&self) -> usize;
+
+    /// One past the last slot of the arena.
+    fn end(&self) -> u32;
+
+    /// Free every slot whose bit in `marked` is clear and size the unique
+    /// table for the rest. Returns the number of nodes left.
+    fn sweep(&mut self, marked: &[u64]) -> usize;
+}
+
+impl Arena for Plain {
+    fn rec(&self, index: u32) -> NodeRec {
+        let node = &self.nodes[ix(index)];
+        NodeRec {
+            var: node.var,
+            low: node.low,
+            high: node.high,
+        }
+    }
+
+    fn in_use(&self) -> usize {
+        self.in_use
+    }
+
+    fn peak(&self) -> usize {
+        self.peak
+    }
+
+    fn budget(&self) -> usize {
+        self.budget
+    }
+
+    fn end(&self) -> u32 {
+        // The arena never exceeds MAX_NODES.
+        u32::try_from(self.nodes.len()).unwrap_or(u32::MAX)
+    }
+
+    fn sweep(&mut self, marked: &[u64]) -> usize {
+        let mut live = 0;
+        for index in 1..self.nodes.len() {
+            if marked[index / 64] & (1u64 << (index % 64)) == 0 {
+                self.nodes[index].var = FREE;
+            } else {
+                live += 1;
+            }
+        }
+        // Release a free tail so a shrunken diagram also shrinks the arena.
+        while self.nodes.last().is_some_and(|node| node.var == FREE) {
+            self.nodes.pop();
+        }
+        self.free_head = 0;
+        for index in (1..self.nodes.len()).rev() {
+            if self.nodes[index].var == FREE {
+                self.nodes[index].next = self.free_head;
+                self.free_head = u32::try_from(index).unwrap_or(0);
+            }
+        }
+        if self.nodes.capacity() > self.nodes.len() * 2 {
+            self.nodes.shrink_to_fit();
+        }
+        self.in_use = live;
+        self.rebuild_buckets(live.next_power_of_two().max(1 << 10));
+        live
+    }
+}
+
+impl Arena for Store {
+    fn rec(&self, index: u32) -> NodeRec {
+        Store::rec(self, index)
+    }
+
+    fn in_use(&self) -> usize {
+        self.in_use.load(Relaxed)
+    }
+
+    fn peak(&self) -> usize {
+        self.peak.load(Relaxed)
+    }
+
+    fn budget(&self) -> usize {
+        self.budget
+    }
+
+    fn end(&self) -> u32 {
+        self.bump.load(Relaxed)
+    }
+
+    fn sweep(&mut self, marked: &[u64]) -> usize {
+        let is_marked = |index: u32| marked[ix(index) / 64] & (1u64 << (index % 64)) != 0;
+        let old_end = *self.bump.get_mut();
+        let mut live = 0;
+        let mut top = 0;
+        for index in 1..old_end {
+            if is_marked(index) {
+                live += 1;
+                top = index;
+            }
+        }
+        // Release a free tail so a shrunken diagram also shrinks the arena.
+        let end = (top / BLOCK + 1) * BLOCK;
+        let first_unused = ix(end).div_ceil(SEGMENT);
+        for segment in self.segments.iter_mut().skip(first_unused) {
+            if segment.take().is_none() {
+                break;
+            }
+        }
+        // Slots past the new end are claimed as unused ones next time.
+        let kept = u32::try_from(first_unused * SEGMENT).unwrap_or(u32::MAX);
+        for index in end..old_end.min(kept) {
+            self.node(index).var.store(FREE, Relaxed);
+        }
+        *self.bump.get_mut() = end;
+        // Chain the free slots, lowest indices in the chain claimed first.
+        let mut chains = Vec::new();
+        let (mut head, mut length) = (0, 0);
+        for index in (1..end).rev() {
+            if is_marked(index) {
+                continue;
+            }
+            let node = self.node(index);
+            node.var.store(FREE, Relaxed);
+            node.next.store(head, Relaxed);
+            head = index;
+            length += 1;
+            if length == BLOCK {
+                chains.push(head);
+                (head, length) = (0, 0);
+            }
+        }
+        if head != 0 {
+            chains.push(head);
+        }
+        *self.free_chains() = chains;
+        *self.in_use.get_mut() = live;
+        self.rebuild_buckets(live.next_power_of_two().max(1 << 10));
+        live
+    }
+}
+
+/// A store, the computed cache and the interpreters that work on them.
+struct Engine<H> {
+    /// The interpreter of every operation outside an image, with the store
+    /// and the cache.
+    run: Run<H>,
+    /// The state of the image threads' interpreters.
     workers: Vec<Local>,
     next_id: u32,
     gc_trigger: usize,
@@ -1363,25 +1717,37 @@ struct Engine {
     gc_runs: u64,
 }
 
-impl Engine {
+impl Engine<Single> {
     fn new(var_count: usize, config: &Config) -> Self {
         let max_cache = config
             .planned_cache_entries(size_of::<CacheEntry>(), DEFAULT_MAX_CACHE_LOG2)
             .clamp(1 << MIN_CACHE_LOG2, 1 << 30);
         let gc_threshold = config.planned_gc_threshold(NODE_BYTES, MIN_GC_TRIGGER);
-        let budget = config
-            .node_budget
-            .unwrap_or(MAX_NODES - 1)
-            .min(MAX_NODES - 1);
-        let mut local = Local::new(var_count, config.cancel.clone());
-        // The first block is claimed at creation; slot 0 is the terminal.
-        local.block_next = 1;
-        local.block_end = BLOCK;
+        let store = Plain {
+            nodes: vec![PlainNode {
+                var: TERMINAL,
+                low: TRUE,
+                high: TRUE,
+                next: 0,
+            }],
+            buckets: vec![0; 1 << 10],
+            free_head: 0,
+            in_use: 0,
+            peak: 0,
+            budget: config
+                .node_budget
+                .unwrap_or(MAX_NODES - 1)
+                .min(MAX_NODES - 1),
+        };
         Self {
-            store: Store::new(budget),
-            cache: vec![CacheEntry::default(); (1 << INITIAL_CACHE_LOG2).min(max_cache)],
-            max_cache,
-            local,
+            run: Run {
+                home: Single {
+                    store,
+                    cache: vec![CacheEntry::default(); (1 << INITIAL_CACHE_LOG2).min(max_cache)],
+                    max_cache,
+                },
+                st: Local::new(var_count, config.cancel.clone()),
+            },
             workers: Vec::new(),
             next_id: 0,
             gc_trigger: gc_threshold.min(
@@ -1394,20 +1760,70 @@ impl Engine {
         }
     }
 
+    /// The same engine on a store that image threads can share. Every node
+    /// keeps its index, so handles and computed results stay valid.
+    fn share(&mut self) -> Engine<Alone> {
+        let plain = &mut self.run.home.store;
+        let store = Store::new(plain.budget);
+        let mut local = std::mem::replace(&mut self.run.st, Local::new(0, None));
+        let len = plain.end();
+        let end = len.div_ceil(BLOCK).max(1) * BLOCK;
+        for (index, from) in (0..len).zip(&plain.nodes) {
+            let node = if index.is_multiple_of(1 << SEGMENT_LOG2) {
+                store.node_in_new_segment(index)
+            } else {
+                store.node(index)
+            };
+            node.var.store(from.var, Relaxed);
+            node.low.store(from.low, Relaxed);
+            node.high.store(from.high, Relaxed);
+            node.next.store(from.next, Relaxed);
+        }
+        store.node_in_new_segment(end - 1);
+        store.bump.store(end, Relaxed);
+        // The slots between the two ends were never used.
+        local.block_next = len;
+        local.block_end = end;
+        local.free = plain.free_head;
+        store.in_use.store(plain.in_use, Relaxed);
+        store.peak.store(plain.peak, Relaxed);
+        let mut engine = Engine {
+            run: Run {
+                home: Alone {
+                    store,
+                    cache: std::mem::take(&mut self.run.home.cache),
+                    max_cache: self.run.home.max_cache,
+                },
+                st: local,
+            },
+            workers: Vec::new(),
+            next_id: self.next_id,
+            gc_trigger: self.gc_trigger,
+            gc_threshold: self.gc_threshold,
+            gc_runs: self.gc_runs,
+        };
+        *plain = Plain {
+            nodes: Vec::new(),
+            buckets: Vec::new(),
+            free_head: 0,
+            in_use: 0,
+            peak: 0,
+            budget: 0,
+        };
+        let buckets = engine.in_use().next_power_of_two().max(1 << 10);
+        engine.run.home.store.rebuild_buckets(buckets);
+        engine
+    }
+}
+
+impl<H: Owner> Engine<H> {
     fn in_use(&self) -> usize {
-        self.store.in_use.load(Relaxed)
+        self.run.home.arena().in_use()
     }
 
-    /// The interpreter for one operation with the store to itself.
-    fn solo(&mut self) -> Solo<'_> {
-        Run {
-            home: Alone {
-                store: &mut self.store,
-                cache: &mut self.cache,
-                max_cache: self.max_cache,
-            },
-            st: &mut self.local,
-        }
+    /// Whether enough garbage may have accumulated to collect it.
+    fn due(&self) -> bool {
+        self.in_use() >= self.gc_trigger
     }
 
     /// A cache tag no earlier rename or compose has used. Returns `true` as
@@ -1416,18 +1832,69 @@ impl Engine {
         self.next_id = self.next_id.wrapping_add(1);
         let wrapped = self.next_id == 0;
         if wrapped {
-            self.cache.fill(CacheEntry::default());
+            self.run.home.cache_mut().fill(CacheEntry::default());
             self.next_id = 1;
         }
         (self.next_id, wrapped)
     }
 
+    fn collect(&mut self, roots: &Roots) {
+        let mut marked = vec![0u64; ix(self.run.home.arena().end()) / 64 + 1];
+        let mut stack: Vec<u32> = roots.lock().keys().copied().collect();
+        while let Some(index) = stack.pop() {
+            let word = &mut marked[ix(index) / 64];
+            let bit = 1u64 << (index % 64);
+            if index == 0 || *word & bit != 0 {
+                continue;
+            }
+            *word |= bit;
+            let node = self.run.home.arena().rec(index);
+            stack.push(node.low >> 1);
+            stack.push(node.high >> 1);
+        }
+        // Keep computed results whose operands and result all survive.
+        let survives = |edge: u32| {
+            let index = edge >> 1;
+            index == 0 || marked[ix(index) / 64] & (1u64 << (index % 64)) != 0
+        };
+        for entry in self.run.home.cache_mut() {
+            let keep = match entry.op & OP_MASK {
+                OP_AND | OP_XOR | OP_EXIST => survives(entry.a) && survives(entry.b),
+                OP_ITE | OP_AND_EXISTS | OP_IMAGE => {
+                    survives(entry.a) && survives(entry.b) && survives(entry.c)
+                }
+                // The second operand is the tag of a substitution.
+                OP_RENAME | OP_COMPOSE => survives(entry.a),
+                _ => false,
+            };
+            if !(keep && survives(entry.result)) {
+                *entry = CacheEntry::default();
+            }
+        }
+        let live = self.run.home.arena_mut().sweep(&marked);
+        // The slots the interpreters had claimed are free ones now.
+        self.run.st.forget_slots();
+        for worker in &mut self.workers {
+            worker.forget_slots();
+        }
+        self.gc_trigger = (live * 2).max(self.gc_threshold);
+        let budget = self.run.home.arena().budget();
+        if self.gc_trigger > budget {
+            // Collect before the budget does it the expensive way, by
+            // aborting an operation, but not on every operation.
+            self.gc_trigger = (budget - budget / 8).max(live + budget / 16);
+        }
+        self.gc_runs += 1;
+    }
+}
+
+impl Engine<Alone> {
     /// Size the unique table for the nodes in use, as an operation alone on
     /// the store does while it runs: the threads of an image cannot.
     fn make_room(&mut self) {
         let wanted = self.in_use().next_power_of_two();
-        if self.store.buckets.len() < wanted {
-            self.store.rebuild_buckets(wanted);
+        if self.run.home.store.buckets.len() < wanted {
+            self.run.home.store.rebuild_buckets(wanted);
         }
     }
 
@@ -1442,25 +1909,30 @@ impl Engine {
     ) -> Vec<Result<Worked, BddError>> {
         self.make_room();
         let gc_trigger = self.gc_trigger;
-        *self.store.pause.get_mut() = false;
-        let store = &self.store;
-        let slice = self.cache.len() / rounds.len().max(1);
-        std::thread::scope(|scope| {
-            let handles: Vec<_> = self
-                .workers
+        let home = &mut self.run.home;
+        *home.store.pause.get_mut() = false;
+        let store = &home.store;
+        let slice = home.cache.len() / rounds.len().max(1);
+        let workers = &mut self.workers;
+        let worked: Vec<Result<Worked, BddError>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = workers
                 .iter_mut()
-                .zip(self.cache.chunks_mut(slice))
+                .zip(home.cache.chunks_mut(slice))
                 .zip(rounds)
                 .map(|((st, cache), round)| {
                     if round.mine.is_empty() && round.other.is_none() {
                         return Err(round.union);
                     }
                     Ok(std::thread::Builder::new().spawn_scoped(scope, move || {
-                        let run = Run {
+                        // The interpreter's state moves into the thread and
+                        // back; a panic leaves an empty one behind.
+                        let mut run = Run {
                             home: Shared { store, cache },
-                            st,
+                            st: std::mem::replace(st, Local::new(0, None)),
                         };
-                        run.work(source, jobs, round, gc_trigger)
+                        let worked = run.work(source, jobs, round, gc_trigger);
+                        *st = run.st;
+                        worked
                     }))
                 })
                 .collect();
@@ -1479,103 +1951,12 @@ impl Engine {
                     }),
                 })
                 .collect()
-        })
-    }
-
-    fn collect(&mut self, roots: &Roots) {
-        let old_end = *self.store.bump.get_mut();
-        let end = old_end;
-        let mut marked = vec![0u64; ix(end) / 64 + 1];
-        let mut stack: Vec<u32> = roots.lock().keys().copied().collect();
-        while let Some(index) = stack.pop() {
-            let word = &mut marked[ix(index) / 64];
-            let bit = 1u64 << (index % 64);
-            if index == 0 || *word & bit != 0 {
-                continue;
-            }
-            *word |= bit;
-            let node = self.store.rec(index);
-            stack.push(node.low >> 1);
-            stack.push(node.high >> 1);
+        });
+        if worked.iter().any(Result::is_err) {
+            // Fresh interpreters next time.
+            self.workers.clear();
         }
-        // Keep computed results whose operands and result all survive.
-        let survives = |edge: u32| {
-            let index = edge >> 1;
-            index == 0 || marked[ix(index) / 64] & (1u64 << (index % 64)) != 0
-        };
-        for entry in &mut self.cache {
-            let keep = match entry.op & OP_MASK {
-                OP_AND | OP_XOR | OP_EXIST => survives(entry.a) && survives(entry.b),
-                OP_ITE | OP_AND_EXISTS | OP_IMAGE => {
-                    survives(entry.a) && survives(entry.b) && survives(entry.c)
-                }
-                // The second operand is the tag of a substitution.
-                OP_RENAME | OP_COMPOSE => survives(entry.a),
-                _ => false,
-            };
-            if !(keep && survives(entry.result)) {
-                *entry = CacheEntry::default();
-            }
-        }
-        let is_marked = |index: u32| marked[ix(index) / 64] & (1u64 << (index % 64)) != 0;
-        let mut live = 0;
-        let mut top = 0;
-        for index in 1..end {
-            if is_marked(index) {
-                live += 1;
-                top = index;
-            }
-        }
-        // Release a free tail so a shrunken diagram also shrinks the arena.
-        let end = (top / BLOCK + 1) * BLOCK;
-        let first_unused = ix(end).div_ceil(SEGMENT);
-        for segment in self.store.segments.iter_mut().skip(first_unused) {
-            if segment.take().is_none() {
-                break;
-            }
-        }
-        // Slots past the new end are claimed as unused ones next time.
-        let kept = u32::try_from(first_unused * SEGMENT).unwrap_or(u32::MAX);
-        for index in end..old_end.min(kept) {
-            self.store.node(index).var.store(FREE, Relaxed);
-        }
-        *self.store.bump.get_mut() = end;
-        // Chain the free slots, lowest indices in the chain claimed first.
-        let mut chains = Vec::new();
-        let (mut head, mut length) = (0, 0);
-        for index in (1..end).rev() {
-            if is_marked(index) {
-                continue;
-            }
-            let node = self.store.node(index);
-            node.var.store(FREE, Relaxed);
-            node.next.store(head, Relaxed);
-            head = index;
-            length += 1;
-            if length == BLOCK {
-                chains.push(head);
-                (head, length) = (0, 0);
-            }
-        }
-        if head != 0 {
-            chains.push(head);
-        }
-        *self.store.free_chains() = chains;
-        self.local.forget_slots();
-        for worker in &mut self.workers {
-            worker.forget_slots();
-        }
-        *self.store.in_use.get_mut() = live;
-        let size = live.next_power_of_two().max(1 << 10);
-        self.store.rebuild_buckets(size);
-        self.gc_trigger = (live * 2).max(self.gc_threshold);
-        let budget = self.store.budget;
-        if self.gc_trigger > budget {
-            // Collect before the budget does it the expensive way, by
-            // aborting an operation, but not on every operation.
-            self.gc_trigger = (budget - budget / 8).max(live + budget / 16);
-        }
-        self.gc_runs += 1;
+        worked
     }
 }
 
@@ -1652,7 +2033,7 @@ struct Worked {
     abort: Option<Abort>,
 }
 
-impl Run<'_, Shared<'_>> {
+impl Run<Shared<'_>> {
     fn or(&mut self, f: u32, g: u32) -> Result<u32, Abort> {
         Ok(self.execute(Task::And(f ^ 1, g ^ 1))? ^ 1)
     }
@@ -1707,7 +2088,7 @@ impl Run<'_, Shared<'_>> {
     }
 
     /// One round of an image thread.
-    fn work(mut self, states: u32, jobs: &[Job], round: &Round, gc_trigger: usize) -> Worked {
+    fn work(&mut self, states: u32, jobs: &[Job], round: &Round, gc_trigger: usize) -> Worked {
         let union = round.union;
         let mut finished = Vec::new();
         let outcome = self
@@ -1716,7 +2097,7 @@ impl Run<'_, Shared<'_>> {
                 Some(other) => self.or(union, other),
                 None => Ok(union),
             });
-        self.home.report(self.st);
+        self.home.report(&mut self.st);
         match outcome {
             Ok(union) => Worked {
                 union,
@@ -1737,7 +2118,46 @@ impl Run<'_, Shared<'_>> {
     }
 }
 
-impl Dag for Engine {
+/// The engine of a manager: on the plain store until an image first asks for
+/// more than one thread, on the shared store from then on.
+enum Engines {
+    Plain(Engine<Single>),
+    Shared(Engine<Alone>),
+}
+
+/// The same expression on whichever engine the manager has.
+macro_rules! on_engine {
+    ($engines:expr, $engine:ident => $body:expr) => {
+        match $engines {
+            Engines::Plain($engine) => $body,
+            Engines::Shared($engine) => $body,
+        }
+    };
+}
+
+impl Engines {
+    fn in_use(&self) -> usize {
+        on_engine!(self, engine => engine.in_use())
+    }
+
+    fn budget(&self) -> usize {
+        on_engine!(self, engine => engine.run.home.arena().budget())
+    }
+
+    fn due(&self) -> bool {
+        on_engine!(self, engine => engine.due())
+    }
+
+    fn collect(&mut self, roots: &Roots) {
+        on_engine!(self, engine => engine.collect(roots));
+    }
+
+    fn fresh_id(&mut self) -> (u32, bool) {
+        on_engine!(self, engine => engine.fresh_id())
+    }
+}
+
+impl Dag for Engines {
     type Edge = u32;
 
     fn key(&self, edge: u32) -> u64 {
@@ -1753,12 +2173,42 @@ impl Dag for Engine {
     }
 
     fn expand(&self, edge: u32) -> Option<(u32, u32, u32)> {
-        let node = self.store.rec(edge >> 1);
+        let node = on_engine!(self, engine => engine.run.home.arena().rec(edge >> 1));
         (node.var != TERMINAL).then(|| {
             let complement = edge & 1;
             (node.var, node.low ^ complement, node.high ^ complement)
         })
     }
+}
+
+/// Run one operation of `$manager` between two safe points: `$body` computes
+/// an edge with the interpreter `$run`. Garbage is collected before it when
+/// enough has accumulated, and once more, with a single retry, if it runs
+/// into the node budget.
+macro_rules! operate {
+    ($manager:expr, |$run:ident| $body:expr) => {{
+        let manager = &mut *$manager;
+        if manager.engine.due() {
+            manager.engine.collect(&manager.roots);
+        }
+        let mut retried = false;
+        let outcome = loop {
+            let outcome: Result<u32, Abort> = on_engine!(&mut manager.engine, engine => {
+                let $run = &mut engine.run;
+                $body
+            });
+            if matches!(outcome, Err(Abort::Budget)) && !retried {
+                retried = true;
+                let before = manager.engine.in_use();
+                manager.engine.collect(&manager.roots);
+                if manager.engine.in_use() < before {
+                    continue;
+                }
+            }
+            break outcome;
+        };
+        manager.finish(outcome)
+    }};
 }
 
 /// External references per node index: the roots of garbage collection.
@@ -1869,7 +2319,7 @@ impl fmt::Debug for NativeBdd {
 /// # }
 /// ```
 pub struct NativeManager {
-    engine: Engine,
+    engine: Engines,
     roots: Arc<Roots>,
     names: Vec<String>,
     by_name: HashMap<String, Var>,
@@ -1911,7 +2361,7 @@ impl NativeManager {
     fn error(&self, abort: Abort) -> BddError {
         match abort {
             Abort::Budget => BddError::NodeBudgetExceeded {
-                budget: self.engine.store.budget,
+                budget: self.engine.budget(),
             },
             Abort::Cancelled => BddError::Cancelled,
             Abort::Unordered => BddError::Internal("unordered rename not retried"),
@@ -1919,27 +2369,24 @@ impl NativeManager {
         }
     }
 
-    /// Run one operation between two safe points. Garbage is collected
-    /// before it when enough has accumulated, and once more, with a single
-    /// retry, if it runs into the node budget.
-    fn run(
-        &mut self,
-        mut operation: impl FnMut(&mut Solo<'_>) -> Result<u32, Abort>,
-    ) -> Result<NativeBdd, BddError> {
-        if self.engine.in_use() >= self.engine.gc_trigger {
-            self.engine.collect(&self.roots);
-        }
-        let mut outcome = operation(&mut self.engine.solo());
-        if matches!(outcome, Err(Abort::Budget)) {
-            let before = self.engine.in_use();
-            self.engine.collect(&self.roots);
-            if self.engine.in_use() < before {
-                outcome = operation(&mut self.engine.solo());
-            }
-        }
+    /// The handle of an operation's result, or its error.
+    fn finish(&self, outcome: Result<u32, Abort>) -> Result<NativeBdd, BddError> {
         match outcome {
             Ok(edge) => Ok(NativeBdd::new(edge, &self.roots)),
             Err(abort) => Err(self.error(abort)),
+        }
+    }
+
+    /// The engine on the store that image threads share: the plain store is
+    /// moved over the first time.
+    fn shared(&mut self) -> Result<&mut Engine<Alone>, BddError> {
+        if let Engines::Plain(engine) = &mut self.engine {
+            let shared = engine.share();
+            self.engine = Engines::Shared(shared);
+        }
+        match &mut self.engine {
+            Engines::Shared(engine) => Ok(engine),
+            Engines::Plain(_) => Err(BddError::Internal("no shared store")),
         }
     }
 
@@ -1989,7 +2436,8 @@ impl NativeManager {
         let (f, g) = (self.edge(f)?, self.edge(g)?);
         let cube = self.var_set(vars)?;
         let (id, target) = self.renaming(pairs)?;
-        self.run(|engine| engine.product_renamed(f, g, cube, id, &target))
+        operate!(self, |engine| engine
+            .product_renamed(f, g, cube, id, &target))
     }
 
     /// The image of `states` under `actions`, on this thread.
@@ -2069,7 +2517,7 @@ impl NativeManager {
     ) -> Result<(), BddError> {
         let mut stride = 1;
         while stride < threads {
-            if self.engine.in_use() >= self.engine.gc_trigger {
+            if self.engine.due() {
                 self.engine.collect(&self.roots);
             }
             let rounds: Vec<Round> = (0..threads)
@@ -2080,7 +2528,7 @@ impl NativeManager {
                         .then(|| unions[thread + stride].edge),
                 })
                 .collect();
-            let worked = self.engine.round(source, jobs, &rounds);
+            let worked = self.shared()?.round(source, jobs, &rounds);
             let mut stopped = false;
             for (thread, worked) in worked.into_iter().enumerate() {
                 let worked = worked?;
@@ -2139,8 +2587,9 @@ impl NativeManager {
         let source = self.edge(states)?;
         let (jobs, _cubes) = self.jobs(actions)?;
         let var_count = self.names.len();
-        let cancel = self.engine.local.cancel.clone();
-        self.engine
+        let engine = self.shared()?;
+        let cancel = engine.run.st.cancel.clone();
+        engine
             .workers
             .resize_with(threads, || Local::new(var_count, cancel.clone()));
 
@@ -2148,7 +2597,7 @@ impl NativeManager {
         // Each thread's union so far, rooted across collections.
         let mut unions: Vec<NativeBdd> = (0..threads).map(|_| self.constant(false)).collect();
         while done.iter().any(|done| !done) {
-            if self.engine.in_use() >= self.engine.gc_trigger {
+            if self.engine.due() {
                 self.engine.collect(&self.roots);
             }
             let rounds: Vec<Round> = unions
@@ -2162,7 +2611,7 @@ impl NativeManager {
                     other: None,
                 })
                 .collect();
-            let worked = self.engine.round(source, &jobs, &rounds);
+            let worked = self.shared()?.round(source, &jobs, &rounds);
 
             let mut progressed = false;
             let mut failure = None;
@@ -2219,7 +2668,7 @@ impl NativeManager {
         if self.cubes.len() >= MAX_CUBES {
             self.cubes.clear();
         }
-        let cube = self.run(|engine| positive_cube(engine, &levels))?;
+        let cube = operate!(self, |engine| positive_cube(engine, &levels))?;
         let edge = cube.edge;
         self.cubes.insert(levels, cube);
         Ok(edge)
@@ -2227,7 +2676,7 @@ impl NativeManager {
 }
 
 /// The positive cube of sorted, distinct `levels`.
-fn positive_cube(engine: &mut Solo<'_>, levels: &[u32]) -> Result<u32, Abort> {
+fn positive_cube<H: Home>(engine: &mut Run<H>, levels: &[u32]) -> Result<u32, Abort> {
     levels
         .iter()
         .rev()
@@ -2254,7 +2703,7 @@ impl BddManager for NativeManager {
             }
         }
         Ok(Self {
-            engine: Engine::new(names.len(), &config),
+            engine: Engines::Plain(Engine::new(names.len(), &config)),
             roots: Arc::new(Roots::default()),
             names,
             by_name,
@@ -2290,7 +2739,7 @@ impl BddManager for NativeManager {
 
     fn var(&mut self, var: Var) -> Result<NativeBdd, BddError> {
         let level = self.level(var)?;
-        self.run(|engine| engine.make(level, FALSE, TRUE))
+        operate!(self, |engine| engine.make(level, FALSE, TRUE))
     }
 
     fn not(&mut self, f: &NativeBdd) -> Result<NativeBdd, BddError> {
@@ -2299,33 +2748,35 @@ impl BddManager for NativeManager {
 
     fn and(&mut self, f: &NativeBdd, g: &NativeBdd) -> Result<NativeBdd, BddError> {
         let (f, g) = (self.edge(f)?, self.edge(g)?);
-        self.run(|engine| engine.execute(Task::And(f, g)))
+        operate!(self, |engine| engine.execute(Task::And(f, g)))
     }
 
     fn or(&mut self, f: &NativeBdd, g: &NativeBdd) -> Result<NativeBdd, BddError> {
         let (f, g) = (self.edge(f)?, self.edge(g)?);
-        self.run(|engine| Ok(engine.execute(Task::And(f ^ 1, g ^ 1))? ^ 1))
+        operate!(self, |engine| engine
+            .execute(Task::And(f ^ 1, g ^ 1))
+            .map(|edge| edge ^ 1))
     }
 
     fn xor(&mut self, f: &NativeBdd, g: &NativeBdd) -> Result<NativeBdd, BddError> {
         let (f, g) = (self.edge(f)?, self.edge(g)?);
-        self.run(|engine| engine.execute(Task::Xor(f, g)))
+        operate!(self, |engine| engine.execute(Task::Xor(f, g)))
     }
 
     fn equiv(&mut self, f: &NativeBdd, g: &NativeBdd) -> Result<NativeBdd, BddError> {
         let (f, g) = (self.edge(f)?, self.edge(g)?);
-        self.run(|engine| engine.execute(Task::Xor(f, g ^ 1)))
+        operate!(self, |engine| engine.execute(Task::Xor(f, g ^ 1)))
     }
 
     fn ite(&mut self, f: &NativeBdd, g: &NativeBdd, h: &NativeBdd) -> Result<NativeBdd, BddError> {
         let (f, g, h) = (self.edge(f)?, self.edge(g)?, self.edge(h)?);
-        self.run(|engine| engine.execute(Task::Ite(f, g, h)))
+        operate!(self, |engine| engine.execute(Task::Ite(f, g, h)))
     }
 
     fn exist(&mut self, f: &NativeBdd, vars: &[Var]) -> Result<NativeBdd, BddError> {
         let f = self.edge(f)?;
         let cube = self.var_set(vars)?;
-        self.run(|engine| engine.execute(Task::Exist(f, cube)))
+        operate!(self, |engine| engine.execute(Task::Exist(f, cube)))
     }
 
     fn and_exists(
@@ -2336,13 +2787,13 @@ impl BddManager for NativeManager {
     ) -> Result<NativeBdd, BddError> {
         let (f, g) = (self.edge(f)?, self.edge(g)?);
         let cube = self.var_set(vars)?;
-        self.run(|engine| engine.execute(Task::AndExists(f, g, cube)))
+        operate!(self, |engine| engine.execute(Task::AndExists(f, g, cube)))
     }
 
     fn rename(&mut self, f: &NativeBdd, pairs: &[(Var, Var)]) -> Result<NativeBdd, BddError> {
         let f = self.edge(f)?;
         let (id, target) = self.renaming(pairs)?;
-        self.run(|engine| engine.rename(f, id, &target))
+        operate!(self, |engine| engine.rename(f, id, &target))
     }
 
     fn compose(
@@ -2359,7 +2810,7 @@ impl BddManager for NativeManager {
             }
         }
         let id = self.fresh_id();
-        self.run(|engine| {
+        operate!(self, |engine| {
             engine.begin_substitution(id);
             for (&level, &edge) in &replacement {
                 engine.st.table[ix(level)] = edge;
@@ -2379,7 +2830,7 @@ impl BddManager for NativeManager {
         if sorted.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Ok(self.constant(false));
         }
-        self.run(|engine| {
+        operate!(self, |engine| {
             sorted.iter().rev().try_fold(TRUE, |rest, &(level, value)| {
                 if value {
                     engine.make(level, FALSE, rest)
@@ -2446,12 +2897,120 @@ impl BddManager for NativeManager {
     fn stats(&self) -> Stats {
         Stats {
             nodes: self.engine.in_use(),
-            peak_nodes: self.engine.store.peak.load(Relaxed),
-            gc_runs: self.engine.gc_runs,
+            peak_nodes: on_engine!(&self.engine, engine => engine.run.home.arena().peak()),
+            gc_runs: on_engine!(&self.engine, engine => engine.gc_runs),
         }
     }
 
     fn collect_garbage(&mut self) {
         self.engine.collect(&self.roots);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+    use std::sync::Barrier;
+
+    use super::*;
+
+    const THREADS: usize = 8;
+    const LAYERS: u32 = 24;
+    const WIDTH: usize = 2_000;
+
+    /// One thread's part of the stress test: every node of a layered family,
+    /// each layer in an order of the thread's own. Node `key` of a layer has
+    /// two children picked from the layer below by a fixed hash, so every
+    /// thread asks for the same nodes. Returns the edges by layer and key.
+    fn layers(run: &mut Run<Shared<'_>>, thread: usize) -> Result<Vec<Vec<u32>>, Abort> {
+        let mut made: Vec<Vec<u32>> = Vec::new();
+        let mut below = vec![TRUE, FALSE];
+        for var in (0..LAYERS).rev() {
+            let mut layer = vec![TRUE; WIDTH];
+            for step in 0..WIDTH {
+                let key = (step + thread * (WIDTH / THREADS)) % WIDTH;
+                let hash = hash3(var, u32::try_from(key).unwrap_or(0), 7);
+                let low = below[slot(hash, usize::MAX) % below.len()];
+                let high = below[slot(hash >> 20, usize::MAX) % below.len()];
+                layer[key] = run.make(var, low, high)?;
+            }
+            below.clone_from(&layer);
+            below.extend([TRUE, FALSE]);
+            made.push(layer);
+        }
+        run.home.report(&mut run.st);
+        Ok(made)
+    }
+
+    /// Threads that insert the same nodes at once get one index per
+    /// `(variable, low, high)`, and the unique table holds each node once.
+    #[test]
+    fn concurrent_inserts_are_canonical() -> Result<(), Abort> {
+        for _ in 0..8 {
+            let mut store = Store::new(1 << 20);
+            // Few buckets: long chains and many threads on each head.
+            store.rebuild_buckets(1 << 8);
+            let store = &store;
+            let mut cache = vec![CacheEntry::default(); THREADS << MIN_CACHE_LOG2];
+            let barrier = &Barrier::new(THREADS);
+            let made: Vec<Result<Vec<Vec<u32>>, Abort>> = std::thread::scope(|scope| {
+                let handles: Vec<_> = cache
+                    .chunks_mut(1 << MIN_CACHE_LOG2)
+                    .enumerate()
+                    .map(|(thread, cache)| {
+                        scope.spawn(move || {
+                            let mut run = Run {
+                                home: Shared { store, cache },
+                                st: Local::new(ix(LAYERS), None),
+                            };
+                            barrier.wait();
+                            layers(&mut run, thread)
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|handle| {
+                        handle
+                            .join()
+                            .unwrap_or(Err(Abort::Internal("thread panicked")))
+                    })
+                    .collect()
+            });
+            let made = made.into_iter().collect::<Result<Vec<_>, _>>()?;
+            for other in &made[1..] {
+                assert_eq!(other, &made[0], "two threads disagree on an edge");
+            }
+
+            // Every slot in use holds a different node.
+            let mut nodes = HashSet::new();
+            for index in 1..store.bump.load(Relaxed) {
+                let node = store.rec(index);
+                if node.var != FREE {
+                    assert!(
+                        nodes.insert((node.var, node.low, node.high)),
+                        "node {index} is in the arena twice"
+                    );
+                }
+            }
+            assert_eq!(nodes.len(), store.in_use.load(Relaxed));
+            // Every one of them is in its bucket, once.
+            let mut linked = 0;
+            for (at, bucket) in store.buckets.iter().enumerate() {
+                let mut index = bucket.load(Relaxed);
+                while index != 0 {
+                    let node = store.rec(index);
+                    let hash = hash3(node.var, node.low, node.high);
+                    assert_eq!(slot(hash, store.buckets.len() - 1), at);
+                    assert!(nodes.contains(&(node.var, node.low, node.high)));
+                    linked += 1;
+                    index = store.node(index).next.load(Relaxed);
+                }
+            }
+            assert_eq!(linked, nodes.len());
+            // The family is large enough to mean something.
+            assert!(nodes.len() > 10 * WIDTH, "{} nodes", nodes.len());
+        }
+        Ok(())
     }
 }
