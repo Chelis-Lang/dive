@@ -77,7 +77,7 @@ const SEGMENT: usize = 1 << SEGMENT_LOG2;
 const SEGMENTS: usize = MAX_NODES >> SEGMENT_LOG2;
 /// Arena slots an interpreter claims at a time.
 const BLOCK: u32 = 1 << 10;
-/// New nodes an image thread counts privately before it reports them.
+/// Most nodes an image thread reserves in the store's count at a time.
 const COUNT_BATCH: usize = 64;
 
 const OP_AND: u32 = 1;
@@ -346,8 +346,8 @@ struct Local {
     /// Claimed slots that were never used: `block_next..block_end`.
     block_next: u32,
     block_end: u32,
-    /// New nodes not yet added to the store's count.
-    uncounted: usize,
+    /// Nodes this interpreter has reserved in the store's count and not made.
+    allowance: usize,
 }
 
 impl Local {
@@ -365,7 +365,7 @@ impl Local {
             returned: 0,
             block_next: 0,
             block_end: 0,
-            uncounted: 0,
+            allowance: 0,
         }
     }
 
@@ -646,12 +646,36 @@ struct Shared<'a> {
 }
 
 impl Shared<'_> {
-    /// Add the privately counted nodes to the store's count.
+    /// Give the reserved nodes that were not made back to the store's count.
     fn report(&self, local: &mut Local) {
-        if local.uncounted > 0 {
-            let in_use = self.store.in_use.fetch_add(local.uncounted, Relaxed) + local.uncounted;
-            self.store.peak.fetch_max(in_use, Relaxed);
-            local.uncounted = 0;
+        if local.allowance > 0 {
+            self.store.in_use.fetch_sub(local.allowance, Relaxed);
+            local.allowance = 0;
+        }
+    }
+
+    /// Reserve some nodes in the store's count, which never passes the
+    /// budget: fewer at a time as the budget runs out, so that one thread
+    /// does not hold what another needs.
+    fn reserve(&self, local: &mut Local) -> Result<(), Abort> {
+        let store = self.store;
+        let mut in_use = store.in_use.load(Relaxed);
+        loop {
+            if in_use >= store.budget {
+                return Err(Abort::Budget);
+            }
+            let take = ((store.budget - in_use) / 16).clamp(1, COUNT_BATCH);
+            match store
+                .in_use
+                .compare_exchange_weak(in_use, in_use + take, Relaxed, Relaxed)
+            {
+                Ok(_) => {
+                    store.peak.fetch_max(in_use + take, Relaxed);
+                    local.allowance = take;
+                    return Ok(());
+                }
+                Err(now) => in_use = now,
+            }
         }
     }
 }
@@ -676,22 +700,15 @@ impl Reach for Shared<'_> {
 
     #[inline]
     fn count(&mut self, local: &mut Local) -> Result<(), Abort> {
-        if local.uncounted >= COUNT_BATCH {
-            self.report(local);
+        if local.allowance == 0 {
+            self.reserve(local)?;
         }
-        if self.store.in_use.load(Relaxed) + local.uncounted >= self.store.budget {
-            return Err(Abort::Budget);
-        }
-        local.uncounted += 1;
+        local.allowance -= 1;
         Ok(())
     }
 
     fn uncount(&mut self, local: &mut Local) {
-        if local.uncounted > 0 {
-            local.uncounted -= 1;
-        } else {
-            self.store.in_use.fetch_sub(1, Relaxed);
-        }
+        local.allowance += 1;
     }
 
     #[inline]
@@ -2948,11 +2965,14 @@ mod tests {
     const LAYERS: u32 = 24;
     const WIDTH: usize = 2_000;
 
-    /// One thread's part of the stress test: every node of a layered family,
+    /// The edges one thread got, by layer and key.
+    type Made = Result<Vec<Vec<u32>>, Abort>;
+
+    /// One thread's part of the stress tests: every node of a layered family,
     /// each layer in an order of the thread's own. Node `key` of a layer has
     /// two children picked from the layer below by a fixed hash, so every
     /// thread asks for the same nodes. Returns the edges by layer and key.
-    fn layers(run: &mut Run<Shared<'_>>, thread: usize) -> Result<Vec<Vec<u32>>, Abort> {
+    fn layers(run: &mut Run<Shared<'_>>, thread: usize) -> Made {
         let mut made: Vec<Vec<u32>> = Vec::new();
         let mut below = vec![TRUE, FALSE];
         for var in (0..LAYERS).rev() {
@@ -2968,8 +2988,73 @@ mod tests {
             below.extend([TRUE, FALSE]);
             made.push(layer);
         }
-        run.home.report(&mut run.st);
         Ok(made)
+    }
+
+    /// Eight threads insert the family at once into a store with `budget`.
+    /// Checks the store afterwards: no node is in the arena twice, every node
+    /// is in its bucket once, and the count is exact and never passed the
+    /// budget. Returns what each thread got and the number of nodes.
+    fn insert_together(budget: usize) -> (Vec<Made>, usize) {
+        let mut store = Store::new(budget);
+        // Few buckets: long chains and many threads on each head.
+        store.rebuild_buckets(1 << 8);
+        let store = &store;
+        let mut cache = vec![CacheEntry::default(); THREADS << MIN_CACHE_LOG2];
+        let barrier = &Barrier::new(THREADS);
+        let made = std::thread::scope(|scope| {
+            let handles: Vec<_> = cache
+                .chunks_mut(1 << MIN_CACHE_LOG2)
+                .enumerate()
+                .map(|(thread, cache)| {
+                    scope.spawn(move || {
+                        let mut run = Run {
+                            home: Shared { store, cache },
+                            st: Local::new(ix(LAYERS), None),
+                        };
+                        barrier.wait();
+                        let made = layers(&mut run, thread);
+                        run.home.report(&mut run.st);
+                        made
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| {
+                    handle
+                        .join()
+                        .unwrap_or(Err(Abort::Internal("thread panicked")))
+                })
+                .collect()
+        });
+
+        let mut nodes = HashSet::new();
+        for index in 1..store.bump.load(Relaxed) {
+            let node = store.rec(index);
+            if node.var != FREE {
+                assert!(
+                    nodes.insert((node.var, node.low, node.high)),
+                    "node {index} is in the arena twice"
+                );
+            }
+        }
+        let mut linked = 0;
+        for (at, bucket) in store.buckets.iter().enumerate() {
+            let mut index = bucket.load(Relaxed);
+            while index != 0 {
+                let node = store.rec(index);
+                let hash = hash3(node.var, node.low, node.high);
+                assert_eq!(slot(hash, store.buckets.len() - 1), at);
+                assert!(nodes.contains(&(node.var, node.low, node.high)));
+                linked += 1;
+                index = store.node(index).next.load(Relaxed);
+            }
+        }
+        assert_eq!(linked, nodes.len());
+        assert_eq!(store.in_use.load(Relaxed), nodes.len());
+        assert!(store.peak.load(Relaxed) <= budget);
+        (made, nodes.len())
     }
 
     /// Threads that insert the same nodes at once get one index per
@@ -2977,70 +3062,28 @@ mod tests {
     #[test]
     fn concurrent_inserts_are_canonical() -> Result<(), Abort> {
         for _ in 0..8 {
-            let mut store = Store::new(1 << 20);
-            // Few buckets: long chains and many threads on each head.
-            store.rebuild_buckets(1 << 8);
-            let store = &store;
-            let mut cache = vec![CacheEntry::default(); THREADS << MIN_CACHE_LOG2];
-            let barrier = &Barrier::new(THREADS);
-            let made: Vec<Result<Vec<Vec<u32>>, Abort>> = std::thread::scope(|scope| {
-                let handles: Vec<_> = cache
-                    .chunks_mut(1 << MIN_CACHE_LOG2)
-                    .enumerate()
-                    .map(|(thread, cache)| {
-                        scope.spawn(move || {
-                            let mut run = Run {
-                                home: Shared { store, cache },
-                                st: Local::new(ix(LAYERS), None),
-                            };
-                            barrier.wait();
-                            layers(&mut run, thread)
-                        })
-                    })
-                    .collect();
-                handles
-                    .into_iter()
-                    .map(|handle| {
-                        handle
-                            .join()
-                            .unwrap_or(Err(Abort::Internal("thread panicked")))
-                    })
-                    .collect()
-            });
+            let (made, nodes) = insert_together(1 << 20);
             let made = made.into_iter().collect::<Result<Vec<_>, _>>()?;
             for other in &made[1..] {
                 assert_eq!(other, &made[0], "two threads disagree on an edge");
             }
-
-            // Every slot in use holds a different node.
-            let mut nodes = HashSet::new();
-            for index in 1..store.bump.load(Relaxed) {
-                let node = store.rec(index);
-                if node.var != FREE {
-                    assert!(
-                        nodes.insert((node.var, node.low, node.high)),
-                        "node {index} is in the arena twice"
-                    );
-                }
-            }
-            assert_eq!(nodes.len(), store.in_use.load(Relaxed));
-            // Every one of them is in its bucket, once.
-            let mut linked = 0;
-            for (at, bucket) in store.buckets.iter().enumerate() {
-                let mut index = bucket.load(Relaxed);
-                while index != 0 {
-                    let node = store.rec(index);
-                    let hash = hash3(node.var, node.low, node.high);
-                    assert_eq!(slot(hash, store.buckets.len() - 1), at);
-                    assert!(nodes.contains(&(node.var, node.low, node.high)));
-                    linked += 1;
-                    index = store.node(index).next.load(Relaxed);
-                }
-            }
-            assert_eq!(linked, nodes.len());
             // The family is large enough to mean something.
-            assert!(nodes.len() > 10 * WIDTH, "{} nodes", nodes.len());
+            assert!(nodes > 10 * WIDTH, "{nodes} nodes");
         }
         Ok(())
+    }
+
+    /// Threads that run out of budget together stop with the table intact
+    /// and never hold more nodes than the budget between them.
+    #[test]
+    fn concurrent_inserts_respect_the_budget() {
+        for budget in [1_000, 5 * WIDTH] {
+            for _ in 0..4 {
+                let (made, nodes) = insert_together(budget);
+                assert!(made.iter().all(|made| matches!(made, Err(Abort::Budget))));
+                assert!(nodes <= budget);
+                assert!(nodes > budget / 2, "{nodes} nodes of {budget}");
+            }
+        }
     }
 }
