@@ -8,7 +8,9 @@ use std::sync::Arc;
 use dive_core::random::{DrawStream, Draws};
 use dive_core::{Error, Handle, Heap, TlcClass};
 use dive_ir::StdOp;
-use dive_stdlib::random::{RandomError, Stream, Streams, random_element};
+use dive_stdlib::random::{
+    RandomError, Stream, Streams, random_element, random_set_of_subsets, random_subset,
+};
 use dive_store::state::StateFingerprinter;
 use dive_value::{Ctx, Interner, Value};
 
@@ -70,13 +72,23 @@ struct CoreStream {
 impl DrawStream for CoreStream {
     fn draw(&mut self, op: StdOp, args: &[Value], ctx: Ctx) -> Result<Value, Error> {
         if self.refuse {
-            return Err(Error::unsupported(
-                "RandomElement in Init after constant definitions or ASSUMEs drew (M1 core)",
-            ));
+            let name = match op {
+                StdOp::TlcRandomElement => "RandomElement".to_owned(),
+                _ => op.qualified_name(),
+            };
+            return Err(Error::unsupported(format!(
+                "{name} in Init after constant definitions or ASSUMEs drew (M1 core)"
+            )));
         }
         match (op, args) {
             (StdOp::TlcRandomElement, [s]) => {
                 random_element(s, ctx, &mut self.stream).map_err(|e| draw_error(&e))
+            }
+            (StdOp::RandomizationRandomSubset, [k, s]) => {
+                random_subset(k, s, ctx, &mut self.stream).map_err(|e| draw_error(&e))
+            }
+            (StdOp::RandomizationRandomSetOfSubsets, [k, n, s]) => {
+                random_set_of_subsets(k, n, s, ctx, &mut self.stream).map_err(|e| draw_error(&e))
             }
             _ => Err(Error::unsupported(format!(
                 "{} (M1 core)",

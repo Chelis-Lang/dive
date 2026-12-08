@@ -9,8 +9,9 @@
 //! hints. A call first chooses among the step's recorded values that this
 //! validator's own evaluation shows to be a possible result
 //! ([`crate::draws::admits`]), from the one after the last used, then falls
-//! back to the complete bounded enumeration below, which only
-//! `RandomElement` has (any other operator refuses there); a start-up value
+//! back to the complete bounded enumeration below, which `RandomElement`
+//! and a `RandomSubset` with few enough results have (any other call
+//! refuses there); a start-up value
 //! only moves the matching member to the front of that enumeration. The
 //! search runs in two phases: the first offers only the admitted recorded
 //! draws, so a wrong `\E` binding above a call is revisited before that
@@ -30,6 +31,8 @@ use serde_json::Value as J;
 pub(crate) const MAX_ATTEMPTS: usize = 65_536;
 const MAX_CHOICES: usize = 256;
 const MAX_DOMAIN: u64 = 65_536;
+/// The most results of one `RandomSubset` call the search tries.
+const MAX_SUBSETS: usize = 4_096;
 
 #[derive(Debug, Default)]
 pub(crate) struct Search(Mutex<Choices>);
@@ -207,6 +210,9 @@ impl Search {
         if depth >= MAX_CHOICES {
             return Err(self.refuse("independent random choice constructor depth"));
         }
+        if op == StdOp::RandomizationRandomSubset && depth == 0 {
+            return self.random_subset(args, ctx);
+        }
         if op != StdOp::TlcRandomElement {
             return Err(self.refuse("independent finite choice operator"));
         }
@@ -295,6 +301,52 @@ impl Search {
             .get(index)
             .cloned()
             .ok_or_else(|| choices.refuse("independent random choice path/domain mismatch".into()))
+    }
+
+    /// One result of `RandomSubset(k, S)`: a subset of `S` with
+    /// `min(k, Cardinality(S))` members. Every such subset is an
+    /// alternative, so the call is complete when they number at most
+    /// [`MAX_SUBSETS`]; with more, or with arguments TLC rejects, it refuses.
+    fn random_subset(&self, args: &[Value], ctx: Ctx) -> Result<Value, HostError> {
+        let [k, Value::Set(domain)] = args else {
+            return Err(self.refuse("independent finite choice operator"));
+        };
+        let Some(k) = k
+            .as_int()
+            .and_then(|k| k.to_i64())
+            .and_then(|k| usize::try_from(k).ok())
+        else {
+            return Err(self.refuse("RandomSubset relation requires a nonnegative size"));
+        };
+        self.bounded_domain(domain, ctx)?;
+        let elements = domain
+            .elements(ctx)
+            .map_err(|error| self.refuse(format!("random subset elements: {error}")))?;
+        let k = k.min(elements.len());
+        let Some(count) = subsets(elements.len(), k) else {
+            return Err(self.refuse("independent random subset bound"));
+        };
+        let mut index = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .select(count, 0)?;
+        // The subset at `index` in lexicographic order of positions.
+        let mut members = Vec::with_capacity(k);
+        for (position, element) in elements.iter().enumerate() {
+            let needed = k - members.len();
+            if needed == 0 {
+                break;
+            }
+            let with = subsets(elements.len() - position - 1, needed - 1).unwrap_or(usize::MAX);
+            if index < with {
+                members.push(element.clone());
+            } else {
+                index -= with;
+            }
+        }
+        Value::set(members, ctx)
+            .map_err(|error| self.refuse(format!("random subset value: {error}")))
     }
 
     fn bounded_domain(&self, domain: &dive_value::Set, ctx: Ctx) -> Result<u64, HostError> {
@@ -395,6 +447,23 @@ impl Choices {
     }
 }
 
+/// The number of `k`-member subsets of an `n`-member set, when at most
+/// [`MAX_SUBSETS`].
+fn subsets(n: usize, k: usize) -> Option<usize> {
+    if k > n {
+        return Some(0);
+    }
+    let mut count: usize = 1;
+    for i in 0..k.min(n - k) {
+        // Exact: the running value is a binomial coefficient.
+        count = count.checked_mul(n - i)? / (i + 1);
+        if count > MAX_SUBSETS {
+            return None;
+        }
+    }
+    Some(count)
+}
+
 fn scalar_equal(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Bool(left), Value::Bool(right)) => left == right,
@@ -405,5 +474,23 @@ fn scalar_equal(left: &Value, right: &Value) -> bool {
             left.as_str() == right.as_str()
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_SUBSETS, subsets};
+
+    #[test]
+    fn subset_counts_are_binomials_up_to_the_bound() {
+        assert_eq!(subsets(12, 2), Some(66));
+        assert_eq!(subsets(5, 0), Some(1));
+        assert_eq!(subsets(5, 5), Some(1));
+        assert_eq!(subsets(3, 4), Some(0));
+        assert_eq!(subsets(13, 6), Some(1716));
+        assert_eq!(subsets(40, 3), None);
+        assert_eq!(subsets(MAX_SUBSETS, 1), Some(MAX_SUBSETS));
+        assert_eq!(subsets(MAX_SUBSETS + 1, 1), None);
+        assert_eq!(subsets(usize::MAX, 2), None);
     }
 }

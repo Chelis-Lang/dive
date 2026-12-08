@@ -8,7 +8,8 @@ only (no network, no git) and fails when:
       placeholder text ("re-measure", "after RC", "TBD", "TODO");
   (b) --previous still appears in an install command, dependency line,
       download URL or similar version-bearing line of a current-state file
-      (STALE_VERSION_TABLE below);
+      (STALE_VERSION_TABLE below); a patch release accepts an `A.B`
+      dependency line and the results page naming the measured release;
   (c) a user-facing file names a feature the release does not ship
       (UNSHIPPED_FEATURES), outside the preview pages in PREVIEW_ALLOWLIST;
   (d) with the optional paths: the mesite Dive book pin is not --tag-commit,
@@ -62,6 +63,14 @@ VERSION_PATTERNS: dict[str, str] = {
     "git describe tag": r"\bv{prev}-\d+-g",
     "release named (lead)": r"\bdive {prev}\b",
 }
+# A patch release (--version and --previous share A.B) keeps what is still true
+# of the minor line: an `A.B` requirement is current, so a dependency line is
+# stale only when it names the previous patch exactly, and the results page
+# keeps naming the release its measurements were taken on.
+PATCH_VERSION_PATTERNS: dict[str, str] = {
+    "dependency line": r"^\s*dive-[\w-]+\s*=\s*(?:\{{[^}}]*\bversion\s*=\s*)?\"[=^~]?{prev}\"",
+}
+PATCH_SKIPPED_PATTERNS: frozenset[str] = frozenset({"release named (lead)"})
 ALL_VERSION_PATTERNS = tuple(k for k in VERSION_PATTERNS if not k.endswith("(lead)"))
 STALE_VERSION_TABLE: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("README.md", ALL_VERSION_PATTERNS),
@@ -225,8 +234,17 @@ def compile_version_pattern(template: str, previous: str) -> re.Pattern[str]:
     return re.compile(source)
 
 
-def check_stale_versions(root: Path, previous: str) -> list[Finding]:
-    patterns = {k: compile_version_pattern(v, previous) for k, v in VERSION_PATTERNS.items()}
+def minor_line(version: str) -> str:
+    return version.rsplit(".", 1)[0]
+
+
+def check_stale_versions(root: Path, previous: str, version: str | None = None) -> list[Finding]:
+    templates = dict(VERSION_PATTERNS)
+    if version is not None and minor_line(version) == minor_line(previous):
+        templates.update(PATCH_VERSION_PATTERNS)
+        for name in PATCH_SKIPPED_PATTERNS:
+            del templates[name]
+    patterns = {k: compile_version_pattern(v, previous) for k, v in templates.items()}
     found = []
     for glob, names in STALE_VERSION_TABLE:
         for path in sorted(root.glob(glob)):
@@ -236,6 +254,8 @@ def check_stale_versions(root: Path, previous: str) -> list[Finding]:
             lead = lead_paragraph(lines)
             for n, line in enumerate(lines):
                 for name in names:
+                    if name not in patterns:
+                        continue
                     if name.endswith("(lead)") and n not in lead:
                         continue
                     if patterns[name].search(line):
@@ -415,7 +435,7 @@ def check_sail_versions(sail: Path, sail_version: str) -> list[Finding]:
 def run(args: argparse.Namespace) -> list[Finding]:
     root = Path(args.root)
     found = check_changelog(root, args.version, "")
-    found += check_stale_versions(root, args.previous)
+    found += check_stale_versions(root, args.previous, args.version)
     found += check_unshipped(root, args.version, "")
     if args.mesite:
         found += check_mesite(Path(args.mesite), args.tag_commit, args.sail_tag_commit)

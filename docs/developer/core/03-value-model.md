@@ -351,8 +351,10 @@ the run, and the seed is always reported.
 
   Intervals and `SUBSET` draw an index into the normalized order either
   way, so they need no such rule.
-- **Not done.** `RandomSubset`, `RandomSetOfSubsets` and
-  `TLCGet("seed")`.
+- **Counterexamples.** Trace replay logs what each step drew
+  (`dive_explore::TraceState::draws`) and the trace document carries it
+  under `draws`, for the independent validator to check.
+- **Not done.** `RandomSubsetSet` and `TLCGet("seed")`.
 - **Tests.** `crates/dive-api/tests/core_random.rs` runs the `Rd*`
   fixtures (`tests/fixtures/core-lib`) and the reference engine's `Rnd*`
   fixtures at four seeds in both profiles against the reference engine,

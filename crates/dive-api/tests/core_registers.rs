@@ -29,7 +29,7 @@ const REFUSED: &[(&str, &str)] = &[
         "TmLevel",
         "Print or PrintT in a run that does not end in success",
     ),
-    ("TmRandom", "RandomSubset"),
+    ("TmRandom", "ASSUMEs drew"),
     (
         "TmRegisters",
         "TLCSet or TLCGet in a run that does not end in success",

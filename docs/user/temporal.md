@@ -56,7 +56,16 @@ This avoids dispatching each small expansion to workers before its ordered
 commit. The JSON report gives the requested and actual width and the reason
 in `options.workers`. The `core.temporal_workers` section of multiworker reports explains the execution policy. `width_applies_to`
 identifies source expansion. `serial_phases` lists the phases that use one
-thread when reached, including ordered commit and temporal analysis. See [workers and stores](checking.md#workers-and-stores).
+thread when reached, including ordered commit and temporal analysis, and
+`reason` says why. The human report prints the same two facts under its header:
+
+```text
+dive check Counter.tla: profile dive, store fingerprint (fp 0), seed 7, 8 worker(s) requested, 8 used
+Worker width applies to source expansion. Initial states, ordered commits, temporal analysis and trace validation each use one thread when run.
+Reason: one thread evaluates Init and commits graph rows in discovery order, so every width gives the one-worker graph; temporal analysis and trace validation are single-threaded.
+```
+
+Neither appears for one requested worker or for a safety check. See [workers and stores](checking.md#workers-and-stores).
 
 In an ordinary Core JSON report, `core.metrics.liveness.analysis_ms` measures
 elapsed milliseconds per serial analysis phase. `atoms` covers labeling states
@@ -753,8 +762,8 @@ physical row. These paths share an 8 MiB allowance for projected truth keys.
 The `projected_truth` counters distinguish state hits, enabledness hits,
 false generator prefixes, action guard hits and stutters.
 
-For an unrestricted one-worker check in the default profile, Core can answer
-`ENABLED` from the original successors of a fully expanded source. It matches
+For an unrestricted check in the default profile, at any worker count, Core
+can answer `ENABLED` from the original successors of a fully expanded source. It matches
 the whole action definition and its bound argument values. For example, each
 elevator car has its own copy of `OpenElevatorDoors(e)`. For a fairness
 subscript, Core checks whether any original emission of that exact branch

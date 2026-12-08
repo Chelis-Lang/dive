@@ -275,7 +275,10 @@ commits its edges in discovery order. Cheap state transitions can leave little
 work to do in parallel. On CoffeeCan3000Beans, eight workers took 49.4 s and
 one took 48.8 s after worker reuse. Compare `--workers 1` with the desired
 width on the actual model. The report's worker count describes expansion.
-Ordered commit and temporal analysis can still dominate elapsed time.
+Ordered commit and temporal analysis can still dominate elapsed time. A
+multi-worker temporal report names these one-thread phases and the reason, in
+`core.temporal_workers` and under the human header
+(see [temporal checking](temporal.md)).
 
 A temporal check whose model has effects or run-time names, such as a constant
 drawn with `RandomElement` at start-up, builds its behavior graph with one

@@ -390,6 +390,7 @@ A constant definition draws once at start-up. A configured `C <- Pick` names
 
 Each state of a trace document lists the values its step drew under
 `draws`, and the document lists what start-up drew under `startup_draws`.
+A `dive check` counterexample lists its steps' draws the same way.
 Validation evaluates each argument itself and accepts a recorded value only
 if the operator can return it, without enumerating the set: for
 `RandomSubset(k, S)`, a set of `min(k, Cardinality(S))` members of `S`. A
@@ -408,9 +409,11 @@ A draw is one value, never proof that no other value works:
 
 `RandomSubset` follows TLC: a count above the set's size gives the whole set
 and 0 gives `{}`; a negative count stops the run with a named refusal, where
-TLC reports error 2154. `RandomSubsetSet` refuses by name, and `dive check`
-still refuses the Randomization operators. Dive does not match TLC's
-individual draws in either profile.
+TLC reports error 2154. `RandomSubsetSet` refuses by name. Simulation does
+not match TLC's individual draws in either profile; `dive check` draws
+`RandomSubset` and `RandomSetOfSubsets` in `Init` and `Next`, and matches
+TLC's draws under `--compat=tlc`
+(see [D-002](../tlc-differences.md#d-002-randomness-is-always-replayable)).
 
 The file API creates the host for you. A low-level caller that binds source
 creates `dive_sim::Runtime::new(options)`, installs `runtime.host()` in
