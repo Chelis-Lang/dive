@@ -1,0 +1,230 @@
+//! An error on the first state of a temporal check reports the same result at
+//! every worker count (#1456).
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "pinned worker-count controls"
+)]
+use dive_api::trace::{SpecModel, TraceOptions};
+use dive_api::{CheckRequest, ExitConvention, check_file};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+const WIDTHS: [usize; 3] = [2, 4, 8];
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// The `Row*`/`MinChoose*` models whose first source row fails with TLC's
+/// GENERAL 1000, pinned by the `fairness-primary` goldens.
+const SOURCE_ROW_ERRORS: [&str; 5] = [
+    "MinChooseFair",
+    "MinChooseFairSafeNext",
+    "RowActionBeforeState",
+    "RowSelfThenError",
+    "RowStateAfterQuietAction",
+];
+
+/// The type-error models whose row error has no certified TLC class.
+const UNCERTIFIED_ROW_ERRORS: [(&str, &str); 2] = [
+    ("native-sequence-operators", "SequenceAppendTypeError"),
+    ("native-temporal-operators", "NativeLenTypeError"),
+];
+
+fn corpus(name: &str) -> PathBuf {
+    root().join(format!(
+        "conformance/corpus/fairness-primary/specifications/{name}/{name}.tla"
+    ))
+}
+
+fn fairness_copies(name: &str) -> [PathBuf; 2] {
+    [
+        root().join(format!(
+            "crates/dive-api/tests/fixtures/fairness-primary/{name}.tla"
+        )),
+        corpus(name),
+    ]
+}
+
+fn type_error_copies(suite: &str, name: &str) -> [PathBuf; 2] {
+    [
+        root().join(format!(
+            "crates/dive-api/tests/fixtures/{suite}/models/{name}/{name}.tla"
+        )),
+        root().join(format!(
+            "crates/dive-liveness/tests/fixtures/probes/{suite}/models/{name}/{name}.tla"
+        )),
+    ]
+}
+
+fn request(file: &Path, tlc: bool, workers: usize) -> CheckRequest {
+    CheckRequest {
+        file: file.to_owned(),
+        config: Some(file.with_extension("cfg")),
+        compat_tlc: tlc,
+        workers: Some(workers),
+        seed: Some(0),
+        fp: Some(0),
+        ..CheckRequest::default()
+    }
+}
+
+/// Every field of the result a user or the harness compares.
+fn observed(file: &Path, tlc: bool, workers: usize) -> Value {
+    let report = check_file(&request(file, tlc, workers)).expect("check");
+    let json = report.to_json();
+    json!({
+        "verdict": json["verdict"],
+        "exit_code": report.exit_code_for(ExitConvention::Tlc),
+        "native_exit_code": report.exit_code_for(ExitConvention::Native),
+        "tlc": json["tlc"],
+        "error_site": json["error_site"],
+        "property": json["property"],
+        "statistics": json["statistics"],
+        "diagnostic": json["diagnostics"][0]["code"],
+        "message": json["message"],
+        "trace": json["counterexample"]["trace"],
+        "validation": json["counterexample"]["validation"],
+    })
+}
+
+fn same_at(file: &Path, tlc: bool, widths: &[usize]) -> Value {
+    let one = observed(file, tlc, 1);
+    for &workers in widths {
+        assert_eq!(
+            observed(file, tlc, workers),
+            one,
+            "{} compat_tlc={tlc} workers={workers}",
+            file.display()
+        );
+    }
+    one
+}
+
+fn assert_general_1000(one: &Value, file: &Path) {
+    assert_eq!(one["verdict"], "evaluation-error", "{}", file.display());
+    assert_eq!(one["exit_code"], 255);
+    assert_eq!(one["tlc"]["code"], 1000);
+    assert_eq!(one["error_site"], "temporal-source-row");
+    assert_eq!(one["validation"], "valid");
+}
+
+fn assert_refusal(one: &Value, file: &Path) {
+    assert_eq!(one["verdict"], "unsupported", "{}", file.display());
+    assert_eq!(one["exit_code"], 3);
+    assert!(one["tlc"].is_null());
+}
+
+/// The `Next` error TLC reports whatever the fairness row does, with a word
+/// the independent validator confirms under the temporal configuration.
+fn assert_next_error(one: &Value, file: &Path, tlc: bool, verdict: &str, code: u32, exit: i32) {
+    assert_eq!(one["verdict"], verdict, "{}", file.display());
+    assert_eq!(one["exit_code"], exit);
+    assert_eq!(one["tlc"]["code"], code);
+    assert_eq!(one["error_site"], "next-state");
+    assert_eq!(
+        one["statistics"]["generated"], 1,
+        "TLC's golden counts: 1 generated, 1 distinct, depth 1"
+    );
+    assert_eq!(one["statistics"]["distinct"], 1);
+    assert_eq!(one["statistics"]["depth"], 1);
+    assert_eq!(validation(file, tlc, &one["trace"]), "valid");
+}
+
+fn validation(file: &Path, tlc: bool, word: &Value) -> String {
+    let model = SpecModel::load(
+        file,
+        &file.with_extension("cfg"),
+        &TraceOptions {
+            compat_tlc: tlc,
+            run: Some((0, 0)),
+            ..TraceOptions::default()
+        },
+    )
+    .expect("fresh source model");
+    let word = dive_trace::TraceDoc::from_json(word).expect("trace document");
+    match model.try_validate(&word).expect("fresh replay").validation {
+        dive_trace::Validation::Valid => "valid".into(),
+        dive_trace::Validation::Unsupported(reason) => format!("unsupported: {reason}"),
+        other => format!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_first_state_error_has_one_class_and_exit_code_at_one_and_four_workers() {
+    // A failing Next, a completed Next before a failing fairness row, a row
+    // error with no certified class, and a Next error TLC reports itself.
+    for name in ["MinChooseFair", "MinChooseFairSafeNext"] {
+        let [file, _] = fairness_copies(name);
+        assert_general_1000(&same_at(&file, false, &[4]), &file);
+    }
+    let [file, _] = type_error_copies("native-temporal-operators", "NativeLenTypeError");
+    assert_refusal(&same_at(&file, false, &[4]), &file);
+    let file = corpus("RowDifferentPrimary");
+    let one = same_at(&file, false, &[4]);
+    assert_next_error(&one, &file, false, "evaluation-error", 2179, 255);
+}
+
+#[test]
+fn every_first_state_error_fixture_agrees_across_worker_counts_in_both_profiles() {
+    for tlc in [false, true] {
+        for name in SOURCE_ROW_ERRORS {
+            for file in fairness_copies(name) {
+                assert_general_1000(&same_at(&file, tlc, &WIDTHS), &file);
+            }
+        }
+        for (suite, name) in UNCERTIFIED_ROW_ERRORS {
+            for file in type_error_copies(suite, name) {
+                assert_refusal(&same_at(&file, tlc, &WIDTHS), &file);
+            }
+        }
+        // Next fails with a division by zero; the fairness row fails with a
+        // CHOOSE (RowDifferentPrimary) or with the same division (DivRow).
+        for file in fairness_copies("RowDifferentPrimary")
+            .into_iter()
+            .chain([corpus("DivRow")])
+        {
+            let one = same_at(&file, tlc, &WIDTHS);
+            assert_next_error(&one, &file, tlc, "evaluation-error", 2179, 255);
+        }
+        let file = corpus("AssertNext");
+        let one = same_at(&file, tlc, &WIDTHS);
+        assert_next_error(&one, &file, tlc, "assertion-failure", 2132, 14);
+    }
+}
+
+#[test]
+fn a_next_error_word_is_not_valid_when_a_property_predicate_fails_on_the_initial_state() {
+    // TLC evaluates the tableau's state predicates on the initial state before
+    // Next, so the Next error is not proved to be what TLC reports.
+    let scratch = std::env::temp_dir().join(format!("dive-first-source-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).expect("temporary source directory");
+    let file = scratch.join("InitAtom.tla");
+    std::fs::write(
+        file.with_extension("cfg"),
+        "SPECIFICATION Spec\nPROPERTY Live\n",
+    )
+    .expect("configuration");
+    for (live, valid) in [("<>(x = 1)", true), ("<>((1 \\div x) = 1)", false)] {
+        std::fs::write(
+            &file,
+            format!(
+                "---- MODULE InitAtom ----\nEXTENDS Naturals\nVARIABLE x\nInit == x = 0\nNext == x' = 1 \\div x\nSpec == Init /\\ [][Next]_x\nLive == {live}\n====\n"
+            ),
+        )
+        .expect("source");
+        for tlc in [false, true] {
+            let one = observed(&file, tlc, 1);
+            assert_eq!(one["tlc"]["code"], 2179, "{one}");
+            let result = validation(&file, tlc, &one["trace"]);
+            assert_eq!(result == "valid", valid, "{live}: {result}");
+            assert!(valid || result.starts_with("unsupported"), "{result}");
+            // The claimed class is checked, not trusted.
+            let mut forged = one["trace"].clone();
+            forged["ending"]["ec"] = json!("TLC_MODULE_EVALUATING");
+            assert_ne!(validation(&file, tlc, &forged), "valid");
+        }
+    }
+    std::fs::remove_dir_all(scratch).expect("remove temporary source inputs");
+}

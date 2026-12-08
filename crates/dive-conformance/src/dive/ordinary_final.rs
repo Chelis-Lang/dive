@@ -231,7 +231,9 @@ fn finite_error(value: &Value, physical_exit: Option<i32>) -> Result<Option<Fiel
         || value["counterexample"]["validation"] != "valid"
         || value["counterexample"]["ending"] != "finite"
         || !value["counterexample"]["back_to"].is_null()
-        || value["options"]["workers"]["requested"] != 1
+        // A source row is the first source of the only initial state, at any
+        // worker count; a state row is reported by one worker only.
+        || (!source_row && value["options"]["workers"]["requested"] != 1)
     {
         return Err("contradictory finite temporal error endpoint report".into());
     }

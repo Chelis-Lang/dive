@@ -154,6 +154,153 @@ pub(crate) fn replay(
     })
 }
 
+/// Admits a Next error on the only initial state of a temporal model to the
+/// ordinary Next replay, or says why not (`Some`).
+///
+/// TLC reports an `EvalException` raised by Next on the first source itself:
+/// the fairness row it still processes afterwards cannot replace that primary
+/// (the `RowDifferentPrimary`, `DivRow` and `AssertNext` goldens of the
+/// `fairness-primary` corpus). Only temporal work before Next could: the
+/// tableau's state predicates on the initial state. Every state-level part of
+/// every temporal formula must therefore evaluate on that state.
+pub(crate) fn first_source(
+    model: &Model,
+    claimed: &State,
+    host: &crate::validate::TraceHost,
+    control: Option<&dyn HostControl>,
+) -> Result<Option<Validation>, EvalError> {
+    let refuse = |message: &str| Ok(Some(Validation::Unsupported(message.into())));
+    if model.view.is_some()
+        || model.symmetry.is_some()
+        || model.alias.is_some()
+        || !model.constraints.is_empty()
+        || !model.action_constraints.is_empty()
+        || !model.invariants.is_empty()
+        || !model.implied_inits.is_empty()
+        || !model.implied_actions.is_empty()
+        || model
+            .unsupported
+            .iter()
+            .any(|feature| feature.kind != dive_model::UnsupportedKind::TemporalProperty)
+    {
+        return refuse("temporal first-source Next error proof requires an ordinary model");
+    }
+    for action in model.init_actions.iter().chain(&model.actions) {
+        if let Some(control) = control {
+            control.check().map_err(EvalError::interrupted)?;
+        }
+        if model
+            .ir
+            .node(action.expr())
+            .effects
+            .intersects(dive_ir::Effects::IMPURE)
+            || model.evaluator.action_shares_side_effects(action)
+            || action.scope().has_substitutions()
+        {
+            return refuse("temporal Next prefix has effects or dynamic scopes");
+        }
+    }
+    let initial = Driver {
+        initial: true,
+        model,
+        source: claimed,
+        level: 0,
+        host,
+        control,
+    };
+    let first = match initial.sole_source()? {
+        Ok(source) => source,
+        Err(event) => return Ok(Some(event_result(event, 0))),
+    };
+    if &first != claimed {
+        return Ok(Some(Validation::Invalid(Failure {
+            state: 0,
+            check: Check::Ending,
+            detail: "claimed source is not the sole initial state".into(),
+        })));
+    }
+    for property in model.temporals.iter().chain(&model.implied_temporals) {
+        let pred = &property.pred;
+        if pred.scope.has_substitutions()
+            || model.evaluator.scope_has_effects(&pred.scope)
+            || !state_parts_total(model, &pred.scope, pred.expr, &first, 64)?
+        {
+            return refuse(
+                "temporal first-source Next error: a state predicate of a temporal formula is not proved total on the initial state",
+            );
+        }
+    }
+    Ok(None)
+}
+
+/// Whether every state-level part of the temporal formula `expression`
+/// evaluates on `state`. Action-level parts are evaluated by TLC only after
+/// Next and are skipped. An unrecognised temporal shape is not total.
+fn state_parts_total(
+    model: &Model,
+    scope: &dive_eval::Scope,
+    expression: dive_ir::ExprId,
+    state: &State,
+    fuel: u32,
+) -> Result<bool, EvalError> {
+    let Some(fuel) = fuel.checked_sub(1) else {
+        return Ok(false);
+    };
+    let node = model.ir.node(expression);
+    match node.level {
+        dive_ir::Level::Constant | dive_ir::Level::State => {
+            let st = dive_eval::St::state(state.clone());
+            return match model.evaluator.eval_scoped(scope, expression, &st) {
+                Ok(_) => Ok(true),
+                Err(error)
+                    if matches!(error.class(), ErrorClass::Eval | ErrorClass::Unsupported) =>
+                {
+                    Ok(false)
+                }
+                Err(error) => Err(error),
+            };
+        }
+        dive_ir::Level::Action => return Ok(true),
+        dive_ir::Level::Temporal => {}
+    }
+    let expr = model.ir.expr(expression);
+    let definition = match expr {
+        dive_ir::Expr::Def(definition) => Some(*definition),
+        dive_ir::Expr::Apply {
+            callee: dive_ir::OpRef::Def(definition),
+            args,
+        } if args.is_empty() => Some(*definition),
+        dive_ir::Expr::Junction { .. }
+        | dive_ir::Expr::Not(_)
+        | dive_ir::Expr::Implies(..)
+        | dive_ir::Expr::Equiv(..)
+        | dive_ir::Expr::Always(_)
+        | dive_ir::Expr::Eventually(_)
+        | dive_ir::Expr::LeadsTo(..)
+        | dive_ir::Expr::Wf { .. }
+        | dive_ir::Expr::Sf { .. } => None,
+        _ => return Ok(false),
+    };
+    if let Some(definition) = definition {
+        if model.evaluator.redirected(definition) != definition
+            || model.evaluator.is_value_override(definition)
+        {
+            return Ok(false);
+        }
+        let definition = model.ir.def(definition);
+        if !definition.params.is_empty() || definition.recursive || definition.std.is_some() {
+            return Ok(false);
+        }
+        return state_parts_total(model, scope, definition.body, state, fuel);
+    }
+    for child in expr.children() {
+        if !state_parts_total(model, scope, child, state, fuel)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn primitive(error: &EvalError) -> bool {
     error.class() == ErrorClass::Eval
         && error.ec().code() == 2179

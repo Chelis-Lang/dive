@@ -12,6 +12,13 @@ are in git history.
 - Releases now include an `aarch64-apple-darwin` archive for Apple silicon Macs on macOS 11 or later, with `dive`, `tlc` and a SHA-256 checksum file like the Linux archives. See [install](docs/user/install.md#macos-release-archive).
 - `dive-api` has a `symbolic` module: `symbolic::export` and `export_file` build the typed input document of the symbolic preview (`SymbolicInput`), and `symbolic::finite` holds the finite-induction reports. It is part of the 0.3 preview and may change. See the [symbolic preview](docs/developer/symbolic-preview.md).
 
+### Fixed
+
+- A temporal check whose first state fails while evaluating `Next` or a fairness condition now reports the same result at any `--workers` count, and that result is TLC's. See [errors on a source row](docs/user/temporal.md#errors-on-a-source-row).
+  - With more than one worker, dive refused (exit 3) five `fairness-primary` models that one worker reports as GENERAL 1000, exit 255, with a validated trace.
+  - With one worker, dive refused a model whose `Next` divides by zero or fails an `Assert` while its fairness condition would also fail. Every worker count now reports the `Next` error (2179, exit 255; 2132, exit 14).
+  - `dive validate-trace` confirms such a first-state `Next` error under the temporal configuration, where it refused before.
+
 ### Performance
 
 - Fairness checks with `--workers` above 1 now answer `ENABLED` from a state's recorded successors, as one-worker checks already did. ElevatorLivenessLarge and ElevatorLivenessMedium were slower with 4 or 8 workers than with 1 in 0.2.0 for this reason.

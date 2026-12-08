@@ -88,14 +88,14 @@ fn real_source_rows_match_official_goldens_and_required_words_cannot_be_forged()
                     ..TraceOptions::default()
                 },
             )?;
-            {
+            for workers in [1_u32, 4] {
                 let value = check_file(&CheckRequest {
                     file: file.clone(),
                     config: Some(file.with_extension("cfg")),
                     compat_tlc,
                     seed: Some(0),
                     fp: Some(0),
-                    workers: Some(1),
+                    workers: Some(workers as usize),
                     ..CheckRequest::default()
                 })?
                 .to_json_with_exit_convention(ExitConvention::Tlc);
@@ -105,12 +105,12 @@ fn real_source_rows_match_official_goldens_and_required_words_cannot_be_forged()
                         &oracle,
                         &result,
                         CompareContext {
-                            workers: 1,
+                            workers,
                             counts_comparable: true
                         }
                     ),
                     Vec::new(),
-                    "{name}/{compat_tlc}"
+                    "{name}/{compat_tlc}/{workers}"
                 );
                 let validation = validate_counterexample(&spec, &result, &oracle);
                 assert!(validation.validated, "{name}: {validation:?}");

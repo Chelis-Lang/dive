@@ -437,7 +437,6 @@ impl<'m> GraphCheck<'m> {
         crate::analyze::row_demand::source_possible(
             self.model,
             &self.plans,
-            &self.options,
             self.limits.formula,
             self.graph_labels,
             &self.control,

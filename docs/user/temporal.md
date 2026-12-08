@@ -283,10 +283,16 @@ different domains make them unequal in the default profile.
 
 ### Errors on a source row
 
-At one worker, dive can report an evaluation error at the state where it
-happens (the `MinChooseFair` and `MinChooseFairSafeNext` models in
-`conformance/corpus/fairness-primary/` agree with TLC):
+dive can report an evaluation error at the state where it happens. The eight
+models of `conformance/corpus/fairness-primary/` agree with TLC at any worker
+count, in both profiles:
 
+- The error `Next` itself raises on the only Init state, when TLC reports it
+  whatever the fairness condition would do: a division by zero (2179, exit
+  255) or a failed `Assert` (2132, exit 14), for example. The trace ends at
+  that state and `dive validate-trace` confirms it under the temporal
+  configuration, provided every state predicate of the properties and
+  fairness conditions evaluates on the Init state.
 - TLC GENERAL (1000), exit 255, when the first source after exactly one Init
   state has only itself as successor. This covers a `Next` failure before any
   successor, a self successor followed by a fairness error, and a self
@@ -302,8 +308,7 @@ happens (the `MinChooseFair` and `MinChooseFairSafeNext` models in
 
 A quiet earlier action may reach a later state error; an earlier failing action
 takes priority. Unknown source order, targets other than the source itself,
-effects, `VIEW` or symmetry, cached values, parallel source events and an
-action error with pending temporal obligations refuse, with their counters,
+effects, `VIEW` or symmetry, cached values and any other action error with pending temporal obligations refuse, with their counters,
 output and context. `WF` and `SF` syntax alone gives no classification.
 
 Of the four models in the `liveness-atom-error-timing` corpus, dive matches

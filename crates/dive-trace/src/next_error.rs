@@ -5,6 +5,10 @@ use dive_model::Model;
 
 use crate::{Check, Failure, NextStateEndpoint, State, Validation};
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one fresh runtime owns the preflight, the primary and its diagnostic"
+)]
 pub(crate) fn replay(
     model: &Model,
     state: &State,
@@ -20,7 +24,12 @@ pub(crate) fn replay(
         })
     };
     poll()?;
-    if crate::next_temporal::needed(model) {
+    let temporal_first = crate::next_temporal::needed(model) && state_index == 0;
+    if temporal_first {
+        if let Some(refusal) = crate::next_temporal::first_source(model, state, host, control)? {
+            return Ok(refusal);
+        }
+    } else if crate::next_temporal::needed(model) {
         return crate::next_temporal::replay(
             model,
             state,
@@ -31,7 +40,8 @@ pub(crate) fn replay(
             control,
         );
     }
-    if let Some(refusal) = actions_preflight(model, false, control, Some(host))? {
+    if let Some(refusal) = actions_preflight_for(model, false, control, Some(host), temporal_first)?
+    {
         return Ok(refusal);
     }
     // A diagnostic receiver catch requires its actual first-source history.
@@ -108,6 +118,13 @@ pub(crate) fn replay(
             ));
         }
     };
+    // With temporal obligations only an EvalException keeps its own class;
+    // TLC's report for any other Next primary depends on the fairness row.
+    if temporal_first && (!error.is_eval_exception() || endpoint.ordered_codes().is_none()) {
+        return Ok(Validation::Unsupported(
+            "temporal first-source Next primary is not an ordered EvalException".into(),
+        ));
+    }
     let validation = match_error(model, &error, state_index, ec, endpoint)?;
     if validation != Validation::Valid {
         return Ok(validation);
@@ -271,7 +288,21 @@ pub(crate) fn actions_preflight(
     control: Option<&dyn dive_eval::HostControl>,
     host: Option<&crate::validate::TraceHost>,
 ) -> Result<Option<Validation>, EvalError> {
-    if let Some(feature) = model.unsupported.first() {
+    actions_preflight_for(model, initial, control, host, false)
+}
+
+/// `temporal_proved`: [`crate::next_temporal::first_source`] has admitted this
+/// model's temporal obligations, so they are not a reason to refuse.
+fn actions_preflight_for(
+    model: &Model,
+    initial: bool,
+    control: Option<&dyn dive_eval::HostControl>,
+    host: Option<&crate::validate::TraceHost>,
+    temporal_proved: bool,
+) -> Result<Option<Validation>, EvalError> {
+    if let Some(feature) = model.unsupported.iter().find(|feature| {
+        !temporal_proved || feature.kind != dive_model::UnsupportedKind::TemporalProperty
+    }) {
         return Ok(Some(Validation::Unsupported(format!(
             "Next error replay with an unsupported model feature: {}",
             feature.feature,
@@ -279,8 +310,8 @@ pub(crate) fn actions_preflight(
     }
     if model.view.is_some()
         || model.symmetry.is_some()
-        || !model.temporals.is_empty()
-        || !model.implied_temporals.is_empty()
+        || (!temporal_proved
+            && (!model.temporals.is_empty() || !model.implied_temporals.is_empty()))
     {
         return Ok(Some(Validation::Unsupported(
             "Next error replay with VIEW, symmetry or temporal obligations".into(),

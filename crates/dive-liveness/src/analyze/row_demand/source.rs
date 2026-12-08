@@ -2,7 +2,7 @@
 
 use dive_eval::{Ec, ErrorClass, EvalError, ExceptionKind, St};
 use dive_model::Model;
-use dive_runtime::{CheckOptions, CheckResult};
+use dive_runtime::CheckResult;
 use dive_value::Value;
 
 use super::{Failed, stable_producers};
@@ -20,7 +20,6 @@ use crate::tlc_plan::demand::{self, SourceProgram};
 pub(crate) fn prepare_source(
     model: &Model,
     plans: &[PreparedProperty],
-    options: &CheckOptions,
     fairness: usize,
     limits: crate::formula::Limits,
     graph_labels: GraphLabelPolicy,
@@ -33,21 +32,12 @@ pub(crate) fn prepare_source(
     if !authority.is_some_and(|authority| authority.owns(model)) {
         return Ok(None);
     }
-    inspect_source(
-        model,
-        plans,
-        options,
-        fairness,
-        limits,
-        graph_labels,
-        control,
-    )
+    inspect_source(model, plans, fairness, limits, graph_labels, control)
 }
 
 pub(in crate::analyze) fn source_possible(
     model: &Model,
     plans: &[PreparedProperty],
-    options: &CheckOptions,
     limits: crate::formula::Limits,
     graph_labels: GraphLabelPolicy,
     control: &dive_runtime::budget::EvaluationControl,
@@ -55,7 +45,6 @@ pub(in crate::analyze) fn source_possible(
     inspect_source(
         model,
         plans,
-        options,
         model.temporals.len(),
         limits,
         graph_labels,
@@ -71,14 +60,12 @@ pub(in crate::analyze) fn source_possible(
 fn inspect_source(
     model: &Model,
     plans: &[PreparedProperty],
-    options: &CheckOptions,
     fairness: usize,
     limits: crate::formula::Limits,
     graph_labels: GraphLabelPolicy,
     control: &dive_runtime::budget::EvaluationControl,
 ) -> Result<Option<SourceProgram>, AnalysisError> {
-    if options.workers != 1
-        || graph_labels != GraphLabelPolicy::NoCellLimit
+    if graph_labels != GraphLabelPolicy::NoCellLimit
         || model.view.is_some()
         || model.symmetry.is_some()
     {
@@ -216,12 +203,9 @@ impl SourceObserve<'_> {
                 Err(failed.cause)
             };
         }
+        // The caller passes only a GENERAL Next error; the row's own GENERAL
+        // error is the primary when Next completed.
         let primary = next_error.unwrap_or(&failed.cause);
-        if !general(primary) {
-            return Err(EvalError::unsupported(
-                "retained Next primary of the singleton temporal row is not certified",
-            ));
-        }
         let diagnostic = match self.row(state, true) {
             Err(replay)
                 if replay.core
@@ -410,6 +394,12 @@ impl SourceRowDriver {
             }
             _ => return Ok(false),
         };
+        // TLC reports a Next error of any other class itself (2179 for a
+        // division by zero, 2132 for an Assert), whatever the row would do.
+        // The lane owns only a GENERAL Next error, so the producer keeps this one.
+        if next.as_ref().is_some_and(|error| !general(error)) {
+            return Ok(false);
+        }
         let mut observe = SourceObserve::new(&self.model, &self.plans, &self.program);
         match observe.observe_row(&state, next.as_ref()) {
             Ok(()) => Ok(false),

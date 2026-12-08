@@ -60,8 +60,10 @@ residuals containing actions refuse.
 
 The private terminal runtime executes both the row and its diagnostic again.
 Only the bounded actual ToolRuntime/GENERAL lifecycle establishes the retained
-GENERAL1000/physical255 contract. Other primary/row lifecycles remain named
-refusals. Serialized source and underlying code must match the first actual
+GENERAL1000/physical255 contract. A `Next` error of another class is not a row
+lifecycle: the lane stands down and the producer reports that error, as TLC
+does (2179 for a division by zero, 2132 for an `Assert`), whatever the row
+would do. A row error of another class remains a named refusal. Serialized source and underlying code must match the first actual
 row error; neither report metadata nor a producer certificate supplies replay
 truth. The producer publishes the finite word and verified class only after
 fresh independent validation succeeds.
@@ -71,8 +73,9 @@ fresh independent validation succeeds.
 The first boundary covers pure closed scalar source values and a separately
 proved finite integer-domain CHOOSE. It adds no backend, dependency, truth
 cache, general set-history proof or new lasso rule. VIEW, symmetry, effects,
-runtime names, unknown construction history and unproved parallel source
-ordering retain explicit refusal. Direct2179/2182 state-row errors and all
+runtime names and unknown construction history retain explicit refusal. The
+lane runs at every worker count: its only row is the first source of the only
+initial state, so no other source can precede it (#1456). Direct2179/2182 state-row errors and all
 earlier endpoints keep their existing meanings.
 
 This first slice requires exactly one complete initial emission and a one-state
@@ -81,6 +84,14 @@ checks that actual sole emission before executing Next. An unproved or quiet
 first source event disables the producer's optional lane. Later rows or multiple
 initial emissions cannot borrow a skipped predecessor's temporal-row authority;
 they require a future extension that reconstructs every earlier row.
+
+A `Next` error the producer reports on that first source is validated by the
+ordinary Next replay under the temporal configuration, once the validator has
+shown that the source is the sole initial state and that every state-level
+part of every temporal formula evaluates on it. TLC evaluates the tableau's
+state predicates on the initial state before `Next`, so a word whose predicate
+fails there is refused, not valid. The `RowDifferentPrimary`, `DivRow` and
+`AssertNext` goldens of the `fairness-primary` corpus pin TLC's result.
 
 Interruption, resource and internal failures carry typed progress and no Valid
 certificate, holding result or fabricated completion. Validation proves the

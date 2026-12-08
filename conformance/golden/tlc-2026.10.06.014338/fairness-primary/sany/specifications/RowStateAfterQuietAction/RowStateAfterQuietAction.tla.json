@@ -54,7 +54,7 @@
         "version_line": "openjdk version \"17.0.20.1\" 2026-08-18"
       }
     },
-    "corpus_commit": "sha256:31de2bab4bc25cfde4d3279f6330da9899d9a1f6196095b9d9046beb317e7ef7",
+    "corpus_commit": "sha256:a86442cb7e122e47277c4aa7a2f7a00017cad709588b5335dc457b00ecda01de",
     "command": [
       "$DIVE_CACHE_DIR/jre/0b2b640e3046b64c8ec504de0ab9d91bb5610182bda21fad454681ce54d45a62/jdk-17.0.20.1+1-jre/bin/java",
       "-XX:+UseParallelGC",
@@ -72,9 +72,9 @@
       "RowStateAfterQuietAction.tla"
     ],
     "timeout_seconds": 300,
-    "reason": "Issue 502: pin original singleton temporal source errors, action-before-state priority and a complete self emission before failure; retain unclassified and different-ending controls without model goldens",
-    "generator": "dive-conformance 0.0.0",
-    "generated_at": "2026-10-31T12:10:58Z",
-    "elapsed_ms": 144
+    "reason": "add RowDifferentPrimary, DivRow and AssertNext models: TLC reports the first-state Next error whatever the fairness row does (#1456); the corpus content hash changes",
+    "generator": "dive-conformance 0.2.0",
+    "generated_at": "2026-12-08T19:31:05Z",
+    "elapsed_ms": 142
   }
 }
