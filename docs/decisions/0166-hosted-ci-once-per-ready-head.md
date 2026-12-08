@@ -29,8 +29,9 @@ Measured on 2026-11-30 with read-only `gh api` calls:
 ## Decision
 
 1. **Draft PRs skip both gates.** The `No AI authorship markers` job still
-   runs (it is cheap) and fails on a draft with an explicit message, so a
-   draft head never shows every required check as passed. `ready_for_review`
+   runs (it is cheap) and passes with a notice on a draft. A failing draft
+   check sent a failure notification on every draft push (owner, 2026-12-08);
+   GitHub does not merge a draft, so the green run is safe. `ready_for_review`
    triggers the full run. Agents iterate locally and on drafts, then mark the
    PR ready.
 2. **Pushes to `main` cancel an older `main` run.** The newest `main` contains

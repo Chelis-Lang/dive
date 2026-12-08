@@ -30,8 +30,8 @@ strict) and saves the rust-cache entries that PR runs restore. A newer push to
 Hosted CI runs once per merge-ready head
 ([ADR 0166](../decisions/0166-hosted-ci-once-per-ready-head.md)). Iterate
 locally with `cargo xtask gate --fast` and open the PR as a draft: a draft
-skips both gates, and its `No AI authorship markers` check fails with an
-explicit message so a draft head never shows every required check as passed.
+skips both gates and its run stays green, so a draft push sends no failure
+notification. GitHub does not merge a draft.
 Marking the PR ready for review runs all three jobs. Never use
 `workflow_dispatch` to exercise CI; `ci.yml` has no dispatch trigger.
 
