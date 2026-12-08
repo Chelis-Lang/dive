@@ -60,6 +60,8 @@ const POLL_MASK: u32 = (1 << 12) - 1;
 /// Nodes per arena segment.
 const SEGMENT_LOG2: u32 = 16;
 const SEGMENT: usize = 1 << SEGMENT_LOG2;
+/// Segments of the largest arena.
+const SEGMENTS: usize = MAX_NODES >> SEGMENT_LOG2;
 /// Arena slots an interpreter claims at a time.
 const BLOCK: u32 = 1 << 10;
 /// New nodes an image thread counts privately before it reports them.
@@ -100,6 +102,13 @@ impl Node {
     }
 }
 
+/// A segment table built in place, for the conversion that cannot fail.
+#[cold]
+#[inline(never)]
+fn no_segments() -> Box<[OnceLock<Box<[Node; SEGMENT]>>; SEGMENTS]> {
+    Box::new(std::array::from_fn(|_| OnceLock::new()))
+}
+
 /// What reading a slot of a missing segment yields: a terminal.
 static NO_NODE: Node = Node {
     var: AtomicU32::new(TERMINAL),
@@ -118,7 +127,10 @@ struct NodeRec {
 /// The node arena and the unique table: everything image threads share.
 struct Store {
     /// Segments of `SEGMENT` slots, made when a block in them is claimed.
-    segments: Box<[OnceLock<Box<[Node; SEGMENT]>>]>,
+    segments: Box<[OnceLock<Box<[Node; SEGMENT]>>; SEGMENTS]>,
+    /// Slots the arena may grow to: the budget and some room for the blocks
+    /// that interpreters have claimed and not filled.
+    capacity: usize,
     /// Unique table: head node of each bucket, 0 for none.
     buckets: Vec<AtomicU32>,
     /// First slot no interpreter has claimed; a multiple of `BLOCK`.
@@ -136,10 +148,10 @@ struct Store {
 impl Store {
     fn new(budget: usize) -> Self {
         let slots = (budget + 64 * ix(BLOCK)).min(MAX_NODES);
+        let segments: Box<[OnceLock<_>]> = (0..SEGMENTS).map(|_| OnceLock::new()).collect();
         let store = Self {
-            segments: (0..slots.div_ceil(SEGMENT))
-                .map(|_| OnceLock::new())
-                .collect(),
+            segments: segments.try_into().unwrap_or_else(|_| no_segments()),
+            capacity: slots.div_ceil(SEGMENT) * SEGMENT,
             buckets: (0..1 << 10).map(|_| AtomicU32::new(0)).collect(),
             bump: AtomicU32::new(BLOCK),
             free_chains: Mutex::new(Vec::new()),
@@ -152,17 +164,10 @@ impl Store {
         store
     }
 
-    fn capacity(&self) -> usize {
-        self.segments.len() * SEGMENT
-    }
-
     #[inline]
     fn node(&self, index: u32) -> &Node {
-        match self
-            .segments
-            .get(ix(index >> SEGMENT_LOG2))
-            .and_then(OnceLock::get)
-        {
+        // An index has 31 bits, so the mask changes nothing.
+        match self.segments[ix(index >> SEGMENT_LOG2) & (SEGMENTS - 1)].get() {
             Some(segment) => &segment[ix(index) & (SEGMENT - 1)],
             None => &NO_NODE,
         }
@@ -170,9 +175,7 @@ impl Store {
 
     /// The slot at `index`, whose segment is made if it is missing.
     fn node_in_new_segment(&self, index: u32) -> &Node {
-        let Some(segment) = self.segments.get(ix(index >> SEGMENT_LOG2)) else {
-            return &NO_NODE;
-        };
+        let segment = &self.segments[ix(index >> SEGMENT_LOG2) & (SEGMENTS - 1)];
         if segment.get().is_none() {
             let slots: Box<[Node]> = (0..SEGMENT).map(|_| Node::free()).collect();
             if let Ok(slots) = slots.try_into() {
@@ -610,7 +613,7 @@ impl<H: Home> Run<'_, H> {
                 st.free = chain;
             } else {
                 let start = store.bump.fetch_add(BLOCK, Relaxed);
-                if ix(start) + ix(BLOCK) > store.capacity() {
+                if ix(start) + ix(BLOCK) > store.capacity {
                     store.bump.fetch_sub(BLOCK, Relaxed);
                     return Err(Abort::Budget);
                 }
@@ -1428,15 +1431,14 @@ impl Engine {
         }
     }
 
-    /// One round of an image: thread `i` computes the images of the actions
-    /// `rounds[i].0` and their union with `rounds[i].1`, until all are done
-    /// or one of the threads asks for a pause. A thread the system did not
-    /// start, or one that panicked, is an error.
+    /// One round of an image: thread `i` does `rounds[i]`, until all are
+    /// done or one of the threads asks for a pause. A thread the system did
+    /// not start, or one that panicked, is an error.
     fn round(
         &mut self,
         source: u32,
         jobs: &[Job],
-        rounds: &[(Vec<usize>, u32)],
+        rounds: &[Round],
     ) -> Vec<Result<Worked, BddError>> {
         self.make_room();
         let gc_trigger = self.gc_trigger;
@@ -1449,23 +1451,32 @@ impl Engine {
                 .iter_mut()
                 .zip(self.cache.chunks_mut(slice))
                 .zip(rounds)
-                .map(|((st, cache), (mine, union))| {
-                    std::thread::Builder::new().spawn_scoped(scope, move || {
+                .map(|((st, cache), round)| {
+                    if round.mine.is_empty() && round.other.is_none() {
+                        return Err(round.union);
+                    }
+                    Ok(std::thread::Builder::new().spawn_scoped(scope, move || {
                         let run = Run {
                             home: Shared { store, cache },
                             st,
                         };
-                        run.work(source, jobs, mine, *union, gc_trigger)
-                    })
+                        run.work(source, jobs, round, gc_trigger)
+                    }))
                 })
                 .collect();
             handles
                 .into_iter()
                 .map(|handle| match handle {
-                    Ok(handle) => handle
+                    Ok(Ok(handle)) => handle
                         .join()
                         .map_err(|_| BddError::Internal("image thread panicked")),
-                    Err(_) => Err(BddError::ThreadUnavailable),
+                    Ok(Err(_)) => Err(BddError::ThreadUnavailable),
+                    // Nothing to do: no thread.
+                    Err(union) => Ok(Worked {
+                        union,
+                        finished: Vec::new(),
+                        abort: None,
+                    }),
                 })
                 .collect()
         })
@@ -1621,6 +1632,16 @@ impl Deal {
     }
 }
 
+/// What an image thread does in one round.
+struct Round {
+    /// The actions whose images it computes.
+    mine: Vec<usize>,
+    /// The union of its images so far.
+    union: u32,
+    /// Another thread's union to take over, once the images are done.
+    other: Option<u32>,
+}
+
 /// What an image thread hands back when it stops.
 struct Worked {
     /// The union of the images this thread has computed, in every round.
@@ -1686,16 +1707,15 @@ impl Run<'_, Shared<'_>> {
     }
 
     /// One round of an image thread.
-    fn work(
-        mut self,
-        states: u32,
-        jobs: &[Job],
-        mine: &[usize],
-        union: u32,
-        gc_trigger: usize,
-    ) -> Worked {
+    fn work(mut self, states: u32, jobs: &[Job], round: &Round, gc_trigger: usize) -> Worked {
+        let union = round.union;
         let mut finished = Vec::new();
-        let outcome = self.images(states, jobs, mine, union, gc_trigger, &mut finished);
+        let outcome = self
+            .images(states, jobs, &round.mine, union, gc_trigger, &mut finished)
+            .and_then(|union| match round.other {
+                Some(other) => self.or(union, other),
+                None => Ok(union),
+            });
         self.home.report(self.st);
         match outcome {
             Ok(union) => Worked {
@@ -2036,6 +2056,52 @@ impl NativeManager {
         Ok((jobs, held))
     }
 
+    /// Join the unions of the image threads pairwise, on the threads: thread
+    /// `i` takes over the union of thread `i + stride`, and the stride
+    /// doubles. A union that is taken over becomes false. Stops when a join
+    /// runs into the node budget; the caller joins what is left.
+    fn merge(
+        &mut self,
+        source: u32,
+        jobs: &[Job],
+        threads: usize,
+        unions: &mut [NativeBdd],
+    ) -> Result<(), BddError> {
+        let mut stride = 1;
+        while stride < threads {
+            if self.engine.in_use() >= self.engine.gc_trigger {
+                self.engine.collect(&self.roots);
+            }
+            let rounds: Vec<Round> = (0..threads)
+                .map(|thread| Round {
+                    mine: Vec::new(),
+                    union: unions[thread].edge,
+                    other: (thread % (2 * stride) == 0 && thread + stride < threads)
+                        .then(|| unions[thread + stride].edge),
+                })
+                .collect();
+            let worked = self.engine.round(source, jobs, &rounds);
+            let mut stopped = false;
+            for (thread, worked) in worked.into_iter().enumerate() {
+                let worked = worked?;
+                match worked.abort {
+                    None if rounds[thread].other.is_some() => {
+                        unions[thread] = NativeBdd::new(worked.union, &self.roots);
+                        unions[thread + stride] = self.constant(false);
+                    }
+                    None => {}
+                    Some(Abort::Budget) => stopped = true,
+                    Some(abort) => return Err(self.error(abort)),
+                }
+            }
+            if stopped {
+                break;
+            }
+            stride *= 2;
+        }
+        Ok(())
+    }
+
     /// The image of `states` under `actions` on `threads` threads that share
     /// the node store.
     ///
@@ -2085,14 +2151,15 @@ impl NativeManager {
             if self.engine.in_use() >= self.engine.gc_trigger {
                 self.engine.collect(&self.roots);
             }
-            let rounds: Vec<(Vec<usize>, u32)> = unions
+            let rounds: Vec<Round> = unions
                 .iter()
                 .enumerate()
-                .map(|(thread, union)| {
-                    let mine = (0..jobs.len())
+                .map(|(thread, union)| Round {
+                    mine: (0..jobs.len())
                         .filter(|&action| deal.owner[action] == thread && !done[action])
-                        .collect();
-                    (mine, union.edge)
+                        .collect(),
+                    union: union.edge,
+                    other: None,
                 })
                 .collect();
             let worked = self.engine.round(source, &jobs, &rounds);
@@ -2130,6 +2197,7 @@ impl NativeManager {
         }
         deal.rebalance();
         self.deal = Some(deal);
+        self.merge(source, &jobs, threads, &mut unions)?;
         let mut union = Union::default();
         for image in unions {
             union.push(self, image)?;
