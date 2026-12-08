@@ -225,9 +225,9 @@ pub const DEADLOCK_UNSUPPORTED: &str = "deadlock: ENABLED of the next-state rela
 /// model was bound, under an order where names compare by encounter.
 pub const RUNTIME_NAMES_UNSUPPORTED: &str = "runtime string encounter order: decoding the trace or checking it created a string or model value that was not interned when the model was bound, and its order relative to other names depends on evaluations outside the trace";
 
-/// The reason given for a deadlock ending that some result of a random
-/// operator turns into a step.
-pub const DRAWN_DEADLOCK_UNSUPPORTED: &str = "deadlock: the next-state relation has a successor of the last state for some result of a random operator, and the trace's recorded draws (`ending_draws`) do not rule it out; every other check passed";
+/// The reason given for a deadlock ending of a next-state relation that
+/// draws, when the trace's recorded draws do not establish it.
+pub const DRAWN_DEADLOCK_UNSUPPORTED: &str = "deadlock: the next-state relation draws on the last state, and the trace's recorded draws (`ending_draws`) do not show that it has no successor; every other check passed";
 
 /// The reason given when a check draws a random value.
 pub const RANDOM_UNSUPPORTED: &str = "a random draw: the value depends on the checking run's stream position, which only the successor generator determines, so the independent validator cannot check it";
@@ -789,7 +789,7 @@ impl<'a> Run<'a> {
             }
             Goal::Deadlock | Goal::Terminal => {
                 let drawn = match &m.next {
-                    Some(next) => self.drawn_ending(next, trace, last, what)?,
+                    Some(next) => self.drawn_ending(next, &trace.states[last], last, what)?,
                     None => DrawnEnding::Declined,
                 };
                 if let DrawnEnding::Decided(decided) = drawn {
@@ -1388,16 +1388,17 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    /// A deadlock or terminal state of a next-state relation that draws, on
-    /// one path of the last state's expansion ([`crate::choices`]): the
-    /// session calls this once for every path, and the ending stands when
-    /// none has a successor. `None` leaves the ending to `ENABLED`: the
-    /// relation does not draw, no search replays draws, or its shape is
-    /// outside the ordered relation.
+    /// A deadlock or terminal state of a next-state relation that draws
+    /// ([`crate::choices`]). The last state's successors are generated once,
+    /// each random call taking the value the trace records for it, so every
+    /// call has one value on every branch. The ending stands when each call
+    /// had a recorded value its operator can return, none is left over and
+    /// nothing was generated. [`DrawnEnding::Declined`] leaves the ending to
+    /// `ENABLED`: the relation does not draw, or no search replays draws.
     fn drawn_ending(
         &mut self,
         next: &Pred,
-        trace: &Trace,
+        state: &crate::State,
         last: usize,
         what: &str,
     ) -> Result<DrawnEnding, Stop> {
@@ -1405,51 +1406,88 @@ impl<'a> Run<'a> {
         let Some(choices) = self.host.choices.clone() else {
             return Ok(DrawnEnding::Declined);
         };
-        if !m
-            .ir
-            .node(next.expr)
-            .effects
-            .intersects(dive_ir::Effects::IMPURE)
+        if m.actions.is_empty()
+            || !m
+                .ir
+                .node(next.expr)
+                .effects
+                .intersects(dive_ir::Effects::IMPURE)
         {
             return Ok(DrawnEnding::Declined);
         }
-        self.poll(Some(last), Some(Check::Ending))?;
         // The last state is the source: its level, as for a step out of it.
-        self.host.set_replay_level(last.saturating_add(1));
+        let level = last.saturating_add(1);
         choices.begin_ending();
-        match crate::initial::successor(m, &trace.states[last], &choices) {
-            Ok(None) => {
-                choices.abandon_ending();
-                Ok(DrawnEnding::Declined)
+        // The calls made before a successor was generated, and an error.
+        let mut successor = None;
+        let mut error = None;
+        for (index, action) in m.actions.iter().enumerate() {
+            if let Err(stop) = self.poll(Some(last), Some(Check::Ending)) {
+                choices.finish_ending(m.actions.len());
+                return Err(stop);
             }
-            Ok(Some(false)) => {
-                if m.has_runtime_names() {
-                    return Ok(DrawnEnding::Decided(Some(
-                        crate::RUNTIME_NAMES_UNSUPPORTED.to_owned(),
-                    )));
-                }
-                if choices.ending_drew() {
-                    self.notes.insert(if choices.ending_recorded() {
-                        format!("The {what} holds for the draws the trace records for the last state (`ending_draws`); another result of a random operator may allow a step")
-                    } else {
-                        format!("The {what} holds for every result of the random operators evaluated on the last state")
-                    });
-                }
-                Ok(DrawnEnding::Decided(None))
+            self.host.set_replay_level(level);
+            choices.ending_action(index);
+            let mut sink = |_: &dive_eval::next::Successor<'_>| {
+                successor = Some(choices.ending_calls());
+                dive_eval::next::Flow::Stop
+            };
+            let outcome = m.evaluator.next_states(action, state, 0, &mut sink);
+            if successor.is_some() {
+                break;
             }
-            // A step that needs no draw refutes the ending whatever was
-            // drawn; one that needs a draw only shows that the ending
-            // depends on it.
-            Ok(Some(true)) if choices.ending_successor() => Ok(DrawnEnding::Decided(Some(
-                DRAWN_DEADLOCK_UNSUPPORTED.to_owned(),
-            ))),
-            Ok(Some(true)) => Err(invalid(
-                last,
-                Check::Ending,
-                format!("the claimed {what} has a successor"),
-            )),
-            Err(error) => Err(self.evaluation_refusal(&error, Some(last), Check::Ending)),
+            if let Err(failed) = outcome {
+                error = Some(failed.error);
+                break;
+            }
         }
+        let replayed = choices.finish_ending(m.actions.len());
+        let undecided = |run: &mut Self, why: String| {
+            run.notes.insert(why);
+            Ok(DrawnEnding::Decided(Some(
+                DRAWN_DEADLOCK_UNSUPPORTED.to_owned(),
+            )))
+        };
+        if let Some(why) = replayed.failure {
+            return undecided(self, format!("Deadlock replay: {why}"));
+        }
+        if let Some(error) = error {
+            return Err(self.evaluation_refusal(&error, Some(last), Check::Ending));
+        }
+        match successor {
+            // No draw was made before it: no result of any call removes it.
+            Some(0) => {
+                return Err(invalid(
+                    last,
+                    Check::Ending,
+                    format!("the claimed {what} has a successor"),
+                ));
+            }
+            Some(_) => {
+                return undecided(
+                    self,
+                    format!(
+                        "Deadlock replay: the claimed {what} has a successor for the recorded draws"
+                    ),
+                );
+            }
+            None => {}
+        }
+        if replayed.leftover {
+            return undecided(
+                self,
+                "Deadlock replay: a recorded draw was not used by any call".to_owned(),
+            );
+        }
+        if m.has_runtime_names() {
+            return Ok(DrawnEnding::Decided(Some(
+                crate::RUNTIME_NAMES_UNSUPPORTED.to_owned(),
+            )));
+        }
+        if replayed.calls > 0 {
+            self.notes.insert(format!("The {what} holds for the draws the trace records for the last state (`ending_draws`); another result of a random operator may allow a step"));
+        }
+        Ok(DrawnEnding::Decided(None))
     }
 
     /// A simulation deadlock. TLC's simulator keeps only the successors that
@@ -1610,11 +1648,11 @@ impl<'a> Run<'a> {
     }
 }
 
-/// What one path of a drawing relation's expansion says about an ending.
+/// What the replay of a drawing relation's expansion says about an ending.
 enum DrawnEnding {
     /// Not a search that replays draws: `ENABLED` decides the ending.
     Declined,
-    /// No successor on this path (`None`), or why the ending is undecided.
+    /// The ending stands (`None`), or why it is undecided.
     Decided(Option<String>),
 }
 
@@ -1985,9 +2023,22 @@ impl Host for TraceHost {
         self.cache_domain
     }
 
+    fn random_at(
+        &self,
+        site: dive_ir::ExprId,
+        op: StdOp,
+        args: &[Value],
+        ctx: Ctx,
+    ) -> Option<Result<Value, HostError>> {
+        if let Some(choices) = &self.choices {
+            return Some(choices.random(Some(site), op, args, ctx));
+        }
+        self.random(op, args, ctx)
+    }
+
     fn random(&self, op: StdOp, args: &[Value], ctx: Ctx) -> Option<Result<Value, HostError>> {
         if let Some(choices) = &self.choices {
-            return Some(choices.random(op, args, ctx));
+            return Some(choices.random(None, op, args, ctx));
         }
         if !self.any.swap(true, Ordering::Relaxed) {
             *self.drew.lock().unwrap_or_else(PoisonError::into_inner) = Some(op);

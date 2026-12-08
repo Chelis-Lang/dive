@@ -241,10 +241,11 @@ pub struct Outcome {
     /// state first, rebuilt by replay; `Err` when the replay failed (a core
     /// bug). After a failure in a check, the last state is the one checked.
     pub trace: Option<Result<Vec<TraceState>, String>>,
-    /// What the random operators drew, in order, while the last state of a
-    /// deadlock was expanded: hints for the independent validator, as
-    /// [`TraceState::draws`] are. Empty for a plan that does not draw.
-    pub ending_draws: Vec<Handle>,
+    /// What the random operators drew while the last state of a deadlock
+    /// was expanded, one list per action of `Next` in call order: hints for
+    /// the independent validator, as [`TraceState::draws`] are. Empty when
+    /// nothing was drawn.
+    pub ending_draws: Vec<Vec<Handle>>,
     /// Where the search failed ([`Verdict::Failed`]).
     pub failure: Option<Failure>,
     /// Whether the run stopped while generating the initial states.

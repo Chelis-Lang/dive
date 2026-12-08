@@ -1321,7 +1321,12 @@ pub(crate) fn safety_result(
                 cx.ending_draws = out
                     .ending_draws
                     .iter()
-                    .map(|&h| to_value(&mut heap, model, h, ctx))
+                    .map(|action| {
+                        action
+                            .iter()
+                            .map(|&h| to_value(&mut heap, model, h, ctx))
+                            .collect::<Result<Vec<_>, _>>()
+                    })
                     .collect::<Result<_, _>>()?;
                 Ok(cx)
             }) {

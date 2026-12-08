@@ -2343,7 +2343,12 @@ fn trace_doc(
         (Ending::Deadlock, Some(counterexample)) => counterexample
             .ending_draws
             .iter()
-            .map(|v| dive_trace::value_json::to_json(v, ctx))
+            .map(|action| {
+                action
+                    .iter()
+                    .map(|v| dive_trace::value_json::to_json(v, ctx))
+                    .collect::<Result<Vec<_>, _>>()
+            })
             .collect::<Result<Vec<_>, _>>()?,
         _ => Vec::new(),
     };

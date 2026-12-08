@@ -401,10 +401,11 @@ pub struct PartialState {
 pub struct Counterexample {
     /// The states, from an initial state.
     pub states: Vec<TraceState>,
-    /// What `RandomElement` and the `Randomization` operators drew, in
-    /// order, while the last state of a deadlock was expanded: hints for the
-    /// independent validator, as [`TraceState::draws`] are.
-    pub ending_draws: Vec<Value>,
+    /// What `RandomElement` and the `Randomization` operators drew while the
+    /// last state of a deadlock was expanded, one list per action in call
+    /// order: hints for the independent validator, as [`TraceState::draws`]
+    /// are. Empty when nothing was drawn.
+    pub ending_draws: Vec<Vec<Value>>,
 }
 
 /// The original initial-state diagnostic context, not a formal counterexample.

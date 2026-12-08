@@ -36,16 +36,19 @@ a branch of Next can remain untaken. Replay checks the same successor search
 on the last state. If it reaches output or cannot decide the search, the
 deadlock claim is `unsupported`.
 
-When Next draws (`RandomElement`, `RandomSubset`), a deadlock is confirmed by
-evaluating Next on the last state along every branch: each action, each
-disjunct and each member of an `x' \in S`. A `dive check` deadlock lists what
-that evaluation drew under `ending_draws`. The validator uses a listed value
-only where its own evaluation shows the operator can return it, and tries
-every result of a call without one. The trace is `valid` when no branch gives
-a successor, with a note when that holds for the listed draws and another
-result could allow a step. A successor that needs no draw makes the claim
-`invalid`. A successor that needs a draw the list does not rule out leaves it
-`unsupported`.
+When Next draws (`RandomElement`, `RandomSubset`), a `dive check` deadlock
+lists what Next drew on the last state under `ending_draws`: one list per
+action of Next, each in the order drawn. The validator generates the last
+state's successors once with those results. Each place in the specification
+that draws takes the next listed value of its action, only when the
+validator's own evaluation shows the operator can return it, and keeps that
+value on every branch, so a draw bound by `LET` has one result wherever it is
+used. The trace is `valid` when every draw had such a value, no listed value
+is left over and no successor exists; a note says the deadlock holds for the
+listed draws. A successor found before any draw makes the claim `invalid`.
+Anything else is `unsupported`: a missing, extra or impossible value, a
+successor under the listed draws, or one place that draws two different
+results on the last state, as under `\E` or in a recursive definition.
 
 `unsupported` names what could not be checked; it is never a decision. These
 always give it: a random draw (`RandomElement`, `Randomization`) that the

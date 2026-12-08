@@ -351,57 +351,6 @@ pub(crate) fn next(
     operation.matches(witness).map(Some)
 }
 
-/// Whether `Next` has a successor of `source` on the path the search's
-/// choices select: one action, one disjunct of each disjunction, one member
-/// of each `x' \in S` and one result of each random call. The caller runs it
-/// for every path. `None` is a structural decline before any evaluation.
-pub(crate) fn successor(
-    model: &Model,
-    source: &State,
-    choices: &crate::choices::Search,
-) -> Result<Option<bool>, EvalError> {
-    if model
-        .actions
-        .iter()
-        .any(|action| !action_shape(model, action.expr(), 0))
-    {
-        return Ok(None);
-    }
-    if model.actions.is_empty() {
-        return Ok(Some(false));
-    }
-    let choice = if model.actions.len() == 1 {
-        0
-    } else {
-        choices
-            .branch(model.actions.len())
-            .map_err(|error| EvalError::unsupported(error.message))?
-    };
-    let action = model
-        .actions
-        .get(choice)
-        .ok_or_else(|| EvalError::unsupported("independent random Next action choice"))?;
-    let mut operation = Initial {
-        model,
-        slots: vec![None; model.ir.vars().len()],
-        source: Some(source),
-        target: None,
-        choices: Some(choices),
-    };
-    if !operation
-        .predicate(&action.scope(), action.expr(), 0)
-        .map_err(ConstructionError::into_evaluation)?
-    {
-        return Ok(Some(false));
-    }
-    if operation.slots.iter().any(Option::is_none) {
-        return Err(EvalError::unsupported(
-            "a successor of the claimed ending does not assign every variable",
-        ));
-    }
-    Ok(Some(true))
-}
-
 fn action_shape(model: &Model, expr: ExprId, depth: u32) -> bool {
     if depth > 128 {
         return false;
