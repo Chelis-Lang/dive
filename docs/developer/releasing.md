@@ -80,8 +80,8 @@ repository `LICENSE`, which the publisher checks.
 
 Every release updates every docs surface. dive and Sail release together, so
 run this checklist alongside the docs step of Sail's playbook
-([`docs/releasing.md`](https://github.com/Chelis-Lang/sail/blob/main/docs/releasing.md)
-in Chelis-Lang/sail). Anything that quotes release-candidate measurements is
+([`docs/releasing.md`](https://github.com/jeffreykentjr/sail/blob/main/docs/releasing.md)
+in jeffreykentjr/sail). Anything that quotes release-candidate measurements is
 written once the qualification has posted its numbers in the release issue.
 
 ### Before the tag

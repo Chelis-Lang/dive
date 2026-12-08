@@ -353,7 +353,7 @@ In the installed batch API, counting the initial check and all edited checks,
 the measured speedups were 2.14× for the safety star, 1.51× after a prior
 refutation, 2.00× for the temporal star and 1.46× for the DieHard
 fail-then-fix sequence. The original 100-check loop took 1.462 s with 76
-exact receipt hits per trial. [Sail methods and reproduction](https://github.com/Chelis-Lang/sail/blob/e609cad17b45d6e8b3d1259d45561bd269a53041/docs/validation/temporal-reuse-s7.md#native-checks-after-substantive-edits) · [Every substantive edit, control and sample](https://github.com/Chelis-Lang/sail/blob/e609cad17b45d6e8b3d1259d45561bd269a53041/docs/validation/data/2026-11-20-native-edit-session.json) · [All 333 exact-replay checks](https://github.com/Chelis-Lang/sail/blob/e609cad17b45d6e8b3d1259d45561bd269a53041/docs/validation/data/2026-11-20-integrated-s7.json).
+exact receipt hits per trial. [Sail methods and reproduction](https://github.com/jeffreykentjr/sail/blob/e609cad17b45d6e8b3d1259d45561bd269a53041/docs/validation/temporal-reuse-s7.md#native-checks-after-substantive-edits) · [Every substantive edit, control and sample](https://github.com/jeffreykentjr/sail/blob/e609cad17b45d6e8b3d1259d45561bd269a53041/docs/validation/data/2026-11-20-native-edit-session.json) · [All 333 exact-replay checks](https://github.com/jeffreykentjr/sail/blob/e609cad17b45d6e8b3d1259d45561bd269a53041/docs/validation/data/2026-11-20-integrated-s7.json).
 
 Sail also qualified the original S7 internal-memory property removal on
 aggregate states. A new process checked the remaining `LivenessProperty` in
@@ -363,11 +363,11 @@ Including establishment, the two-check session took 156.053 ms versus
 231.862 ms. The same native build checked the mutex invariant removal in
 20.347 ms versus 9.576 s fresh. The 100-check exact-receipt workload took
 1.344 s and had 76 hits per trial. The separate-process figures use an
-already established ordinary proof. [All five paired trials and Mac control](https://github.com/Chelis-Lang/sail/blob/main/docs/validation/data/2026-11-20-first-temporal-claim-native.json) · [All 333 repeat-workload results](https://github.com/Chelis-Lang/sail/blob/main/docs/validation/data/2026-11-20-first-temporal-claim-s7.json) · [Admission rules and reproduction](https://github.com/Chelis-Lang/sail/blob/main/docs/validation/temporal-reuse-s7.md#retaining-the-first-temporal-property).
+already established ordinary proof. [All five paired trials and Mac control](https://github.com/jeffreykentjr/sail/blob/main/docs/validation/data/2026-11-20-first-temporal-claim-native.json) · [All 333 repeat-workload results](https://github.com/jeffreykentjr/sail/blob/main/docs/validation/data/2026-11-20-first-temporal-claim-s7.json) · [Admission rules and reproduction](https://github.com/jeffreykentjr/sail/blob/main/docs/validation/temporal-reuse-s7.md#retaining-the-first-temporal-property).
 
 ### Recheck a KVS invariant after an edit to the protocol
 
-The installed `sail runtime symbolic-check` established six-key KVS reachability in 4,694.45 s on one EC2 CPU. It checked `TypeInvariant` and `TxLifecycle` over 539,910,848,473,937,721 transaction-symmetry classes, generated 21,725,268,712,106,423,230 occurrences and reached depth 51. Sail retained a 76,579-byte predicate. A new process can bind the edited TLA+, check initial inclusion, every current safety obligation and closure under the current actions, and return a proof without rebuilding the graph. The recorded executable includes Sail's point-release work on portable predicates. [Sail CLI contract](https://github.com/Chelis-Lang/sail/blob/main/docs/decisions/0177-portable-symbolic-predicates.md) · [Measurements and input hashes](../../conformance/reports/perf/2026-11-21-sail-kvs-edits.json).
+The installed `sail runtime symbolic-check` established six-key KVS reachability in 4,694.45 s on one EC2 CPU. It checked `TypeInvariant` and `TxLifecycle` over 539,910,848,473,937,721 transaction-symmetry classes, generated 21,725,268,712,106,423,230 occurrences and reached depth 51. Sail retained a 76,579-byte predicate. A new process can bind the edited TLA+, check initial inclusion, every current safety obligation and closure under the current actions, and return a proof without rebuilding the graph. The recorded executable includes Sail's point-release work on portable predicates. [Sail CLI contract](https://github.com/jeffreykentjr/sail/blob/main/docs/decisions/0177-portable-symbolic-predicates.md) · [Measurements and input hashes](../../conformance/reports/perf/2026-11-21-sail-kvs-edits.json).
 
 | Source or configuration edit | Result from installed Sail | Wall time |
 |---|---|---:|
@@ -416,9 +416,9 @@ python3 scripts/perf/scale/sail_kvs_edits.py "$KVS" wide --keys 50 --transaction
 
 ### Rechecking public edit histories with Sail
 
-Across nine chronological Disruptor project checks, separate installed Sail processes took 7.129 s when each check was fresh and 5.160 s when using authenticated edit reuse. The unchanged MPMC safety and liveness roots improved 59.76× and 66.85×. Sail resolves the loaded source and compares its exact bytes and origin before retaining a completed proof across a sibling edit. Changed selected code ran fresh. On the CCF history, all three unsupported requests still refused; removing repeated admission took the batch from 57.77 ms to 32.96 ms. [Input revisions, commands and five paired trials](https://github.com/Chelis-Lang/sail/blob/b8f084052d08928f234684f26cc9b1fea4ad950c/docs/validation/data/2026-11-20-installed-public-edit-histories.json).
+Across nine chronological Disruptor project checks, separate installed Sail processes took 7.129 s when each check was fresh and 5.160 s when using authenticated edit reuse. The unchanged MPMC safety and liveness roots improved 59.76× and 66.85×. Sail resolves the loaded source and compares its exact bytes and origin before retaining a completed proof across a sibling edit. Changed selected code ran fresh. On the CCF history, all three unsupported requests still refused; removing repeated admission took the batch from 57.77 ms to 32.96 ms. [Input revisions, commands and five paired trials](https://github.com/jeffreykentjr/sail/blob/b8f084052d08928f234684f26cc9b1fea4ad950c/docs/validation/data/2026-11-20-installed-public-edit-histories.json).
 
-The older two-writer Disruptor source refuted `NoDataRaces` at depth three, with four distinct and four generated states. The installed validator distinguished the model value `w1` from the TLA+ string `"w1"` when checking the trace. The corrected source rejected the two-writer assumption. [Model-valued witness, fresh and edited results, source pins and reproducer](https://github.com/Chelis-Lang/sail/blob/f19082a2b07bd5ba3fe107cfd84033eb1cb42768/docs/validation/data/2026-11-20-model-valued-witness.json).
+The older two-writer Disruptor source refuted `NoDataRaces` at depth three, with four distinct and four generated states. The installed validator distinguished the model value `w1` from the TLA+ string `"w1"` when checking the trace. The corrected source rejected the two-writer assumption. [Model-valued witness, fresh and edited results, source pins and reproducer](https://github.com/jeffreykentjr/sail/blob/f19082a2b07bd5ba3fe107cfd84033eb1cb42768/docs/validation/data/2026-11-20-model-valued-witness.json).
 
 ## Explicit Core and temporal checking
 
@@ -1852,7 +1852,7 @@ sed 's/^LOCAL_EMERGENCY_NUMBER_CANDIDATES_SET == {"120"}$/LOCAL_EMERGENCY_NUMBER
 
 For the ordinary edits change `NON_EMERGENCY_NUMBER_CANDIDATES_SET` from `{"224"}` by appending `"ordinary-test-2"` and optionally `"ordinary-test-3"`. For a single local addition append only `"local-test-2"`. The corresponding switches are `--variant ordinary-1`, `ordinary-2` and `local-1`. Each variant verifies the complete module digest before binding. The domain and initial-count arguments cover precisely these sources. The general symbolic CLI and this specialized benchmark have different admission criteria.
 
-On the historical CCF single-node commit control, ordinary Core found the original property violation after 17 distinct states, 20 generated and depth five. The three revisions with temporal obligations received a named refusal from symbolic safety checking. The [Sail evidence](https://github.com/Chelis-Lang/sail/blob/df6ffaca82b3aacdea301616411de1c0c726b12f/docs/validation/data/2026-11-20-symbolic-predicates.json) pins the production inputs and records the successful five-key KVS maintenance comparison separately.
+On the historical CCF single-node commit control, ordinary Core found the original property violation after 17 distinct states, 20 generated and depth five. The three revisions with temporal obligations received a named refusal from symbolic safety checking. The [Sail evidence](https://github.com/jeffreykentjr/sail/blob/df6ffaca82b3aacdea301616411de1c0c726b12f/docs/validation/data/2026-11-20-symbolic-predicates.json) pins the production inputs and records the successful five-key KVS maintenance comparison separately.
 
 ### Function-valued actions in CCF
 
@@ -2166,7 +2166,7 @@ a Dive session. A separate Sail process checked all 323 on the previous
 predicate, taking 1.005 s for the edit versus 1.157 s fresh. Both edit and undo
 avoided all three closure sweeps. On lockserv the warm and cold Sail checks both
 took 0.354 s at 20 clients. Binding the edited source and starting the worker
-still cost time. [Run a named-property check](symbolic-preview.md#prove-one-configured-state-invariant) · [Sail CLI](https://github.com/Chelis-Lang/sail/pull/792).
+still cost time. [Run a named-property check](symbolic-preview.md#prove-one-configured-state-invariant) · [Sail CLI](https://github.com/jeffreykentjr/sail/pull/792).
 
 On a separate five-transaction KVS configuration with two keys and two values,
 initially proving `TxLifecycle` cost 87.765 s. A fresh Sail/Dive process that
@@ -2175,7 +2175,7 @@ images. Its median fell from 505 to 355 ms versus rechecking the same predicate
 with every image. Expanding a write guard reused 25 of 65 and fell from 555 to
 454 ms. The unsigned and authenticated paths broke even at four transactions.
 For TCommit at 100 managers the respective worker times were 0.69 and 0.72 s.
-[Trust boundary and key setup](symbolic-preview.md#reuse-certified-action-obligations-in-another-process) · [Source histories, fault controls and timing data](https://github.com/Chelis-Lang/sail/pull/794).
+[Trust boundary and key setup](symbolic-preview.md#reuse-certified-action-obligations-in-another-process) · [Source histories, fault controls and timing data](https://github.com/jeffreykentjr/sail/pull/794).
 
 A TCommit action tests a predicate over **all** managers before changing the
 state of **one** manager. At 200 managers the compiler evaluated each of

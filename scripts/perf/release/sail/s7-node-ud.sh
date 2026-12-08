@@ -19,7 +19,7 @@ set -eu
 cd ~
 T=$(cat ~/.gh-token)
 git config --global url."https://x-access-token:$T@github.com/jeffreykentjr/dive".insteadOf "https://github.com/jeffreykentjr/dive"
-git clone -q https://github.com/Chelis-Lang/sail.git ~/sail
+git clone -q https://github.com/jeffreykentjr/sail.git ~/sail
 cd ~/sail && git checkout -q "$1"
 TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
 curl -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain "$TC" --profile minimal >/dev/null
