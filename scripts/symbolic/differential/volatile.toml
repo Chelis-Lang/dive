@@ -1,0 +1,15 @@
+# Row fields that differ between two correct runs of the same check. Each
+# pattern is matched against a key at any depth of a row.
+
+[row]
+# Wall-clock measurements, and Core's own measurements in an `auto` row.
+drop = ["seconds", "*_seconds", "*_ms", "observed_max_bytes"]
+# Digests of a document that embeds the caller's paths. They agree when both
+# engines read the same exported bytes, and differ between two exports from
+# different directories.
+paths = ["input_sha256", "exporter_sha256", "source_sha256"]
+
+[probe]
+# Set by the caller that validates and stores a witness, which the probe does
+# not do; the witness itself is the `trace` events.
+drop = ["trace_validated", "trace_file", "trace"]
