@@ -1,0 +1,2072 @@
+//! The in-house back end.
+//!
+//! Nodes live in one arena and are named by 31-bit indices; an edge is an
+//! index with a complement bit. Index 0 is the true terminal. As in CUDD, a
+//! high edge is never complemented, which makes the representation canonical.
+//!
+//! Operations are a small interpreter over an explicit task stack and a value
+//! stack, so recursion depth is bounded by heap, not by the thread stack, and
+//! a budget or cancellation abort only has to clear two vectors. Nodes are
+//! reclaimed by mark-and-sweep from the live handles, and only between
+//! operations, so an operation never has to protect its intermediate results.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use num_bigint::BigUint;
+
+use crate::dag::{self, Dag, IdMap};
+use crate::{
+    BddError, BddManager, BddNode, CancelHook, Config, ImageAction, PredicateNodes, Stats, Union,
+    Var,
+};
+
+const TRUE: u32 = 0;
+const FALSE: u32 = 1;
+/// Level of the terminal: below every variable.
+const TERMINAL: u32 = u32::MAX;
+/// `var` of a free arena slot.
+const FREE: u32 = u32::MAX - 1;
+/// Largest number of variables; keeps levels clear of the two markers.
+const MAX_VARS: usize = 1 << 24;
+/// Largest arena: an edge is an index and a complement bit in 32 bits.
+const MAX_NODES: usize = 1 << 31;
+/// Entry of the substitution table for a variable that is kept.
+const KEEP: u32 = u32::MAX;
+/// Collect garbage once this many nodes are in use, at the earliest.
+const MIN_GC_TRIGGER: usize = 1 << 20;
+/// Distinct quantified variable sets kept before the table is reset.
+const MAX_CUBES: usize = 1 << 12;
+/// Bytes a node costs: its record and its unique-table slot.
+const NODE_BYTES: usize = 24;
+const MIN_CACHE_LOG2: u8 = 12;
+/// Measured image time after which a worker pool first balances its loads.
+const FIRST_DEAL_SECONDS: f64 = 0.25;
+const INITIAL_CACHE_LOG2: u8 = 16;
+const DEFAULT_MAX_CACHE_LOG2: u8 = 22;
+/// Tasks between two polls of the cancellation hook.
+const POLL_MASK: u32 = (1 << 12) - 1;
+
+const OP_AND: u32 = 1;
+const OP_XOR: u32 = 2;
+const OP_ITE: u32 = 3;
+const OP_EXIST: u32 = 4;
+const OP_AND_EXISTS: u32 = 5;
+const OP_RENAME: u32 = 6;
+const OP_COMPOSE: u32 = 7;
+/// `and_exists` whose result nodes are relabelled as they are built. The
+/// renaming's tag sits above the low four bits of the cache entry's `op`.
+const OP_IMAGE: u32 = 8;
+const OP_MASK: u32 = 0xF;
+/// Largest renaming tag that fits beside `OP_IMAGE`.
+const MAX_IMAGE_ID: u32 = (1 << 28) - 1;
+
+#[derive(Clone, Copy)]
+struct NodeRec {
+    var: u32,
+    low: u32,
+    high: u32,
+    /// Next node in the unique-table bucket, or next free slot.
+    next: u32,
+}
+
+#[derive(Clone, Copy, Default)]
+struct CacheEntry {
+    a: u32,
+    b: u32,
+    c: u32,
+    /// 0 marks an empty entry.
+    op: u32,
+    result: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Abort {
+    Budget,
+    Cancelled,
+    /// A rename by relabelling met a variable out of order.
+    Unordered,
+    Internal(&'static str),
+}
+
+/// One pending step. A `*Build` step combines the two results below it on the
+/// value stack into a node; the other suffixes are described at their use.
+#[derive(Clone, Copy)]
+enum Task {
+    And(u32, u32),
+    AndBuild(u32, u32),
+    Xor(u32, u32),
+    XorBuild(u32, u32),
+    Ite(u32, u32, u32),
+    IteBuild(u32, u32, u32),
+    /// Complement the result on top of the value stack.
+    Not,
+    /// Put a known result on the value stack.
+    Push(u32),
+    Exist(u32, u32),
+    ExistBuild(u32, u32),
+    /// The low branch of a quantified level is done.
+    ExistMid(u32, u32),
+    /// Both branches are done; the low result is carried.
+    ExistOr(u32, u32, u32),
+    /// The disjunction is on the stack, complemented.
+    ExistDone(u32, u32),
+    /// The result is on the stack; only the cache entry is missing.
+    ExistKeep(u32, u32),
+    AndExists(u32, u32, u32),
+    AndExistsBuild(u32, u32, u32),
+    AndExistsMid(u32, u32, u32),
+    AndExistsOr(u32, u32, u32, u32),
+    AndExistsDone(u32, u32, u32),
+    AndExistsKeep(u32, u32, u32),
+    Rename(u32),
+    RenameBuild(u32),
+    /// Rename the result on top of the value stack.
+    RenameTop,
+    Compose(u32),
+    ComposeBuild(u32),
+    ComposeDone(u32),
+}
+
+/// `u32` to index. Lossless on the 32- and 64-bit targets dive supports.
+#[inline]
+const fn ix(value: u32) -> usize {
+    value as usize
+}
+
+#[inline]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "the hash is masked to a table size that fits usize"
+)]
+const fn slot(hash: u64, mask: usize) -> usize {
+    (hash as usize) & mask
+}
+
+/// The slot of `hash` in a cache of `len` entries. The cache need not hold a
+/// power of two, so that it can use the memory planned for it exactly.
+#[inline]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "the product shifted right by 64 bits is below `len`"
+)]
+const fn cache_slot(hash: u64, len: usize) -> usize {
+    ((hash as u128 * len as u128) >> 64) as usize
+}
+
+#[inline]
+fn hash3(a: u32, b: u32, c: u32) -> u64 {
+    let mut h = (u64::from(a) | (u64::from(b) << 32)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    h ^= h >> 29;
+    h = (h ^ u64::from(c)).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+    h ^ (h >> 32)
+}
+
+struct Engine {
+    nodes: Vec<NodeRec>,
+    /// Unique table: head node of each bucket, 0 for none.
+    buckets: Vec<u32>,
+    free_head: u32,
+    in_use: usize,
+    peak: usize,
+    budget: usize,
+    cache: Vec<CacheEntry>,
+    max_cache: usize,
+    tasks: Vec<Task>,
+    values: Vec<u32>,
+    /// Per-variable table of the running rename (variable) or compose (edge).
+    table: Vec<u32>,
+    /// Deepest level the running rename or compose changes.
+    table_max: u32,
+    /// Distinguishes the cache entries of different renames and composes.
+    call_id: u32,
+    /// The running `and_exists` relabels its result with `table`.
+    relabel: bool,
+    next_id: u32,
+    cancel: Option<CancelHook>,
+    ticks: u32,
+    gc_trigger: usize,
+    gc_threshold: usize,
+    gc_runs: u64,
+}
+
+impl Engine {
+    fn new(var_count: usize, config: &Config) -> Self {
+        let max_cache = config
+            .planned_cache_entries(size_of::<CacheEntry>(), DEFAULT_MAX_CACHE_LOG2)
+            .clamp(1 << MIN_CACHE_LOG2, 1 << 30);
+        let gc_threshold = config.planned_gc_threshold(NODE_BYTES, MIN_GC_TRIGGER);
+        Self {
+            nodes: vec![NodeRec {
+                var: TERMINAL,
+                low: TRUE,
+                high: TRUE,
+                next: 0,
+            }],
+            buckets: vec![0; 1 << 10],
+            free_head: 0,
+            in_use: 0,
+            peak: 0,
+            budget: config
+                .node_budget
+                .unwrap_or(MAX_NODES - 1)
+                .min(MAX_NODES - 1),
+            cache: vec![CacheEntry::default(); (1 << INITIAL_CACHE_LOG2).min(max_cache)],
+            max_cache,
+            tasks: Vec::new(),
+            values: Vec::new(),
+            table: vec![KEEP; var_count],
+            table_max: 0,
+            call_id: 0,
+            relabel: false,
+            next_id: 0,
+            cancel: config.cancel.clone(),
+            ticks: 0,
+            gc_trigger: gc_threshold.min(
+                config
+                    .node_budget
+                    .map_or(usize::MAX, |budget| budget - budget / 8),
+            ),
+            gc_threshold,
+            gc_runs: 0,
+        }
+    }
+
+    /// Bound the nodes in use by `budget` from now on.
+    fn set_budget(&mut self, budget: usize) {
+        self.budget = budget;
+        let soonest = (budget - budget / 8).max(self.in_use + budget / 16);
+        self.gc_trigger = self.gc_trigger.min(soonest);
+    }
+
+    /// Plan for `gc_threshold` nodes before the first collection and a cache
+    /// of at most `max_cache` entries from now on.
+    fn set_plan(&mut self, gc_threshold: usize, max_cache: usize) {
+        self.gc_threshold = gc_threshold;
+        self.gc_trigger = self.gc_trigger.min(gc_threshold.max(self.in_use + 1));
+        self.max_cache = max_cache;
+        if self.cache.len() > max_cache {
+            self.cache = vec![CacheEntry::default(); max_cache];
+        }
+    }
+
+    #[inline]
+    fn level(&self, edge: u32) -> u32 {
+        self.nodes[ix(edge >> 1)].var
+    }
+
+    /// Cofactors of `edge` for the variable at `level`, which is at or above
+    /// the edge's own level.
+    #[inline]
+    fn cofactors(&self, edge: u32, level: u32) -> (u32, u32) {
+        let node = self.nodes[ix(edge >> 1)];
+        if node.var == level {
+            let complement = edge & 1;
+            (node.low ^ complement, node.high ^ complement)
+        } else {
+            (edge, edge)
+        }
+    }
+
+    /// The rest of a positive cube below its top variable.
+    #[inline]
+    fn cube_rest(&self, cube: u32) -> u32 {
+        self.nodes[ix(cube >> 1)].high
+    }
+
+    /// Drop the leading cube variables above `level`.
+    #[inline]
+    fn cube_from(&self, mut cube: u32, level: u32) -> u32 {
+        while self.level(cube) < level {
+            cube = self.cube_rest(cube);
+        }
+        cube
+    }
+
+    fn make(&mut self, var: u32, low: u32, high: u32) -> Result<u32, Abort> {
+        if low == high {
+            return Ok(low);
+        }
+        let complement = high & 1;
+        let (low, high) = (low ^ complement, high ^ complement);
+        let bucket = slot(hash3(var, low, high), self.buckets.len() - 1);
+        let mut index = self.buckets[bucket];
+        while index != 0 {
+            let node = &self.nodes[ix(index)];
+            if node.var == var && node.low == low && node.high == high {
+                return Ok((index << 1) | complement);
+            }
+            index = node.next;
+        }
+        if self.in_use >= self.budget {
+            return Err(Abort::Budget);
+        }
+        let record = NodeRec {
+            var,
+            low,
+            high,
+            next: self.buckets[bucket],
+        };
+        let index = if self.free_head == 0 {
+            let index = u32::try_from(self.nodes.len())
+                .ok()
+                .filter(|&index| ix(index) < MAX_NODES)
+                .ok_or(Abort::Budget)?;
+            self.nodes.push(record);
+            index
+        } else {
+            let index = self.free_head;
+            self.free_head = self.nodes[ix(index)].next;
+            self.nodes[ix(index)] = record;
+            index
+        };
+        self.buckets[bucket] = index;
+        self.in_use += 1;
+        self.peak = self.peak.max(self.in_use);
+        if self.in_use > self.buckets.len() {
+            self.rebuild_buckets(self.buckets.len() * 2);
+        }
+        // Keep about one cache entry per node: results are reused across
+        // operations, between one frontier's image and the next.
+        if self.in_use > self.cache.len() && self.cache.len() < self.max_cache {
+            self.grow_cache();
+        }
+        Ok((index << 1) | complement)
+    }
+
+    fn rebuild_buckets(&mut self, size: usize) {
+        self.buckets.clear();
+        self.buckets.resize(size, 0);
+        let mask = size - 1;
+        for index in 1..self.nodes.len() {
+            let node = self.nodes[index];
+            if node.var == FREE {
+                continue;
+            }
+            let bucket = slot(hash3(node.var, node.low, node.high), mask);
+            self.nodes[index].next = self.buckets[bucket];
+            // The arena never exceeds MAX_NODES, so the index fits.
+            self.buckets[bucket] = u32::try_from(index).unwrap_or(0);
+        }
+    }
+
+    fn grow_cache(&mut self) {
+        // In place, so that the old and the new table are never both
+        // resident. A slot grows with the hash, so an entry moves up or stays;
+        // walking down from the top, it never lands on one not yet moved.
+        let old = self.cache.len();
+        let size = (old * 2).min(self.max_cache);
+        self.cache.resize(size, CacheEntry::default());
+        for index in (0..old).rev() {
+            let entry = self.cache[index];
+            if entry.op != 0 {
+                let hash = hash3(entry.a, entry.b, entry.c ^ entry.op.rotate_left(28));
+                let at = cache_slot(hash, size);
+                if at != index {
+                    self.cache[index] = CacheEntry::default();
+                    self.cache[at] = entry;
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn cached(&self, op: u32, a: u32, b: u32, c: u32) -> Option<u32> {
+        let hash = hash3(a, b, c ^ op.rotate_left(28));
+        let entry = &self.cache[cache_slot(hash, self.cache.len())];
+        (entry.op == op && entry.a == a && entry.b == b && entry.c == c).then_some(entry.result)
+    }
+
+    #[inline]
+    fn remember(&mut self, op: u32, a: u32, b: u32, c: u32, result: u32) {
+        let at = cache_slot(hash3(a, b, c ^ op.rotate_left(28)), self.cache.len());
+        self.cache[at] = CacheEntry {
+            a,
+            b,
+            c,
+            op,
+            result,
+        };
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Result<u32, Abort> {
+        self.values
+            .pop()
+            .ok_or(Abort::Internal("value stack underflow"))
+    }
+
+    /// Pop the high and low results of a `*Build` step and make the node.
+    #[inline]
+    fn build(&mut self, var: u32) -> Result<u32, Abort> {
+        let high = self.pop()?;
+        let low = self.pop()?;
+        self.make(var, low, high)
+    }
+
+    /// Run `task` to completion and return its result.
+    fn execute(&mut self, task: Task) -> Result<u32, Abort> {
+        self.tasks.clear();
+        self.values.clear();
+        self.tasks.push(task);
+        let result = self.drain();
+        if result.is_err() {
+            self.tasks.clear();
+            self.values.clear();
+        }
+        result
+    }
+
+    fn drain(&mut self) -> Result<u32, Abort> {
+        while let Some(task) = self.tasks.pop() {
+            self.ticks = self.ticks.wrapping_add(1);
+            if self.ticks & POLL_MASK == 0
+                && let Some(cancel) = &self.cancel
+                && cancel()
+            {
+                return Err(Abort::Cancelled);
+            }
+            self.step(task)?;
+        }
+        let result = self.pop()?;
+        if self.values.is_empty() {
+            Ok(result)
+        } else {
+            Err(Abort::Internal("value stack not empty"))
+        }
+    }
+
+    fn step(&mut self, task: Task) -> Result<(), Abort> {
+        match task {
+            Task::And(f, g) => self.and(f, g)?,
+            Task::Push(value) => self.values.push(value),
+            Task::AndBuild(f, g) => {
+                let result = self.build(self.level(f).min(self.level(g)))?;
+                self.remember(OP_AND, f, g, 0, result);
+                self.values.push(result);
+            }
+            Task::Xor(f, g) => self.xor(f, g),
+            Task::XorBuild(f, g) => {
+                let result = self.build(self.level(f).min(self.level(g)))?;
+                self.remember(OP_XOR, f, g, 0, result);
+                self.values.push(result);
+            }
+            Task::Ite(f, g, h) => self.ite(f, g, h),
+            Task::IteBuild(f, g, h) => {
+                let var = self.level(f).min(self.level(g)).min(self.level(h));
+                let result = self.build(var)?;
+                self.remember(OP_ITE, f, g, h, result);
+                self.values.push(result);
+            }
+            Task::Not => {
+                let value = self.pop()?;
+                self.values.push(value ^ 1);
+            }
+            Task::Exist(..)
+            | Task::ExistBuild(..)
+            | Task::ExistMid(..)
+            | Task::ExistOr(..)
+            | Task::ExistDone(..)
+            | Task::ExistKeep(..)
+            | Task::AndExistsKeep(..)
+            | Task::AndExists(..)
+            | Task::AndExistsBuild(..)
+            | Task::AndExistsMid(..)
+            | Task::AndExistsOr(..)
+            | Task::AndExistsDone(..) => self.quantifier_step(task)?,
+            Task::Rename(f) => self.walk(f, OP_RENAME),
+            Task::RenameBuild(f) => {
+                let var = self.table[ix(self.level(f))];
+                let var = if var == KEEP { self.level(f) } else { var };
+                let high = self.pop()?;
+                let low = self.pop()?;
+                // Relabelling is only a substitution while the new variable
+                // stays above everything below it.
+                if var >= self.level(low) || var >= self.level(high) {
+                    return Err(Abort::Unordered);
+                }
+                let result = self.make(var, low, high)?;
+                self.remember(OP_RENAME, f, self.call_id, 0, result);
+                self.values.push(result);
+            }
+            Task::RenameTop => {
+                let value = self.pop()?;
+                self.walk(value, OP_RENAME);
+            }
+            Task::Compose(f) => self.walk(f, OP_COMPOSE),
+            Task::ComposeBuild(f) => {
+                let high = self.pop()?;
+                let low = self.pop()?;
+                let var = self.level(f);
+                let replacement = match self.table[ix(var)] {
+                    KEEP => self.make(var, FALSE, TRUE)?,
+                    edge => edge,
+                };
+                self.tasks.push(Task::ComposeDone(f));
+                self.tasks.push(Task::Ite(replacement, high, low));
+            }
+            Task::ComposeDone(f) => {
+                let result = self.pop()?;
+                self.remember(OP_COMPOSE, f, self.call_id, 0, result);
+                self.values.push(result);
+            }
+        }
+        Ok(())
+    }
+
+    fn quantifier_step(&mut self, task: Task) -> Result<(), Abort> {
+        match task {
+            Task::Exist(f, cube) => self.exist(f, cube)?,
+            Task::ExistBuild(f, cube) => {
+                let result = self.build(self.level(f))?;
+                self.remember(OP_EXIST, f, cube, 0, result);
+                self.values.push(result);
+            }
+            Task::ExistMid(f, cube) => {
+                let low = self.pop()?;
+                if low == TRUE {
+                    self.remember(OP_EXIST, f, cube, 0, TRUE);
+                    self.values.push(TRUE);
+                } else {
+                    let (_, f1) = self.cofactors(f, self.level(f));
+                    self.tasks.push(Task::ExistOr(f, cube, low));
+                    self.tasks.push(Task::Exist(f1, self.cube_rest(cube)));
+                }
+            }
+            Task::ExistOr(f, cube, low) => {
+                let high = self.pop()?;
+                if let Some(result) = self.disjoin(low, high, Task::ExistDone(f, cube)) {
+                    self.remember(OP_EXIST, f, cube, 0, result);
+                    self.values.push(result);
+                }
+            }
+            Task::ExistDone(f, cube) => {
+                let result = self.pop()? ^ 1;
+                self.remember(OP_EXIST, f, cube, 0, result);
+                self.values.push(result);
+            }
+            Task::ExistKeep(f, cube) => {
+                let result = self.pop()?;
+                self.remember(OP_EXIST, f, cube, 0, result);
+                self.values.push(result);
+            }
+            Task::AndExists(f, g, cube) => self.and_exists(f, g, cube)?,
+            Task::AndExistsBuild(f, g, cube) => {
+                let top = self.level(f).min(self.level(g));
+                let result = if self.relabel {
+                    let var = self.label(top);
+                    let high = self.pop()?;
+                    let low = self.pop()?;
+                    if var >= self.level(low) || var >= self.level(high) {
+                        return Err(Abort::Unordered);
+                    }
+                    self.make(var, low, high)?
+                } else {
+                    self.build(top)?
+                };
+                self.remember(self.product_op(), f, g, cube, result);
+                self.values.push(result);
+            }
+            Task::AndExistsMid(f, g, cube) => {
+                let low = self.pop()?;
+                if low == TRUE {
+                    self.remember(self.product_op(), f, g, cube, TRUE);
+                    self.values.push(TRUE);
+                } else {
+                    let top = self.level(f).min(self.level(g));
+                    let (_, f1) = self.cofactors(f, top);
+                    let (_, g1) = self.cofactors(g, top);
+                    self.tasks.push(Task::AndExistsOr(f, g, cube, low));
+                    self.tasks
+                        .push(Task::AndExists(f1, g1, self.cube_rest(cube)));
+                }
+            }
+            Task::AndExistsOr(f, g, cube, low) => {
+                let high = self.pop()?;
+                if let Some(result) = self.disjoin(low, high, Task::AndExistsDone(f, g, cube)) {
+                    self.remember(self.product_op(), f, g, cube, result);
+                    self.values.push(result);
+                }
+            }
+            Task::AndExistsDone(f, g, cube) => {
+                let result = self.pop()? ^ 1;
+                self.remember(self.product_op(), f, g, cube, result);
+                self.values.push(result);
+            }
+            Task::AndExistsKeep(f, g, cube) => {
+                let result = self.pop()?;
+                self.remember(self.product_op(), f, g, cube, result);
+                self.values.push(result);
+            }
+            _ => return Err(Abort::Internal("not a quantifier task")),
+        }
+        Ok(())
+    }
+
+    /// The conjunction when it needs no recursion.
+    #[inline]
+    fn and_trivial(f: u32, g: u32) -> Option<u32> {
+        if f == g || g == TRUE {
+            Some(f)
+        } else if f == TRUE {
+            Some(g)
+        } else if f == FALSE || g == FALSE || f == g ^ 1 {
+            Some(FALSE)
+        } else {
+            None
+        }
+    }
+
+    fn and(&mut self, f: u32, g: u32) -> Result<(), Abort> {
+        if let Some(result) = Self::and_trivial(f, g) {
+            self.values.push(result);
+            return Ok(());
+        }
+        let (f, g) = if f < g { (f, g) } else { (g, f) };
+        if let Some(result) = self.cached(OP_AND, f, g, 0) {
+            self.values.push(result);
+            return Ok(());
+        }
+        let top = self.level(f).min(self.level(g));
+        let (f0, f1) = self.cofactors(f, top);
+        let (g0, g1) = self.cofactors(g, top);
+        // Settle trivial branches here; most of the tasks they would cost
+        // are spent on them.
+        match (Self::and_trivial(f0, g0), Self::and_trivial(f1, g1)) {
+            (Some(low), Some(high)) => {
+                let result = self.make(top, low, high)?;
+                self.remember(OP_AND, f, g, 0, result);
+                self.values.push(result);
+            }
+            (Some(low), None) => {
+                self.values.push(low);
+                self.tasks.push(Task::AndBuild(f, g));
+                self.tasks.push(Task::And(f1, g1));
+            }
+            (None, Some(high)) => {
+                self.tasks.push(Task::AndBuild(f, g));
+                self.tasks.push(Task::Push(high));
+                self.tasks.push(Task::And(f0, g0));
+            }
+            (None, None) => {
+                self.tasks.push(Task::AndBuild(f, g));
+                self.tasks.push(Task::And(f1, g1));
+                self.tasks.push(Task::And(f0, g0));
+            }
+        }
+        Ok(())
+    }
+
+    fn xor(&mut self, f: u32, g: u32) {
+        // Complement bits factor out: work on regular edges.
+        let complement = (f ^ g) & 1;
+        let (f, g) = (f & !1, g & !1);
+        let (f, g) = if f < g { (f, g) } else { (g, f) };
+        if f == g {
+            return self.values.push(FALSE ^ complement);
+        }
+        if f == TRUE {
+            return self.values.push(g ^ 1 ^ complement);
+        }
+        if let Some(result) = self.cached(OP_XOR, f, g, 0) {
+            return self.values.push(result ^ complement);
+        }
+        let top = self.level(f).min(self.level(g));
+        let (f0, f1) = self.cofactors(f, top);
+        let (g0, g1) = self.cofactors(g, top);
+        if complement == 1 {
+            self.tasks.push(Task::Not);
+        }
+        self.tasks.push(Task::XorBuild(f, g));
+        self.tasks.push(Task::Xor(f1, g1));
+        self.tasks.push(Task::Xor(f0, g0));
+    }
+
+    fn ite(&mut self, f: u32, mut g: u32, mut h: u32) {
+        if f == TRUE {
+            return self.values.push(g);
+        }
+        if f == FALSE {
+            return self.values.push(h);
+        }
+        if g == f {
+            g = TRUE;
+        } else if g == f ^ 1 {
+            g = FALSE;
+        }
+        if h == f {
+            h = FALSE;
+        } else if h == f ^ 1 {
+            h = TRUE;
+        }
+        if g == h {
+            return self.values.push(g);
+        }
+        // Two-operand forms.
+        if g == TRUE {
+            self.tasks.push(Task::Not);
+            return self.tasks.push(Task::And(f ^ 1, h ^ 1));
+        }
+        if g == FALSE {
+            return self.tasks.push(Task::And(f ^ 1, h));
+        }
+        if h == FALSE {
+            return self.tasks.push(Task::And(f, g));
+        }
+        if h == TRUE {
+            self.tasks.push(Task::Not);
+            return self.tasks.push(Task::And(f, g ^ 1));
+        }
+        if g == h ^ 1 {
+            return self.tasks.push(Task::Xor(f, h));
+        }
+        // Canonical triple: regular condition and regular then-branch.
+        let (f, g, h) = if f & 1 == 1 { (f ^ 1, h, g) } else { (f, g, h) };
+        let complement = g & 1;
+        let (g, h) = (g ^ complement, h ^ complement);
+        if let Some(result) = self.cached(OP_ITE, f, g, h) {
+            return self.values.push(result ^ complement);
+        }
+        let top = self.level(f).min(self.level(g)).min(self.level(h));
+        let (f0, f1) = self.cofactors(f, top);
+        let (g0, g1) = self.cofactors(g, top);
+        let (h0, h1) = self.cofactors(h, top);
+        if complement == 1 {
+            self.tasks.push(Task::Not);
+        }
+        self.tasks.push(Task::IteBuild(f, g, h));
+        self.tasks.push(Task::Ite(f1, g1, h1));
+        self.tasks.push(Task::Ite(f0, g0, h0));
+    }
+
+    /// Finish a quantified level whose two branch results are known.
+    fn disjoin(&mut self, low: u32, high: u32, done: Task) -> Option<u32> {
+        if let Some(result) = Self::and_trivial(low ^ 1, high ^ 1) {
+            return Some(result ^ 1);
+        }
+        self.tasks.push(done);
+        self.tasks.push(Task::And(low ^ 1, high ^ 1));
+        None
+    }
+
+    /// Schedule the two branches of a level that is kept, settling trivial
+    /// ones here: `low` and `high` are either a known result or the task
+    /// that computes it.
+    fn branch(
+        &mut self,
+        top: u32,
+        low: Result<u32, Task>,
+        high: Result<u32, Task>,
+        build: Task,
+    ) -> Result<Option<u32>, Abort> {
+        match (low, high) {
+            (Ok(low), Ok(high)) => return self.make(top, low, high).map(Some),
+            (Ok(low), Err(high)) => {
+                self.values.push(low);
+                self.tasks.push(build);
+                self.tasks.push(high);
+            }
+            (Err(low), Ok(high)) => {
+                self.tasks.push(build);
+                self.tasks.push(Task::Push(high));
+                self.tasks.push(low);
+            }
+            (Err(low), Err(high)) => {
+                self.tasks.push(build);
+                self.tasks.push(high);
+                self.tasks.push(low);
+            }
+        }
+        Ok(None)
+    }
+
+    fn exist(&mut self, f: u32, cube: u32) -> Result<(), Abort> {
+        if f <= FALSE {
+            self.values.push(f);
+            return Ok(());
+        }
+        let top = self.level(f);
+        let cube = self.cube_from(cube, top);
+        if cube == TRUE {
+            self.values.push(f);
+            return Ok(());
+        }
+        if let Some(result) = self.cached(OP_EXIST, f, cube, 0) {
+            self.values.push(result);
+            return Ok(());
+        }
+        let (f0, f1) = self.cofactors(f, top);
+        let settled = if self.level(cube) == top {
+            let rest = self.cube_rest(cube);
+            if f0 == TRUE || f1 == TRUE {
+                Some(TRUE)
+            } else if f0 == FALSE {
+                // The other branch alone is the result.
+                self.tasks.push(Task::ExistKeep(f, cube));
+                self.tasks.push(Task::Exist(f1, rest));
+                None
+            } else if f1 == FALSE {
+                self.tasks.push(Task::ExistKeep(f, cube));
+                self.tasks.push(Task::Exist(f0, rest));
+                None
+            } else {
+                self.tasks.push(Task::ExistMid(f, cube));
+                self.tasks.push(Task::Exist(f0, rest));
+                None
+            }
+        } else {
+            let side = |f: u32| {
+                if f <= FALSE {
+                    Ok(f)
+                } else {
+                    Err(Task::Exist(f, cube))
+                }
+            };
+            self.branch(top, side(f0), side(f1), Task::ExistBuild(f, cube))?
+        };
+        if let Some(result) = settled {
+            self.remember(OP_EXIST, f, cube, 0, result);
+            self.values.push(result);
+        }
+        Ok(())
+    }
+
+    /// The relational product when it needs no recursion.
+    #[inline]
+    fn and_exists_trivial(f: u32, g: u32) -> Option<u32> {
+        if f == FALSE || g == FALSE || f == g ^ 1 {
+            Some(FALSE)
+        } else if f == TRUE && g == TRUE {
+            Some(TRUE)
+        } else {
+            None
+        }
+    }
+
+    fn and_exists(&mut self, f: u32, g: u32, cube: u32) -> Result<(), Abort> {
+        if let Some(result) = Self::and_exists_trivial(f, g) {
+            self.values.push(result);
+            return Ok(());
+        }
+        // The one-operand and unquantified forms are not relabelled as they
+        // are built, so a relabelling product renames their result.
+        if f == TRUE || f == g {
+            if self.relabel {
+                self.tasks.push(Task::RenameTop);
+            }
+            self.tasks.push(Task::Exist(g, cube));
+            return Ok(());
+        }
+        if g == TRUE {
+            if self.relabel {
+                self.tasks.push(Task::RenameTop);
+            }
+            self.tasks.push(Task::Exist(f, cube));
+            return Ok(());
+        }
+        let (f, g) = if f < g { (f, g) } else { (g, f) };
+        let top = self.level(f).min(self.level(g));
+        let cube = self.cube_from(cube, top);
+        if cube == TRUE {
+            if self.relabel {
+                self.tasks.push(Task::RenameTop);
+            }
+            self.tasks.push(Task::And(f, g));
+            return Ok(());
+        }
+        let op = self.product_op();
+        if let Some(result) = self.cached(op, f, g, cube) {
+            self.values.push(result);
+            return Ok(());
+        }
+        let (f0, f1) = self.cofactors(f, top);
+        let (g0, g1) = self.cofactors(g, top);
+        let low = Self::and_exists_trivial(f0, g0);
+        let high = Self::and_exists_trivial(f1, g1);
+        let settled = if self.level(cube) == top {
+            let rest = self.cube_rest(cube);
+            match (low, high) {
+                (Some(TRUE), _) | (_, Some(TRUE)) => Some(TRUE),
+                (Some(_), Some(_)) => Some(FALSE),
+                // One branch is empty: the other alone is the result.
+                (Some(_), None) => {
+                    self.tasks.push(Task::AndExistsKeep(f, g, cube));
+                    self.tasks.push(Task::AndExists(f1, g1, rest));
+                    None
+                }
+                (None, Some(_)) => {
+                    self.tasks.push(Task::AndExistsKeep(f, g, cube));
+                    self.tasks.push(Task::AndExists(f0, g0, rest));
+                    None
+                }
+                (None, None) => {
+                    self.tasks.push(Task::AndExistsMid(f, g, cube));
+                    self.tasks.push(Task::AndExists(f0, g0, rest));
+                    None
+                }
+            }
+        } else {
+            self.branch(
+                if self.relabel { self.label(top) } else { top },
+                low.ok_or(Task::AndExists(f0, g0, cube)),
+                high.ok_or(Task::AndExists(f1, g1, cube)),
+                Task::AndExistsBuild(f, g, cube),
+            )?
+        };
+        if let Some(result) = settled {
+            self.remember(op, f, g, cube, result);
+            self.values.push(result);
+        }
+        Ok(())
+    }
+
+    /// The cache operation of the running relational product.
+    #[inline]
+    fn product_op(&self) -> u32 {
+        if self.relabel {
+            OP_IMAGE | (self.call_id << 4)
+        } else {
+            OP_AND_EXISTS
+        }
+    }
+
+    /// The variable the running renaming gives to `level`.
+    #[inline]
+    fn label(&self, level: u32) -> u32 {
+        match self.table[ix(level)] {
+            KEEP => level,
+            var => var,
+        }
+    }
+
+    /// Rename by `target`, sorted `(from, to)` level pairs, under cache tag
+    /// `id`: relabel the diagram in place when that keeps it ordered, as it
+    /// does for the next-to-current rename of an image; otherwise substitute.
+    fn rename(&mut self, f: u32, id: u32, target: &[(u32, u32)]) -> Result<u32, Abort> {
+        self.begin_renaming(id, target);
+        match self.execute(Task::Rename(f)) {
+            Err(Abort::Unordered) => {}
+            outcome => return outcome,
+        }
+        self.begin_substitution(id);
+        for &(from, to) in target {
+            self.table[ix(from)] = self.make(to, FALSE, TRUE)?;
+            self.table_max = self.table_max.max(from);
+        }
+        self.execute(Task::Compose(f))
+    }
+
+    fn begin_renaming(&mut self, id: u32, target: &[(u32, u32)]) {
+        self.begin_substitution(id);
+        for &(from, to) in target {
+            self.table[ix(from)] = to;
+            self.table_max = self.table_max.max(from);
+        }
+    }
+
+    /// `rename(and_exists(f, g, cube), target)`, building the product with
+    /// its final labels when the renaming keeps it ordered.
+    fn product_renamed(
+        &mut self,
+        f: u32,
+        g: u32,
+        cube: u32,
+        id: u32,
+        target: &[(u32, u32)],
+    ) -> Result<u32, Abort> {
+        if id <= MAX_IMAGE_ID {
+            self.begin_renaming(id, target);
+            self.relabel = true;
+            let outcome = self.execute(Task::AndExists(f, g, cube));
+            self.relabel = false;
+            match outcome {
+                Err(Abort::Unordered) => {}
+                outcome => return outcome,
+            }
+        }
+        let product = self.execute(Task::AndExists(f, g, cube))?;
+        self.rename(product, id, target)
+    }
+
+    /// The descent shared by rename and compose: both commute with
+    /// complement and leave everything below `table_max` unchanged.
+    fn walk(&mut self, f: u32, op: u32) {
+        let complement = f & 1;
+        let f = f ^ complement;
+        if self.level(f) > self.table_max {
+            return self.values.push(f ^ complement);
+        }
+        if let Some(result) = self.cached(op, f, self.call_id, 0) {
+            return self.values.push(result ^ complement);
+        }
+        let node = self.nodes[ix(f >> 1)];
+        if complement == 1 {
+            self.tasks.push(Task::Not);
+        }
+        if op == OP_RENAME {
+            self.tasks.push(Task::RenameBuild(f));
+            self.tasks.push(Task::Rename(node.high));
+            self.tasks.push(Task::Rename(node.low));
+        } else {
+            self.tasks.push(Task::ComposeBuild(f));
+            self.tasks.push(Task::Compose(node.high));
+            self.tasks.push(Task::Compose(node.low));
+        }
+    }
+
+    /// A cache tag no earlier rename or compose has used. Returns `true` as
+    /// well when the counter wrapped and every earlier tag became invalid.
+    fn fresh_id(&mut self) -> (u32, bool) {
+        self.next_id = self.next_id.wrapping_add(1);
+        let wrapped = self.next_id == 0;
+        if wrapped {
+            self.cache.fill(CacheEntry::default());
+            self.next_id = 1;
+        }
+        (self.next_id, wrapped)
+    }
+
+    /// Start a rename or compose whose cache entries carry the tag `id`.
+    fn begin_substitution(&mut self, id: u32) {
+        self.table.fill(KEEP);
+        self.table_max = 0;
+        self.call_id = id;
+    }
+
+    fn collect(&mut self, roots: &Roots) {
+        let mut marked = vec![0u64; self.nodes.len() / 64 + 1];
+        let mut stack: Vec<u32> = roots.lock().keys().copied().collect();
+        while let Some(index) = stack.pop() {
+            let word = &mut marked[ix(index) / 64];
+            let bit = 1u64 << (index % 64);
+            if index == 0 || *word & bit != 0 {
+                continue;
+            }
+            *word |= bit;
+            let node = self.nodes[ix(index)];
+            stack.push(node.low >> 1);
+            stack.push(node.high >> 1);
+        }
+        // Keep computed results whose operands and result all survive.
+        let survives = |edge: u32| {
+            let index = edge >> 1;
+            index == 0 || marked[ix(index) / 64] & (1u64 << (index % 64)) != 0
+        };
+        for entry in &mut self.cache {
+            let keep = match entry.op & OP_MASK {
+                OP_AND | OP_XOR | OP_EXIST => survives(entry.a) && survives(entry.b),
+                OP_ITE | OP_AND_EXISTS | OP_IMAGE => {
+                    survives(entry.a) && survives(entry.b) && survives(entry.c)
+                }
+                // The second operand is the tag of a substitution.
+                OP_RENAME | OP_COMPOSE => survives(entry.a),
+                _ => false,
+            };
+            if !(keep && survives(entry.result)) {
+                *entry = CacheEntry::default();
+            }
+        }
+        let mut live = 0;
+        for index in 1..self.nodes.len() {
+            if marked[index / 64] & (1u64 << (index % 64)) == 0 {
+                self.nodes[index].var = FREE;
+            } else {
+                live += 1;
+            }
+        }
+        // Release a free tail so a shrunken diagram also shrinks the arena.
+        while self.nodes.last().is_some_and(|node| node.var == FREE) {
+            self.nodes.pop();
+        }
+        self.free_head = 0;
+        for index in (1..self.nodes.len()).rev() {
+            if self.nodes[index].var == FREE {
+                self.nodes[index].next = self.free_head;
+                self.free_head = u32::try_from(index).unwrap_or(0);
+            }
+        }
+        if self.nodes.capacity() > self.nodes.len() * 2 {
+            self.nodes.shrink_to_fit();
+        }
+        self.in_use = live;
+        let size = live.next_power_of_two().max(1 << 10);
+        self.rebuild_buckets(size);
+        self.gc_trigger = (live * 2).max(self.gc_threshold);
+        if self.gc_trigger > self.budget {
+            // Collect before the budget does it the expensive way, by
+            // aborting an operation, but not on every operation.
+            self.gc_trigger = (self.budget - self.budget / 8).max(live + self.budget / 16);
+        }
+        self.gc_runs += 1;
+    }
+}
+
+/// A shared diagram outside any engine, children before parents. An edge is
+/// a node's position plus one with the complement bit below it; 0 and 1 are
+/// the constants, as inside an engine.
+#[derive(Default)]
+struct Transfer {
+    /// `[variable, low, high]`.
+    nodes: Vec<[u32; 3]>,
+    roots: Vec<u32>,
+}
+
+impl Engine {
+    fn export_transfer(&self, roots: &[u32]) -> Transfer {
+        let mut position: IdMap<u32, u32> = IdMap::default();
+        let mut nodes: Vec<[u32; 3]> = Vec::new();
+        let mut stack = Vec::new();
+        let place = |position: &IdMap<u32, u32>, edge: u32| {
+            if edge <= FALSE {
+                Some(edge)
+            } else {
+                position.get(&(edge >> 1)).map(|at| (at << 1) | (edge & 1))
+            }
+        };
+        for &root in roots {
+            stack.push(root);
+            while let Some(&edge) = stack.last() {
+                if place(&position, edge).is_some() {
+                    stack.pop();
+                    continue;
+                }
+                let node = self.nodes[ix(edge >> 1)];
+                match (place(&position, node.low), place(&position, node.high)) {
+                    (Some(low), Some(high)) => {
+                        nodes.push([node.var, low, high]);
+                        // The arena holds fewer than 2^31 nodes.
+                        position.insert(edge >> 1, u32::try_from(nodes.len()).unwrap_or(0));
+                        stack.pop();
+                    }
+                    (low, high) => {
+                        if high.is_none() {
+                            stack.push(node.high);
+                        }
+                        if low.is_none() {
+                            stack.push(node.low);
+                        }
+                    }
+                }
+            }
+        }
+        let roots = roots
+            .iter()
+            .map(|&root| place(&position, root).unwrap_or(FALSE))
+            .collect();
+        Transfer { nodes, roots }
+    }
+
+    fn import_transfer(&mut self, transfer: &Transfer) -> Result<Vec<u32>, Abort> {
+        let mut edges = Vec::with_capacity(transfer.nodes.len() + 1);
+        edges.push(TRUE);
+        let malformed = Abort::Internal("malformed transfer");
+        for &[var, low, high] in &transfer.nodes {
+            let low = *edges.get(ix(low >> 1)).ok_or(malformed)? ^ (low & 1);
+            let high = *edges.get(ix(high >> 1)).ok_or(malformed)? ^ (high & 1);
+            edges.push(self.make(var, low, high)?);
+        }
+        transfer
+            .roots
+            .iter()
+            .map(|&root| Ok(*edges.get(ix(root >> 1)).ok_or(malformed)? ^ (root & 1)))
+            .collect()
+    }
+}
+
+/// Private managers that compute the images of disjoint groups of actions,
+/// one group a thread.
+struct ImagePool {
+    workers: Vec<NativeManager>,
+    /// Each worker's actions, in its own manager.
+    loads: Vec<Vec<ImageAction<NativeBdd>>>,
+    /// The caller's actions the workers were loaded with.
+    signature: Vec<u32>,
+    /// Handles to those actions' diagrams. While they live, no other
+    /// function can take over an edge named in `signature`.
+    _held: Vec<NativeBdd>,
+    /// The worker that computes each action's image.
+    owner: Vec<usize>,
+    /// Seconds each action's images have taken so far.
+    cost: Vec<f64>,
+    /// Total seconds at which the actions are dealt out again.
+    next_deal: f64,
+}
+
+type Joined<T> = Vec<Result<T, BddError>>;
+type Started<'scope, T> =
+    std::io::Result<std::thread::ScopedJoinHandle<'scope, Result<T, BddError>>>;
+
+/// Start `work` on a thread of `scope`.
+fn start<'scope, T: Send + 'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    work: impl FnOnce() -> Result<T, BddError> + Send + 'scope,
+) -> Started<'scope, T> {
+    std::thread::Builder::new().spawn_scoped(scope, work)
+}
+
+/// The results of the threads, with an error for one the system did not
+/// start or that panicked.
+fn join_all<T>(handles: Vec<Started<'_, T>>) -> Joined<T> {
+    handles
+        .into_iter()
+        .map(|handle| match handle {
+            Ok(handle) => handle
+                .join()
+                .unwrap_or(Err(BddError::Internal("image worker panicked"))),
+            Err(_) => Err(BddError::ThreadUnavailable),
+        })
+        .collect()
+}
+
+impl ImagePool {
+    /// One layer: images per worker, pairwise merges, and the union as a
+    /// transfer out of the first worker.
+    fn run(&mut self, sources: &Transfer) -> Result<Transfer, BddError> {
+        let owner = &self.owner;
+        let images: Joined<(NativeBdd, Vec<(usize, f64)>)> = std::thread::scope(|scope| {
+            let handles = self
+                .workers
+                .iter_mut()
+                .zip(&self.loads)
+                .enumerate()
+                .map(|(index, (worker, load))| {
+                    start(scope, move || {
+                        let states = worker.transfer_in(sources)?;
+                        worker.image_owned(&states[0], load, owner, index)
+                    })
+                })
+                .collect();
+            join_all(handles)
+        });
+        let mut unions = Vec::with_capacity(images.len());
+        for image in images {
+            let (union, seconds) = image?;
+            for (action, seconds) in seconds {
+                self.cost[action] += seconds;
+            }
+            unions.push(Some(union));
+        }
+        self.rebalance();
+
+        // Merge worker `i + stride` into worker `i`, doubling the stride.
+        let mut stride = 1;
+        while stride < self.workers.len() {
+            let merged: Joined<()> = std::thread::scope(|scope| {
+                let handles = self
+                    .workers
+                    .chunks_mut(2 * stride)
+                    .zip(unions.chunks_mut(2 * stride))
+                    .filter(|(workers, _)| workers.len() > stride)
+                    .map(|(workers, unions)| {
+                        start(scope, move || {
+                            let (into, from) = workers.split_at_mut(stride);
+                            let (kept, moved) = unions.split_at_mut(stride);
+                            let lost = BddError::Internal("image union lost");
+                            let moved = moved[0].take().ok_or(lost.clone())?;
+                            let transfer = from[0].transfer_out(&[&moved])?;
+                            drop(moved);
+                            let arrived = into[0].transfer_in(&transfer)?;
+                            let own = kept[0].take().ok_or(lost)?;
+                            kept[0] = Some(into[0].or(&own, &arrived[0])?);
+                            Ok(())
+                        })
+                    })
+                    .collect();
+                join_all(handles)
+            });
+            merged.into_iter().collect::<Result<(), _>>()?;
+            stride *= 2;
+        }
+        let union = unions
+            .first_mut()
+            .and_then(Option::take)
+            .ok_or(BddError::Internal("image union lost"))?;
+        self.workers[0].transfer_out(&[&union])
+    }
+
+    /// Deal the actions out again, longest first to the least loaded worker,
+    /// each time the measured work has grown tenfold. Between two deals an
+    /// action stays where it is: its worker holds the computed results of
+    /// its earlier images, which a move would forfeit.
+    fn rebalance(&mut self) {
+        let total: f64 = self.cost.iter().sum();
+        if total < self.next_deal {
+            return;
+        }
+        self.next_deal = total * 10.0;
+        let mut order: Vec<usize> = (0..self.cost.len()).collect();
+        order.sort_by(|a, b| self.cost[*b].total_cmp(&self.cost[*a]));
+        let mut load = vec![0.0f64; self.workers.len()];
+        for action in order {
+            let idle = (0..load.len())
+                .min_by(|a, b| load[*a].total_cmp(&load[*b]))
+                .unwrap_or(0);
+            load[idle] += self.cost[action];
+            self.owner[action] = idle;
+        }
+    }
+}
+
+impl Dag for Engine {
+    type Edge = u32;
+
+    fn key(&self, edge: u32) -> u64 {
+        u64::from(edge)
+    }
+
+    fn is_complemented(&self, edge: u32) -> bool {
+        edge & 1 == 1
+    }
+
+    fn regular(&self, edge: u32) -> u32 {
+        edge & !1
+    }
+
+    fn expand(&self, edge: u32) -> Option<(u32, u32, u32)> {
+        let node = self.nodes[ix(edge >> 1)];
+        (node.var != TERMINAL).then(|| {
+            let complement = edge & 1;
+            (node.var, node.low ^ complement, node.high ^ complement)
+        })
+    }
+}
+
+/// External references per node index: the roots of garbage collection.
+#[derive(Default)]
+struct Roots(Mutex<IdMap<u32, u32>>);
+
+impl Roots {
+    fn lock(&self) -> std::sync::MutexGuard<'_, IdMap<u32, u32>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn retain(&self, edge: u32) {
+        if edge > FALSE {
+            *self.lock().entry(edge >> 1).or_insert(0) += 1;
+        }
+    }
+
+    fn release(&self, edge: u32) {
+        if edge > FALSE {
+            let mut roots = self.lock();
+            if let Some(count) = roots.get_mut(&(edge >> 1)) {
+                *count -= 1;
+                if *count == 0 {
+                    roots.remove(&(edge >> 1));
+                }
+            }
+        }
+    }
+}
+
+/// A function of a [`NativeManager`].
+///
+/// Cloning and dropping a handle only adjust a reference count. Handles of
+/// the same manager are equal exactly when their functions are.
+///
+/// ```
+/// use dive_bdd::{BddManager, Config, NativeManager, Var};
+///
+/// # fn main() -> Result<(), dive_bdd::BddError> {
+/// let mut m = NativeManager::from_order(["a", "b"], Config::default())?;
+/// let (a, b) = (m.var(Var::new(0))?, m.var(Var::new(1))?);
+/// let left = m.and(&a, &b)?;
+/// let right = m.and(&b, &a)?;
+/// assert_eq!(left, right);
+/// # Ok(())
+/// # }
+/// ```
+pub struct NativeBdd {
+    edge: u32,
+    roots: Arc<Roots>,
+}
+
+impl NativeBdd {
+    fn new(edge: u32, roots: &Arc<Roots>) -> Self {
+        roots.retain(edge);
+        Self {
+            edge,
+            roots: Arc::clone(roots),
+        }
+    }
+}
+
+impl Clone for NativeBdd {
+    fn clone(&self) -> Self {
+        Self::new(self.edge, &self.roots)
+    }
+}
+
+impl Drop for NativeBdd {
+    fn drop(&mut self) {
+        self.roots.release(self.edge);
+    }
+}
+
+impl PartialEq for NativeBdd {
+    fn eq(&self, other: &Self) -> bool {
+        self.edge == other.edge && Arc::ptr_eq(&self.roots, &other.roots)
+    }
+}
+
+impl Eq for NativeBdd {}
+
+impl Hash for NativeBdd {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.edge.hash(state);
+    }
+}
+
+impl fmt::Debug for NativeBdd {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let sign = if self.edge & 1 == 1 { "~" } else { "" };
+        write!(f, "NativeBdd({sign}{})", self.edge >> 1)
+    }
+}
+
+/// The in-house BDD manager.
+///
+/// ```
+/// use dive_bdd::{BddManager, Config, NativeManager, Var};
+///
+/// # fn main() -> Result<(), dive_bdd::BddError> {
+/// let mut m = NativeManager::from_order(["a", "b", "c"], Config::default())?;
+/// let (a, c) = (m.var(Var::new(0))?, m.var(Var::new(2))?);
+/// let f = m.xor(&a, &c)?;
+/// assert_eq!(m.support(&f)?, vec![Var::new(0), Var::new(2)]);
+/// assert_eq!(m.sat_count(&f, &[Var::new(0), Var::new(1), Var::new(2)])?, 4u32.into());
+/// # Ok(())
+/// # }
+/// ```
+pub struct NativeManager {
+    engine: Engine,
+    roots: Arc<Roots>,
+    names: Vec<String>,
+    by_name: HashMap<String, Var>,
+    /// Quantification cubes by sorted level list. Holding them keeps the
+    /// computed results that mention them across collections.
+    cubes: HashMap<Vec<u32>, NativeBdd>,
+    /// Cache tags of renamings by sorted pair list, so that a renaming
+    /// repeated on every image reuses its earlier results.
+    renames: HashMap<Vec<(u32, u32)>, u32>,
+    config: Config,
+    /// The limits the configuration gives the manager as a whole.
+    plan: Plan,
+    pool: Option<Box<ImagePool>>,
+    /// Image workers did not fit the node budget once: images stay on the
+    /// caller's thread.
+    alone: bool,
+}
+
+/// A manager's limits: nodes in use at most, nodes before the first
+/// collection, and entries of the largest computed cache.
+#[derive(Clone, Copy)]
+struct Plan {
+    budget: usize,
+    gc_threshold: usize,
+    max_cache: usize,
+}
+
+impl fmt::Debug for NativeManager {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NativeManager")
+            .field("vars", &self.names.len())
+            .field("stats", &self.stats())
+            .finish_non_exhaustive()
+    }
+}
+
+impl NativeManager {
+    fn edge(&self, f: &NativeBdd) -> Result<u32, BddError> {
+        if Arc::ptr_eq(&self.roots, &f.roots) {
+            Ok(f.edge)
+        } else {
+            Err(BddError::ForeignHandle)
+        }
+    }
+
+    fn level(&self, var: Var) -> Result<u32, BddError> {
+        if ix(var.index()) < self.names.len() {
+            Ok(var.index())
+        } else {
+            Err(BddError::UnknownVariable(var))
+        }
+    }
+
+    fn error(&self, abort: Abort) -> BddError {
+        match abort {
+            Abort::Budget => BddError::NodeBudgetExceeded {
+                budget: self.plan.budget,
+            },
+            Abort::Cancelled => BddError::Cancelled,
+            Abort::Unordered => BddError::Internal("unordered rename not retried"),
+            Abort::Internal(reason) => BddError::Internal(reason),
+        }
+    }
+
+    /// Run one operation between two safe points. Garbage is collected
+    /// before it when enough has accumulated, and once more, with a single
+    /// retry, if it runs into the node budget.
+    fn run(
+        &mut self,
+        mut operation: impl FnMut(&mut Engine) -> Result<u32, Abort>,
+    ) -> Result<NativeBdd, BddError> {
+        if self.engine.in_use >= self.engine.gc_trigger {
+            self.engine.collect(&self.roots);
+        }
+        let mut outcome = operation(&mut self.engine);
+        if matches!(outcome, Err(Abort::Budget)) {
+            let before = self.engine.in_use;
+            self.engine.collect(&self.roots);
+            if self.engine.in_use < before {
+                outcome = operation(&mut self.engine);
+            }
+        }
+        if matches!(outcome, Err(Abort::Budget)) && self.pool.is_some() {
+            // The image workers hold part of the budget: take it back.
+            self.drop_pool();
+            outcome = operation(&mut self.engine);
+        }
+        match outcome {
+            Ok(edge) => Ok(NativeBdd::new(edge, &self.roots)),
+            Err(abort) => Err(self.error(abort)),
+        }
+    }
+
+    /// A cache tag for a new substitution.
+    fn fresh_id(&mut self) -> u32 {
+        let (id, wrapped) = self.engine.fresh_id();
+        if wrapped {
+            self.renames.clear();
+        }
+        id
+    }
+
+    /// The sorted level pairs of a renaming and its cache tag. A renaming
+    /// repeated on every image keeps its tag and so reuses earlier results.
+    fn renaming(&mut self, pairs: &[(Var, Var)]) -> Result<(u32, Vec<(u32, u32)>), BddError> {
+        let mut target = pairs
+            .iter()
+            .map(|&(from, to)| Ok((self.level(from)?, self.level(to)?)))
+            .collect::<Result<Vec<_>, BddError>>()?;
+        target.sort_unstable();
+        if let Some(pair) = target.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+            return Err(BddError::DuplicateVariable(
+                self.names[ix(pair[0].0)].clone(),
+            ));
+        }
+        let id = if let Some(&id) = self.renames.get(&target) {
+            id
+        } else {
+            let id = self.fresh_id();
+            if self.renames.len() >= MAX_CUBES {
+                self.renames.clear();
+            }
+            self.renames.insert(target.clone(), id);
+            id
+        };
+        Ok((id, target))
+    }
+
+    /// `rename(and_exists(f, g, vars), pairs)` in one pass.
+    fn and_exists_rename(
+        &mut self,
+        f: &NativeBdd,
+        g: &NativeBdd,
+        vars: &[Var],
+        pairs: &[(Var, Var)],
+    ) -> Result<NativeBdd, BddError> {
+        let (f, g) = (self.edge(f)?, self.edge(g)?);
+        let cube = self.var_set(vars)?;
+        let (id, target) = self.renaming(pairs)?;
+        self.run(|engine| engine.product_renamed(f, g, cube, id, &target))
+    }
+
+    /// Copy the diagrams of `roots` out of this manager.
+    fn transfer_out(&self, roots: &[&NativeBdd]) -> Result<Transfer, BddError> {
+        let edges = roots
+            .iter()
+            .map(|root| self.edge(root))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(self.engine.export_transfer(&edges))
+    }
+
+    /// Build the diagrams of `transfer` in this manager.
+    fn transfer_in(&mut self, transfer: &Transfer) -> Result<Vec<NativeBdd>, BddError> {
+        if self.engine.in_use >= self.engine.gc_trigger {
+            self.engine.collect(&self.roots);
+        }
+        let mut outcome = self.engine.import_transfer(transfer);
+        if matches!(outcome, Err(Abort::Budget)) {
+            self.engine.collect(&self.roots);
+            outcome = self.engine.import_transfer(transfer);
+        }
+        match outcome {
+            Ok(edges) => Ok(edges
+                .into_iter()
+                .map(|edge| NativeBdd::new(edge, &self.roots))
+                .collect()),
+            Err(abort) => Err(self.error(abort)),
+        }
+    }
+
+    /// The image of `states` under `actions`, on this thread.
+    fn image_here(
+        &mut self,
+        states: &NativeBdd,
+        actions: &[ImageAction<NativeBdd>],
+    ) -> Result<NativeBdd, BddError> {
+        let mut union = Union::default();
+        for action in actions {
+            let mut image = self.and(states, &action.guard)?;
+            for part in &action.parts {
+                image =
+                    self.and_exists_rename(&image, &part.relation, &part.quantify, &part.rename)?;
+            }
+            union.push(self, image)?;
+        }
+        union.finish(self)
+    }
+
+    /// Everything that identifies `actions`: edges, variables and shape.
+    fn signature(&self, actions: &[ImageAction<NativeBdd>]) -> Result<Vec<u32>, BddError> {
+        let mut signature = Vec::new();
+        for action in actions {
+            signature.push(self.edge(&action.guard)?);
+            for part in &action.parts {
+                signature.push(self.edge(&part.relation)?);
+                signature.extend(part.quantify.iter().map(|var| var.index()));
+                signature.push(u32::MAX);
+                signature.extend(part.rename.iter().flat_map(|(a, b)| [a.index(), b.index()]));
+                signature.push(u32::MAX);
+            }
+            signature.push(u32::MAX - 1);
+        }
+        Ok(signature)
+    }
+
+    /// Give up the image workers and take back the whole plan and budget.
+    fn drop_pool(&mut self) {
+        self.pool = None;
+        self.engine.budget = self.plan.budget;
+        self.engine.gc_threshold = self.plan.gc_threshold;
+        self.engine.max_cache = self.plan.max_cache;
+    }
+
+    /// The node budget each of `threads` workers gets: an equal share of
+    /// what the caller's own nodes leave of the manager's budget.
+    fn worker_budget(&self, threads: usize) -> usize {
+        self.plan.budget.saturating_sub(self.engine.in_use) / threads
+    }
+
+    /// Worker managers that each hold every action, so that an action can
+    /// move to another worker when the loads drift apart.
+    ///
+    /// The manager's limits cover the caller and the workers together: the
+    /// caller keeps half of the planned nodes and cache and the workers
+    /// share the other half, and the workers' node budgets are shares of
+    /// what the caller's nodes leave of the manager's.
+    fn build_pool(
+        &mut self,
+        actions: &[ImageAction<NativeBdd>],
+        threads: usize,
+        signature: Vec<u32>,
+    ) -> Result<Box<ImagePool>, BddError> {
+        let plan = self.plan;
+        self.engine.set_plan(
+            (plan.gc_threshold / 2).max(16),
+            (plan.max_cache / 2).max(1 << MIN_CACHE_LOG2),
+        );
+        let mut config = self.config.clone();
+        config.gc_threshold = Some((plan.gc_threshold / 2 / threads).max(16));
+        let cache = u8::try_from((plan.max_cache / 2 / threads).max(1).ilog2());
+        config.cache_log2 = Some(cache.unwrap_or(MIN_CACHE_LOG2).max(MIN_CACHE_LOG2));
+        config.node_budget = Some(self.worker_budget(threads));
+        let mut roots = Vec::new();
+        for action in actions {
+            roots.push(&action.guard);
+            roots.extend(action.parts.iter().map(|part| &part.relation));
+        }
+        let transfer = self.transfer_out(&roots)?;
+        let mut workers = Vec::with_capacity(threads);
+        let mut loads = Vec::with_capacity(threads);
+        for _ in 0..threads {
+            let mut manager = Self::from_order(self.names.iter().cloned(), config.clone())?;
+            let mut built = manager.transfer_in(&transfer)?.into_iter();
+            let missing = BddError::Internal("transfer lost a root");
+            let mut load = Vec::with_capacity(actions.len());
+            for action in actions {
+                let guard = built.next().ok_or(missing.clone())?;
+                let parts = action
+                    .parts
+                    .iter()
+                    .map(|part| {
+                        Ok(crate::ImagePart {
+                            relation: built.next().ok_or(missing.clone())?,
+                            quantify: part.quantify.clone(),
+                            rename: part.rename.clone(),
+                        })
+                    })
+                    .collect::<Result<Vec<_>, BddError>>()?;
+                load.push(ImageAction { guard, parts });
+            }
+            workers.push(manager);
+            loads.push(load);
+        }
+        Ok(Box::new(ImagePool {
+            workers,
+            loads,
+            signature,
+            _held: roots.into_iter().cloned().collect(),
+            owner: (0..actions.len()).map(|action| action % threads).collect(),
+            cost: vec![0.0; actions.len()],
+            next_deal: FIRST_DEAL_SECONDS,
+        }))
+    }
+
+    /// The image of `states` under the actions of `load` that `owner` gives
+    /// to `worker`, and the seconds each of them took.
+    fn image_owned(
+        &mut self,
+        states: &NativeBdd,
+        load: &[ImageAction<NativeBdd>],
+        owner: &[usize],
+        worker: usize,
+    ) -> Result<(NativeBdd, Vec<(usize, f64)>), BddError> {
+        let mut union = Union::default();
+        let mut seconds = Vec::new();
+        for (index, action) in load.iter().enumerate() {
+            if owner[index] != worker {
+                continue;
+            }
+            let started = std::time::Instant::now();
+            let image = self.image_here(states, std::slice::from_ref(action))?;
+            union.push(self, image)?;
+            seconds.push((index, started.elapsed().as_secs_f64()));
+        }
+        Ok((union.finish(self)?, seconds))
+    }
+
+    /// The image of `states` under `actions` on `threads` worker managers.
+    ///
+    /// Each worker computes the union of its actions' images in its own
+    /// manager; the unions are then merged pairwise, also in parallel, and
+    /// the last one is copied back. The function computed does not depend on
+    /// which worker owns which action.
+    fn image_pooled(
+        &mut self,
+        states: &NativeBdd,
+        actions: &[ImageAction<NativeBdd>],
+        threads: usize,
+    ) -> Result<NativeBdd, BddError> {
+        match self.image_on_workers(states, actions, threads) {
+            // The copies the workers need do not fit the budget beside the
+            // caller's nodes: this thread alone needs none.
+            Err(BddError::NodeBudgetExceeded { .. }) => {
+                self.drop_pool();
+                self.alone = true;
+                self.image_here(states, actions)
+            }
+            outcome => outcome,
+        }
+    }
+
+    fn image_on_workers(
+        &mut self,
+        states: &NativeBdd,
+        actions: &[ImageAction<NativeBdd>],
+        threads: usize,
+    ) -> Result<NativeBdd, BddError> {
+        let signature = self.signature(actions)?;
+        let mut pool = match self.pool.take() {
+            Some(pool) if pool.workers.len() == threads && pool.signature == signature => pool,
+            _ => {
+                self.drop_pool();
+                self.build_pool(actions, threads, signature)?
+            }
+        };
+        // While the workers run, the caller's nodes stay as they are.
+        let share = self.worker_budget(threads);
+        for worker in &mut pool.workers {
+            worker.engine.set_budget(share.max(1));
+        }
+        let sources = self.transfer_out(&[states])?;
+        let outcome = pool.run(&sources);
+        // From here on the caller may use what the workers do not hold.
+        let held: usize = pool.workers.iter().map(|worker| worker.engine.in_use).sum();
+        self.engine
+            .set_budget(self.plan.budget.saturating_sub(held).max(1));
+        self.pool = Some(pool);
+        self.transfer_in(&outcome?)?
+            .pop()
+            .ok_or(BddError::Internal("transfer lost a root"))
+    }
+
+    /// The positive cube of `vars`, as an edge that stays rooted.
+    fn var_set(&mut self, vars: &[Var]) -> Result<u32, BddError> {
+        let mut levels = vars
+            .iter()
+            .map(|&var| self.level(var))
+            .collect::<Result<Vec<_>, _>>()?;
+        levels.sort_unstable();
+        levels.dedup();
+        if let Some(cube) = self.cubes.get(&levels) {
+            return Ok(cube.edge);
+        }
+        if self.cubes.len() >= MAX_CUBES {
+            self.cubes.clear();
+        }
+        let cube = self.run(|engine| positive_cube(engine, &levels))?;
+        let edge = cube.edge;
+        self.cubes.insert(levels, cube);
+        Ok(edge)
+    }
+}
+
+/// The positive cube of sorted, distinct `levels`.
+fn positive_cube(engine: &mut Engine, levels: &[u32]) -> Result<u32, Abort> {
+    levels
+        .iter()
+        .rev()
+        .try_fold(TRUE, |rest, &level| engine.make(level, FALSE, rest))
+}
+
+impl BddManager for NativeManager {
+    type Bdd = NativeBdd;
+
+    fn from_order<I, S>(names: I, config: Config) -> Result<Self, BddError>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let names: Vec<String> = names.into_iter().map(Into::into).collect();
+        if names.len() > MAX_VARS {
+            return Err(BddError::TooManyVariables);
+        }
+        let mut by_name = HashMap::with_capacity(names.len());
+        for (index, name) in names.iter().enumerate() {
+            let var = Var::new(u32::try_from(index).map_err(|_| BddError::TooManyVariables)?);
+            if by_name.insert(name.clone(), var).is_some() {
+                return Err(BddError::DuplicateVariable(name.clone()));
+            }
+        }
+        let engine = Engine::new(names.len(), &config);
+        Ok(Self {
+            plan: Plan {
+                budget: engine.budget,
+                gc_threshold: engine.gc_threshold,
+                max_cache: engine.max_cache,
+            },
+            engine,
+            roots: Arc::new(Roots::default()),
+            names,
+            by_name,
+            cubes: HashMap::new(),
+            renames: HashMap::new(),
+            config,
+            pool: None,
+            alone: false,
+        })
+    }
+
+    fn var_count(&self) -> usize {
+        self.names.len()
+    }
+
+    fn var_name(&self, var: Var) -> Option<&str> {
+        self.names.get(ix(var.index())).map(String::as_str)
+    }
+
+    fn var_by_name(&self, name: &str) -> Option<Var> {
+        self.by_name.get(name).copied()
+    }
+
+    fn constant(&self, value: bool) -> NativeBdd {
+        NativeBdd::new(if value { TRUE } else { FALSE }, &self.roots)
+    }
+
+    fn is_true(&self, f: &NativeBdd) -> bool {
+        f.edge == TRUE
+    }
+
+    fn is_false(&self, f: &NativeBdd) -> bool {
+        f.edge == FALSE
+    }
+
+    fn var(&mut self, var: Var) -> Result<NativeBdd, BddError> {
+        let level = self.level(var)?;
+        self.run(|engine| engine.make(level, FALSE, TRUE))
+    }
+
+    fn not(&mut self, f: &NativeBdd) -> Result<NativeBdd, BddError> {
+        Ok(NativeBdd::new(self.edge(f)? ^ 1, &self.roots))
+    }
+
+    fn and(&mut self, f: &NativeBdd, g: &NativeBdd) -> Result<NativeBdd, BddError> {
+        let (f, g) = (self.edge(f)?, self.edge(g)?);
+        self.run(|engine| engine.execute(Task::And(f, g)))
+    }
+
+    fn or(&mut self, f: &NativeBdd, g: &NativeBdd) -> Result<NativeBdd, BddError> {
+        let (f, g) = (self.edge(f)?, self.edge(g)?);
+        self.run(|engine| Ok(engine.execute(Task::And(f ^ 1, g ^ 1))? ^ 1))
+    }
+
+    fn xor(&mut self, f: &NativeBdd, g: &NativeBdd) -> Result<NativeBdd, BddError> {
+        let (f, g) = (self.edge(f)?, self.edge(g)?);
+        self.run(|engine| engine.execute(Task::Xor(f, g)))
+    }
+
+    fn equiv(&mut self, f: &NativeBdd, g: &NativeBdd) -> Result<NativeBdd, BddError> {
+        let (f, g) = (self.edge(f)?, self.edge(g)?);
+        self.run(|engine| engine.execute(Task::Xor(f, g ^ 1)))
+    }
+
+    fn ite(&mut self, f: &NativeBdd, g: &NativeBdd, h: &NativeBdd) -> Result<NativeBdd, BddError> {
+        let (f, g, h) = (self.edge(f)?, self.edge(g)?, self.edge(h)?);
+        self.run(|engine| engine.execute(Task::Ite(f, g, h)))
+    }
+
+    fn exist(&mut self, f: &NativeBdd, vars: &[Var]) -> Result<NativeBdd, BddError> {
+        let f = self.edge(f)?;
+        let cube = self.var_set(vars)?;
+        self.run(|engine| engine.execute(Task::Exist(f, cube)))
+    }
+
+    fn and_exists(
+        &mut self,
+        f: &NativeBdd,
+        g: &NativeBdd,
+        vars: &[Var],
+    ) -> Result<NativeBdd, BddError> {
+        let (f, g) = (self.edge(f)?, self.edge(g)?);
+        let cube = self.var_set(vars)?;
+        self.run(|engine| engine.execute(Task::AndExists(f, g, cube)))
+    }
+
+    fn rename(&mut self, f: &NativeBdd, pairs: &[(Var, Var)]) -> Result<NativeBdd, BddError> {
+        let f = self.edge(f)?;
+        let (id, target) = self.renaming(pairs)?;
+        self.run(|engine| engine.rename(f, id, &target))
+    }
+
+    fn compose(
+        &mut self,
+        f: &NativeBdd,
+        substitution: &[(Var, NativeBdd)],
+    ) -> Result<NativeBdd, BddError> {
+        let f = self.edge(f)?;
+        let mut replacement = HashMap::with_capacity(substitution.len());
+        for (var, function) in substitution {
+            let level = self.level(*var)?;
+            if replacement.insert(level, self.edge(function)?).is_some() {
+                return Err(BddError::DuplicateVariable(self.names[ix(level)].clone()));
+            }
+        }
+        let id = self.fresh_id();
+        self.run(|engine| {
+            engine.begin_substitution(id);
+            for (&level, &edge) in &replacement {
+                engine.table[ix(level)] = edge;
+                engine.table_max = engine.table_max.max(level);
+            }
+            engine.execute(Task::Compose(f))
+        })
+    }
+
+    fn cube(&mut self, literals: &[(Var, bool)]) -> Result<NativeBdd, BddError> {
+        let mut sorted = literals
+            .iter()
+            .map(|&(var, value)| Ok((self.level(var)?, value)))
+            .collect::<Result<Vec<_>, BddError>>()?;
+        sorted.sort_unstable();
+        sorted.dedup();
+        if sorted.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Ok(self.constant(false));
+        }
+        self.run(|engine| {
+            sorted.iter().rev().try_fold(TRUE, |rest, &(level, value)| {
+                if value {
+                    engine.make(level, FALSE, rest)
+                } else {
+                    engine.make(level, rest, FALSE)
+                }
+            })
+        })
+    }
+
+    fn node(&self, f: &NativeBdd) -> Result<BddNode<NativeBdd>, BddError> {
+        let edge = self.edge(f)?;
+        Ok(match self.engine.expand(edge) {
+            None => BddNode::Terminal(edge == TRUE),
+            Some((var, low, high)) => BddNode::Inner {
+                var: Var::new(var),
+                low: NativeBdd::new(low, &self.roots),
+                high: NativeBdd::new(high, &self.roots),
+            },
+        })
+    }
+
+    fn is_complemented(&self, f: &NativeBdd) -> Result<bool, BddError> {
+        Ok(self.edge(f)? & 1 == 1)
+    }
+
+    fn support(&self, f: &NativeBdd) -> Result<Vec<Var>, BddError> {
+        let vars = dag::support(&self.engine, self.edge(f)?);
+        Ok(vars.into_iter().map(Var::new).collect())
+    }
+
+    fn dag_size(&self, f: &NativeBdd) -> Result<usize, BddError> {
+        Ok(dag::dag_size(&self.engine, self.edge(f)?))
+    }
+
+    fn sat_count(&self, f: &NativeBdd, vars: &[Var]) -> Result<BigUint, BddError> {
+        let (table, width) = dag::positions(vars, self.names.len())?;
+        dag::sat_count(&self.engine, self.edge(f)?, &table, width)
+    }
+
+    fn export_nodes(&self, bits: &[Var], roots: &[&NativeBdd]) -> Result<PredicateNodes, BddError> {
+        let positions = dag::bit_table(bits, self.names.len())?;
+        let edges = roots
+            .iter()
+            .map(|root| self.edge(root))
+            .collect::<Result<Vec<_>, _>>()?;
+        dag::export(&self.engine, &edges, &positions)
+    }
+
+    fn image(
+        &mut self,
+        states: &NativeBdd,
+        actions: &[ImageAction<NativeBdd>],
+        threads: usize,
+    ) -> Result<NativeBdd, BddError> {
+        let threads = threads.min(actions.len());
+        if threads > 1 && !self.alone {
+            self.image_pooled(states, actions, threads)
+        } else {
+            self.image_here(states, actions)
+        }
+    }
+
+    fn stats(&self) -> Stats {
+        let mut stats = Stats {
+            nodes: self.engine.in_use,
+            peak_nodes: self.engine.peak,
+            gc_runs: self.engine.gc_runs,
+        };
+        // The peaks of the image workers need not coincide; their sum bounds
+        // what was held at once.
+        for worker in self.pool.iter().flat_map(|pool| &pool.workers) {
+            stats.nodes += worker.engine.in_use;
+            stats.peak_nodes += worker.engine.peak;
+            stats.gc_runs += worker.engine.gc_runs;
+        }
+        stats
+    }
+
+    fn collect_garbage(&mut self) {
+        self.engine.collect(&self.roots);
+    }
+}

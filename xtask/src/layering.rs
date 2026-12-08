@@ -16,6 +16,8 @@ pub const ALLOWED: &[(&str, &[&str])] = &[
     ("dive-sema", &["dive-syntax"]),
     ("dive-ir", &["dive-syntax", "dive-sema"]),
     ("dive-value", &[]),
+    // Decision diagrams for the symbolic checker: a leaf (ADR 0167).
+    ("dive-bdd", &[]),
     ("dive-config", &["dive-syntax", "dive-value"]),
     ("dive-eval", &["dive-ir", "dive-value"]),
     ("dive-stdlib", &["dive-ir", "dive-value", "dive-eval"]),

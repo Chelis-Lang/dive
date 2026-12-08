@@ -16,6 +16,8 @@ and the R2 procedure is in
 The scripts that produced the records are in
 [`scripts/perf/release/`](../../../scripts/perf/release/README.md).
 
+[Decision-diagram back ends on symbolic replay fixtures](2026-12-08-symbolic-replay-race.json) races the in-house and oxidd back ends of `dive-bdd` against Python/CUDD on the KeyValueStore, transaction-commit, EWD998 and EmergencyCall ladders, at one, four and eight threads, with wall time, peak RSS, peak nodes and the ratio to CUDD for every run. The host was shared, so the figures are directional; `scripts/perf/scale/replay-race.sh` reruns them. [ADR 0167](../../../docs/decisions/0167-bdd-backend.md) reads them.
+
 [The 46 bounded peer configurations](2026-11-22-bounded-peers.json), [Core's explicit prefix on the same inputs](2026-11-22-explicit-prefix.json), [Elevator fairness controls](2026-11-22-elevator-fairness.json) and [the published Recomp-Verify and Scimitar artifacts](2026-11-22-published-peer-artifacts.json) have a shared [reproduction guide and interpretation](../../../docs/internal/survey/verification-workloads.md#bounded-checking-fairness-and-proofs).
 
 [Initial-assignment constraints](2026-11-23-bounded-initial-assignments.json) compare bound-zero and bound-five Einstein against pinned Manyan and Apalache, with exhaustive small permutation and changed-clue controls.

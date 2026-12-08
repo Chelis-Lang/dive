@@ -209,6 +209,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dive-bdd"
+version = "0.2.0"
+dependencies = [
+ "num-bigint",
+ "num-traits",
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dive-bench"
 version = "0.2.0"
 dependencies = [

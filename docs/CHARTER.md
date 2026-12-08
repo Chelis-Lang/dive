@@ -84,6 +84,7 @@ A Cargo workspace with small crates and strict dependency direction. Names and b
 | `dive-stdlib` | Standard modules and TLC's overrides, each with a reference to the Java implementation it matches |
 | `dive-config` | The TLC configuration format |
 | `dive-store` | State storage: fingerprint sets, exact sets, queues, disk-backed spill |
+| `dive-bdd` | Binary decision diagrams for the symbolic checker (ADR 0167) |
 | `dive-check` | Breadth-first safety checking, deadlock detection, constraints, symmetry, `VIEW` (retired; see appendix item 16) |
 | `dive-liveness` | Temporal properties, fairness, tableau construction and SCC analysis |
 | `dive-sim` | Simulation mode |
