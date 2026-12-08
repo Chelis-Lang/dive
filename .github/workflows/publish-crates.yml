@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.repository == 'Chelis-Lang/dive'
+    if: github.repository == 'Chelis-Lang/dive' || github.repository == 'jeffreykentjr/dive'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:

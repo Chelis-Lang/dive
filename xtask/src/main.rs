@@ -196,7 +196,7 @@ fn check_layering() -> Result<()> {
     }
 }
 
-/// Applies the org-standard branch protection to `main`: PRs required,
+/// Applies the standard branch protection to `main`: PRs required,
 /// required checks `No AI authorship markers`, `Workspace gate` and
 /// `Conformance gate`, admins
 /// included, no force pushes. Run once when the project switches to
@@ -222,7 +222,8 @@ fn protect_main() -> Result<()> {
             "api",
             "--method",
             "PUT",
-            "repos/Chelis-Lang/dive/branches/main/protection",
+            // gh fills `{owner}` and `{repo}` from the checkout's remote.
+            "repos/{owner}/{repo}/branches/main/protection",
             "--input",
             "-",
         ])
