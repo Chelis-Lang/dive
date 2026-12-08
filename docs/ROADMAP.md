@@ -31,20 +31,32 @@ compact edges and evidence reuse for eligible property edits.
 [Large-model results](developer/large-models.md) ·
 [Symbolic strategy](developer/symbolic-preview.md)
 
-dive 0.2.0, released with Sail 0.3.1, is in qualification. It ships the
+dive 0.2.0 shipped on 2026-11-28 with Sail 0.3.1. It delivered the
 default-path Core speed and memory work, strong fairness on Core, the
-reworked simulator and the incremental recheck APIs. Its gates and path are in
-[RELEASE.md](RELEASE.md), tracked in #1418.
+reworked simulator and the incremental recheck APIs. Its gate results are in
+the [scoreboard](scoreboard.md). A 0.2.1 patch carries the `serde_json`
+advisory fix (RUSTSEC-2026-0649 and RUSTSEC-2026-0650).
 
 ## Next: symbolic proofs (v0.3)
 
-The symbolic strategies are in the source tree but are not part of the 0.2.0
-installed product. v0.3 ships them working on every install route: the Linux
-and macOS archives, `cargo install dive-cli` and Sail, with no extra install.
-The work is a Rust port of the worker on a chosen BDD back end, the existing
-worker tests as the port's regression oracle, versioned certificate and
-receipt formats, and macOS arm64 archives. Sail's matching release runs its
-symbolic checks on the installed dive.
+The symbolic strategies (`--strategy symbolic | auto | occupancy |
+finite-induction | symbolic-path | compiled`) are in the source tree but are
+not part of the 0.2.0 installed product. 0.3.0 ships them working on every
+install route: `cargo install dive-cli`, the Linux x86_64 and aarch64
+archives, a new macOS arm64 archive, and Sail with no `--dive` flag. They run
+in an in-process Rust engine, a port of the Python/CUDD worker in
+`scripts/symbolic/`. The engine is pure Rust, with no CUDD FFI.
+
+The work is a bake-off of Rust decision-diagram back ends, the port with the
+worker's differential suite as its oracle, versioned report, receipt and
+certificate formats, the `inductive-safety` divergence registration, macOS
+arm64 archives and the three performance regressions the 0.2.0 qualification
+recorded. The release needs the explicit-state gates of 0.2.0 plus four
+symbolic ones: agreement with the Python oracle before the worker is deleted,
+the headline scale results reproduced on the Rust engine, every strategy on
+every install route, and a measured column on the 46-configuration
+Apalache/Manyan panel. A paired Sail point release on Sail 0.4.0 follows.
+Gates and path are in [RELEASE.md](RELEASE.md).
 [Epic #1417](https://github.com/Chelis-Lang/dive/issues/1417) · milestone
 `v0.3: symbolic proofs`
 
