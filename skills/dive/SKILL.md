@@ -14,7 +14,7 @@ model checking, simulation and trace validation, and a `tlc` command accepts
 TLC's arguments.
 
 Install with `cargo install dive-cli --locked` (Rust 1.99 or later and a C
-compiler), or from the Linux archives on the GitHub releases page.
+compiler), or from the Linux and macOS arm64 archives on the GitHub releases page.
 
 ## Check a model
 

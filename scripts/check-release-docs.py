@@ -12,6 +12,8 @@ only (no network, no git) and fails when:
       dependency line and the results page naming the measured release;
   (c) a user-facing file names a feature the release does not ship
       (UNSHIPPED_FEATURES), outside the preview pages in PREVIEW_ALLOWLIST;
+  (e) the install guide does not name the archive of a release target
+      (ARCHIVE_TARGETS);
   (d) with the optional paths: the mesite Dive book pin is not --tag-commit,
       the mesite or website Sail book pin is not --sail-tag-commit, or Sail's
       README, install guide, crate READMEs or GitHub Action default do not name
@@ -80,6 +82,10 @@ STALE_VERSION_TABLE: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("skills/dive/SKILL.md", ALL_VERSION_PATTERNS),
     ("docs/developer/release-performance-results.md", ("release named (lead)",)),
 )
+
+# (e) The archive targets release.yml builds; the install guide names each.
+ARCHIVE_TARGETS = ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-apple-darwin")
+INSTALL_GUIDE = "docs/user/install.md"
 
 # (a) Text that marks an unfinished release section.
 PLACEHOLDERS: dict[str, re.Pattern[str]] = {
@@ -270,6 +276,18 @@ def check_stale_versions(root: Path, previous: str, version: str | None = None) 
     return found
 
 
+def check_archive_targets(root: Path) -> list[Finding]:
+    path = root / INSTALL_GUIDE
+    if not path.is_file():
+        return [Finding(INSTALL_GUIDE, 1, "archive target", "file is missing")]
+    text = read(path)
+    return [
+        Finding(INSTALL_GUIDE, 1, "archive target", f"no mention of the {target} archive")
+        for target in ARCHIVE_TARGETS
+        if target not in text
+    ]
+
+
 def user_facing_files(root: Path) -> list[Path]:
     files: set[Path] = set()
     for glob in USER_FACING_GLOBS:
@@ -437,6 +455,7 @@ def run(args: argparse.Namespace) -> list[Finding]:
     found = check_changelog(root, args.version, "")
     found += check_stale_versions(root, args.previous, args.version)
     found += check_unshipped(root, args.version, "")
+    found += check_archive_targets(root)
     if args.mesite:
         found += check_mesite(Path(args.mesite), args.tag_commit, args.sail_tag_commit)
     if args.sail:

@@ -24,7 +24,8 @@ cargo install dive-cli --locked
 
 This installs `dive` and `tlc`, a command adapter that accepts TLC's
 command-line arguments. Linux x86_64 and aarch64 archives with both binaries
-and SHA-256 checksums are on the Releases page.
+and SHA-256 checksums are on the Releases page, joined by a macOS arm64
+archive from 0.3.0.
 
 To build from a checkout, run `cargo build --release -p dive-cli`.
 
