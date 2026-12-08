@@ -4,11 +4,24 @@
 //! index with a complement bit. Index 0 is the true terminal. As in CUDD, a
 //! high edge is never complemented, which makes the representation canonical.
 //!
-//! The arena and the unique table are made of atomics, so that the threads of
-//! one image share them: each thread runs its own interpreter, finds or
-//! inserts nodes with a compare-and-swap on the bucket head, and keeps its
-//! computed results in a private slice of the cache. Everything else,
-//! collection included, runs on one thread with exclusive access.
+//! There are two node stores, and the interpreter is compiled for each. A
+//! manager starts on the plain one: a vector of nodes and a vector of bucket
+//! heads with one owner. The first image that asks for more than one thread
+//! moves the nodes, index for index, to the shared one, whose arena and
+//! unique table are made of atomics. The threads of an image each run their
+//! own interpreter on it, find or insert nodes with a compare-and-swap on
+//! the bucket head, and keep their computed results in a private slice of
+//! the cache. Everything else, collection included, runs on one thread with
+//! exclusive access to whichever store the manager has.
+//!
+//! A thread links a node into its bucket only after it has written the
+//! node's fields, and the compare-and-swap that links it releases them to
+//! every thread that later reads the bucket head. A thread only follows
+//! edges it made itself, found in a bucket, read from its own cache slice or
+//! was given when the round began, so it never reads a node another thread
+//! is still writing. A thread that loses the race for a bucket head looks
+//! through the nodes linked ahead of it before it tries again, so the table
+//! never holds a node twice.
 //!
 //! Operations are a small interpreter over an explicit task stack and a value
 //! stack, so recursion depth is bounded by heap, not by the thread stack, and
