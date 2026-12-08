@@ -76,6 +76,22 @@ repository `LICENSE`, which the publisher checks.
 7. **Update the docs surfaces after publication** (see
    [After the tag and publication](#after-the-tag-and-publication)).
 
+## Patch releases
+
+A patch release `X.Y.Z` is tagged on the maintenance branch `release/X.Y`,
+which starts at the `vX.Y.0` tag and takes only the fixes the patch carries,
+through pull requests into that branch. `ci.yml` runs for pull requests into
+`main` only, so run `cargo xtask gate --fast`, `cargo deny --locked check` and
+the conformance smoke gate locally on the candidate, and dispatch the
+`release.yml` dry run on the branch that holds the version bump. The procedure
+above is otherwise the same, including the `scripts/test-rust-consumer.sh`
+fixture lockfile, which names the workspace version.
+
+`main` gets the same `## X.Y.Z` section in `CHANGELOG.md` and the new version
+in `docs/user/install.md` once the release is published. The docs checker
+accepts an `X.Y` dependency line and the results page naming the measured
+`X.Y.0` release when `--version` and `--previous` share a minor version.
+
 ## Docs surfaces
 
 Every release updates every docs surface. dive and Sail release together, so

@@ -148,6 +148,25 @@ class ReleaseDocsTests(unittest.TestCase):
                 self.edit(self.dive, name, old, new)
                 self.assertEqual(self.kinds(self.run_check()), [(name, "stale version")])
 
+    def test_patch_release(self):
+        # 0.2.1 after 0.2.0: version-bearing lines move to the patch, while the
+        # `0.2` dependency line and the measured release on the results page stay.
+        self.edit(self.dive, "CHANGELOG.md", "## 0.2.0", "## 0.2.1\n\nAdvisory fix.\n\n## 0.2.0")
+        patch = ["--root", str(self.dive), "--version", "0.2.1", "--previous", "0.2.0"]
+        stale = [
+            ("crates/dive-api/README.md", "stale version"),
+            ("docs/user/install.md", "stale version"),
+        ]
+        self.assertEqual(self.kinds(CHECK.run(CHECK.parse(patch))), stale)
+        self.edit(self.dive, "crates/dive-api/README.md", "dive-api/0.2.0/", "dive-api/0.2.1/")
+        self.edit(self.dive, "docs/user/install.md", "download/v0.2.0", "download/v0.2.1")
+        self.edit(self.dive, "docs/user/install.md", "dive-v0.2.0-x86", "dive-v0.2.1-x86")
+        self.assertEqual(CHECK.run(CHECK.parse(patch)), [])
+        self.edit(self.dive, "docs/user/rust-api.md", 'dive-api = "0.2"', 'dive-api = "=0.2.0"')
+        self.assertEqual(
+            self.kinds(CHECK.run(CHECK.parse(patch))), [("docs/user/rust-api.md", "stale version")]
+        )
+
     def test_prose_history_is_not_stale(self):
         # CLEAN_DIVE already says "Since 0.1.0" in the README and names
         # dive 0.1.0 outside the results page's lead paragraph.
