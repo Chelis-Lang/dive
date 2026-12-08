@@ -1,20 +1,33 @@
 #!/usr/bin/env bash
 # Fetch the Recomp-Verify benchmark sources the differential tests read, into
-# $DIVE_CACHE_DIR, and print their directory. Every file is checked against its
-# pinned SHA-256 on each use; nothing is downloaded once the cache is complete.
+# $DIVE_CACHE_DIR. Every file is checked against its pinned SHA-256 on each
+# use, so a partial or damaged cache is repaired; nothing is downloaded once
+# the cache is complete. Standard output carries only the directory, and only
+# after every file has verified. Any download or digest failure exits nonzero.
 set -euo pipefail
 commit=0cbd95f0002af10f70f25c87638e8f2673229f2e
 cache=${DIVE_CACHE_DIR:-$HOME/.cache/dive}/recomp-verify/$commit
-while read -r digest file; do
-    path=$cache/$file
-    if ! echo "$digest  $path" | sha256sum -c --status 2>/dev/null; then
+
+matches() { [[ -f $2 && $(sha256sum <"$2" | cut -d' ' -f1) == "$1" ]]; }
+
+fetch_all() {
+    local digest file path
+    while read -r digest file; do
+        path=$cache/$file
+        matches "$digest" "$path" && continue
         mkdir -p "$(dirname "$path")"
-        curl --retry 3 -fLsS "https://raw.githubusercontent.com/cmu-soda/recomp-verify/$commit/benchmarks/tla/$file" \
-            -o "$path.part"
-        echo "$digest  $path.part" | sha256sum -c --status || { echo "digest mismatch: $file" >&2; exit 1; }
+        rm -f "$path" "$path.part"
+        curl --retry 3 --retry-all-errors -fLsS \
+            "https://raw.githubusercontent.com/cmu-soda/recomp-verify/$commit/benchmarks/tla/$file" -o "$path.part" ||
+            { echo "fetch-recomp-inputs: download failed: $file" >&2; return 1; }
+        matches "$digest" "$path.part" ||
+            { echo "fetch-recomp-inputs: digest mismatch: $file" >&2; rm -f "$path.part"; return 1; }
         mv "$path.part" "$path"
-    fi
-done <<'PINS'
+    done
+}
+
+# Nothing inside the loop may write to this script's standard output.
+fetch_all >&2 <<'PINS'
 91d0a91cf1c83255c486cc5d50fd9f5ca5966dc96e293bba4599bfeee41eeb83 client_server_ae/2-4-2/client_server_ae.tla
 57782959ca6e9d9a576aa5dac95004b7784cebb543904bc68ed320ce28b5a3f2 client_server_ae/2-4-2/client_server_ae.cfg
 4ae1f4e971b57b25db8733860c7e55da82c97ce6aa9fdce1942c48f5d746e81d learning_switch_i4/4-3/learning_switch_i4.tla
