@@ -1,0 +1,495 @@
+//! One check of one or more revisions.
+//!
+//! A [`Session`] is the Python engine's `check_revisions` loop as a pure
+//! driver: the caller exports each revision and hands the bound document to
+//! [`Session::step`]; the session keeps what the next revision may reuse (the
+//! manager, the previous model and its layers) and returns one [`Step`] per
+//! revision. The caller validates a [`Finding`], publishes files and prints
+//! the row.
+//!
+//! This file is complete. The loop body ([`Session::attempt`]) is
+//! `engine.py`'s `check_revisions` branch for branch, and every branch calls
+//! a function in the file of the slice that ports it:
+//!
+//! | Branch | Function | Slice |
+//! |---|---|---|
+//! | bind, with the value-permutation retry | [`bind::step`] | K5, E4 |
+//! | whole-values fallback | [`whole::whole_record_layout`], [`whole::bind`], [`whole::recheck`], [`whole::step`] | W1, W2 |
+//! | `--verify-predicate`, `--prove-inductive` | [`predicate::step`], [`whole::verify`] | E5, W2 |
+//! | fresh search | [`search::step`] | K6 |
+//! | search after a previous revision | [`recheck::step`] | E6 |
+//! | `--refine-domains` | [`refine::step`], [`refine::recheck`], [`refine::domain_members`] | E7 |
+//! | `--write-predicate` | [`predicate::store`], [`whole::save`] | E5, W2 |
+//! | `--property-proof` | [`property::session::step`] | R2 |
+
+use dive_ir::ExprId;
+
+use crate::bdd::Manager;
+use crate::bind;
+use crate::error::{Coord, Error};
+use crate::formats;
+use crate::input::SymbolicInput;
+use crate::limits::Limits;
+use crate::model::{Bound, Cx};
+use crate::predicate;
+use crate::probe::Probe;
+use crate::property;
+use crate::recheck;
+use crate::refine;
+use crate::report::{Row, Status};
+use crate::search;
+use crate::whole;
+use crate::witness::Trace;
+
+/// The layout invariant a check uses when the caller names none.
+pub const DEFAULT_TYPE_INVARIANT: &str = "TypeInvariant";
+
+/// What a session is asked to establish for each revision.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Mode {
+    /// Exhaustive reachability: counts, or a counterexample.
+    #[default]
+    Search,
+    /// Try the conjunction of the configured invariants as an induction
+    /// hypothesis (`--prove-inductive`).
+    ProveInductive,
+    /// Prove one configured invariant by finite closure
+    /// (`--property-proof NAME`).
+    PropertyProof {
+        /// The invariant's configured name.
+        property: String,
+    },
+}
+
+/// The options of a session. They hold for every revision.
+///
+/// ```
+/// use dive_symbolic::{Mode, Options};
+///
+/// let mut options = Options::default();
+/// options.mode = Mode::ProveInductive;
+/// assert!(options.type_invariant.is_none() && !options.refine_domains);
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one independent command-line switch"
+)]
+pub struct Options {
+    /// What to establish.
+    pub mode: Mode,
+    /// The configured invariant that declares the finite layout. Outside a
+    /// property proof the default is [`DEFAULT_TYPE_INVARIANT`].
+    pub type_invariant: Option<String>,
+    /// Learn the members of wide set fields during reachability
+    /// (`--refine-domains`).
+    pub refine_domains: bool,
+    /// Ablation: allocate each variable whole, in declaration order.
+    pub order_by_path: bool,
+    /// Ablation: compute each action image in one operation.
+    pub single_partition: bool,
+    /// The bytes of the predicate file to check for induction
+    /// (`--verify-predicate`). The caller reads at most one byte more than
+    /// the file limit, so an oversized file is refused by name.
+    pub verify_predicate: Option<Vec<u8>>,
+    /// Whether the closed set of a successful search is wanted as a
+    /// predicate file (`--write-predicate`).
+    pub write_predicate: bool,
+    /// Whether a later revision or a predicate output may reuse this
+    /// revision's whole-values closure.
+    pub retain: bool,
+    /// Whether refined searches keep their layers for later revisions.
+    pub keep_refined_layers: bool,
+    /// The local proof key, when the caller has a qualifying one. Seals and
+    /// receipts are made and trusted only with it.
+    pub proof_key: Option<Vec<u8>>,
+    /// Threads an image may use.
+    pub image_threads: usize,
+}
+
+/// A counterexample candidate of one revision.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Finding {
+    /// The unvalidated trace.
+    pub trace: Trace,
+    /// Whether this is the session's first finding. Only the first one is
+    /// published to the caller's trace file; later ones stay in their rows.
+    pub first: bool,
+}
+
+/// Whether the session takes another revision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flow {
+    /// The next revision may follow.
+    Continue,
+    /// The session is over with this status once the row is delivered.
+    Stop(Status),
+}
+
+/// The result of one revision.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Step {
+    /// The revision's row, without the tail: the caller validates the
+    /// finding, then adds `format`, `module`, `config` and `seconds`
+    /// ([`Row::validated`], [`Row::envelope`], [`Row::seconds`]).
+    pub row: Row,
+    /// A counterexample candidate. The row reports a violation only after
+    /// the caller has replayed it.
+    pub finding: Option<Finding>,
+    /// The bytes of the predicate file to publish.
+    pub predicate: Option<Vec<u8>>,
+    /// Whether the session takes another revision.
+    pub flow: Flow,
+}
+
+/// The model a revision was bound to.
+enum Current {
+    /// The bit-level source model.
+    Bits(Box<Bound>),
+    /// The whole-values model.
+    Whole(whole::Model),
+}
+
+/// One check of one or more revisions.
+///
+/// ```
+/// use dive_symbolic::{Limits, Session, Status};
+///
+/// let session = Session::new(Limits::default());
+/// assert_eq!(session.finish(), Status::Success);
+/// ```
+pub struct Session {
+    pub(crate) limits: Limits,
+    pub(crate) manager: Option<Manager>,
+    pub(crate) previous: Option<Bound>,
+    pub(crate) previous_whole: Option<whole::Model>,
+    pub(crate) violated: bool,
+    pub(crate) property: property::session::State,
+    pub(crate) refine: refine::State,
+}
+
+impl Session {
+    /// A session under `limits`. The manager is created when the first
+    /// revision is bound.
+    #[must_use]
+    pub fn new(limits: Limits) -> Self {
+        Self {
+            limits,
+            manager: None,
+            previous: None,
+            previous_whole: None,
+            violated: false,
+            property: property::session::State::default(),
+            refine: refine::State::default(),
+        }
+    }
+
+    /// The session's limits.
+    #[must_use]
+    pub fn limits(&self) -> &Limits {
+        &self.limits
+    }
+
+    /// What a property proof carries between revisions.
+    pub fn property_state(&mut self) -> &mut property::session::State {
+        &mut self.property
+    }
+
+    /// What refinement carries between revisions.
+    pub fn refine_state(&mut self) -> &mut refine::State {
+        &mut self.refine
+    }
+
+    /// Whether a revision so far produced a counterexample candidate.
+    #[must_use]
+    pub fn violated(&self) -> bool {
+        self.violated
+    }
+
+    /// The status of a session whose revisions all returned
+    /// [`Flow::Continue`].
+    #[must_use]
+    pub fn finish(&self) -> Status {
+        if self.violated {
+            Status::Violation
+        } else {
+            Status::Success
+        }
+    }
+
+    /// Forgets the manager and everything bound in it.
+    pub fn reset(&mut self) {
+        self.previous = None;
+        self.previous_whole = None;
+        self.manager = None;
+    }
+
+    /// Checks the next revision.
+    ///
+    /// The routes are `engine.py`'s `run`: a property proof has its own
+    /// loop; set-domain refinement wraps the loop body in its growth
+    /// attempts; a predicate check starts every revision in a fresh manager.
+    ///
+    /// # Errors
+    ///
+    /// A refusal, a stop or a bug. The session is over; the caller reports
+    /// [`Row::terminal`].
+    pub fn step(
+        &mut self,
+        input: &SymbolicInput,
+        options: &Options,
+        probe: &mut dyn Probe,
+    ) -> Result<Step, Error> {
+        self.limits.check()?;
+        if let Mode::PropertyProof { property } = &options.mode {
+            return property::session::step(self, input, options, property, probe);
+        }
+        if options.refine_domains {
+            return refine::step(self, input, options, probe);
+        }
+        if options.verify_predicate.is_some() || options.mode == Mode::ProveInductive {
+            self.reset();
+        }
+        self.attempt(input, options, None, probe)
+    }
+
+    /// The loop body: binds `input` and checks it once. `learned` narrows
+    /// wide set fields to these members; only [`refine::step`] passes it.
+    ///
+    /// # Errors
+    ///
+    /// A refusal, a stop or a bug; during refinement also
+    /// [`Error::Grow`] and [`Error::ChangedRelation`].
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one loop body, branch for branch with engine.py's check_revisions"
+    )]
+    pub fn attempt(
+        &mut self,
+        input: &SymbolicInput,
+        options: &Options,
+        learned: Option<&[Coord]>,
+        probe: &mut dyn Probe,
+    ) -> Result<Step, Error> {
+        let type_invariant = options
+            .type_invariant
+            .as_deref()
+            .unwrap_or(DEFAULT_TYPE_INVARIANT);
+        let inductive = options.mode == Mode::ProveInductive;
+        let proof_key = options.proof_key.as_deref();
+        if self.manager.is_none() {
+            self.manager = Some(Manager::new(&self.limits)?);
+        }
+        let Some(manager) = self.manager.as_mut() else {
+            return Err(Error::Bug("the session has no manager".to_owned()));
+        };
+
+        // The representation that did the previous successful check owns its
+        // nodes. Whole-value search is a separate representation for an
+        // exhaustive closure the bit-level layout refuses.
+        let request = bind::Request {
+            input,
+            type_invariant,
+            order_by_path: options.order_by_path,
+            single_partition: options.single_partition,
+            learned,
+            direct_induction: inductive && options.verify_predicate.is_none(),
+        };
+        let mut cached = None;
+        let mut current = match bind::step(manager, &request, &self.limits, probe) {
+            Ok(bound) => {
+                self.previous_whole = None;
+                Current::Bits(Box::new(bound))
+            }
+            Err(error) if error.is_unsupported() => {
+                let eligible = !(options.refine_domains
+                    || options.order_by_path
+                    || options.single_partition
+                    || inductive);
+                let layouts: Vec<ExprId> = input
+                    .invariants
+                    .iter()
+                    .filter(|invariant| invariant.name == type_invariant)
+                    .map(|invariant| invariant.expr)
+                    .collect();
+                let &[layout] = layouts.as_slice() else {
+                    return Err(error);
+                };
+                if !eligible || !whole::whole_record_layout(input, layout)? {
+                    return Err(error);
+                }
+                if let Some(previous) = self.previous_whole.as_mut() {
+                    cached = whole::recheck(previous, input, layout)?;
+                }
+                self.previous = None;
+                let model = match self.previous_whole.take() {
+                    Some(previous) if cached.is_some() => previous,
+                    _ => whole::bind(input, layout, &self.limits, probe)?,
+                };
+                Current::Whole(model)
+            }
+            Err(error) => return Err(error),
+        };
+
+        if options.verify_predicate.is_some() || inductive {
+            let (failed, authorized) = match &mut current {
+                Current::Whole(model) => {
+                    let predicate = options.verify_predicate.as_deref().ok_or_else(|| {
+                        Error::Bug("whole-values induction without a predicate".to_owned())
+                    })?;
+                    let verified = whole::verify(model, predicate, proof_key)?;
+                    (verified.failed, Some(verified.authorized))
+                }
+                Current::Bits(bound) => {
+                    let mut cx = Cx::new(
+                        &input.ir,
+                        manager,
+                        &mut bound.model,
+                        &*bound.dialect,
+                        &self.limits,
+                        probe,
+                    );
+                    let failed = predicate::step(&mut cx, options.verify_predicate.as_deref())?;
+                    (failed, None)
+                }
+            };
+            let mut row = Row::new();
+            row.insert("format", formats::REPORT)
+                .reserve("module")
+                .reserve("config")
+                .insert(
+                    "proof",
+                    if failed.is_some() {
+                        "inconclusive"
+                    } else {
+                        "inductive-safety"
+                    },
+                )
+                .insert("failed_obligation", failed.clone())
+                .reserve("seconds");
+            if let Some(authorized) = authorized {
+                row.insert("encoding", "whole-values")
+                    .insert("authorized_closure", authorized);
+            }
+            let flow = if failed.is_some() {
+                Flow::Stop(Status::Unsupported)
+            } else {
+                Flow::Continue
+            };
+            return Ok(Step {
+                row,
+                finding: None,
+                predicate: None,
+                flow,
+            });
+        }
+
+        let (row, trace, predicate) = match &mut current {
+            Current::Whole(model) => {
+                let (row, trace) = match cached {
+                    Some(row) => (row, None),
+                    None => whole::step(model, options.retain, probe)?,
+                };
+                let predicate = if options.write_predicate {
+                    whole::save(model, proof_key)?
+                } else {
+                    None
+                };
+                (row, trace, predicate)
+            }
+            Current::Bits(bound) => {
+                let mut cx = Cx::new(
+                    &input.ir,
+                    manager,
+                    &mut bound.model,
+                    &*bound.dialect,
+                    &self.limits,
+                    probe,
+                );
+                let previous = self.previous.as_ref();
+                let (mut row, trace) = if options.refine_domains {
+                    refine::recheck(&mut cx, previous, options.keep_refined_layers)?
+                } else if let Some(previous) = previous {
+                    recheck::step(&mut cx, previous)?
+                } else {
+                    search::step(&mut cx)?
+                };
+                if options.refine_domains {
+                    // The members each narrowed field kept: the next
+                    // revision's hints. `refine::step` takes it off the row.
+                    row.insert("domain_members", refine::domain_members(&mut cx)?);
+                }
+                let closed = cx
+                    .model
+                    .complete
+                    .as_ref()
+                    .map(|complete| complete.reached.clone());
+                let predicate = match closed {
+                    Some(reached) if options.write_predicate => {
+                        Some(predicate::store(&mut cx, &reached)?)
+                    }
+                    _ => None,
+                };
+                (row, trace, predicate)
+            }
+        };
+
+        let finding = trace.map(|trace| Finding {
+            trace,
+            first: !std::mem::replace(&mut self.violated, true),
+        });
+        let flow = if options.refine_domains && finding.is_some() {
+            Flow::Stop(Status::Violation)
+        } else {
+            Flow::Continue
+        };
+        match current {
+            Current::Bits(bound) => {
+                self.previous = Some(*bound);
+                self.previous_whole = None;
+            }
+            Current::Whole(model) => {
+                self.previous = None;
+                self.previous_whole = finding.is_none().then_some(model);
+            }
+        }
+        Ok(Step {
+            row,
+            finding,
+            predicate,
+            flow,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Flow, Mode, Options, Session};
+    use crate::error::Error;
+    use crate::limits::Limits;
+    use crate::report::Status;
+
+    #[test]
+    fn a_new_session_has_nothing_to_report() {
+        let mut session = Session::new(Limits::default().with_node_budget(1));
+        assert_eq!(session.limits().node_budget, Some(1));
+        assert!(!session.violated());
+        session.reset();
+        assert_eq!(session.finish(), Status::Success);
+        assert_ne!(Flow::Continue, Flow::Stop(Status::Violation));
+    }
+
+    #[test]
+    fn options_default_to_a_plain_search() {
+        let options = Options::default();
+        assert_eq!(options.mode, Mode::Search);
+        assert!(!options.write_predicate && options.verify_predicate.is_none());
+        assert_eq!(
+            Error::not_ported(crate::bdd::AREA).status(),
+            Status::Unsupported
+        );
+    }
+}

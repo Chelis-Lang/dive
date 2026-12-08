@@ -143,6 +143,8 @@ jobs:
         run: cargo xtask check-layering
       - name: standalone trace build
         run: cargo build -p dive-trace --locked --target-dir target/standalone-trace
+      - name: standalone symbolic build
+        run: cargo build -p dive-symbolic --locked --target-dir target/standalone-symbolic
       - name: external Rust consumer (no Java or CLI on PATH)
         run: scripts/test-rust-consumer.sh
       - name: cargo-deny
