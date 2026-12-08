@@ -830,6 +830,16 @@ impl Drop for Watchdog {
     }
 }
 
+/// How long the watchdog sleeps: one tick, or less when the time limit
+/// expires sooner, so that it wakes at the deadline and not up to a tick
+/// after it. A held deadline (`counted` is `None`) is not due.
+fn next_wait(tick: Duration, limit: Option<Duration>, counted: Option<Duration>) -> Duration {
+    match (limit, counted) {
+        (Some(limit), Some(counted)) => limit.saturating_sub(counted).min(tick),
+        _ => tick,
+    }
+}
+
 fn watch(inner: &Inner, time: Option<Duration>, memory: Option<u64>) {
     let started = inner.started;
     // Initial sampling completed before spawning; background sampling waits
@@ -863,9 +873,10 @@ fn watch(inner: &Inner, time: Option<Duration>, memory: Option<u64>) {
                 return;
             }
         }
+        let wait = next_wait(tick, time, inner.counted(started.elapsed()));
         done = inner
             .wake
-            .wait_timeout(done, tick)
+            .wait_timeout(done, wait)
             .unwrap_or_else(PoisonError::into_inner)
             .0;
     }
@@ -1196,6 +1207,20 @@ mod tests {
             watchdog.budget().memory_samples().expect("armed").maximum,
             Some(101)
         );
+    }
+
+    #[test]
+    fn the_watchdog_sleeps_no_longer_than_the_time_left() {
+        let ms = Duration::from_millis;
+        assert_eq!(
+            next_wait(TICK, Some(ms(120_000)), Some(ms(119_990))),
+            ms(10)
+        );
+        assert_eq!(next_wait(TICK, Some(ms(120_000)), Some(ms(100))), TICK);
+        assert_eq!(next_wait(TICK, Some(ms(120_000)), Some(ms(120_001))), ms(0));
+        // A held deadline and an unlimited run keep the plain tick.
+        assert_eq!(next_wait(TICK, Some(ms(120_000)), None), TICK);
+        assert_eq!(next_wait(TICK, None, Some(ms(7))), TICK);
     }
 
     #[test]
