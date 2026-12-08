@@ -743,20 +743,17 @@ pub struct Plan {
     reason = "independent facts about the plan"
 )]
 pub struct Effects {
-    /// Any effect (`Print`, `PrintT`, `RandomElement`, `TLCSet`, `TLCGet`).
+    /// Any effect (`Print`, `PrintT`, a random draw, `TLCSet`, `TLCGet`).
     pub any: bool,
     /// `Print` or `PrintT`.
     pub prints: bool,
-    /// `RandomElement`: the engine starts each expansion's random stream
-    /// (`crate::random`).
+    /// `RandomElement`, `RandomSubset` or `RandomSetOfSubsets`: the engine
+    /// starts each expansion's random stream (`crate::random`).
     pub draws: bool,
     /// `TLCSet` or `TLCGet` of a register (not of `"level"`).
     pub registers: bool,
     /// `TLCGet("level")`: the engine sets `Machine::level`.
     pub level: bool,
-    /// The first `RandomSubset` or `RandomSetOfSubsets` the plan applies.
-    /// Only simulation's streams draw these; other engines refuse the plan.
-    pub sampled_draw: Option<dive_ir::StdOp>,
 }
 
 /// What the compiler did.

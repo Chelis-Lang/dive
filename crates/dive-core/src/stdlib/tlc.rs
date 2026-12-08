@@ -4,7 +4,7 @@
 //! order (`Machine::printed`), and `RandomElement`, which draws from the
 //! machine's stream (`crate::random`), and `TLCGet`/`TLCSet`, against the
 //! run's registers. `Randomization!RandomSubset` and `RandomSetOfSubsets`
-//! draw from the same stream; only simulation's streams implement them. The reference is `dive-eval`'s `std` module
+//! draw from the same stream. The reference is `dive-eval`'s `std` module
 //! (`TlcMakeFcn`, `combine_fcn`, `TlcAssert`, `permutations`).
 
 use dive_ir::StdOp;

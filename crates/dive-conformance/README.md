@@ -193,6 +193,10 @@ is not reinterpreted by this feature.
   Hanoi `Bits.class` overriding a placeholder `Bits!And` body, called with
   state-dependent negative operands; one model with its TLC golden. Run it
   with `--corpus bits-override --tier all`.
+- `random-subset` (`conformance/corpus/random-subset/`): `RandomSubset` and
+  `RandomSetOfSubsets` drawn in `Init` and `Next` of a check, eleven models
+  with TLC goldens at `-seed 0 -fp 0`. Run it with
+  `--corpus random-subset --tier all`, in both profiles.
 - `probes` (`conformance/corpus/probes/`, `examples-manifest` layout): the honesty and determinism probes of `docs/internal/survey/competitive.md` (P1–P9, M1–M2), 12 modules and 14 models with goldens from the gating oracle. Run it with `--corpus probes`.
 
 ## Commands

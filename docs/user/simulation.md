@@ -408,9 +408,11 @@ A draw is one value, never proof that no other value works:
 
 `RandomSubset` follows TLC: a count above the set's size gives the whole set
 and 0 gives `{}`; a negative count stops the run with a named refusal, where
-TLC reports error 2154. `RandomSubsetSet` refuses by name, and `dive check`
-still refuses the Randomization operators. Dive does not match TLC's
-individual draws in either profile.
+TLC reports error 2154. `RandomSubsetSet` refuses by name. Simulation does
+not match TLC's individual draws in either profile; `dive check` draws
+`RandomSubset` and `RandomSetOfSubsets` in `Init` and `Next`, and matches
+TLC's draws under `--compat=tlc`
+(see [D-002](../tlc-differences.md#d-002-randomness-is-always-replayable)).
 
 The file API creates the host for you. A low-level caller that binds source
 creates `dive_sim::Runtime::new(options)`, installs `runtime.host()` in

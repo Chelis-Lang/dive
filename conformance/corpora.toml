@@ -74,6 +74,14 @@ path = "conformance/corpus/bits-override"
 license = "MIT"
 layout = "examples-manifest"
 
+# RandomSubset and RandomSetOfSubsets in Init and Next of model checking
+# (issue #1141): the draws of the pinned TLC at -seed 0 -fp 0.
+[[corpus]]
+id = "random-subset"
+path = "conformance/corpus/random-subset"
+license = "MIT"
+layout = "examples-manifest"
+
 # Pinned logical coverage demand and diagnostic reconstruction controls (ADR 0150).
 [[corpus]]
 id = "tlc-coverage-primary"

@@ -832,18 +832,6 @@ fn prepare_observed(
         }
         plan.code.debugger = Some(observer);
     }
-    // Only simulation draws these (`core_modes::sim_random`); every search
-    // here keeps its refusal before exploring.
-    if let Some(op) = plan.effects.sampled_draw {
-        return Err(Box::new(result(
-            unsupported(format!(
-                "the standard operator {} (M0 core)",
-                op.qualified_name()
-            )),
-            options,
-            ir,
-        )));
-    }
     if plan.effects.draws
         && let Err(feature) = arm_draws(&store, &host, ir, options)
     {
@@ -1053,7 +1041,7 @@ pub(crate) fn safety_result(
             report.workers.reason = Some(if plan.effects.prints {
                 "the specification prints (Print or PrintT): the core keeps TLC's order of the output with one worker".into()
             } else if plan.effects.draws {
-                "the specification draws (RandomElement): the core draws in TLC's order with one worker"
+                "the specification draws (RandomElement or a Randomization operator): the core draws in TLC's order with one worker"
                 .into()
             } else {
                 "the specification uses TLCSet or TLCGet: the core keeps TLC's order of their effects with one worker".into()
@@ -1471,7 +1459,9 @@ pub(crate) fn check(
     if prepared.plan.effects.draws && sample.is_some() {
         return (
             finish(result(
-                unsupported("--core-sample with RandomElement (M1 core)"),
+                unsupported(
+                    "--core-sample with RandomElement or a Randomization operator (M1 core)",
+                ),
                 options,
                 ir,
             )),
