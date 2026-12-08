@@ -68,6 +68,7 @@ tests=(
     'test_learning_switch_i4|slow|cli|"$py" "$here/test_learning_switch.py" "$installed" "$recomp/learning_switch_i4/4-3" --i4'
     'test_named_induction|fast|python|"$py" "$here/test_named_induction.py" --exporter "$exporter"'
     'test_property_relations|fast|cli|"$py" "$here/test_property_relations.py" "$installed" --client-server "$recomp/client_server_ae/2-4-2/client_server_ae.tla" --lockserver "$recomp/lockserver/2-2/lockserver.tla"'
+    'test_replay|fast|python|"$py" "$here/test_replay.py" --exporter "$exporter"'
     'test_verified_obligations|fast|python|"$py" "$here/test_verified_obligations.py"'
     'test_whole_value_predicate|fast|cli|"$py" "$here/test_whole_value_predicate.py" "$installed"'
     'test_installed|fast|cli|"$here/test-installed.sh" "$installed"'

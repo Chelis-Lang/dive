@@ -896,6 +896,7 @@ No test needs Java, TLC or an SMT solver.
 | `test_learning_switch_i4` | slow | cli | Recomp `learning_switch_i4/4-3` |
 | `test_named_induction` | fast | python | |
 | `test_property_relations` | fast | cli | Recomp `client_server_ae/2-4-2`, `lockserver/2-2` |
+| `test_replay` | fast | python | |
 | `test_verified_obligations` | fast | python | |
 | `test_whole_value_predicate` | fast | cli | |
 | `test_installed` | fast | cli | `jq` |
@@ -927,9 +928,97 @@ aimed at a different implementation:
   `occupancy_predicate.successors`); those controls stay on the Python code.
 - **python** tests are tied to the Python implementation.
   `test_verified_obligations` imports `verified_obligations`,
-  `test_named_induction` runs `check_named_induction.py`, and `test_compiled`
-  assembles its own `libexec/dive-symbolic` from the Python sources.
+  `test_named_induction` runs `check_named_induction.py`, `test_replay`
+  exports from `engine.py`, and `test_compiled` assembles its own
+  `libexec/dive-symbolic` from the Python sources.
 
 `--impl` names the implementation under test. Only `python` exists; the Rust
 port adds its value there and maps it to an installation and a checker
 command.
+
+## Replay a reachability fixed point on another decision-diagram package
+
+`scripts/symbolic/export_replay.py MODULE CONFIG -o fixture.json` binds a model
+as the symbolic strategy does, runs the engine's check and writes a
+`dive-symbolic-replay-v1` fixture. The fixture holds the bound diagrams, the
+layer schedule and the engine's results, so a harness with no TLA+ knowledge
+can redo the search. `scripts/symbolic/replay_reference.py fixture.json` is
+that harness on CUDD. It imports nothing from the engine, checks every
+expected number and reports wall time and peak RSS.
+`scripts/perf/scale/replay-fixtures.sh RUNG NEW-DIRECTORY` does both for the
+KeyValueStore, transaction-commit, EmergencyCall and EWD998 ladders. A `.gz`
+output suffix compresses the fixture. `scripts/symbolic/fixtures/` holds a
+small symmetric, constrained example.
+
+### Fixture format
+
+One JSON object. Counts that can exceed 64 bits are decimal strings.
+
+| Field | Content |
+|---|---|
+| `levels`, `variables` | `levels` is twice the number of state bits. Each variable gives the level of its current-state bit and of its next-state bit. Level 0 is the root. The order is fixed; the engine never reorders. |
+| `nodes` | One list shared by every diagram, children first. Entry `k` is `[level, low, high]` and has reference `k + 2`. Reference `1` is TRUE and a negative reference is the complement, so `-1` is FALSE. A node is `ite(variable at level, high, low)`. `high` is never negative. |
+| `initial`, `constraint` | References. `constraint` is TRUE without a state constraint. |
+| `partitions` | `relation` reference, `quantify` (current-bit levels) and `rename` (pairs `[next level, current level]`). |
+| `actions` | In engine order: `guard`, the indices of its `partitions` in application order, and `count_guard`. |
+| `checks` | `holds` reference with a `name`, a `kind` (`invariant`, `deadlock` or `encoding`) and `when` (`layer` or `final`). |
+| `count.permutations` | One list of references per symmetry-group element; one empty list without symmetry. |
+| `initial_generated` | Initial occurrences added to the generated count. |
+| `expected` | `verdict`, `distinct`, `generated`, `depth`, `reachable_bdd_nodes` and one `iterations` entry per layer. A violation instead names the failed `check` and its `depth`. |
+| `model`, `engine`, `schedule` | Source names, the CUDD settings and timings of the exporting run, and labels for the schedule below. |
+
+### Schedule
+
+```
+reached = frontier = initial
+while frontier != FALSE:
+    every `layer` check: frontier AND NOT holds == FALSE, else a violation at this layer
+    sources  = frontier AND constraint
+    admitted = reached  AND constraint
+    if nodes(admitted) < nodes(sources): sources = admitted
+    successors = FALSE
+    for action in actions:
+        image = sources AND action.guard
+        for part in action.partitions:
+            image = rename(part.rename, and_exists(image, part.relation, part.quantify))
+        successors = successors OR image
+    frontier = successors AND NOT reached
+    reached  = reached OR frontier
+final = reached AND constraint
+every `final` check: final AND NOT holds == FALSE
+depth = max(1, layers - (1 if the last frontier AND constraint == FALSE else 0))
+for equations in count.permutations:
+    subset = final; for e in equations: subset = subset AND e, stopping at FALSE
+    distinct  += count(subset)
+    generated += sum over actions of count(subset AND action.count_guard)
+distinct  = distinct / |permutations|
+generated = initial_generated + generated / |permutations|
+```
+
+`count` is the number of assignments to the current-state bits. `nodes` is
+CUDD's `Cudd_DagSize`: the nodes of a diagram with complement edges, counting
+the terminal. Each `iterations` entry records `frontier_nodes`,
+`reached_nodes`, the chosen `source` (`frontier` or `reached`) and
+`source_nodes` before the layer's images. A package with another node
+representation takes `source` from the fixture
+(`replay_reference.py --follow`) to perform the same operations.
+
+With `schedule.retain_layers` the engine keeps every frontier referenced
+until the search ends, for counterexample reconstruction, and a faithful
+replay does the same. The live nodes cost time as well as memory:
+EmergencyCall with one extra local number replays in 309 s when each
+frontier is released (`--drop-layers`) and in 439 s when they are kept.
+
+The engine's `rename` is `Cudd_bddVectorCompose` (`Cudd_bddCompose` for one
+bit). Every pair maps a next-state bit onto its own current-state bit after
+that bit has been quantified, so any substitution giving the same function is
+faithful. The engine recomputes the deadlock predicate and the symmetry
+equations on each use; the fixture stores them as finished diagrams. Symmetry
+reduction needs no operation beyond conjunction and counting: Burnside's
+lemma counts the states fixed by each group element.
+
+The fixture covers a fresh exhaustive check. Binding, equivariance
+verification, set-domain refinement, layer reuse under `--recheck`,
+counterexample reconstruction and induction are engine work outside it.
+EWD998 is exported from its source-specific benchmark
+(`--ewd998-nodes N`); its temporal checks are likewise outside the fixture.
