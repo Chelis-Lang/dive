@@ -20,6 +20,23 @@
 //! enumeration. A recorded value is never a result the arguments do not
 //! admit, and the second phase keeps an exhausted search complete, so a
 //! trace is invalid only when no admitted result of any call reproduces it.
+//!
+//! **A deadlock of a relation that draws.** The steps above ask whether some
+//! choice reproduces a state. A deadlock asks that no successor exists, and
+//! there a value offered to one call on one path and another value on the
+//! next would prove nothing: a draw shared by two branches would get both.
+//! So the last state's successors are generated once, by the evaluator's
+//! own generator. Between [`Search::begin_ending`] and
+//! [`Search::finish_ending`] a call takes no choice: the first call at a
+//! place of the specification is given the next value the trace records
+//! for the action being generated ([`crate::TraceDoc::ending_draws`]) when
+//! [`crate::draws::admits`] shows the operator can return it, every later
+//! call at that place is given the same value, and the generation fails
+//! otherwise. The reference generator evaluates a `LET`-bound draw again
+//! at each use where the checker draws it once, so the place, not the
+//! evaluation, identifies a draw. One admitted value per place is a
+//! possible outcome of the expansion however its calls share draws; no
+//! successor under it is the deadlock the checker reports.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -55,6 +72,42 @@ struct Choices {
     /// still being bound.
     binding: bool,
     phase: Phase,
+    /// The recorded draws of the last state's expansion per action, decoded.
+    ending_draws: Vec<Vec<Value>>,
+    /// The replay of the last state's expansion, while it runs.
+    ending: Option<Replay>,
+}
+
+/// The single generation of a claimed deadlock's successors.
+#[derive(Debug, Default)]
+struct Replay {
+    /// The recorded draws per action.
+    records: Vec<Vec<Value>>,
+    /// The action being generated, once one is, and how many of its calls
+    /// were made.
+    action: Option<usize>,
+    next: usize,
+    /// Recorded values of generated actions that no call took.
+    visited: usize,
+    /// Random calls made in the whole expansion.
+    calls: usize,
+    /// A recorded value never given to a call.
+    leftover: bool,
+    /// Why a call had no usable recorded value.
+    failure: Option<String>,
+    /// The value given to each place of the specification that drew.
+    assigned: Vec<(dive_ir::ExprId, Value)>,
+}
+
+/// What the replay of a claimed deadlock's expansion consumed.
+#[derive(Debug)]
+pub(crate) struct Replayed {
+    /// Random calls made.
+    pub(crate) calls: usize,
+    /// A recorded value was never given to a call.
+    pub(crate) leftover: bool,
+    /// Why a call had no usable recorded value.
+    pub(crate) failure: Option<String>,
 }
 
 /// Which alternatives a call with admitted recorded draws offers.
@@ -80,6 +133,64 @@ impl Search {
         choices.cursor = 0;
         choices.startup_next = 0;
         choices.binding = true;
+        choices.ending_draws.clear();
+        choices.ending = None;
+    }
+
+    /// The recorded draws of the last state's expansion, for this attempt.
+    pub(crate) fn set_ending_draws(&self, draws: Vec<Vec<Value>>) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .ending_draws = draws;
+    }
+
+    /// Starts the single generation of the last state's successors: from
+    /// here each random call is given its recorded value and nothing else.
+    pub(crate) fn begin_ending(&self) {
+        let mut choices = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let records = std::mem::take(&mut choices.ending_draws);
+        choices.binding = false;
+        choices.ending = Some(Replay {
+            records,
+            ..Replay::default()
+        });
+    }
+
+    /// The generation moves to action `action`.
+    pub(crate) fn ending_action(&self, action: usize) {
+        let mut choices = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(replay) = &mut choices.ending {
+            replay.close_action();
+            replay.action = Some(action);
+            replay.next = 0;
+        }
+    }
+
+    /// Random calls the generation has made so far.
+    pub(crate) fn ending_calls(&self) -> usize {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .ending
+            .as_ref()
+            .map_or(0, |replay| replay.calls)
+    }
+
+    /// Ends the generation after `actions` actions and says what it consumed.
+    pub(crate) fn finish_ending(&self, actions: usize) -> Replayed {
+        let mut choices = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut replay = choices.ending.take().unwrap_or_default();
+        replay.close_action();
+        // Every recorded value must have gone to a call of its own action.
+        let recorded: usize = replay.records.iter().map(Vec::len).sum();
+        Replayed {
+            calls: replay.calls,
+            leftover: replay.leftover
+                || recorded != replay.visited
+                || replay.records.len() > actions,
+            failure: replay.failure,
+        }
     }
 
     /// The start-up draws of the trace being validated, kept across
@@ -167,10 +278,20 @@ impl Search {
         false
     }
 
-    pub(crate) fn random(&self, op: StdOp, args: &[Value], ctx: Ctx) -> Result<Value, HostError> {
+    /// A random operator applied at `site`, when the evaluator says where.
+    pub(crate) fn random(
+        &self,
+        site: Option<dive_ir::ExprId>,
+        op: StdOp,
+        args: &[Value],
+        ctx: Ctx,
+    ) -> Result<Value, HostError> {
         let (recorded, startup) = {
             let mut choices = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             choices.random = true;
+            if let Some(replay) = &mut choices.ending {
+                return replay.draw(site, op, args, ctx);
+            }
             let startup = if choices.binding {
                 let hint = choices.startup.get(choices.startup_next).cloned();
                 choices.startup_next += 1;
@@ -358,6 +479,73 @@ impl Search {
             Ok(_) => Err(self.refuse("independent random choice domain bound")),
             Err(error) => Err(self.refuse(format!("random choice domain: {error}"))),
         }
+    }
+}
+
+impl Replay {
+    /// The value of a call at `site`. The first call at a place takes the
+    /// next recorded value of the current action, when the operator can
+    /// return it. A later call at the same place is given the same value
+    /// again, which its own arguments must admit too: whether the two are
+    /// one draw (a `LET`-bound draw used on two branches) or two is then
+    /// immaterial, since equal results of two draws are a possible outcome.
+    /// It consumes the next recorded value only when that is the same
+    /// value. Anything else fails the generation.
+    fn draw(
+        &mut self,
+        site: Option<dive_ir::ExprId>,
+        op: StdOp,
+        args: &[Value],
+        ctx: Ctx,
+    ) -> Result<Value, HostError> {
+        let (action, call) = (self.action.unwrap_or(usize::MAX), self.next);
+        self.calls += 1;
+        let name = op.qualified_name();
+        let recorded = self.records.get(action).and_then(|record| record.get(call));
+        let earlier = site.and_then(|site| {
+            self.assigned
+                .iter()
+                .find_map(|(place, value)| (*place == site).then_some(value))
+        });
+        let failure = match (site, earlier, recorded) {
+            (None, ..) => format!("the place of a {name} call is unknown"),
+            (Some(_), Some(value), _) if !crate::draws::admits(op, args, value, ctx) => format!(
+                "a {name} call cannot return the value recorded for an earlier call at the same place"
+            ),
+            (Some(_), Some(value), recorded) => {
+                if recorded == Some(value) {
+                    self.next += 1;
+                }
+                return Ok(value.clone());
+            }
+            (Some(site), None, Some(value)) if crate::draws::admits(op, args, value, ctx) => {
+                self.next += 1;
+                self.assigned.push((site, value.clone()));
+                return Ok(value.clone());
+            }
+            (Some(_), None, Some(_)) => {
+                format!(
+                    "recorded draw {call} of action {action} is not a result of this {name} call"
+                )
+            }
+            (Some(_), None, None) => {
+                format!("no recorded draw for {name} call {call} of action {action}")
+            }
+        };
+        let message = self.failure.get_or_insert(failure).clone();
+        Err(HostError { code: 0, message })
+    }
+
+    /// Counts the current action's recorded values that calls took, and
+    /// notes any that none did.
+    fn close_action(&mut self) {
+        let Some(record) = self.action.and_then(|action| self.records.get(action)) else {
+            return;
+        };
+        if record.len() > self.next {
+            self.leftover = true;
+        }
+        self.visited += record.len().min(self.next);
     }
 }
 

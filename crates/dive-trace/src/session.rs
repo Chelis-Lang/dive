@@ -974,6 +974,24 @@ impl Session {
                     ));
                 }
             };
+            if let Some(choices) = choices {
+                match ending_draws(doc.header(), &model) {
+                    Ok(draws) => choices.set_ending_draws(draws),
+                    Err(detail) => {
+                        let failure = crate::Failure {
+                            state: doc.logical_length().saturating_sub(1),
+                            check: crate::Check::Shape,
+                            detail: format!("an ending draw: {detail}"),
+                        };
+                        let report = Report {
+                            validation: Validation::Invalid(failure),
+                            notes: Vec::new(),
+                            length: doc.logical_length(),
+                        };
+                        return Ok((report, None));
+                    }
+                }
+            }
             let (report, retry) = crate::validate::validate_finite_private_controlled(
                 &model,
                 &host,
@@ -1356,6 +1374,21 @@ enum Words<'a> {
         header: &'a TraceDoc,
         states: &'a dyn crate::stream::StateSource,
     },
+}
+
+/// The recorded draws of a deadlocked last state's expansion
+/// ([`TraceDoc::ending_draws`]), read against `model`.
+fn ending_draws(doc: &TraceDoc, model: &Model) -> Result<Vec<Vec<dive_value::Value>>, String> {
+    let ctx = model.evaluator.options().ctx;
+    doc.ending_draws
+        .iter()
+        .map(|action| {
+            action
+                .iter()
+                .map(|draw| crate::value_json::from_json(draw, &model.names, ctx))
+                .collect()
+        })
+        .collect()
 }
 
 impl Words<'_> {

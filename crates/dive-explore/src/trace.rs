@@ -51,6 +51,9 @@ enum Want<'a> {
     /// The first with these values, from this action when one is named:
     /// the unlogged last state of a counterexample.
     State(Option<usize>, &'a [Handle]),
+    /// Any: the expansion of a deadlocked state emits none, so the whole
+    /// of it runs and its draws are logged.
+    Any,
 }
 
 /// Captures one emission.
@@ -60,6 +63,10 @@ struct Capture<'a> {
     action: usize,
     got: Option<Captured>,
 }
+
+/// What one generator run produced: the kept emission, and the length of
+/// the draw log after each action that ran to its end.
+type Ran = (Option<Captured>, Vec<usize>);
 
 impl Sink for Capture<'_> {
     fn emit(&mut self, m: &mut Machine, _code: &Code) -> Result<(), Error> {
@@ -73,6 +80,7 @@ impl Sink for Capture<'_> {
                         .zip(&m.s1)
                         .all(|(&a, &b)| a.is_empty() == b.is_empty() && m.heap.eq(a, b))
             }
+            Want::Any => true,
         };
         if found {
             let mut values = Vec::with_capacity(m.s1.len());
@@ -92,12 +100,7 @@ impl Sink for Capture<'_> {
     }
 }
 
-fn run(
-    m: &mut Machine,
-    code: &Code,
-    actions: &[Action],
-    want: Want<'_>,
-) -> Result<Option<Captured>, Error> {
+fn run(m: &mut Machine, code: &Code, actions: &[Action], want: Want<'_>) -> Result<Ran, Error> {
     // A drawing plan logs the step's draws for the trace document.
     m.random_log = m.draw.is_some().then(Vec::new);
     let mut sink = Capture {
@@ -106,6 +109,7 @@ fn run(
         action: 0,
         got: None,
     };
+    let mut ends = Vec::with_capacity(actions.len());
     for (i, a) in actions.iter().enumerate() {
         sink.action = i;
         let old = m.enter(a.frame);
@@ -117,13 +121,13 @@ fn run(
         let r = m.run_action(code, a.g, &mut sink);
         m.leave(old);
         match r {
-            Ok(()) => {}
+            Ok(()) => ends.push(m.random_log.as_ref().map_or(0, Vec::len)),
             Err(e) if e.kind() == dive_core::ErrorKind::Stop => break,
             Err(e) => return Err(e),
         }
     }
     m.heap.reset();
-    Ok(sink.got)
+    Ok((sink.got, ends))
 }
 
 /// A machine for replay: memoization off.
@@ -152,7 +156,7 @@ fn step(
     source: Option<(&[Handle], &[Handle])>,
     depth: usize,
     want: Want<'_>,
-) -> Result<Option<Captured>, Error> {
+) -> Result<Ran, Error> {
     if let Some((source, identity)) = source {
         m.s0.copy_from_slice(source);
         crate::start_stream(m, plan, Some(identity))?;
@@ -190,7 +194,7 @@ pub fn replay(
             };
             (row, &prev.values[..])
         });
-        let got = step(&mut m, plan, source, out.len(), Want::Ordinal(at.ordinal))?;
+        let (got, _) = step(&mut m, plan, source, out.len(), Want::Ordinal(at.ordinal))?;
         let Some(got) = got else {
             return Err(Error::internal(format!(
                 "trace replay did not reach ordinal {} of state {}",
@@ -240,8 +244,49 @@ pub(crate) fn last_draws(
         before.len(),
         Want::State(action, values),
     )?
+    .0
     .map(|got| got.draws)
     .ok_or_else(|| {
         Error::internal("trace replay did not regenerate the last state of a drawing plan")
     })
+}
+
+/// What a drawing plan drew while `Next` was evaluated on the last of
+/// `states` and emitted nothing, the expansion of a deadlocked state: one
+/// list per action, in call order. Empty when nothing was drawn.
+///
+/// # Errors
+/// An internal error when the replayed expansion emits a successor, or an
+/// evaluation error the replay raised.
+pub(crate) fn expansion_draws(
+    plan: &Plan,
+    store: &Arc<Store>,
+    opts: Opts,
+    warn: bool,
+    states: &[TraceState],
+) -> Result<Vec<Vec<Handle>>, Error> {
+    let Some(last) = states.last().filter(|_| plan.effects.draws) else {
+        return Ok(Vec::new());
+    };
+    let mut m = machine(plan, store, opts, warn);
+    let source = Some((&last.values[..], &last.values[..]));
+    let (got, ends) = step(&mut m, plan, source, states.len(), Want::Any)?;
+    if got.is_some() {
+        return Err(Error::internal(
+            "trace replay generated a successor of a deadlocked state",
+        ));
+    }
+    let log = m.random_log.take().unwrap_or_default();
+    if log.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut from = 0;
+    Ok(ends
+        .into_iter()
+        .map(|end| {
+            let action = log.get(from..end).unwrap_or_default().to_vec();
+            from = end;
+            action
+        })
+        .collect())
 }

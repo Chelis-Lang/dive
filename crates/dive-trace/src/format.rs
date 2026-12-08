@@ -64,6 +64,13 @@
 //! - `properties` lists all temporal properties violated by a lasso or
 //!   stuttering word. Older documents without names remain unsupported for
 //!   liveness validation. An enclosing report's names must agree with these.
+//! - `ending_draws` (optional, with a `deadlock` ending) lists what the
+//!   random operators drew while `Next` was evaluated on the last state and
+//!   found no successor: one list per action of `Next`, in the model's
+//!   action order, each in the order its calls were made. The validator
+//!   gives an action's values, in order, to the places of the specification
+//!   its own evaluation of that action draws at, one value per place, and
+//!   only when the operator can return it.
 //! - `run` (optional, written by simulation) records the producing run's
 //!   `TLCGet("config")` simulation fields ([`SimulationRun`]), so the
 //!   validator evaluates `ASSUME`s under the same record.
@@ -491,6 +498,17 @@ pub struct TraceDoc {
     /// the order drawn (`"startup_draws"`). Like [`Self::draws`], they only
     /// guide the validator's choice among the members of each set.
     pub startup_draws: Vec<J>,
+    /// Values the random operators drew while `Next` was evaluated on the
+    /// last state of a deadlock and found no successor (`"ending_draws"`):
+    /// empty, or one list per action of `Next` in the model's action order,
+    /// each in the order its calls were made. They carry no trust. The
+    /// validator generates the last state's successors once and gives an
+    /// action's values, in order, to the places of the specification that
+    /// action draws at: one value per place, the same on every branch, and
+    /// only when its own evaluation shows the operator can return it. The
+    /// deadlock is confirmed when every call had such a value, no value is
+    /// left over and no successor was generated.
+    pub ending_draws: Vec<Vec<J>>,
     /// The producing simulation's `TLCGet("config")` settings (`"run"`):
     /// the validator evaluates the specification's `ASSUME`s and definitions
     /// under the same record. Like the seed it is a run input, not evidence:
@@ -656,6 +674,7 @@ impl TraceDoc {
             witnesses: Vec::new(),
             draws: Vec::new(),
             startup_draws: Vec::new(),
+            ending_draws: Vec::new(),
             run: None,
         })
     }
@@ -709,6 +728,24 @@ impl TraceDoc {
     #[must_use]
     pub fn with_startup_draws(mut self, values: Vec<J>) -> Self {
         self.startup_draws = values;
+        self
+    }
+
+    /// Records `values` as the draws of the last state's expansion, one
+    /// list per action ([`Self::ending_draws`]).
+    ///
+    /// ```
+    /// use dive_trace::{Ending, TraceDoc};
+    /// use serde_json::json;
+    /// let doc = TraceDoc::behavior(vec![json!({"x": 0})])?
+    ///     .with_ending(Ending::Deadlock)
+    ///     .with_ending_draws(vec![vec![json!(1)]]);
+    /// assert_eq!(doc.to_json()["ending_draws"], json!([[1]]));
+    /// # Ok::<(), String>(())
+    /// ```
+    #[must_use]
+    pub fn with_ending_draws(mut self, values: Vec<Vec<J>>) -> Self {
+        self.ending_draws = values;
         self
     }
 
@@ -841,6 +878,15 @@ impl TraceDoc {
             Some(J::Array(values)) => values.clone(),
             Some(_) => return Err("`startup_draws` must be a list".to_owned()),
         };
+        let ending_draws = match j.get("ending_draws") {
+            None | Some(J::Null) => Vec::new(),
+            Some(J::Array(actions)) => actions
+                .iter()
+                .map(|action| action.as_array().cloned())
+                .collect::<Option<Vec<_>>>()
+                .ok_or("`ending_draws` must be a list of lists, one per action")?,
+            Some(_) => return Err("`ending_draws` must be a list".to_owned()),
+        };
         for (k, s) in states_j.iter().enumerate() {
             let values = s
                 .get("values")
@@ -884,6 +930,7 @@ impl TraceDoc {
             witnesses,
             draws,
             startup_draws,
+            ending_draws,
             run: match j.get("run") {
                 None | Some(J::Null) => None,
                 Some(run) => Some(SimulationRun::from_json(run)?),
@@ -977,11 +1024,8 @@ impl TraceDoc {
             });
         }
         if !actions.is_empty() && actions.len() + 1 != count && actions.len() != count {
-            return Err(format!(
-                "{} states but {} steps",
-                states.len(),
-                actions.len()
-            ));
+            let (states, steps) = (states.len(), actions.len());
+            return Err(format!("{states} states but {steps} steps"));
         }
         Ok(Self {
             variables,
@@ -995,6 +1039,7 @@ impl TraceDoc {
             witnesses: Vec::new(),
             draws: Vec::new(),
             startup_draws: Vec::new(),
+            ending_draws: Vec::new(),
             run: None,
         })
     }
@@ -1060,6 +1105,9 @@ impl TraceDoc {
         }
         if !self.startup_draws.is_empty() {
             j["startup_draws"] = J::Array(self.startup_draws.clone());
+        }
+        if !self.ending_draws.is_empty() {
+            j["ending_draws"] = json!(self.ending_draws);
         }
         if let Some(run) = &self.run {
             j["run"] = run.to_json();

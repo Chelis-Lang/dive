@@ -471,3 +471,356 @@ fn a_counterexample_records_its_draws_for_independent_validation() {
     }
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+/// A one-variable module `name` in `dir` with the definitions `body` (which
+/// define `Init` and `Next`) and the extra configuration lines `cfg`.
+fn drawing_module(dir: &Path, name: &str, body: &str, cfg: &str) -> PathBuf {
+    std::fs::create_dir_all(dir).expect("private directory");
+    let head = "EXTENDS Naturals, FiniteSets, Randomization, TLC\nVARIABLE x\n";
+    let spec = dir.join(format!("{name}.tla"));
+    std::fs::write(
+        &spec,
+        format!("---- MODULE {name} ----\n{head}{body}\n====\n"),
+    )
+    .expect("module");
+    std::fs::write(
+        spec.with_extension("cfg"),
+        format!("INIT Init\nNEXT Next\n{cfg}"),
+    )
+    .expect("config");
+    spec
+}
+
+/// [`drawing_module`] starting at `x = 0` with the next-state relation `next`.
+fn drawing_spec(dir: &Path, name: &str, next: &str) -> PathBuf {
+    drawing_module(dir, name, &format!("Init == x = 0\nNext ==\n  {next}"), "")
+}
+
+/// The number of draws a document records for its last state's expansion.
+fn ending_draws(document: &Value) -> usize {
+    document["ending_draws"].as_array().map_or(0, |actions| {
+        actions
+            .iter()
+            .map(|action| action.as_array().map_or(0, Vec::len))
+            .sum()
+    })
+}
+
+/// A one-state document claiming a deadlock at `x = 0` with `record`.
+fn claimed_deadlock(record: &Value) -> Value {
+    serde_json::json!({
+        "format": "dive-trace", "version": 1, "variables": ["x"], "length": 1,
+        "states": [{"action": null, "values": {"x": 0}}],
+        "ending": {"kind": "deadlock"},
+        "ending_draws": record,
+    })
+}
+
+/// A deadlock of a specification that draws is confirmed by the independent
+/// validator, in both profiles. The document records what the last state's
+/// expansion drew under `ending_draws`, one list per action (nothing in
+/// `Through` and `Actions`, whose guards are false before any draw), and the
+/// validator generates the last state's successors once with those results.
+/// A shorter trace, which claims a deadlock where a step exists, is never
+/// valid, and is invalid when the step is generated before any draw.
+#[test]
+fn a_deadlock_reached_through_draws_is_independently_validated() {
+    use dive_api::trace::Validation;
+    let dir =
+        std::env::temp_dir().join(format!("dive-core-random-deadlock-{}", std::process::id()));
+    for (name, next, length, drawn) in [
+        ("Through", "x < 2 /\\ x' = x + RandomElement({1})", 3, 0),
+        ("InSet", "x' \\in RandomSubset(1, {x + 1}) /\\ x' < 3", 3, 1),
+        (
+            "Actions",
+            "\\/ x = 1 /\\ x' = 7\n  \\/ x = 7 /\\ x' = 7\n  \\/ x < 2 /\\ x' = x + RandomElement({1})",
+            3,
+            0,
+        ),
+        (
+            "OnDraw",
+            "LET r == RandomElement({1, 2}) IN r = 0 /\\ x' = x + 1",
+            1,
+            1,
+        ),
+        (
+            "OnSubset",
+            "LET s == RandomSubset(1, {1, 2}) IN s = {0} /\\ x' = x + 1",
+            1,
+            1,
+        ),
+        (
+            "TwoActions",
+            "\\/ RandomSubset(1, {1, 2}) = {0} /\\ x' = 1\n  \\/ RandomSubset(1, {3, 4}) = {0} /\\ x' = 2",
+            1,
+            2,
+        ),
+    ] {
+        let spec = drawing_spec(&dir, name, next);
+        for compat in [false, true] {
+            let report = run(&spec, compat, 0, 1);
+            assert_eq!(report["verdict"], "deadlock", "{name}: {report:#}");
+            let wide = run(&spec, compat, 0, 4);
+            assert_eq!(
+                report["counterexample"]["trace"], wide["counterexample"]["trace"],
+                "{name}: {wide:#}"
+            );
+            let document = report["counterexample"]["trace"].clone();
+            assert_eq!(document["ending"]["kind"], "deadlock", "{name}");
+            assert_eq!(
+                document["states"].as_array().map(Vec::len),
+                Some(length),
+                "{name}: {document:#}"
+            );
+            assert_eq!(ending_draws(&document), drawn, "{name}: {document:#}");
+            assert_eq!(
+                validation(&spec, compat, &document),
+                Validation::Valid,
+                "{name}: {document:#}"
+            );
+            if length > 1 {
+                // A shorter trace claims a deadlock where a step exists.
+                let mut short = document.clone();
+                short["states"].as_array_mut().expect("states").pop();
+                short["length"] = Value::from(length - 1);
+                let outcome = validation(&spec, compat, &short);
+                assert!(!outcome.is_valid(), "{name}: {outcome:?}");
+                // `Actions` steps from x = 1 to 7 before any draw.
+                assert_eq!(
+                    matches!(outcome, Validation::Invalid(_)),
+                    name == "Actions",
+                    "{name}: {outcome:?}"
+                );
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// A deadlock that depends on the result drawn stands only for a result
+/// that disables `Next`. The record carries no trust: without it, with a
+/// result that enables a step, with a value the operator cannot return, or
+/// with a value no call takes, the trace is left unvalidated.
+#[test]
+fn a_draw_dependent_deadlock_needs_a_disabling_draw() {
+    use dive_api::trace::Validation;
+    let dir = std::env::temp_dir().join(format!("dive-core-random-coin-{}", std::process::id()));
+    for (name, next, enabling) in [
+        (
+            "Coin",
+            "LET r == RandomElement({0, 1}) IN r = 0 /\\ x' = 1 - x",
+            serde_json::json!(0),
+        ),
+        (
+            "Pick",
+            "LET s == RandomSubset(1, {0, 1}) IN s = {0} /\\ x' = 1 - x",
+            serde_json::json!({"set": [0]}),
+        ),
+    ] {
+        let spec = drawing_spec(&dir, name, next);
+        for compat in [false, true] {
+            // Some seed draws the disabling result in a reachable state.
+            let document = SEEDS
+                .iter()
+                .map(|&seed| run(&spec, compat, seed, 1))
+                .find(|report| report["verdict"] == "deadlock")
+                .map(|report| report["counterexample"]["trace"].clone())
+                .expect("a seed that deadlocks");
+            assert_eq!(ending_draws(&document), 1, "{name}: {document:#}");
+            let disabling = document["ending_draws"][0][0].clone();
+            assert_ne!(disabling, enabling, "{name}");
+            assert_eq!(
+                validation(&spec, compat, &document),
+                Validation::Valid,
+                "{name}: {document:#}"
+            );
+            for record in [
+                Value::Null,
+                serde_json::json!([[]]),
+                serde_json::json!([[enabling]]),
+                serde_json::json!([[99]]),
+                serde_json::json!([[disabling, disabling]]),
+                serde_json::json!([[disabling], [disabling]]),
+                serde_json::json!([[], [disabling]]),
+            ] {
+                let mut forged = document.clone();
+                forged["ending_draws"] = record.clone();
+                let outcome = validation(&spec, compat, &forged);
+                assert!(
+                    matches!(&outcome, Validation::Unsupported(why) if why.contains("ending_draws")),
+                    "{name} with {record}: {outcome:?}"
+                );
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// A recorded draw belongs to one place of the whole expansion. In `Shared`
+/// the `LET`-bound draw `s` is one draw used on both branches of `x'`, and
+/// either result gives a step, so `dive check` never deadlocks; no record
+/// validates a claimed deadlock, including one that would give `s` a
+/// different value on each branch. In `Split` each action draws on its own,
+/// and the honest record validates while a reordered, duplicated, merged or
+/// extended one does not.
+#[test]
+fn a_recorded_draw_is_bound_to_one_place_of_the_expansion() {
+    use dive_api::trace::Validation;
+    use serde_json::json;
+    let dir = std::env::temp_dir().join(format!("dive-core-random-calls-{}", std::process::id()));
+    let shared = drawing_spec(
+        &dir,
+        "Shared",
+        "LET s == RandomSubset(1, {1, 2}) IN\n  /\\ x' \\in {1, 2}\n  /\\ IF x' = 2 THEN Cardinality(RandomSubset(1, {2, 5})) = 1 ELSE TRUE\n  /\\ s = {x'}",
+    );
+    let split = drawing_spec(
+        &dir,
+        "Split",
+        "\\/ RandomSubset(1, {1, 2}) = {1} /\\ x' = 1\n  \\/ RandomSubset(1, {1, 2}) = {2} /\\ x' = 2",
+    );
+    let sets = [
+        json!({"set": [1]}),
+        json!({"set": [2]}),
+        json!({"set": [5]}),
+    ];
+    for compat in [false, true] {
+        for &seed in SEEDS {
+            let report = run(&shared, compat, seed, 1);
+            assert_ne!(report["verdict"], "deadlock", "Shared: {report:#}");
+        }
+        // Every record of up to three of the values a call can return.
+        let mut records = vec![Value::Null, json!([]), json!([[]])];
+        for a in &sets {
+            records.push(json!([[a]]));
+            for b in &sets {
+                records.push(json!([[a, b]]));
+                records.push(json!([[a], [b]]));
+                for c in &sets {
+                    records.push(json!([[a, b, c]]));
+                }
+            }
+        }
+        for record in &records {
+            let outcome = validation(&shared, compat, &claimed_deadlock(record));
+            assert!(!outcome.is_valid(), "Shared with {record}: {outcome:?}");
+        }
+
+        let document = SEEDS
+            .iter()
+            .map(|&seed| run(&split, compat, seed, 1))
+            .find(|report| report["verdict"] == "deadlock")
+            .map(|report| report["counterexample"]["trace"].clone())
+            .expect("a seed that deadlocks");
+        let honest = json!([[{"set": [2]}], [{"set": [1]}]]);
+        assert_eq!(document["ending_draws"], honest, "Split: {document:#}");
+        assert_eq!(
+            validation(&split, compat, &document),
+            Validation::Valid,
+            "Split: {document:#}"
+        );
+        for record in [
+            json!([[{"set": [1]}], [{"set": [2]}]]),
+            json!([[{"set": [2]}], [{"set": [2]}]]),
+            json!([[{"set": [1]}], [{"set": [1]}]]),
+            json!([[{"set": [2]}, {"set": [1]}]]),
+            json!([[{"set": [2]}, {"set": [1]}], []]),
+            json!([[], [{"set": [2]}, {"set": [1]}]]),
+            json!([[{"set": [2]}], [{"set": [1]}], [{"set": [1]}]]),
+            json!([[{"set": [2]}], [{"set": [1]}, {"set": [1]}]]),
+            json!([[{"set": [2]}]]),
+        ] {
+            let outcome = validation(&split, compat, &claimed_deadlock(&record));
+            assert!(!outcome.is_valid(), "Split with {record}: {outcome:?}");
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// The deadlock of a drawing specification validates with a `CONSTRAINT`,
+/// an `ACTION_CONSTRAINT` and several initial states, in both profiles. A
+/// draw made inside a recursive definition is one place called twice: its
+/// deadlock validates for a record that gives both calls one value.
+#[test]
+fn a_drawing_deadlock_validates_with_constraints_initial_states_and_recursion() {
+    use dive_api::trace::Validation;
+    let dir = std::env::temp_dir().join(format!("dive-core-random-forms-{}", std::process::id()));
+    let step = "Next == x < 2 /\\ x' = x + RandomElement({1})";
+    for (name, body, cfg, drawn) in [
+        (
+            "Constrained",
+            format!("Init == x = 0\n{step}\nSmall == x <= 2"),
+            "CONSTRAINT Small\n",
+            0,
+        ),
+        (
+            "ActionConstrained",
+            format!("Init == x = 0\n{step}\nUp == x' > x"),
+            "ACTION_CONSTRAINT Up\n",
+            0,
+        ),
+        (
+            "ManyInit",
+            "Init == x \\in {0, 1, 5}\nNext == x # 5 /\\ x' = x + RandomElement({1})\n".to_owned(),
+            "",
+            0,
+        ),
+        (
+            "Recursive",
+            "RECURSIVE Sum(_)\nSum(n) == IF n = 0 THEN 0 ELSE RandomElement({1, 2}) + Sum(n - 1)\nInit == x = 0\nNext == Sum(2) = 0 /\\ x' = x + 1".to_owned(),
+            "",
+            2,
+        ),
+    ] {
+        let spec = drawing_module(&dir, name, &body, cfg);
+        for compat in [false, true] {
+            let report = run(&spec, compat, 0, 1);
+            assert_eq!(report["verdict"], "deadlock", "{name}: {report:#}");
+            let document = report["counterexample"]["trace"].clone();
+            assert_eq!(ending_draws(&document), drawn, "{name}: {document:#}");
+            let outcome = validation(&spec, compat, &document);
+            if drawn == 0 {
+                assert_eq!(outcome, Validation::Valid, "{name}: {document:#}");
+                continue;
+            }
+            // The recursion draws twice at one place of the specification,
+            // and the validator gives a place one value: the record stands
+            // when the two draws agree and is left unvalidated otherwise.
+            let draws = &document["ending_draws"][0];
+            if draws[0] == draws[1] {
+                assert_eq!(outcome, Validation::Valid, "{name}: {document:#}");
+            } else {
+                assert!(
+                    matches!(outcome, Validation::Unsupported(_)),
+                    "{name}: {outcome:?}"
+                );
+            }
+            for record in [
+                serde_json::json!([[1, 1]]),
+                serde_json::json!([[2]]),
+            ] {
+                let mut same = document.clone();
+                same["ending_draws"] = record;
+                assert_eq!(
+                    validation(&spec, compat, &same),
+                    Validation::Valid,
+                    "{name}"
+                );
+            }
+            for record in [
+                serde_json::json!([[1, 2]]),
+                serde_json::json!([[3, 3]]),
+                serde_json::json!([[1, 1, 1]]),
+                serde_json::json!([[]]),
+            ] {
+                let mut forged = document.clone();
+                forged["ending_draws"] = record.clone();
+                let outcome = validation(&spec, compat, &forged);
+                assert!(
+                    matches!(outcome, Validation::Unsupported(_)),
+                    "{name} with {record}: {outcome:?}"
+                );
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}

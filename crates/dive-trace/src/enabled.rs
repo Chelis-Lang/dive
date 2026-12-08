@@ -273,6 +273,18 @@ impl Host for ComposeGuardHost {
         self.inner.as_ref().and_then(|h| h.random(op, args, ctx))
     }
 
+    fn random_at(
+        &self,
+        site: dive_ir::ExprId,
+        op: StdOp,
+        args: &[Value],
+        ctx: Ctx,
+    ) -> Option<Result<Value, HostError>> {
+        self.inner
+            .as_ref()
+            .and_then(|h| h.random_at(site, op, args, ctx))
+    }
+
     fn check_register_access(&self) -> Result<(), HostError> {
         self.inner
             .as_ref()
