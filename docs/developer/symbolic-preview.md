@@ -856,7 +856,7 @@ with a reason. The strategy uses the normal symbolic time and memory limits.
 ## Run the differential tests
 
 The Python worker's tests are the regression oracle for the Rust port
-([#1409](https://github.com/Chelis-Lang/dive/issues/1409)). One command runs
+([#1409](https://github.com/jeffreykentjr/dive/issues/1409)). One command runs
 them all and prints a row per test with its result, wall time and peak
 resident memory:
 
