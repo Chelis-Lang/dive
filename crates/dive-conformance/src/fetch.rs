@@ -81,6 +81,8 @@ fn curl(config: &str) -> Result<std::result::Result<(), String>> {
             "--silent",
             "--show-error",
             "--fail",
+            // --location also follows the API's same-host redirect for a
+            // repository that has moved to another owner, keeping the token.
             "--location",
             // No --retry: GitHub rate-limits aggressively, and a failed fetch
             // is cheap to re-run by hand.
@@ -532,6 +534,17 @@ mod tests {
             ),
             Some(ReleaseAsset {
                 owner: "Chelis-Lang",
+                repo: "dive",
+                tag: "oracle-tlc-x",
+                name: "tla2tools.jar"
+            })
+        );
+        assert_eq!(
+            parse_release_url(
+                "https://github.com/jeffreykentjr/dive/releases/download/oracle-tlc-x/tla2tools.jar"
+            ),
+            Some(ReleaseAsset {
+                owner: "jeffreykentjr",
                 repo: "dive",
                 tag: "oracle-tlc-x",
                 name: "tla2tools.jar"
