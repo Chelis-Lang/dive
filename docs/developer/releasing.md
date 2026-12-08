@@ -80,8 +80,8 @@ repository `LICENSE`, which the publisher checks.
 
 Every release updates every docs surface. dive and Sail release together, so
 run this checklist alongside the docs step of Sail's playbook
-([`docs/releasing.md`](https://github.com/Chelis-Lang/sail/blob/main/docs/releasing.md)
-in Chelis-Lang/sail). Anything that quotes release-candidate measurements is
+([`docs/releasing.md`](https://github.com/jeffreykentjr/sail/blob/main/docs/releasing.md)
+in jeffreykentjr/sail). Anything that quotes release-candidate measurements is
 written once the qualification has posted its numbers in the release issue.
 
 ### Before the tag
@@ -122,7 +122,7 @@ repository settings) needs the owner's approval before it goes out.
 
       ```sh
       git rev-parse vX.Y.Z^{commit}
-      curl -sL https://codeload.github.com/Chelis-Lang/dive/tar.gz/FULL_COMMIT_SHA | sha256sum
+      curl -sL https://codeload.github.com/jeffreykentjr/dive/tar.gz/FULL_COMMIT_SHA | sha256sum
       ```
 
       Follow mesite's `docs/publishing.md` for its checks, review and merge.
@@ -137,7 +137,7 @@ repository settings) needs the owner's approval before it goes out.
       the topics to the crates.io keywords plus `rust`:
 
       ```sh
-      gh repo edit Chelis-Lang/dive --homepage https://jeffreykent.dev/docs/dive/ \
+      gh repo edit jeffreykentjr/dive --homepage https://jeffreykent.dev/docs/dive/ \
         --add-topic tla --add-topic tlaplus --add-topic model-checker \
         --add-topic formal-verification --add-topic pluscal --add-topic rust
       ```

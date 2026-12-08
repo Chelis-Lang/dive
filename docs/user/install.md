@@ -18,7 +18,7 @@ a few minutes.
 To install the current `main` from Git instead:
 
 ```sh
-cargo install --git https://github.com/Chelis-Lang/dive --locked dive-cli
+cargo install --git https://github.com/jeffreykentjr/dive --locked dive-cli
 ```
 
 ## Linux release archives
@@ -28,7 +28,7 @@ Each GitHub release has archives for `x86_64-unknown-linux-gnu` and
 on x86_64:
 
 ```sh
-base=https://github.com/Chelis-Lang/dive/releases/download/v0.2.0
+base=https://github.com/jeffreykentjr/dive/releases/download/v0.2.0
 name=dive-v0.2.0-x86_64-unknown-linux-gnu
 curl -LO "$base/$name.tar.gz" -LO "$base/$name.tar.gz.sha256"
 sha256sum -c "$name.tar.gz.sha256"

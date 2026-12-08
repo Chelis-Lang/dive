@@ -18,7 +18,7 @@ directory that holds no downloaded files, and pass downloaded paths as arguments
 **Oracle.** Use the jar and JRE pinned in `conformance/oracles.toml`, and check both
 sha256s before use:
 - `tla2tools.jar`, sha256 `7beec0f0…ea78d`. It is a release asset of this repository:
-  `gh release download oracle-tlc-2026.10.06.014338 -R Chelis-Lang/dive -p tla2tools.jar`.
+  `gh release download oracle-tlc-2026.10.06.014338 -R jeffreykentjr/dive -p tla2tools.jar`.
 - Temurin JRE 17.0.20.1+1.
 
 **Corpora.** Make shallow clones at the pins in `conformance/corpora.toml`, one empty

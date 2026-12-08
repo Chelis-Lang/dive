@@ -62,7 +62,7 @@ Experimental options (tuning; flags and behavior may change):\n\
     --seen-disk-entries N --partitioned-fingerprints --seen-directory DIR --seen-key-bytes N\n\
     --seen-probe-steps N --seen-summary-pairs N\n\n\
 Supported distributed options (pure safety; see\n\
-    https://github.com/Chelis-Lang/dive/blob/main/docs/user/distributed-safety.md):\n\
+    https://github.com/jeffreykentjr/dive/blob/main/docs/user/distributed-safety.md):\n\
     --distributed-worker IP:port  a running `dive worker` endpoint; repeat, 2..64\n\
     --worker-key FILE       local file holding the shared 32-byte secret\n\
     --worker-timeout-ms N   per-operation and per-unit deadline, 1..60000 (5000)\n\

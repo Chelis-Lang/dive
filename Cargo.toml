@@ -10,8 +10,8 @@ rust-version = "1.99"
 # Opt-in: only the crates that set `publish = ["crates-io"]` are published
 # (docs/developer/releasing.md).
 publish = false
-repository = "https://github.com/Chelis-Lang/dive"
-homepage = "https://github.com/Chelis-Lang/dive"
+repository = "https://github.com/jeffreykentjr/dive"
+homepage = "https://github.com/jeffreykentjr/dive"
 documentation = "https://docs.rs/dive-api"
 license = "MIT"
 keywords = ["tla", "tlaplus", "model-checker", "formal-verification", "pluscal"]

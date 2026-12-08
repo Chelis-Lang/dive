@@ -1098,7 +1098,7 @@ The same source then completed all 13 full-gate phases: native exit zero,
 divergences, and 458 SANY agreements. All 312 model identities and typed baseline
 facts remained unchanged. Separate interval controls agree on the first witness;
 the first-candidate error remains pending independent trace validation under
-[#434](https://github.com/Chelis-Lang/dive/issues/434), without established
+[#434](https://github.com/jeffreykentjr/dive/issues/434), without established
 population agreement credit.
 
 [Compact evidence](../internal/survey/data/enabled-interval-qualification-2026-10-23.json)

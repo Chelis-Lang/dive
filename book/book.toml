@@ -11,7 +11,7 @@ create-missing = false
 [output.html]
 default-theme = "light"
 preferred-dark-theme = "navy"
-git-repository-url = "https://github.com/Chelis-Lang/dive"
+git-repository-url = "https://github.com/jeffreykentjr/dive"
 site-url = "/docs/dive/"
 
 [preprocessor.source-links]

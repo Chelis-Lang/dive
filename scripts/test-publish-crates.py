@@ -167,7 +167,7 @@ class ReleaseSourceControls(unittest.TestCase):
             output = Path(directory) / "output"
             environment = {
                 "DIVE_RELEASE_TAG": self.tag, "GITHUB_EVENT_NAME": event,
-                "GITHUB_SHA": self.sha, "GITHUB_REPOSITORY": "Chelis-Lang/dive",
+                "GITHUB_SHA": self.sha, "GITHUB_REPOSITORY": "jeffreykentjr/dive",
                 "GITHUB_OUTPUT": str(output),
             }
             if commit is not None:
@@ -186,7 +186,7 @@ class ReleaseSourceControls(unittest.TestCase):
     def test_release_uses_event_commit_and_ignores_dispatch_input(self):
         self.assertEqual(self.resolve(commit=self.other), "sha=" + self.sha + "\n")
         self.assertEqual(self.requests.call_args_list[1].args[0][-1],
-                         "repos/Chelis-Lang/dive/git/ref/tags/" + self.tag)
+                         "repos/jeffreykentjr/dive/git/ref/tags/" + self.tag)
 
     def test_dispatch_requires_matching_explicit_qualified_commit(self):
         self.assertEqual(self.resolve(event="workflow_dispatch", commit=self.sha), "sha=" + self.sha + "\n")

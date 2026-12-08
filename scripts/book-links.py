@@ -9,8 +9,8 @@ import sys
 from urllib.parse import quote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-REPOSITORY = 'https://github.com/Chelis-Lang/dive'
-SKILL = 'https://raw.githubusercontent.com/Chelis-Lang/dive/main/skills/dive/SKILL.md'
+REPOSITORY = 'https://github.com/jeffreykentjr/dive'
+SKILL = 'https://raw.githubusercontent.com/jeffreykentjr/dive/main/skills/dive/SKILL.md'
 
 
 def source_revision():

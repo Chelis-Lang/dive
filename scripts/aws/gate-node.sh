@@ -40,7 +40,7 @@ source ~/.cargo/env
 curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C ~/.cargo/bin
 cargo install -q --locked cargo-deny
 T=$(cat ~/.gh-token)
-git clone -q https://x-access-token:$T@github.com/Chelis-Lang/dive.git ~/dive
+git clone -q https://x-access-token:$T@github.com/jeffreykentjr/dive.git ~/dive
 cd ~/dive
 GH_TOKEN=$T cargo run -q -p dive-conformance --release -- oracle fetch >/dev/null
 GH_TOKEN=$T cargo run -q -p dive-conformance --release -- corpus fetch >/dev/null

@@ -2322,7 +2322,7 @@ was relaxed to obtain these controls.
 
 The first-candidate successor error matches the primary error observables but
 remains `agree-pending-trace-validation` in both profiles:
-[#434](https://github.com/Chelis-Lang/dive/issues/434) tracks independent
+[#434](https://github.com/jeffreykentjr/dive/issues/434) tracks independent
 certification of errors while expanding the last recorded state. The new witness
 agrees in both profiles. These explicit controls are outside the established
 small population; [compact qualification evidence](internal/survey/data/enabled-interval-qualification-2026-10-23.json)
