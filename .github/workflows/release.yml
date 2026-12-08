@@ -2,14 +2,20 @@ name: release
 
 # Create the version tag only after R1-R5 and the RC qualification pass on
 # that source. This workflow packages the qualified source; it adds no campaign.
-# A manual dispatch builds and packages both targets as a dry run (named after
-# the commit, no version check) and never publishes. Both paths verify the
-# crates.io packages without credentials; a tag push then hands the published
-# release to publish-crates.yml (docs/developer/releasing.md).
+# A manual dispatch builds, packages and smokes every target as a dry run
+# (named after the commit, no version check) and never publishes. Both paths
+# verify the crates.io packages without credentials, unless a dispatch asks for
+# the archives alone; a tag push then hands the published release to
+# publish-crates.yml (docs/developer/releasing.md).
 on:
   push:
     tags: ["v[0-9]*"]
   workflow_dispatch:
+    inputs:
+      archives_only:
+        description: Build and smoke the archives without the crates.io dry run
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,10 +39,14 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
+          - runner: macos-15
+            target: aarch64-apple-darwin
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
       TARGET: ${{ matrix.target }}
+      # The oldest macOS the Apple silicon archive runs on; ignored on Linux.
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
       RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && format('v0.0.0-dryrun.{0}', github.sha) || github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,6 +65,8 @@ jobs:
           cargo build --release --locked -p dive-cli --bins --target "$TARGET"
       - name: Package binaries and licenses
         run: scripts/package-release.sh "target/$TARGET/release" "$RELEASE_TAG" "$TARGET" dist
+      - name: Smoke the archive with an empty PATH
+        run: scripts/smoke-release-archive.sh "dist/dive-$RELEASE_TAG-$TARGET.tar.gz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ matrix.target }}
@@ -63,6 +75,7 @@ jobs:
           retention-days: 7
 
   crates:
+    if: ${{ !inputs.archives_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
