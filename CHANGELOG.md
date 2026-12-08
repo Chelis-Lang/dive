@@ -6,8 +6,11 @@ are in git history.
 ## Unreleased
 
 - A multi-worker temporal `dive check` report gives the reason its serial phases use one thread: `core.temporal_workers.reason` in JSON, a `Reason:` line under the human header. The field is an optional addition to report schema 4. See [temporal checking](docs/user/temporal.md).
+- `--sequential` now applies to temporal checks. With more than one worker requested, a temporal `dive check` ignored the flag and reported the requested width; it now builds the behavior graph inline and reports `used: 1`, `sequential: true` and the reason, as a safety check does.
 - `dive check` draws `Randomization!RandomSubset` and `RandomSetOfSubsets` in `Init` and `Next`, where it refused them by name. `--seed` replays the run, and `--compat=tlc` gives TLC's draws and counts for a fixed `-seed` and `-fp`. A counterexample lists what each step drew, so `dive validate-trace` confirms it. See [D-002](docs/tlc-differences.md#d-002-randomness-is-always-replayable).
 - `dive validate-trace` now confirms a deadlock of a specification whose `Next` draws with `RandomElement` or `RandomSubset`, where it answered `unsupported`. A `dive check` deadlock lists what `Next` drew on the last state under `ending_draws`, one list per action, an optional addition to the trace format; the validator confirms the deadlock for those results and trusts none of them. See [counterexample traces](docs/user/traces.md).
+- Releases now include an `aarch64-apple-darwin` archive for Apple silicon Macs on macOS 11 or later, with `dive`, `tlc` and a SHA-256 checksum file like the Linux archives. See [install](docs/user/install.md#macos-release-archive).
+- `dive-api` has a `symbolic` module: `symbolic::export` and `export_file` build the typed input document of the symbolic preview (`SymbolicInput`), and `symbolic::finite` holds the finite-induction reports. It is part of the 0.3 preview and may change. See the [symbolic preview](docs/developer/symbolic-preview.md).
 
 ### Performance
 

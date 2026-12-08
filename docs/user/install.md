@@ -38,6 +38,29 @@ install -m 755 "$name/dive" "$name/tlc" ~/.local/bin/
 
 The archive also holds the license files of the bundled TLA+ libraries.
 
+## macOS release archive
+
+From 0.3.0, each release also has an `aarch64-apple-darwin` archive for Apple
+silicon Macs running macOS 11 or later. Intel Macs install from crates.io.
+
+```sh
+base=https://github.com/jeffreykentjr/dive/releases/download/v0.3.0
+name=dive-v0.3.0-aarch64-apple-darwin
+curl -LO "$base/$name.tar.gz" -LO "$base/$name.tar.gz.sha256"
+shasum -a 256 -c "$name.tar.gz.sha256"
+tar -xzf "$name.tar.gz"
+mkdir -p ~/.local/bin
+install -m 755 "$name/dive" "$name/tlc" ~/.local/bin/
+```
+
+The binaries are not notarized by Apple. Downloaded with `curl` they run as
+they are. If you downloaded the archive with a browser and macOS refuses to
+open them, clear the quarantine mark:
+
+```sh
+xattr -dr com.apple.quarantine "$name"
+```
+
 ## From a source checkout
 
 Build with the toolchain pinned in `rust-toolchain.toml`:
@@ -62,7 +85,7 @@ forms:
 - From crates.io (`cargo install dive-cli`), the first 12 hex digits of the
   commit Cargo recorded when the package was published, with `-dirty` if it
   was packaged from uncommitted changes.
-- From a Git checkout, including the Linux release archives, the nearest
+- From a Git checkout, including the release archives, the nearest
   release tag in `git describe` form (`v0.2.1-0-g<hash>` on a tagged
   release), or the abbreviated commit hash when no release tag precedes it.
 - From a source tree with neither, `unknown`.

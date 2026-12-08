@@ -28,7 +28,8 @@ CLEAN_DIVE = {
     "README.md": "# dive\n\n```sh\ncargo install dive-cli --locked\n```\n\nSince 0.1.0, dive is faster.\n",
     "crates/dive-api/README.md": "# dive-api\n\n[docs](https://docs.rs/dive-api/0.2.0/)\n",
     "docs/user/install.md": "# Install\n\nbase=https://github.com/jeffreykentjr/dive/releases/download/v0.2.0\n"
-    "name=dive-v0.2.0-x86_64-unknown-linux-gnu\n",
+    "name=dive-v0.2.0-x86_64-unknown-linux-gnu\n\nAlso `aarch64-unknown-linux-gnu`.\n\n"
+    "name=dive-v0.2.0-aarch64-apple-darwin\n",
     "docs/user/rust-api.md": '# Rust API\n\n```toml\n[dependencies]\ndive-api = "0.2"\n```\n',
     "skills/dive/SKILL.md": "# dive\n\nInstall with `cargo install dive-cli --locked`.\n",
     "docs/developer/release-performance-results.md": "# Performance\n\nHow fast dive 0.2.0 is.\n\n"
@@ -148,6 +149,21 @@ class ReleaseDocsTests(unittest.TestCase):
                 self.edit(self.dive, name, old, new)
                 self.assertEqual(self.kinds(self.run_check()), [(name, "stale version")])
 
+    # (e)
+    def test_archive_targets(self):
+        self.edit(self.dive, "docs/user/install.md", "name=dive-v0.2.0-aarch64-apple-darwin\n", "")
+        self.assertEqual(
+            self.kinds(self.run_check()), [("docs/user/install.md", "archive target")]
+        )
+
+    def test_archive_targets_match_the_release_workflow(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/release.yml").read_text()
+        packager = (root / "scripts/package-release.sh").read_text()
+        targets = tuple(line.split()[-1] for line in workflow.splitlines() if "- runner:" not in line and line.strip().startswith("target: "))
+        self.assertEqual(targets, CHECK.ARCHIVE_TARGETS)
+        self.assertIn("|".join(CHECK.ARCHIVE_TARGETS) + ")", packager)
+
     def test_patch_release(self):
         # 0.2.1 after 0.2.0: version-bearing lines move to the patch, while the
         # `0.2` dependency line and the measured release on the results page stay.
@@ -160,7 +176,7 @@ class ReleaseDocsTests(unittest.TestCase):
         self.assertEqual(self.kinds(CHECK.run(CHECK.parse(patch))), stale)
         self.edit(self.dive, "crates/dive-api/README.md", "dive-api/0.2.0/", "dive-api/0.2.1/")
         self.edit(self.dive, "docs/user/install.md", "download/v0.2.0", "download/v0.2.1")
-        self.edit(self.dive, "docs/user/install.md", "dive-v0.2.0-x86", "dive-v0.2.1-x86")
+        self.edit(self.dive, "docs/user/install.md", "dive-v0.2.0-", "dive-v0.2.1-")
         self.assertEqual(CHECK.run(CHECK.parse(patch)), [])
         self.edit(self.dive, "docs/user/rust-api.md", 'dive-api = "0.2"', 'dive-api = "=0.2.0"')
         self.assertEqual(

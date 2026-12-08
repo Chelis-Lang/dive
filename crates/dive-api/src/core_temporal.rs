@@ -87,9 +87,14 @@ pub(crate) struct CaptureWidth {
 /// pool ([`dive_runtime::capture::pool_sequential`]) is captured inline with
 /// one worker, exactly as `--workers 1` captures it, instead of being refused.
 /// Runtime names in a proved fixed startup domain keep the requested width
-/// off the pool.
+/// off the pool. `--sequential` captures inline with one worker at any
+/// requested width, as it does on a safety check.
 pub(crate) fn capture_width(options: &CheckOptions, prepared: &Prepared) -> CaptureWidth {
-    let requested = options.workers.max(1);
+    let requested = if options.sequential {
+        1
+    } else {
+        options.workers.max(1)
+    };
     let model = &prepared.model;
     if requested == 1
         || (fixed_name_domain(prepared) && dive_runtime::capture::runtime_names_only(model))
@@ -288,9 +293,21 @@ fn check_configured_inner(
         plan,
         compile_time,
     } = prepared;
+    // The analysis sees the width the capture runs at, so `--sequential`
+    // takes the one-worker analysis path at any requested width. Reports
+    // keep `options` and its requested width.
+    let analysis = CheckOptions {
+        workers: workers.min(options.workers.max(1)),
+        ..options.clone()
+    };
+    let analysis = if options.sequential {
+        &analysis
+    } else {
+        options
+    };
     let mut graph_check = match GraphCheck::prepare(
         &model,
-        options,
+        analysis,
         configuration.limits,
         configuration.acceptance,
         configuration.graph_labels,
@@ -327,7 +344,7 @@ fn check_configured_inner(
         Ok(true) => Some(crate::core_native_graph::SourceRowSetup {
             ir: ir.clone(),
             config: config.clone(),
-            options: options.clone(),
+            options: analysis.clone(),
             limits: configuration.limits,
             graph_labels: configuration.graph_labels,
         }),

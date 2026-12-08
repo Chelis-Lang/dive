@@ -1185,7 +1185,10 @@ impl CheckReport {
     }
 
     fn multiworker_temporal_request(&self) -> bool {
-        self.workers_requested > 1 && self.core.is_some() && self.temporal_schema()
+        self.workers_requested > 1
+            && !self.opts.sequential
+            && self.core.is_some()
+            && self.temporal_schema()
     }
 
     /// The safety checker's result, including a safety stop in final/short

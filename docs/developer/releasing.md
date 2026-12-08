@@ -41,7 +41,9 @@ repository `LICENSE`, which the publisher checks.
    `cargo package --locked`, builds every package against the other packages,
    and reports which versions are not yet on crates.io. It reads no
    credential. A manual dispatch of `release.yml` runs the same dry run
-   alongside the archive build.
+   alongside the archive build. To build and smoke the archives alone, on a
+   commit whose version is already on crates.io for example, dispatch it
+   with `-f archives_only=true`.
 3. **Check the docs surfaces** on the commit to be tagged. This must print
    `clean`:
 
@@ -56,8 +58,8 @@ repository `LICENSE`, which the publisher checks.
 
 4. **Tag** the qualified commit and push the tag (`git tag vX.Y.Z <sha>`,
    `git push origin vX.Y.Z`). `release.yml` checks the tag against the
-   version, builds the Linux archives, repeats the crate dry run and creates
-   the GitHub Release.
+   version, builds and smokes the [archives](#archives), repeats the crate
+   dry run and creates the GitHub Release.
 5. **Publication.** After creating the release, `release.yml` dispatches
    `publish-crates.yml` with the tag and commit. That workflow requires the
    release to be published and the tag to resolve to the same commit, checks
@@ -75,6 +77,27 @@ repository `LICENSE`, which the publisher checks.
 6. **Verify** the published crates (see [Verification](#verification)).
 7. **Update the docs surfaces after publication** (see
    [After the tag and publication](#after-the-tag-and-publication)).
+
+## Archives
+
+`release.yml` builds one archive per target, each on a GitHub-hosted runner of
+that architecture: `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` and
+`aarch64-apple-darwin`. `scripts/package-release.sh` strips the binaries and
+packs them with the license files and a SHA-256 checksum file.
+`scripts/smoke-release-archive.sh` then verifies the checksum, unpacks the
+archive outside the checkout and, with an empty `PATH` and environment, runs
+`dive --version`, checks a small model, validates the counterexample of a
+violated invariant with `dive validate-trace` and runs the same violation
+through `tlc`. A target is not uploaded unless its smoke passes.
+
+The macOS archive is arm64 only, built for macOS 11.0 and later
+(`MACOSX_DEPLOYMENT_TARGET` in the workflow). Its binaries carry an ad-hoc
+signature, renewed after stripping because Apple silicon runs no unsigned
+code, and are not notarized: there is no Developer ID in the workflow. The
+smoke checks the signature, the architecture, the minimum macOS version and
+that the binaries link only system libraries. A new archive target is added
+to the workflow matrix, to `scripts/package-release.sh`, to `ARCHIVE_TARGETS`
+in `scripts/check-release-docs.py` and to `docs/user/install.md`.
 
 ## Patch releases
 
@@ -110,7 +133,8 @@ These ship from the tagged commit, so they are fixed before it is tagged.
       version and it cannot be edited afterwards.
 - [ ] `CHANGELOG.md`: a curated `## X.Y.Z` section with measured numbers and no
       placeholder notes. `release.yml` copies it into the GitHub Release.
-- [ ] `docs/user/install.md` (archive URLs and names, `--version` output) and
+- [ ] `docs/user/install.md` (archive URLs and names for every target,
+      `--version` output) and
       `docs/user/rust-api.md` (the `dive-api` dependency line).
 - [ ] `docs/tlc-differences.md`: every divergence registered for the release.
 - [ ] `docs/developer/release-performance-results.md`: the results page names
@@ -121,8 +145,9 @@ These ship from the tagged commit, so they are fixed before it is tagged.
       its preview page.
 
 The checker covers the mechanical part of this list: the CHANGELOG section,
-stale versions in install commands, dependency lines and download URLs, and
-unshipped feature names. Its file and pattern tables are at the top of
+stale versions in install commands, dependency lines and download URLs, the
+archive of every target named in the install guide, and unshipped feature
+names. Its file and pattern tables are at the top of
 `scripts/check-release-docs.py`; its tests are
 `scripts/test-check-release-docs.py`.
 
