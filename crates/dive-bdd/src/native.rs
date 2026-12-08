@@ -1430,14 +1430,14 @@ impl Engine {
 
     /// One round of an image: thread `i` computes the images of the actions
     /// `rounds[i].0` and their union with `rounds[i].1`, until all are done
-    /// or one of the threads asks for a pause. `None` is a thread that
-    /// panicked.
+    /// or one of the threads asks for a pause. A thread the system did not
+    /// start, or one that panicked, is an error.
     fn round(
         &mut self,
         source: u32,
         jobs: &[Job],
         rounds: &[(Vec<usize>, u32)],
-    ) -> Vec<Option<Worked>> {
+    ) -> Vec<Result<Worked, BddError>> {
         self.make_room();
         let gc_trigger = self.gc_trigger;
         *self.store.pause.get_mut() = false;
@@ -1450,7 +1450,7 @@ impl Engine {
                 .zip(self.cache.chunks_mut(slice))
                 .zip(rounds)
                 .map(|((st, cache), (mine, union))| {
-                    scope.spawn(move || {
+                    std::thread::Builder::new().spawn_scoped(scope, move || {
                         let run = Run {
                             home: Shared { store, cache },
                             st,
@@ -1461,7 +1461,12 @@ impl Engine {
                 .collect();
             handles
                 .into_iter()
-                .map(|handle| handle.join().ok())
+                .map(|handle| match handle {
+                    Ok(handle) => handle
+                        .join()
+                        .map_err(|_| BddError::Internal("image thread panicked")),
+                    Err(_) => Err(BddError::ThreadUnavailable),
+                })
                 .collect()
         })
     }
@@ -2074,8 +2079,6 @@ impl NativeManager {
             .resize_with(threads, || Local::new(var_count, cancel.clone()));
 
         let mut done = vec![false; actions.len()];
-        // Nodes in use after the last collection that a failed round forced.
-        let mut stuck_at = None;
         // Each thread's union so far, rooted across collections.
         let mut unions: Vec<NativeBdd> = (0..threads).map(|_| self.constant(false)).collect();
         while done.iter().any(|done| !done) {
@@ -2097,10 +2100,7 @@ impl NativeManager {
             let mut progressed = false;
             let mut failure = None;
             for (thread, worked) in worked.into_iter().enumerate() {
-                let Some(worked) = worked else {
-                    self.deal = None;
-                    return Err(BddError::Internal("image thread panicked"));
-                };
+                let worked = worked?;
                 unions[thread] = NativeBdd::new(worked.union, &self.roots);
                 for (action, seconds) in worked.finished {
                     done[action] = true;
@@ -2112,17 +2112,17 @@ impl NativeManager {
             match failure {
                 None => {}
                 Some(Abort::Budget) => {
-                    // Collect and try again; give up when a round finishes
-                    // no action and starts from no fewer nodes than the
-                    // failed round before it.
                     self.engine.collect(&self.roots);
-                    let live = self.engine.in_use();
-                    if progressed {
-                        stuck_at = None;
-                    } else if stuck_at.is_some_and(|earlier| live >= earlier) {
-                        return Err(self.error(Abort::Budget));
-                    } else {
-                        stuck_at = Some(live);
+                    if !progressed {
+                        // The threads' garbage does not fit together: this
+                        // thread alone collects between two operations.
+                        let mut rest = Union::default();
+                        for (action, _) in actions.iter().zip(&done).filter(|(_, done)| !**done) {
+                            let image = self.image_here(states, std::slice::from_ref(action))?;
+                            rest.push(self, image)?;
+                        }
+                        unions.push(rest.finish(self)?);
+                        break;
                     }
                 }
                 Some(abort) => return Err(self.error(abort)),

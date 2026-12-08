@@ -465,7 +465,9 @@ pub fn replay<M: BddManager>(
         }
     }
     let last_admitted = m.and(&last, &problem.constraint)?;
-    outcome.depth = (outcome.iterations.len() - usize::from(m.is_false(&last_admitted))).max(1);
+    // No layer at all when the initial set is empty: the depth is still 1.
+    let empty_last = usize::from(m.is_false(&last_admitted));
+    outcome.depth = outcome.iterations.len().saturating_sub(empty_last).max(1);
     outcome.reachable_bdd_nodes = Some(m.dag_size(&final_states)?);
 
     count(m, problem, &final_states, &mut outcome)?;

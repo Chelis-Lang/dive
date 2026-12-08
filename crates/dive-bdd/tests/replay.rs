@@ -111,8 +111,25 @@ fn violation_is_found<M: BddManager>() {
     assert!(fixture.expected.mismatches(&outcome).contains(&"verdict"));
 }
 
+/// No initial state: no layer, no violation, and depth 1 as the reference
+/// replayer reports it.
+fn empty_initial_set_has_depth_one<M: BddManager>() {
+    let empty = TINY.replace(r#""initial":-10"#, r#""initial":-1"#);
+    assert_ne!(empty, TINY);
+    let fixture = Fixture::parse(&empty).expect("fixture");
+    let options = Options::default();
+    let (mut m, problem) = fixture
+        .load::<M>(Config::default(), &options)
+        .expect("load");
+    let outcome = replay::replay(&mut m, &problem, &options, None).expect("replay");
+    assert_eq!(outcome.iterations.len(), 0);
+    assert_ne!(outcome.verdict, "violation");
+    assert_eq!(outcome.depth, 1);
+}
+
 #[test]
 fn native_replays_the_tiny_fixture() {
+    empty_initial_set_has_depth_one::<NativeManager>();
     tiny_fixture_replays::<NativeManager>();
     tampered_expectation_is_named::<NativeManager>();
     violation_is_found::<NativeManager>();
