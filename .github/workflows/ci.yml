@@ -203,11 +203,19 @@ jobs:
           python-version: '3.11'
           cache: pip
           cache-dependency-path: scripts/symbolic/requirements.txt
-      - name: Finite symbolic safety, independent traces, proofs and TLC goldens
+      - name: Cache pinned Recomp-Verify inputs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.DIVE_CACHE_DIR }}/recomp-verify
+          key: recomp-verify-${{ hashFiles('scripts/symbolic/fetch-recomp-inputs.sh') }}
+      # The fast tier of the symbolic differential suite: every test_*.py and
+      # check script against exact Core, TLC goldens and independent trace
+      # validation. The slow tier and the release worker layout run nightly
+      # (conformance.yml). The pip cache above holds the dd wheel with CUDD.
+      - name: Symbolic differential suite (fast tier)
         run: |
           cargo build --release --locked -p dive-api --example symbolic_input
           python -m venv "$RUNNER_TEMP/dive-symbolic"
           "$RUNNER_TEMP/dive-symbolic/bin/pip" install --only-binary=dd -r scripts/symbolic/requirements.txt
-          "$RUNNER_TEMP/dive-symbolic/bin/python" scripts/symbolic/check_source.py
-          "$RUNNER_TEMP/dive-symbolic/bin/python" scripts/symbolic/test_compiled.py target/release/dive target/release/examples/symbolic_input
-          python scripts/symbolic/check_occupancy.py
+          scripts/symbolic/run-differential.sh --tier fast \
+            --python "$RUNNER_TEMP/dive-symbolic/bin/python" --logs "$RUNNER_TEMP/symbolic-differential"

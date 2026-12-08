@@ -87,12 +87,14 @@ def write_trial(root, original_cfg, clauses, *, start="ProofStart", next_action=
     module = root / "FiniteTrial.tla"
     cfg = module.with_suffix(".cfg")
     conjunction = " /\\ ".join(f"({formula})" for formula in clauses)
+    # Python 3.11, the worker's interpreter, rejects a backslash inside an f-string expression.
+    weak_target = " /\\ " + TARGET if weak else ""
     module.write_text(fr"""---- MODULE FiniteTrial ----
 EXTENDS TwoPhase
 VARIABLE proofStep
 {extra}
 ProofInvariant == TypeOK /\ {conjunction}
-ProofStart == /\ TypeOK /\ proofStep = FALSE /\ ProofInvariant {" /\\ " + TARGET if weak else ""}
+ProofStart == /\ TypeOK /\ proofStep = FALSE /\ ProofInvariant {weak_target}
 ProofInit == /\ Init /\ proofStep = FALSE
 ProofNext == /\ ~proofStep /\ Next /\ proofStep' = TRUE
 ProofHold == UNCHANGED <<vars, proofStep>>

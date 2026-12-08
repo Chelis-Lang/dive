@@ -5,8 +5,9 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
+
+from checker_command import checker
 
 
 SOURCE = r"""---- MODULE PathControls ----
@@ -30,10 +31,9 @@ def controls(dive, exporter, directory):
     receipt, trace = folder / "path-receipt.json", folder / "word.json"
     module.write_text(SOURCE)
     config.write_text(CFG)
-    worker = Path(__file__).with_name("check.py")
 
     def run(*options, code=0):
-        result = subprocess.run([sys.executable, worker, module, config, "--dive", dive,
+        result = subprocess.run([*checker(), module, config, "--dive", dive,
                                  "--exporter", exporter, "--type-invariant", "TypeOK",
                                  "--symbolic-path", *options], capture_output=True, text=True, check=False)
         assert result.returncode == code, (result.returncode, result.stdout, result.stderr)
