@@ -1990,27 +1990,42 @@ struct Deal {
 }
 
 impl Deal {
-    /// Deal the actions out again, longest first to the least loaded thread,
-    /// each time the measured work has grown tenfold. Between two deals an
-    /// action stays where it is: its thread's slice of the cache holds the
-    /// computed results of its earlier images, which a move would forfeit.
+    /// Deal the actions out again each time the measured work has grown
+    /// tenfold: every thread gets a run of neighbouring actions of about the
+    /// same cost. Neighbours tend to change the same variables, so the union
+    /// of their images is smaller than that of scattered ones. Between two
+    /// deals an action stays where it is: its thread's slice of the cache
+    /// holds the computed results of its earlier images, which a move would
+    /// forfeit.
     fn rebalance(&mut self) {
         let total: f64 = self.cost.iter().sum();
         if total < self.redeal_at {
             return;
         }
         self.redeal_at = total * 10.0;
-        let mut order: Vec<usize> = (0..self.cost.len()).collect();
-        order.sort_by(|a, b| self.cost[*b].total_cmp(&self.cost[*a]));
-        let mut load = vec![0.0f64; self.threads];
-        for action in order {
-            let idle = (0..load.len())
-                .min_by(|a, b| load[*a].total_cmp(&load[*b]))
-                .unwrap_or(0);
-            load[idle] += self.cost[action];
-            self.owner[action] = idle;
+        let (mut thread, mut before) = (0, 0.0);
+        for (action, cost) in self.cost.iter().enumerate() {
+            // The thread in whose share of the total this action's middle
+            // falls, and never one before the last action's.
+            let middle = before + cost / 2.0;
+            while thread + 1 < self.threads
+                && middle * count_f64(self.threads) >= total * count_f64(thread + 1)
+            {
+                thread += 1;
+            }
+            self.owner[action] = thread;
+            before += cost;
         }
     }
+}
+
+/// A small count as a float.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "thread counts are far below 2^52"
+)]
+const fn count_f64(count: usize) -> f64 {
+    count as f64
 }
 
 /// What an image thread does in one round.
@@ -2579,7 +2594,9 @@ impl NativeManager {
                     .cloned()
                     .collect(),
                 threads,
-                owner: (0..actions.len()).map(|action| action % threads).collect(),
+                owner: (0..actions.len())
+                    .map(|action| action * threads / actions.len())
+                    .collect(),
                 cost: vec![0.0; actions.len()],
                 redeal_at: FIRST_DEAL_SECONDS,
             },
