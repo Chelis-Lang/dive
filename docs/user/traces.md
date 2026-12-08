@@ -36,10 +36,25 @@ a branch of Next can remain untaken. Replay checks the same successor search
 on the last state. If it reaches output or cannot decide the search, the
 deadlock claim is `unsupported`.
 
+When Next draws (`RandomElement`, `RandomSubset`), a `dive check` deadlock
+lists what Next drew on the last state under `ending_draws`: one list per
+action of Next, each in the order drawn. The validator generates the last
+state's successors once with those results. Each place in the specification
+that draws takes the next listed value of its action, only when the
+validator's own evaluation shows the operator can return it, and keeps that
+value on every branch, so a draw bound by `LET` has one result wherever it is
+used. The trace is `valid` when every draw had such a value, no listed value
+is left over and no successor exists; a note says the deadlock holds for the
+listed draws. A successor found before any draw makes the claim `invalid`.
+Anything else is `unsupported`: a missing, extra or impossible value, a
+successor under the listed draws, or one place that draws two different
+results on the last state, as under `\E` or in a recursive definition.
+
 `unsupported` names what could not be checked; it is never a decision. These
 always give it: a random draw (`RandomElement`, `Randomization`) that the
 document's recorded `draws` do not settle and that has too many results to
-try each, a random draw under a deadlock or `ENABLED` claim,
+try each, a random draw under an `ENABLED` claim, a deadlock of a drawing
+Next that uses `\E`, `CASE` or a membership test that binds no variable,
 register access after Init, missing finite deadlock or `ENABLED` covers,
 effects, and unknown closing evidence. Decoding a document is separate from
 validating it, and the trace format has known representation gaps: a checker

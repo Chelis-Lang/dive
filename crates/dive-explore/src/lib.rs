@@ -241,6 +241,11 @@ pub struct Outcome {
     /// state first, rebuilt by replay; `Err` when the replay failed (a core
     /// bug). After a failure in a check, the last state is the one checked.
     pub trace: Option<Result<Vec<TraceState>, String>>,
+    /// What the random operators drew while the last state of a deadlock
+    /// was expanded, one list per action of `Next` in call order: hints for
+    /// the independent validator, as [`TraceState::draws`] are. Empty when
+    /// nothing was drawn.
+    pub ending_draws: Vec<Vec<Handle>>,
     /// Where the search failed ([`Verdict::Failed`]).
     pub failure: Option<Failure>,
     /// Whether the run stopped while generating the initial states.
@@ -2034,6 +2039,17 @@ fn explore_inner<'p>(
         .take()
         .filter(|_| !membership_interrupted)
         .map(|end| reconstruct(plan, store, &config, &ex.log, end));
+    // A deadlock of a plan that draws: what the last state's expansion
+    // drew, for the independent validator.
+    let mut ending_draws = Vec::new();
+    if ex.stop == Some(Verdict::Deadlock)
+        && let Some(Ok(states)) = &trace
+    {
+        match trace::expansion_draws(plan, store, config.opts, config.warn, states) {
+            Ok(draws) => ending_draws = draws,
+            Err(e) => trace = Some(Err(e.message().to_owned())),
+        }
+    }
     let mut verdict = match result {
         Ok(()) => Verdict::Success,
         Err(e) => match e.into_parts() {
@@ -2172,6 +2188,7 @@ fn explore_inner<'p>(
         metrics,
         warnings,
         trace,
+        ending_draws,
         failure: ex.failure,
         in_init: ex.initial,
         expanded: ex.expanded,

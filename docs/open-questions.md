@@ -163,6 +163,27 @@ excluded model at 2. Dropping a slow model lowers only the first.
   `docs/RELEASE.md` says now. Open for the owner: should the fixed-set mean
   also have to be below 1x?
 
+## A deadlock that depends on a draw
+
+`Next == LET r == RandomElement({0, 1}) IN r = 0 /\ x' = 1 - x` has a
+successor from every state for one result of the draw and none for the other.
+
+- **(a) Check and simulate disagree.** `dive check` reports a deadlock when
+  the stream seeded by the state draws 1, as TLC does. `dive simulate` never
+  reports a deadlock on one draw (D-044). Should model checking also treat a
+  state as deadlocked only when no result of its draws gives a successor?
+  **Recommended:** keep the TLC-matching report under `--compat=tlc`; decide
+  the default profile with (b).
+- **(b) What the validator may say.** `dive validate-trace` answers `valid`
+  with a note when the trace's recorded draws (`ending_draws`) are results
+  the operators can return and leave no successor. It does not show that the
+  run's seed gives those results, so a hand-written record can make a state
+  with a successor under another draw validate as a deadlock. Is that
+  `valid`, or a weaker answer? Deriving the draws in the validator from the
+  seed and the state would need its own fingerprint, stream and selection
+  code, since it may not depend on the checker. **Recommended:** keep `valid`
+  with the note until (a) is decided.
+
 ## Deductive proof system scope
 
 Should dive support proof handoff to existing TLAPS, maintain a companion
