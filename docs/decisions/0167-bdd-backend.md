@@ -248,8 +248,8 @@ TCommit 64 and 128, and 1.5 to 3.4 on the small rungs, where its reserved
 node store dominates.
 
 **The in-house engine, with images on worker managers as an option.** At one
-thread it is faster than oxidd on KeyValueStore, TCommit and
-EWD998 and 14 to 22% slower on EmergencyCall; it uses less memory
+thread it is as fast as oxidd or faster on every rung but the three larger
+EmergencyCall ones, where it is 14 to 22% slower; it uses less memory
 everywhere, can be cancelled inside an operation and adds no dependency. On
 eight threads it matches or beats oxidd on every rung but KVS Large and
 TCommit 128, and is over the memory criterion on four of the eight.

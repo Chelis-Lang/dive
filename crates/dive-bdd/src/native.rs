@@ -234,6 +234,24 @@ impl Engine {
         }
     }
 
+    /// Bound the nodes in use by `budget` from now on.
+    fn set_budget(&mut self, budget: usize) {
+        self.budget = budget;
+        let soonest = (budget - budget / 8).max(self.in_use + budget / 16);
+        self.gc_trigger = self.gc_trigger.min(soonest);
+    }
+
+    /// Plan for `gc_threshold` nodes before the first collection and a cache
+    /// of at most `max_cache` entries from now on.
+    fn set_plan(&mut self, gc_threshold: usize, max_cache: usize) {
+        self.gc_threshold = gc_threshold;
+        self.gc_trigger = self.gc_trigger.min(gc_threshold.max(self.in_use + 1));
+        self.max_cache = max_cache;
+        if self.cache.len() > max_cache {
+            self.cache = vec![CacheEntry::default(); max_cache];
+        }
+    }
+
     #[inline]
     fn level(&self, edge: u32) -> u32 {
         self.nodes[ix(edge >> 1)].var
@@ -1177,14 +1195,27 @@ struct ImagePool {
 }
 
 type Joined<T> = Vec<Result<T, BddError>>;
+type Started<'scope, T> =
+    std::io::Result<std::thread::ScopedJoinHandle<'scope, Result<T, BddError>>>;
 
-fn join_all<T>(handles: Vec<std::thread::ScopedJoinHandle<'_, Result<T, BddError>>>) -> Joined<T> {
+/// Start `work` on a thread of `scope`.
+fn start<'scope, T: Send + 'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    work: impl FnOnce() -> Result<T, BddError> + Send + 'scope,
+) -> Started<'scope, T> {
+    std::thread::Builder::new().spawn_scoped(scope, work)
+}
+
+/// The results of the threads, with an error for one the system did not
+/// start or that panicked.
+fn join_all<T>(handles: Vec<Started<'_, T>>) -> Joined<T> {
     handles
         .into_iter()
-        .map(|handle| {
-            handle
+        .map(|handle| match handle {
+            Ok(handle) => handle
                 .join()
-                .unwrap_or(Err(BddError::Internal("image worker panicked")))
+                .unwrap_or(Err(BddError::Internal("image worker panicked"))),
+            Err(_) => Err(BddError::ThreadUnavailable),
         })
         .collect()
 }
@@ -1201,7 +1232,7 @@ impl ImagePool {
                 .zip(&self.loads)
                 .enumerate()
                 .map(|(index, (worker, load))| {
-                    scope.spawn(move || {
+                    start(scope, move || {
                         let states = worker.transfer_in(sources)?;
                         worker.image_owned(&states[0], load, owner, index)
                     })
@@ -1229,7 +1260,7 @@ impl ImagePool {
                     .zip(unions.chunks_mut(2 * stride))
                     .filter(|(workers, _)| workers.len() > stride)
                     .map(|(workers, unions)| {
-                        scope.spawn(move || {
+                        start(scope, move || {
                             let (into, from) = workers.split_at_mut(stride);
                             let (kept, moved) = unions.split_at_mut(stride);
                             let lost = BddError::Internal("image union lost");
@@ -1421,7 +1452,21 @@ pub struct NativeManager {
     /// repeated on every image reuses its earlier results.
     renames: HashMap<Vec<(u32, u32)>, u32>,
     config: Config,
+    /// The limits the configuration gives the manager as a whole.
+    plan: Plan,
     pool: Option<Box<ImagePool>>,
+    /// Image workers did not fit the node budget once: images stay on the
+    /// caller's thread.
+    alone: bool,
+}
+
+/// A manager's limits: nodes in use at most, nodes before the first
+/// collection, and entries of the largest computed cache.
+#[derive(Clone, Copy)]
+struct Plan {
+    budget: usize,
+    gc_threshold: usize,
+    max_cache: usize,
 }
 
 impl fmt::Debug for NativeManager {
@@ -1453,7 +1498,7 @@ impl NativeManager {
     fn error(&self, abort: Abort) -> BddError {
         match abort {
             Abort::Budget => BddError::NodeBudgetExceeded {
-                budget: self.engine.budget,
+                budget: self.plan.budget,
             },
             Abort::Cancelled => BddError::Cancelled,
             Abort::Unordered => BddError::Internal("unordered rename not retried"),
@@ -1478,6 +1523,11 @@ impl NativeManager {
             if self.engine.in_use < before {
                 outcome = operation(&mut self.engine);
             }
+        }
+        if matches!(outcome, Err(Abort::Budget)) && self.pool.is_some() {
+            // The image workers hold part of the budget: take it back.
+            self.drop_pool();
+            outcome = operation(&mut self.engine);
         }
         match outcome {
             Ok(edge) => Ok(NativeBdd::new(edge, &self.roots)),
@@ -1597,21 +1647,43 @@ impl NativeManager {
         Ok(signature)
     }
 
+    /// Give up the image workers and take back the whole plan and budget.
+    fn drop_pool(&mut self) {
+        self.pool = None;
+        self.engine.budget = self.plan.budget;
+        self.engine.gc_threshold = self.plan.gc_threshold;
+        self.engine.max_cache = self.plan.max_cache;
+    }
+
+    /// The node budget each of `threads` workers gets: an equal share of
+    /// what the caller's own nodes leave of the manager's budget.
+    fn worker_budget(&self, threads: usize) -> usize {
+        self.plan.budget.saturating_sub(self.engine.in_use) / threads
+    }
+
     /// Worker managers that each hold every action, so that an action can
     /// move to another worker when the loads drift apart.
+    ///
+    /// The manager's limits cover the caller and the workers together: the
+    /// caller keeps half of the planned nodes and cache and the workers
+    /// share the other half, and the workers' node budgets are shares of
+    /// what the caller's nodes leave of the manager's.
     fn build_pool(
-        &self,
+        &mut self,
         actions: &[ImageAction<NativeBdd>],
         threads: usize,
         signature: Vec<u32>,
     ) -> Result<Box<ImagePool>, BddError> {
+        let plan = self.plan;
+        self.engine.set_plan(
+            (plan.gc_threshold / 2).max(16),
+            (plan.max_cache / 2).max(1 << MIN_CACHE_LOG2),
+        );
         let mut config = self.config.clone();
-        // The workers share the plan the caller made for one manager.
-        let floor = self.engine.gc_threshold.min(MIN_GC_TRIGGER);
-        config.gc_threshold = Some((self.engine.gc_threshold / threads).max(floor));
-        let shift = u8::try_from(threads.next_power_of_two().ilog2()).unwrap_or(0);
-        let cache = u8::try_from(self.engine.max_cache.ilog2()).unwrap_or(MIN_CACHE_LOG2);
-        config.cache_log2 = Some(cache.saturating_sub(shift).max(INITIAL_CACHE_LOG2));
+        config.gc_threshold = Some((plan.gc_threshold / 2 / threads).max(16));
+        let cache = u8::try_from((plan.max_cache / 2 / threads).max(1).ilog2());
+        config.cache_log2 = Some(cache.unwrap_or(MIN_CACHE_LOG2).max(MIN_CACHE_LOG2));
+        config.node_budget = Some(self.worker_budget(threads));
         let mut roots = Vec::new();
         for action in actions {
             roots.push(&action.guard);
@@ -1689,16 +1761,45 @@ impl NativeManager {
         actions: &[ImageAction<NativeBdd>],
         threads: usize,
     ) -> Result<NativeBdd, BddError> {
+        match self.image_on_workers(states, actions, threads) {
+            // The copies the workers need do not fit the budget beside the
+            // caller's nodes: this thread alone needs none.
+            Err(BddError::NodeBudgetExceeded { .. }) => {
+                self.drop_pool();
+                self.alone = true;
+                self.image_here(states, actions)
+            }
+            outcome => outcome,
+        }
+    }
+
+    fn image_on_workers(
+        &mut self,
+        states: &NativeBdd,
+        actions: &[ImageAction<NativeBdd>],
+        threads: usize,
+    ) -> Result<NativeBdd, BddError> {
         let signature = self.signature(actions)?;
         let mut pool = match self.pool.take() {
             Some(pool) if pool.workers.len() == threads && pool.signature == signature => pool,
-            _ => self.build_pool(actions, threads, signature)?,
+            _ => {
+                self.drop_pool();
+                self.build_pool(actions, threads, signature)?
+            }
         };
+        // While the workers run, the caller's nodes stay as they are.
+        let share = self.worker_budget(threads);
+        for worker in &mut pool.workers {
+            worker.engine.set_budget(share.max(1));
+        }
         let sources = self.transfer_out(&[states])?;
         let outcome = pool.run(&sources);
-        let merged = outcome.and_then(|image| self.transfer_in(&image));
+        // From here on the caller may use what the workers do not hold.
+        let held: usize = pool.workers.iter().map(|worker| worker.engine.in_use).sum();
+        self.engine
+            .set_budget(self.plan.budget.saturating_sub(held).max(1));
         self.pool = Some(pool);
-        merged?
+        self.transfer_in(&outcome?)?
             .pop()
             .ok_or(BddError::Internal("transfer lost a root"))
     }
@@ -1751,8 +1852,14 @@ impl BddManager for NativeManager {
                 return Err(BddError::DuplicateVariable(name.clone()));
             }
         }
+        let engine = Engine::new(names.len(), &config);
         Ok(Self {
-            engine: Engine::new(names.len(), &config),
+            plan: Plan {
+                budget: engine.budget,
+                gc_threshold: engine.gc_threshold,
+                max_cache: engine.max_cache,
+            },
+            engine,
             roots: Arc::new(Roots::default()),
             names,
             by_name,
@@ -1760,6 +1867,7 @@ impl BddManager for NativeManager {
             renames: HashMap::new(),
             config,
             pool: None,
+            alone: false,
         })
     }
 
@@ -1935,7 +2043,7 @@ impl BddManager for NativeManager {
         threads: usize,
     ) -> Result<NativeBdd, BddError> {
         let threads = threads.min(actions.len());
-        if threads > 1 {
+        if threads > 1 && !self.alone {
             self.image_pooled(states, actions, threads)
         } else {
             self.image_here(states, actions)

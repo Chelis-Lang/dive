@@ -457,6 +457,70 @@ fn images_of_replaced_actions<M: BddManager>() -> Result<(), BddError> {
     Ok(())
 }
 
+/// The node budget bounds what a manager holds however many threads compute
+/// its images: a budget too small for one thread is not met by spreading the
+/// nodes over several.
+fn image_budget<M: BddManager>() {
+    const BITS: usize = 20;
+    // Two images of a set of about 3 * 2^10 nodes under twenty actions that
+    // each flip one bit; the count of the last image and the nodes held.
+    let attempt = |budget: usize, threads: usize| {
+        let limits = Config::default()
+            .with_node_budget(budget)
+            .with_gc_threshold(16);
+        let mut m: M = numbered(2 * BITS, limits);
+        let mut images = || {
+            let mut states = m.constant(true);
+            for i in 0..BITS / 2 {
+                let (a, b) = (m.var(var(2 * i))?, m.var(var(2 * (BITS - 1 - i)))?);
+                let same = m.equiv(&a, &b)?;
+                states = m.and(&states, &same)?;
+            }
+            let mut actions = Vec::new();
+            for target in 0..BITS {
+                let bit = m.var(var(2 * target))?;
+                let flipped = m.not(&bit)?;
+                actions.push(ImageAction {
+                    guard: m.constant(true),
+                    parts: vec![assign(&mut m, target, &flipped)?],
+                });
+            }
+            let once = m.image(&states, &actions, threads)?;
+            let twice = m.image(&once, &actions, threads)?;
+            let current: Vec<Var> = (0..BITS).map(|i| var(2 * i)).collect();
+            m.sat_count(&twice, &current)
+        };
+        let outcome = images();
+        (outcome, m.stats().nodes)
+    };
+
+    let mut enough = 1 << 8;
+    while attempt(enough, 1).0.is_err() {
+        enough *= 2;
+        assert!(enough < 1 << 24);
+    }
+    let expected = attempt(enough, 1).0;
+    assert!(expected.is_ok());
+    let short = enough / 2;
+    for threads in [1, 2, 8] {
+        let (outcome, nodes) = attempt(short, threads);
+        assert!(nodes <= short, "{nodes} nodes held at {threads} threads");
+        if threads == 8 {
+            assert_eq!(outcome, Err(BddError::NodeBudgetExceeded { budget: short }));
+        } else {
+            assert!(outcome.is_err() || outcome == expected);
+        }
+        for factor in [1, 2, 4, 32] {
+            let (outcome, nodes) = attempt(enough * factor, threads);
+            assert_eq!(outcome, expected, "{threads} threads, {factor} times");
+            assert!(
+                nodes <= enough * factor,
+                "{nodes} nodes at {threads} threads"
+            );
+        }
+    }
+}
+
 /// A memory estimate plans the collection threshold and the cache; explicit
 /// settings win, and results do not depend on either.
 fn memory_estimate<M: BddManager>() -> Result<(), BddError> {
@@ -530,6 +594,11 @@ macro_rules! backend_tests {
             #[test]
             fn images_equal_their_definition() {
                 assert_eq!(images::<$manager>(), Ok(()));
+            }
+
+            #[test]
+            fn image_threads_share_the_node_budget() {
+                image_budget::<$manager>();
             }
 
             #[test]

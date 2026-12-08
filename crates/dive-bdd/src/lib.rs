@@ -270,6 +270,8 @@ pub enum BddError {
     TooManyVariables,
     /// A transferred node list is malformed.
     InvalidPredicate(&'static str),
+    /// The system did not start a thread for an image.
+    ThreadUnavailable,
     /// A bug in this crate.
     Internal(&'static str),
 }
@@ -291,6 +293,7 @@ impl fmt::Display for BddError {
             Self::ForeignHandle => f.write_str("BDD handle belongs to another manager"),
             Self::TooManyVariables => f.write_str("too many BDD variables"),
             Self::InvalidPredicate(reason) => write!(f, "invalid predicate: {reason}"),
+            Self::ThreadUnavailable => f.write_str("the system did not start an image thread"),
             Self::Internal(reason) => write!(f, "internal BDD error: {reason}"),
         }
     }
