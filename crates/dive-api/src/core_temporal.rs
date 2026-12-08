@@ -87,9 +87,14 @@ pub(crate) struct CaptureWidth {
 /// pool ([`dive_runtime::capture::pool_sequential`]) is captured inline with
 /// one worker, exactly as `--workers 1` captures it, instead of being refused.
 /// Runtime names in a proved fixed startup domain keep the requested width
-/// off the pool.
+/// off the pool. `--sequential` captures inline with one worker at any
+/// requested width, as it does on a safety check.
 pub(crate) fn capture_width(options: &CheckOptions, prepared: &Prepared) -> CaptureWidth {
-    let requested = options.workers.max(1);
+    let requested = if options.sequential {
+        1
+    } else {
+        options.workers.max(1)
+    };
     let model = &prepared.model;
     if requested == 1
         || (fixed_name_domain(prepared) && dive_runtime::capture::runtime_names_only(model))

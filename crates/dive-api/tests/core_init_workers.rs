@@ -179,6 +179,62 @@ fn a_multiworker_temporal_report_gives_the_reason_for_its_serial_phases_in_both_
 }
 
 #[test]
+fn sequential_captures_a_temporal_check_inline_at_any_requested_width() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/user/examples");
+    let check = |workers, sequential, compat_tlc| {
+        check_file(&CheckRequest {
+            file: examples.join("Counter.tla"),
+            config: Some(examples.join("CounterTemporal.cfg")),
+            workers: Some(workers),
+            sequential,
+            seed: Some(7),
+            fp: Some(0),
+            compat_tlc,
+            ..CheckRequest::default()
+        })
+        .expect("finite check")
+    };
+    for compat_tlc in [false, true] {
+        let inline = check(8, true, compat_tlc);
+        let json = inline.to_json();
+        assert_eq!(json["check_kind"], "temporal", "{json}");
+        assert_eq!(json["verdict"], "liveness-violation", "{json}");
+        assert_eq!(
+            json["options"]["workers"],
+            serde_json::json!({
+                "requested": 8, "used": 1, "sequential": true,
+                "reason": "--sequential requested inline checking", "chaos": null,
+            }),
+            "{json}"
+        );
+        // No width reaches source expansion, so the width note is left out.
+        assert!(json["core"]["temporal_workers"].is_null(), "{json}");
+        let human = inline.render_human();
+        assert!(
+            human
+                .lines()
+                .next()
+                .is_some_and(|header| header.ends_with("8 worker(s) requested, 1 used")),
+            "{human}"
+        );
+        assert!(
+            human.contains("--sequential requested inline checking"),
+            "{human}"
+        );
+        assert!(!human.contains("Worker width applies"), "{human}");
+
+        // The result is the one of the requested width and of one worker.
+        for (workers, sequential) in [(8, false), (1, false), (1, true)] {
+            let other = check(workers, sequential, compat_tlc).to_json();
+            for field in ["verdict", "statistics", "property", "counterexample"] {
+                assert_eq!(other[field], json[field], "{field} at {workers}");
+            }
+            assert_eq!(other["options"]["workers"]["sequential"], sequential);
+        }
+    }
+}
+
+#[test]
 fn conditional_diagnostics_preserve_source_order_and_membership_demand() {
     let dir = std::env::temp_dir().join(format!("dive-ordered-prints-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("private directory");
