@@ -5,6 +5,19 @@ are in git history.
 
 ## Unreleased
 
+## 0.2.1
+
+A maintenance release of 0.2.0. Checking behaviour, reports and performance are unchanged.
+
+### Fixed
+
+- `cargo install dive-cli --locked` and the release archives now build with `serde_json` 1.0.157 instead of 1.0.151. This picks up the fixes for [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html) (a `RawValue` read from a map skipped JSON validation), [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html) (parsing a deeply nested `Value` could overflow the stack) and [RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659.html) (a `bool` map key could produce an error message that is not valid UTF-8).
+
+### Changed
+
+- The repository is now [jeffreykentjr/dive](https://github.com/jeffreykentjr/dive). The crates.io pages, crate READMEs and release download URLs point there; links to the previous location redirect.
+- The licence names Jeffrey Kent as the copyright holder. The terms are unchanged.
+
 ## 0.2.0
 
 ### Highlights
