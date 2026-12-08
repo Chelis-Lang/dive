@@ -67,6 +67,11 @@ Reason: one thread evaluates Init and commits graph rows in discovery order, so 
 
 Neither appears for one requested worker or for a safety check. See [workers and stores](checking.md#workers-and-stores).
 
+`--sequential` builds the behavior graph inline at any requested width, as it
+does on a safety check. The report says `"used": 1` and `"sequential": true`
+with the reason `--sequential requested inline checking`, and leaves out the
+width note.
+
 In an ordinary Core JSON report, `core.metrics.liveness.analysis_ms` measures
 elapsed milliseconds per serial analysis phase. `atoms` covers labeling states
 and edges, including fairness predicates. `product` covers product-graph

@@ -15,6 +15,11 @@ scripts/symbolic/package-worker.sh target/release/examples/symbolic_input \
 
 Flags and report formats may change before 0.3.
 
+The `symbolic_input` helper prints the JSON form of
+`dive_api::symbolic::SymbolicInput`. A Rust caller builds the same document
+in process with `dive_api::symbolic::export` or `export_file`, and the
+finite-induction reports with `dive_api::symbolic::finite::FiniteQuestion`.
+
 Use `dive check --strategy symbolic` from such a checkout when a finite TLA+
 model has many combinations of the same few fields. It can search the complete
 reachable set, check a new invariant against that set, or prove safety by
