@@ -61,6 +61,37 @@ def controls(dive, exporter, directory):
         assert states[0]["values"]["x"] == {"model": first}, (domain, states)
 
 
+# Every assignment is an initial state and twelve of them violate Same. The
+# compiled search reports the first violating initial row.
+GRID = r"""---- MODULE HashGrid ----
+CONSTANT Colors
+VARIABLES x, y
+TypeOK == x \in Colors /\ y \in Colors
+Init == x \in Colors /\ y \in Colors
+Next == UNCHANGED <<x, y>>
+Same == x = y
+====
+"""
+GRID_CFG = "CONSTANT Colors = {a, b, c, d}\nINIT Init\nNEXT Next\nINVARIANTS TypeOK Same\n"
+
+
+def compiled(dive, exporter, directory):
+    folder = Path(directory)
+    module, config = folder / "HashGrid.tla", folder / "HashGrid.cfg"
+    module.write_text(GRID)
+    config.write_text(GRID_CFG)
+    rows = []
+    for seed in (1, 2, 3):
+        result = subprocess.run([*checker(), module, config, "--dive", dive, "--exporter", exporter,
+                                 "--type-invariant", "TypeOK", "--compiled"], capture_output=True, text=True,
+                                check=False, env={**os.environ, "PYTHONHASHSEED": str(seed)})
+        assert result.returncode == 1, (result.returncode, result.stdout, result.stderr)
+        row = json.loads(result.stdout)
+        rows.append({key: value for key, value in row.items() if not key.endswith("seconds")})
+    assert rows[0] == rows[1] == rows[2], rows
+    assert rows[0]["trace_validated"] and rows[0]["witness_strategy"] == "compiled", rows[0]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dive", type=Path, default=Path("target/release/dive"))
@@ -68,6 +99,7 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="dive-symbolic-hash-order-") as directory:
         controls(args.dive.resolve(), args.exporter.resolve(), directory)
+        compiled(args.dive.resolve(), args.exporter.resolve(), directory)
 
 
 if __name__ == "__main__":
