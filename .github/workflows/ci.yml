@@ -14,8 +14,8 @@ name: ci
 # newer push to main cancels an older run: the newest main contains it.
 #
 # Hosted CI runs once per merge-ready head (ADR 0166): a draft PR skips both
-# gates, and its `No AI authorship markers` check fails until the PR is
-# marked ready for review, which runs everything.
+# gates and its run stays green; marking the PR ready for review runs
+# everything.
 
 on:
   push:
@@ -64,13 +64,13 @@ jobs:
             # New branch, force push, or manual run: scan full history.
             scripts/check-ai-markers.sh all "$SHA"
           fi
-      - name: Require a ready pull request
-        # Drafts skip the gates below; this keeps a draft head from showing
-        # every required check as passed.
+      - name: Note a draft pull request
+        # Drafts skip the gates below. The run stays green so a draft push
+        # does not send a failure notification; GitHub does not merge a
+        # draft, and marking it ready runs every required check on the head.
         if: ${{ github.event.pull_request.draft }}
         run: |
-          echo "::error::Draft pull requests do not run CI; mark it ready for review to run the required checks."
-          exit 1
+          echo "::notice::Draft pull request: the gates were skipped. Mark it ready for review to run the required checks."
 
   workspace-gate:
     # Required check name; must match `cargo xtask protect-main`.
