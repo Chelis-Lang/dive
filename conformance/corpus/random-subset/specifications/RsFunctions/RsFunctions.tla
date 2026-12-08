@@ -1,7 +1,7 @@
 ---- MODULE RsFunctions ----
 \* Probe: a draw from a function set, a record set and a product, which TLC
 \* indexes without enumerating them.
-EXTENDS Naturals, FiniteSets, Randomization
+EXTENDS Naturals, FiniteSets, Randomization, TLC
 VARIABLES f, r, t
 Node == 0..2
 Init == /\ f \in RandomSubset(3, [Node -> 0..2])

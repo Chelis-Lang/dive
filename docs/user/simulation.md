@@ -390,6 +390,7 @@ A constant definition draws once at start-up. A configured `C <- Pick` names
 
 Each state of a trace document lists the values its step drew under
 `draws`, and the document lists what start-up drew under `startup_draws`.
+A `dive check` counterexample lists its steps' draws the same way.
 Validation evaluates each argument itself and accepts a recorded value only
 if the operator can return it, without enumerating the set: for
 `RandomSubset(k, S)`, a set of `min(k, Cardinality(S))` members of `S`. A

@@ -1,7 +1,7 @@
 ---- MODULE RsSetForms ----
 \* Probe: draws from sets TLC holds in other forms: a powerset, a filtered
 \* set, a union, a mapped set and an enumerated set.
-EXTENDS Naturals, FiniteSets, Randomization
+EXTENDS Naturals, FiniteSets, Randomization, TLC
 VARIABLES a, b, c, d, e
 Init == /\ a \in RandomSubset(3, SUBSET (1..4))
         /\ b \in RandomSubset(2, {i \in 1..20 : i % 3 = 1})

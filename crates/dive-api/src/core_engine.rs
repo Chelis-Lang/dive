@@ -1888,6 +1888,11 @@ pub(crate) fn counterexample(
             values.extend(partial.iter().flatten().cloned());
             None
         };
+        let draws = t
+            .draws
+            .iter()
+            .map(|&h| to_value(&mut heap, model, h, ctx))
+            .collect::<Result<Vec<_>, _>>()?;
         let (label, action) = match t.action {
             None => ("<Initial predicate>".to_owned(), None),
             Some(i) => {
@@ -1913,6 +1918,7 @@ pub(crate) fn counterexample(
             } else {
                 None
             },
+            draws,
         });
     }
     Ok(dive_runtime::Counterexample { states })

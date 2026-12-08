@@ -1,7 +1,7 @@
 ---- MODULE RsActions ----
 \* Probe: two actions draw from the one stream of the expanded state, in
 \* TLC's order of the disjuncts.
-EXTENDS Naturals, FiniteSets, Randomization
+EXTENDS Naturals, FiniteSets, Randomization, TLC
 VARIABLES x, y
 Init == x = 1 /\ y = 1
 Next == \/ x' \in RandomSubset(1, 1..6) /\ y' = y

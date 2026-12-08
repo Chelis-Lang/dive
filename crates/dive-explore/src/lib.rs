@@ -2205,7 +2205,21 @@ fn reconstruct(
         }
     };
     if let Some((action, values)) = end.last {
-        states.push(TraceState { action, values });
+        let draws = trace::last_draws(
+            plan,
+            store,
+            config.opts,
+            config.warn,
+            &states,
+            action,
+            &values,
+        )
+        .map_err(|e| e.message().to_owned())?;
+        states.push(TraceState {
+            action,
+            values,
+            draws,
+        });
     }
     Ok(states)
 }

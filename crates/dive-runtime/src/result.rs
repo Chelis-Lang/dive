@@ -381,6 +381,10 @@ pub struct TraceState {
     /// Structured terminal bindings, kept separate from complete state values.
     /// `None` entries are unassigned, never ordinary TLA values.
     pub partial: Option<PartialState>,
+    /// What `RandomElement` and the `Randomization` operators drew for the
+    /// step into the state, in order: hints for the independent validator,
+    /// which checks each against its own evaluation.
+    pub draws: Vec<Value>,
 }
 
 /// The observed incomplete candidate and the action that actually emitted it.

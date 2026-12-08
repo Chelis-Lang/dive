@@ -302,7 +302,7 @@ fn subset_draws_match_the_pinned_tlc_and_replay() {
         }
         models += 1;
     }
-    assert_eq!(models, 11);
+    assert_eq!(models, 13);
 }
 
 /// What a search does not draw stays a named refusal: a draw in a state
@@ -339,6 +339,133 @@ fn subset_draws_outside_init_and_next_refuse_by_name() {
             assert!(
                 report["message"].as_str().is_some_and(|m| m.contains(word)),
                 "{name}: {report:#}"
+            );
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// The independent validation of `document` against `spec`.
+fn validation(spec: &Path, compat_tlc: bool, document: &Value) -> dive_api::trace::Validation {
+    let model = dive_api::trace::SpecModel::load(
+        spec,
+        &spec.with_extension("cfg"),
+        &dive_api::trace::TraceOptions {
+            compat_tlc,
+            run: Some((0, 0)),
+            ..Default::default()
+        },
+    )
+    .expect("trace model");
+    let trace = dive_api::trace::TraceDoc::from_json(document).expect("trace document");
+    model.validate(&trace).validation
+}
+
+/// A counterexample whose steps drew carries each step's draws, so the
+/// independent validator confirms it when the draw is not the direct
+/// right-hand side of an assignment: bound by `LET`, or the argument of
+/// another operator. The record carries no trust. A changed state is invalid
+/// whatever the record says, and where the validator cannot try every result
+/// itself (`BigLet`), a forged or missing record leaves the trace
+/// unvalidated, never valid.
+#[test]
+fn a_counterexample_records_its_draws_for_independent_validation() {
+    use dive_api::trace::Validation;
+    let dir = std::env::temp_dir().join(format!("dive-core-random-draws-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("private directory");
+    let head = "EXTENDS Naturals, Randomization, TLC\nVARIABLES x, n\nInit == x = 1 /\\ n = 0\n";
+    for (name, next, per_step, complete) in [
+        (
+            "DrawLet",
+            "LET s == RandomSubset(2, 1..6) IN x' \\in s /\\ n' = n + 1",
+            1,
+            true,
+        ),
+        (
+            "DrawNested",
+            "x' = RandomElement(RandomSubset(2, 1..6)) /\\ n' = n + 1",
+            2,
+            true,
+        ),
+        (
+            "BigLet",
+            "LET s == RandomSubset(3, 1..40) IN x' \\in s /\\ n' = n + 1",
+            1,
+            false,
+        ),
+    ] {
+        let spec = dir.join(format!("{name}.tla"));
+        std::fs::write(
+            &spec,
+            format!("---- MODULE {name} ----\n{head}Next == {next}\nInv == n < 3\n====\n"),
+        )
+        .expect("module");
+        std::fs::write(
+            spec.with_extension("cfg"),
+            "INIT Init\nNEXT Next\nINVARIANT Inv\n",
+        )
+        .expect("config");
+        for compat in [false, true] {
+            let wide = run(&spec, compat, 0, 4);
+            let report = run(&spec, compat, 0, 1);
+            assert_eq!(
+                report["counterexample"]["trace"], wide["counterexample"]["trace"],
+                "{name}: {wide:#}"
+            );
+            assert_eq!(
+                report["verdict"], "invariant-violation",
+                "{name}: {report:#}"
+            );
+            let document = report["counterexample"]["trace"].clone();
+            let states = document["states"].as_array().expect("states");
+            assert_eq!(states.len(), 4, "{name}: {document:#}");
+            assert!(states[0].get("draws").is_none(), "{name}: {document:#}");
+            for state in &states[1..] {
+                assert_eq!(
+                    state["draws"].as_array().map(Vec::len),
+                    Some(per_step),
+                    "{name}: {document:#}"
+                );
+            }
+            assert_eq!(
+                validation(&spec, compat, &document),
+                Validation::Valid,
+                "{name}: {document:#}"
+            );
+
+            // A state no draw gives, with the record kept.
+            let mut changed = document.clone();
+            changed["states"][2]["values"]["x"] = Value::from(99);
+            let outcome = validation(&spec, compat, &changed);
+            assert!(!outcome.is_valid(), "{name}: {outcome:?}");
+            assert_eq!(
+                matches!(outcome, Validation::Invalid(_)),
+                complete,
+                "{name}: {outcome:?}"
+            );
+
+            // A forged record that would give that state.
+            changed["states"][2]["draws"][0] = serde_json::json!({"set": [98, 99]});
+            if per_step == 2 {
+                changed["states"][2]["draws"][1] = Value::from(99);
+            }
+            let outcome = validation(&spec, compat, &changed);
+            assert!(!outcome.is_valid(), "{name}: {outcome:?}");
+            assert_eq!(
+                matches!(outcome, Validation::Invalid(_)),
+                complete,
+                "{name}: {outcome:?}"
+            );
+
+            // A forged record beside the reported states proves nothing
+            // either way: the states alone decide.
+            let mut forged = document.clone();
+            forged["states"][2]["draws"][0] = serde_json::json!({"set": [98, 99]});
+            let outcome = validation(&spec, compat, &forged);
+            assert_eq!(outcome.is_valid(), complete, "{name}: {outcome:?}");
+            assert!(
+                !matches!(outcome, Validation::Invalid(_)),
+                "{name}: {outcome:?}"
             );
         }
     }

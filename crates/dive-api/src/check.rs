@@ -2304,6 +2304,7 @@ fn trace_doc(
     };
     let mut states = Vec::with_capacity(recorded.len());
     let mut labels = Vec::with_capacity(recorded.len());
+    let mut draws = Vec::with_capacity(recorded.len());
     for (i, s) in recorded.iter().enumerate() {
         if s.partial.is_some() {
             if i + 1 != recorded.len() || !matches!(ending, Ending::PartialNext { .. }) {
@@ -2319,6 +2320,12 @@ fn trace_doc(
             m.insert(name.clone(), dive_trace::value_json::to_json(v, ctx)?);
         }
         states.push(m);
+        draws.push(
+            s.draws
+                .iter()
+                .map(|v| dive_trace::value_json::to_json(v, ctx))
+                .collect::<Result<Vec<_>, _>>()?,
+        );
         labels.push(if i == 0 {
             None
         } else {
@@ -2327,6 +2334,9 @@ fn trace_doc(
                 location: Some(s.label.clone()),
             })
         });
+    }
+    if draws.iter().all(Vec::is_empty) {
+        draws.clear();
     }
     let doc = dive_trace::TraceDoc {
         variables: r.var_names.clone(),
@@ -2338,7 +2348,7 @@ fn trace_doc(
         properties: Vec::new(),
         concrete_closure: false,
         witnesses: Vec::new(),
-        draws: Vec::new(),
+        draws,
         startup_draws: Vec::new(),
         run: None,
     };

@@ -19,6 +19,8 @@ its draws, so agreeing counts mean the same draws. The pinned oracle is
 | RsSetOfSubsets | `RandomSetOfSubsets` in `Init` and `Next` |
 | RsViolation | an invariant violation after three `\in` draws |
 | RsEqualViolation | an invariant violation after three `=` draws |
+| RsLetViolation | an invariant violation after three members of a `LET`-bound draw |
+| RsNestedViolation | an invariant violation after three `RandomElement(RandomSubset(..))` draws |
 
 Under `--compat=tlc` dive agrees with every golden. The default profile draws
 from dive's own streams (D-002 in `docs/tlc-differences.md`), so the counts
