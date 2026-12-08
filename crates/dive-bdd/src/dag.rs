@@ -4,12 +4,43 @@
 //! use an explicit stack, so their depth is not limited by the thread stack.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
 
 use num_bigint::BigUint;
 use num_traits::One;
 
 use crate::predicate::{PredicateNode, PredicateNodes};
 use crate::{BddError, Var};
+
+/// A multiplicative hash for node identifiers, which are already distinct
+/// small integers; the default `SipHash` costs more than the walks it serves.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_u64(u64::from(byte));
+        }
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.write_u64(u64::from(value));
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.0 = (self.0.rotate_left(5) ^ value)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            .rotate_left(26);
+    }
+}
+
+pub(crate) type IdMap<K, V> = HashMap<K, V, BuildHasherDefault<IdHasher>>;
+type IdSet<K> = HashSet<K, BuildHasherDefault<IdHasher>>;
 
 /// Marks a variable without a position in a variable list.
 pub(crate) const ABSENT: u32 = u32::MAX;
@@ -35,7 +66,7 @@ pub(crate) trait Dag {
 
 /// Visit every decision node below `root` once, as a regular edge.
 fn for_each_node<D: Dag>(dag: &D, root: D::Edge, mut visit: impl FnMut(u32)) -> usize {
-    let mut seen = HashSet::new();
+    let mut seen = IdSet::default();
     let mut stack = vec![dag.regular(root)];
     while let Some(edge) = stack.pop() {
         let Some((var, low, high)) = dag.expand(edge) else {
@@ -111,8 +142,8 @@ pub(crate) fn sat_count<D: Dag>(
     table: &[u32],
     width: u32,
 ) -> Result<BigUint, BddError> {
-    let mut memo: HashMap<u64, (u32, BigUint)> = HashMap::new();
-    let below = |memo: &HashMap<u64, (u32, BigUint)>, edge: D::Edge, start: u32| {
+    let mut memo: IdMap<u64, (u32, BigUint)> = IdMap::default();
+    let below = |memo: &IdMap<u64, (u32, BigUint)>, edge: D::Edge, start: u32| {
         let node = dag.regular(edge);
         let (level, count) = if dag.expand(node).is_none() {
             (width, BigUint::one())
@@ -166,9 +197,9 @@ pub(crate) fn export<D: Dag>(
     roots: &[D::Edge],
     table: &[u32],
 ) -> Result<PredicateNodes, BddError> {
-    let mut ids: HashMap<u64, i64> = HashMap::new();
+    let mut ids: IdMap<u64, i64> = IdMap::default();
     let mut nodes = Vec::new();
-    let reference = |ids: &HashMap<u64, i64>, edge: D::Edge| {
+    let reference = |ids: &IdMap<u64, i64>, edge: D::Edge| {
         let node = dag.regular(edge);
         let id = if dag.expand(node).is_none() {
             1

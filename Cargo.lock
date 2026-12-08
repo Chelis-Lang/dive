@@ -253,6 +253,7 @@ dependencies = [
  "num-traits",
  "oxidd",
  "proptest",
+ "serde",
  "serde_json",
 ]
 

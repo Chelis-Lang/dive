@@ -23,13 +23,19 @@ use oxidd::{
 };
 
 use crate::dag::{self, Dag};
-use crate::{BddError, BddManager, BddNode, CancelHook, Config, PredicateNodes, Stats, Var};
+use crate::{
+    BddError, BddManager, BddNode, CancelHook, Config, ImageAction, PredicateNodes, Stats, Var,
+};
 
 /// Node-store capacity without a budget. oxidd reserves the store up front
 /// and touches it as nodes are created.
 const DEFAULT_CAPACITY: usize = 1 << 26;
 const DEFAULT_CACHE_LOG2: u8 = 22;
 const MIN_GC_TRIGGER: usize = 1 << 20;
+/// Planning sizes for a memory estimate: a node with its unique-table slot,
+/// and a computed-cache entry.
+const NODE_BYTES: usize = 24;
+const CACHE_ENTRY_BYTES: usize = 32;
 
 /// oxidd's stored diagram, seen through this crate's traversal interface.
 struct View<'a, M>(&'a M);
@@ -228,6 +234,35 @@ impl OxiddManager {
         self.alloc(result)
     }
 
+    /// The sorted variable-number pairs of a renaming.
+    fn renaming_key(&self, pairs: &[(Var, Var)]) -> Result<Vec<(u32, u32)>, BddError> {
+        let mut key = pairs
+            .iter()
+            .map(|&(from, to)| Ok((self.number(from)?, self.number(to)?)))
+            .collect::<Result<Vec<_>, BddError>>()?;
+        key.sort_unstable();
+        if let Some(pair) = key.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+            return Err(BddError::DuplicateVariable(
+                self.names[pair[0].0 as usize].clone(),
+            ));
+        }
+        Ok(key)
+    }
+
+    /// Keep oxidd's substitution for the renaming `key`.
+    fn register_renaming(&mut self, key: &[(u32, u32)]) -> Result<(), BddError> {
+        if !self.renames.contains_key(key) {
+            let targets = key
+                .iter()
+                .map(|&(_, to)| self.variable(to))
+                .collect::<Result<Vec<_>, _>>()?;
+            let sources = key.iter().map(|&(from, _)| from).collect::<Vec<_>>();
+            self.renames
+                .insert(key.to_vec(), Subst::new(sources, targets));
+        }
+        Ok(())
+    }
+
     /// The conjunction of the variables `numbers`, oxidd's variable set.
     fn var_set(&mut self, numbers: &[u32]) -> Result<BCDDFunction, BddError> {
         if let Some(cube) = self.cubes.get(numbers) {
@@ -270,9 +305,9 @@ impl BddManager for OxiddManager {
         let budget = config.node_budget.unwrap_or(DEFAULT_CAPACITY);
         let cache = 1usize
             << config
-                .cache_log2
-                .unwrap_or(DEFAULT_CACHE_LOG2)
+                .planned_cache_log2(CACHE_ENTRY_BYTES, DEFAULT_CACHE_LOG2)
                 .clamp(10, 30);
+        let gc_threshold = config.planned_gc_threshold(NODE_BYTES, MIN_GC_TRIGGER);
         let manager = oxidd::bcdd::new_manager(budget, cache, 1);
         let (top, bottom) = manager.with_manager_exclusive(|manager| {
             manager.add_vars(count);
@@ -288,11 +323,8 @@ impl BddManager for OxiddManager {
             renames: HashMap::new(),
             cancel: config.cancel,
             budget,
-            gc_trigger: config
-                .gc_threshold
-                .unwrap_or(MIN_GC_TRIGGER)
-                .min(budget - budget / 8),
-            gc_threshold: config.gc_threshold.unwrap_or(MIN_GC_TRIGGER),
+            gc_trigger: gc_threshold.min(budget - budget / 8),
+            gc_threshold,
             peak: 0,
             gc_runs: 0,
         })
@@ -386,26 +418,9 @@ impl BddManager for OxiddManager {
 
     fn rename(&mut self, f: &OxiddBdd, pairs: &[(Var, Var)]) -> Result<OxiddBdd, BddError> {
         let f = self.function(f)?;
-        let mut key = pairs
-            .iter()
-            .map(|&(from, to)| Ok((self.number(from)?, self.number(to)?)))
-            .collect::<Result<Vec<_>, BddError>>()?;
-        key.sort_unstable();
-        if let Some(pair) = key.windows(2).find(|pair| pair[0].0 == pair[1].0) {
-            return Err(BddError::DuplicateVariable(
-                self.names[pair[0].0 as usize].clone(),
-            ));
-        }
+        let key = self.renaming_key(pairs)?;
         self.run(|this| {
-            if !this.renames.contains_key(&key) {
-                let targets = key
-                    .iter()
-                    .map(|&(_, to)| this.variable(to))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let sources = key.iter().map(|&(from, _)| from).collect::<Vec<_>>();
-                this.renames
-                    .insert(key.clone(), Subst::new(sources, targets));
-            }
+            this.register_renaming(&key)?;
             match this.renames.get(&key) {
                 Some(substitution) => this.substitute(f, substitution),
                 None => Err(BddError::Internal("renaming not registered")),
@@ -508,6 +523,86 @@ impl BddManager for OxiddManager {
                 .collect::<Vec<_>>();
             dag::export(&View(manager), &edges, &table)
         })
+    }
+
+    fn image(
+        &mut self,
+        states: &OxiddBdd,
+        actions: &[ImageAction<OxiddBdd>],
+        threads: usize,
+    ) -> Result<OxiddBdd, BddError> {
+        let threads = threads.min(actions.len());
+        if threads <= 1 {
+            return crate::image_on_this_thread(self, states, actions);
+        }
+        // oxidd's manager is shared between threads: each thread computes
+        // the images of every `threads`-th action with oxidd's own
+        // operations, and the unions are joined here.
+        let states = self.function(states)?.clone();
+        let mut plan = Vec::with_capacity(actions.len());
+        for action in actions {
+            let mut parts = Vec::with_capacity(action.parts.len());
+            for part in &action.parts {
+                let key = self.renaming_key(&part.rename)?;
+                self.register_renaming(&key)?;
+                let numbers = self.numbers(&part.quantify)?;
+                let cube = self.var_set(&numbers)?;
+                parts.push((self.function(&part.relation)?.clone(), cube, key));
+            }
+            plan.push((self.function(&action.guard)?.clone(), parts));
+        }
+        if self.cancel.as_ref().is_some_and(|cancel| cancel()) {
+            return Err(BddError::Cancelled);
+        }
+        if self.node_count() >= self.gc_trigger {
+            self.collect();
+        }
+        let full = BddError::NodeBudgetExceeded {
+            budget: self.budget,
+        };
+        let (plan, renames, states, full) = (&plan, &self.renames, &states, &full);
+        let unions: Vec<Result<Option<BCDDFunction>, BddError>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..threads)
+                .map(|worker| {
+                    scope.spawn(move || {
+                        let mut union: Option<BCDDFunction> = None;
+                        for (guard, parts) in plan.iter().skip(worker).step_by(threads) {
+                            let mut image = states.and(guard).map_err(|_| full.clone())?;
+                            for (relation, cube, key) in parts {
+                                let renaming = renames
+                                    .get(key)
+                                    .ok_or(BddError::Internal("renaming not registered"))?;
+                                image = image
+                                    .apply_exists(BooleanOperator::And, relation, cube)
+                                    .and_then(|product| product.substitute(renaming))
+                                    .map_err(|_| full.clone())?;
+                            }
+                            union = Some(match union {
+                                None => image,
+                                Some(union) => union.or(&image).map_err(|_| full.clone())?,
+                            });
+                        }
+                        Ok(union)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| {
+                    handle
+                        .join()
+                        .unwrap_or(Err(BddError::Internal("image worker panicked")))
+                })
+                .collect()
+        });
+        let mut result = self.bottom.clone();
+        for union in unions {
+            if let Some(union) = union? {
+                result = self.alloc(result.or(&union))?;
+            }
+        }
+        self.peak = self.peak.max(self.node_count());
+        Ok(OxiddBdd(result))
     }
 
     fn stats(&self) -> Stats {

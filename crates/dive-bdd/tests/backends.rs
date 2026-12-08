@@ -15,8 +15,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use dive_bdd::{
-    BddError, BddManager, Config, NativeManager, PREDICATE_FORMAT, PredicateNode, PredicateNodes,
-    Var,
+    BddError, BddManager, Config, ImageAction, ImagePart, NativeManager, PREDICATE_FORMAT,
+    PredicateNode, PredicateNodes, Var,
 };
 use num_bigint::BigUint;
 
@@ -330,6 +330,125 @@ fn deep_order<M: BddManager>() -> Result<(), BddError> {
     Ok(())
 }
 
+/// One part that sets bit `target` to `value`, a function of current bits.
+fn assign<M: BddManager>(
+    m: &mut M,
+    target: usize,
+    value: &M::Bdd,
+) -> Result<ImagePart<M::Bdd>, BddError> {
+    let next = m.var(var(2 * target + 1))?;
+    Ok(ImagePart {
+        relation: m.equiv(&next, value)?,
+        quantify: vec![var(2 * target)],
+        rename: vec![(var(2 * target + 1), var(2 * target))],
+    })
+}
+
+/// `BddManager::image` by its definition, one operation at a time.
+fn image_by_definition<M: BddManager>(
+    m: &mut M,
+    states: &M::Bdd,
+    actions: &[ImageAction<M::Bdd>],
+) -> Result<M::Bdd, BddError> {
+    let mut result = m.constant(false);
+    for action in actions {
+        let mut image = m.and(states, &action.guard)?;
+        for part in &action.parts {
+            let product = m.and_exists(&image, &part.relation, &part.quantify)?;
+            image = m.rename(&product, &part.rename)?;
+        }
+        result = m.or(&result, &image)?;
+    }
+    Ok(result)
+}
+
+/// Images on one and several threads, and of clustered actions, equal the
+/// definition on every layer of a search that collects garbage constantly.
+fn images<M: BddManager>() -> Result<(), BddError> {
+    const BITS: usize = 6;
+    let mut m: M = numbered(2 * BITS, config().with_gc_threshold(16));
+    let bit = |m: &mut M, index: usize| m.var(var(2 * (index % BITS)));
+    let mut actions = Vec::new();
+    for i in 0..BITS {
+        // Flip bit i when its neighbour is set.
+        let (own, guard) = (bit(&mut m, i)?, bit(&mut m, i + 1)?);
+        let flipped = m.not(&own)?;
+        actions.push(ImageAction {
+            guard,
+            parts: vec![assign(&mut m, i, &flipped)?],
+        });
+    }
+    // Two parts that do not interact: clustering joins them.
+    let (b0, b3) = (bit(&mut m, 0)?, bit(&mut m, 3)?);
+    let (n0, n3) = (m.not(&b0)?, m.not(&b3)?);
+    actions.push(ImageAction {
+        guard: m.constant(true),
+        parts: vec![assign(&mut m, 0, &n0)?, assign(&mut m, 3, &n3)?],
+    });
+    // The second part reads what the first wrote: it must stay a second step.
+    let (b1, b2) = (bit(&mut m, 1)?, bit(&mut m, 2)?);
+    actions.push(ImageAction {
+        guard: m.or(&b1, &b2)?,
+        parts: vec![assign(&mut m, 1, &b2)?, assign(&mut m, 2, &b1)?],
+    });
+    // A renaming that does not keep the order: bit 5's next value lands on
+    // bit 0, above everything else in the result.
+    let next5 = m.var(var(11))?;
+    actions.push(ImageAction {
+        guard: m.constant(true),
+        parts: vec![ImagePart {
+            relation: m.equiv(&next5, &b0)?,
+            quantify: vec![var(0)],
+            rename: vec![(var(11), var(0))],
+        }],
+    });
+    let clustered = m.cluster(&actions, 1 << 10)?;
+    assert_eq!(clustered[BITS].parts.len(), 1);
+    assert_eq!(clustered[BITS + 1].parts.len(), 2);
+    assert!(clustered.iter().all(|action| m.is_true(&action.guard)));
+
+    let literals: Vec<(Var, bool)> = (0..BITS).map(|i| (var(2 * i), i == 0)).collect();
+    let mut reached = m.cube(&literals)?;
+    let mut frontier = reached.clone();
+    let mut layers = 0;
+    while !m.is_false(&frontier) {
+        let expected = image_by_definition(&mut m, &frontier, &actions)?;
+        for threads in [1, 2, 3, 16] {
+            assert_eq!(m.image(&frontier, &actions, threads)?, expected);
+            assert_eq!(m.image(&frontier, &clustered, threads)?, expected);
+        }
+        let unseen = m.not(&reached)?;
+        frontier = m.and(&expected, &unseen)?;
+        reached = m.or(&reached, &frontier)?;
+        layers += 1;
+    }
+    assert!(layers > 3);
+    let current: Vec<Var> = (0..BITS).map(|i| var(2 * i)).collect();
+    assert!(m.sat_count(&reached, &current)? > 8u8.into());
+    assert!(m.stats().gc_runs > 0);
+    Ok(())
+}
+
+/// A memory estimate plans the collection threshold and the cache; explicit
+/// settings win, and results do not depend on either.
+fn memory_estimate<M: BddManager>() -> Result<(), BddError> {
+    let mut sizes = Vec::new();
+    for config in [
+        Config::default(),
+        Config::default().with_memory_estimate(1 << 20),
+        Config::default()
+            .with_memory_estimate(1 << 30)
+            .with_gc_threshold(64)
+            .with_cache_log2(12),
+    ] {
+        let mut m: M = numbered(24, config.with_node_budget(1 << 16));
+        let f = mirrored(&mut m, 10)?;
+        sizes.push(m.dag_size(&f)?);
+    }
+    assert!(sizes.windows(2).all(|pair| pair[0] == pair[1]));
+    Ok(())
+}
+
 fn on_stack(bytes: usize, test: fn() -> Result<(), BddError>) {
     let outcome = std::thread::Builder::new()
         .stack_size(bytes)
@@ -378,6 +497,16 @@ macro_rules! backend_tests {
             #[test]
             fn argument_errors_are_reported() {
                 assert_eq!(argument_errors::<$manager>(), Ok(()));
+            }
+
+            #[test]
+            fn images_equal_their_definition() {
+                assert_eq!(images::<$manager>(), Ok(()));
+            }
+
+            #[test]
+            fn memory_estimate_changes_no_result() {
+                assert_eq!(memory_estimate::<$manager>(), Ok(()));
             }
 
             #[test]

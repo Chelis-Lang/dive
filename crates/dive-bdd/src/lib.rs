@@ -132,6 +132,8 @@ pub struct Config {
     pub cache_log2: Option<u8>,
     /// Nodes in use below which garbage is never collected.
     pub gc_threshold: Option<usize>,
+    /// Memory the manager may plan to use, in bytes.
+    pub memory_estimate: Option<usize>,
 }
 
 impl Config {
@@ -192,6 +194,45 @@ impl Config {
     }
 }
 
+impl Config {
+    /// Plan for about `bytes` of memory, as CUDD's `max_memory` does: half
+    /// for decision nodes before garbage is first collected and up to a third
+    /// for the computed cache. Collecting garbage also discards the computed
+    /// results that mention it, so a manager with room to keep its garbage
+    /// repeats less work. [`with_gc_threshold`](Self::with_gc_threshold) and
+    /// [`with_cache_log2`](Self::with_cache_log2) take precedence.
+    ///
+    /// ```
+    /// let config = dive_bdd::Config::default().with_memory_estimate(512 << 20);
+    /// assert_eq!(config.memory_estimate, Some(512 << 20));
+    /// ```
+    #[must_use]
+    pub fn with_memory_estimate(mut self, bytes: usize) -> Self {
+        self.memory_estimate = Some(bytes);
+        self
+    }
+
+    /// Nodes in use below which garbage is not collected, for a back end
+    /// that spends `node_bytes` on a node and its unique-table slot.
+    pub(crate) fn planned_gc_threshold(&self, node_bytes: usize, default: usize) -> usize {
+        self.gc_threshold
+            .or_else(|| self.memory_estimate.map(|bytes| bytes / 2 / node_bytes))
+            .unwrap_or(default)
+            .max(16)
+    }
+
+    /// Base-2 logarithm of the largest computed cache, for a back end that
+    /// spends `entry_bytes` on an entry.
+    pub(crate) fn planned_cache_log2(&self, entry_bytes: usize, default: u8) -> u8 {
+        self.cache_log2
+            .or_else(|| {
+                let entries = self.memory_estimate? / 3 / entry_bytes;
+                u8::try_from(entries.checked_ilog2()?).ok()
+            })
+            .unwrap_or(default)
+    }
+}
+
 impl fmt::Debug for Config {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Config")
@@ -199,6 +240,7 @@ impl fmt::Debug for Config {
             .field("cancel", &self.cancel.is_some())
             .field("cache_log2", &self.cache_log2)
             .field("gc_threshold", &self.gc_threshold)
+            .field("memory_estimate", &self.memory_estimate)
             .finish()
     }
 }
@@ -317,6 +359,50 @@ pub struct Stats {
 
 /// A satisfying assignment: one value for each requested variable, in order.
 pub type Assignment = Vec<(Var, bool)>;
+
+/// One conjunct of an action's partitioned transition relation.
+///
+/// Applying it to a state set is
+/// `rename(and_exists(states, relation, quantify), rename)`.
+///
+/// ```
+/// use dive_bdd::{BddManager, Config, ImagePart, NativeManager, Var};
+///
+/// # fn main() -> Result<(), dive_bdd::BddError> {
+/// let mut m = NativeManager::from_order(["x", "x_next"], Config::default())?;
+/// let (x, xn) = (Var::new(0), Var::new(1));
+/// let part = ImagePart { relation: m.var(xn)?, quantify: vec![x], rename: vec![(xn, x)] };
+/// assert_eq!(part.quantify.len(), part.rename.len());
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone, Debug)]
+pub struct ImagePart<B> {
+    /// The relation over current and next bits.
+    pub relation: B,
+    /// The current bits the relation rewrites.
+    pub quantify: Vec<Var>,
+    /// `(next, current)` pairs applied after quantification.
+    pub rename: Vec<(Var, Var)>,
+}
+
+/// One action of a transition system: a guard over current bits and the
+/// parts of its relation, applied in order.
+///
+/// ```
+/// use dive_bdd::{BddManager, Config, ImageAction, NativeManager};
+///
+/// let m = NativeManager::from_order(["x"], Config::default()).unwrap();
+/// let stutter = ImageAction { guard: m.constant(true), parts: Vec::new() };
+/// assert!(stutter.parts.is_empty());
+/// ```
+#[derive(Clone, Debug)]
+pub struct ImageAction<B> {
+    /// States in which the action is enabled.
+    pub guard: B,
+    /// The conjuncts of the relation, in application order.
+    pub parts: Vec<ImagePart<B>>,
+}
 
 /// A BDD manager over a fixed variable order.
 ///
@@ -525,6 +611,125 @@ pub trait BddManager: Sized {
     /// that is not in `bits`.
     fn export_nodes(&self, bits: &[Var], roots: &[&Self::Bdd]) -> Result<PredicateNodes, BddError>;
 
+    /// The union over `actions` of the successors of `states`:
+    ///
+    /// ```text
+    /// result = false
+    /// for action in actions:
+    ///     image = states and action.guard
+    ///     for part in action.parts:
+    ///         image = rename(and_exists(image, part.relation, part.quantify), part.rename)
+    ///     result = result or image
+    /// ```
+    ///
+    /// The actions are independent, so a back end may compute their images
+    /// on up to `threads` threads; the result is the same function for every
+    /// thread count. The provided implementation is the loop above on the
+    /// calling thread.
+    ///
+    /// # Errors
+    ///
+    /// A budget, cancellation, unknown-variable or foreign-handle error.
+    ///
+    /// ```
+    /// use dive_bdd::{BddManager, Config, ImageAction, ImagePart, NativeManager, Var};
+    ///
+    /// # fn main() -> Result<(), dive_bdd::BddError> {
+    /// let mut m = NativeManager::from_order(["x", "x_next"], Config::default())?;
+    /// let (x, xn) = (Var::new(0), Var::new(1));
+    /// let (fx, fxn) = (m.var(x)?, m.var(xn)?);
+    /// let flip = ImageAction {
+    ///     guard: m.constant(true),
+    ///     parts: vec![ImagePart { relation: m.xor(&fx, &fxn)?, quantify: vec![x], rename: vec![(xn, x)] }],
+    /// };
+    /// let off = m.not(&fx)?;
+    /// assert_eq!(m.image(&off, &[flip], 1)?, fx);
+    /// # Ok(())
+    /// # }
+    /// ```
+    fn image(
+        &mut self,
+        states: &Self::Bdd,
+        actions: &[ImageAction<Self::Bdd>],
+        threads: usize,
+    ) -> Result<Self::Bdd, BddError> {
+        let _ = threads;
+        image_on_this_thread(self, states, actions)
+    }
+
+    /// Rewrite `actions` into fewer, larger steps with the same images.
+    ///
+    /// Consecutive parts of an action are conjoined, and their variables
+    /// quantified and renamed together, when no later part of the group
+    /// reads or writes a variable an earlier one writes: applying such parts
+    /// one after another equals applying their conjunction once. The guard
+    /// is conjoined into the first part. A conjunction of more than
+    /// `node_limit` nodes is not formed, so a relation that is partitioned
+    /// because its conjunction is large stays partitioned.
+    ///
+    /// # Errors
+    ///
+    /// A budget, cancellation or foreign-handle error.
+    ///
+    /// ```
+    /// use dive_bdd::{BddManager, Config, ImageAction, ImagePart, NativeManager, Var};
+    ///
+    /// # fn main() -> Result<(), dive_bdd::BddError> {
+    /// let mut m = NativeManager::from_order(["x", "x_next", "y", "y_next"], Config::default())?;
+    /// let v = |index| Var::new(index);
+    /// let (x, xn, y, yn) = (m.var(v(0))?, m.var(v(1))?, m.var(v(2))?, m.var(v(3))?);
+    /// let swap = ImageAction {
+    ///     guard: m.constant(true),
+    ///     parts: vec![
+    ///         ImagePart { relation: m.xor(&x, &xn)?, quantify: vec![v(0)], rename: vec![(v(1), v(0))] },
+    ///         ImagePart { relation: m.xor(&y, &yn)?, quantify: vec![v(2)], rename: vec![(v(3), v(2))] },
+    ///     ],
+    /// };
+    /// let clustered = m.cluster(std::slice::from_ref(&swap), 1 << 10)?;
+    /// assert_eq!(clustered[0].parts.len(), 1);
+    /// let both = m.and(&x, &y)?;
+    /// assert_eq!(m.image(&both, &clustered, 1)?, m.image(&both, &[swap], 1)?);
+    /// # Ok(())
+    /// # }
+    /// ```
+    fn cluster(
+        &mut self,
+        actions: &[ImageAction<Self::Bdd>],
+        node_limit: usize,
+    ) -> Result<Vec<ImageAction<Self::Bdd>>, BddError> {
+        let mut clustered = Vec::with_capacity(actions.len());
+        for action in actions {
+            let mut parts: Vec<ImagePart<Self::Bdd>> = Vec::with_capacity(action.parts.len());
+            for part in &action.parts {
+                let merged = match parts.last() {
+                    Some(group) if independent(self, group, part)? => {
+                        let relation = self.and(&group.relation, &part.relation)?;
+                        (self.dag_size(&relation)? <= node_limit).then_some(relation)
+                    }
+                    _ => None,
+                };
+                match (merged, parts.last_mut()) {
+                    (Some(relation), Some(group)) => {
+                        group.relation = relation;
+                        group.quantify.extend_from_slice(&part.quantify);
+                        group.rename.extend_from_slice(&part.rename);
+                    }
+                    _ => parts.push(part.clone()),
+                }
+            }
+            let mut guard = action.guard.clone();
+            if let Some(first) = parts.first_mut() {
+                let relation = self.and(&guard, &first.relation)?;
+                if self.dag_size(&relation)? <= node_limit {
+                    first.relation = relation;
+                    guard = self.constant(true);
+                }
+            }
+            clustered.push(ImageAction { guard, parts });
+        }
+        Ok(clustered)
+    }
+
     /// Decision nodes held, the peak, and the collection count.
     fn stats(&self) -> Stats;
 
@@ -572,6 +777,90 @@ pub trait BddManager: Sized {
     /// is not in `care`.
     fn pick_iter(&self, f: &Self::Bdd, care: &[Var]) -> Result<PickIter<'_, Self>, BddError> {
         PickIter::new(self, f, care)
+    }
+}
+
+/// [`BddManager::image`] with the trait's own operations, one action after
+/// another.
+pub(crate) fn image_on_this_thread<M: BddManager>(
+    manager: &mut M,
+    states: &M::Bdd,
+    actions: &[ImageAction<M::Bdd>],
+) -> Result<M::Bdd, BddError> {
+    let mut union = Union::default();
+    for action in actions {
+        let mut image = manager.and(states, &action.guard)?;
+        for part in &action.parts {
+            let product = manager.and_exists(&image, &part.relation, &part.quantify)?;
+            image = manager.rename(&product, &part.rename)?;
+        }
+        union.push(manager, image)?;
+    }
+    union.finish(manager)
+}
+
+/// Whether applying `group` and then `part` equals applying their
+/// conjunction: `part` neither reads nor writes what `group` writes.
+fn independent<M: BddManager>(
+    manager: &M,
+    group: &ImagePart<M::Bdd>,
+    part: &ImagePart<M::Bdd>,
+) -> Result<bool, BddError> {
+    let written = |var: &Var| {
+        group.quantify.contains(var)
+            || group
+                .rename
+                .iter()
+                .any(|(from, to)| from == var || to == var)
+    };
+    Ok(!(manager.support(&part.relation)?.iter().any(written)
+        || part.quantify.iter().any(written)
+        || part
+            .rename
+            .iter()
+            .any(|(from, to)| written(from) || written(to))))
+}
+
+/// A disjunction of many functions, joined as a balanced tree: a function is
+/// joined with one that already covers as many, as a binary counter carries.
+/// Joining each new function to the running result instead would walk the
+/// growing result once per function.
+pub(crate) struct Union<B> {
+    /// Partial unions with the number of functions each covers.
+    pending: Vec<(B, u32)>,
+}
+
+impl<B> Default for Union<B> {
+    fn default() -> Self {
+        Self {
+            pending: Vec::new(),
+        }
+    }
+}
+
+impl<B: Clone> Union<B> {
+    pub(crate) fn push<M: BddManager<Bdd = B>>(
+        &mut self,
+        manager: &mut M,
+        mut function: B,
+    ) -> Result<(), BddError> {
+        let mut rank = 0;
+        while let Some((other, _)) = self.pending.pop_if(|(_, other)| *other == rank) {
+            function = manager.or(&other, &function)?;
+            rank += 1;
+        }
+        self.pending.push((function, rank));
+        Ok(())
+    }
+
+    pub(crate) fn finish<M: BddManager<Bdd = B>>(mut self, manager: &mut M) -> Result<B, BddError> {
+        let Some((mut result, _)) = self.pending.pop() else {
+            return Ok(manager.constant(false));
+        };
+        while let Some((other, _)) = self.pending.pop() {
+            result = manager.or(&other, &result)?;
+        }
+        Ok(result)
     }
 }
 

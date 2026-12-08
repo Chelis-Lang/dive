@@ -1022,3 +1022,32 @@ verification, set-domain refinement, layer reuse under `--recheck`,
 counterexample reconstruction and induction are engine work outside it.
 EWD998 is exported from its source-specific benchmark
 (`--ewd998-nodes N`); its temporal checks are likewise outside the fixture.
+
+### Replay on the Rust back ends
+
+`crates/dive-bdd/examples/replay` runs the same schedule on either back end of
+`dive-bdd` and prints the same report, with `engine`, `peak_nodes`, `gc_runs`
+and the time spent in images, layer checks and node counts.
+
+```sh
+export CARGO_TARGET_DIR=target
+cargo run --release -p dive-bdd --features oxidd --example replay -- \
+    scripts/symbolic/fixtures/replay-tiny.json --backend native --follow
+```
+
+Both back ends store CUDD's canonical diagram, so every expected number is
+checked, per-layer node counts included. The manager plans its memory from the
+fixture's `engine.memory_estimate`, the figure the exporting engine gave CUDD.
+Options that change the operations but no result:
+
+| Option | Effect |
+|---|---|
+| `--cluster NODES` | `BddManager::cluster`: conjoin each action's guard and its independent partitions once, at load, into relations of at most `NODES` nodes, and quantify and rename their bits together. |
+| `--threads N` | Compute the images of a layer's actions on `N` threads (`BddManager::image`). |
+| `--layers retain\|export\|drop` | Keep each frontier as a handle, as a node list outside the manager, or not at all. The default follows `schedule.retain_layers`. |
+| `--memory-estimate BYTES` | Plan for another amount of memory; 0 keeps the manager's small defaults. |
+
+`scripts/perf/scale/replay-race.sh FIXTURE-DIRECTORY SUMMARY.json` races
+`replay_reference.py` against the Rust replay over a ladder of fixtures, one
+pinned process at a time, and writes a compact summary with each engine's
+ratio to CUDD. Its header lists the engine names and environment variables.
