@@ -293,9 +293,21 @@ fn check_configured_inner(
         plan,
         compile_time,
     } = prepared;
+    // The analysis sees the width the capture runs at, so `--sequential`
+    // takes the one-worker analysis path at any requested width. Reports
+    // keep `options` and its requested width.
+    let analysis = CheckOptions {
+        workers: workers.min(options.workers.max(1)),
+        ..options.clone()
+    };
+    let analysis = if options.sequential {
+        &analysis
+    } else {
+        options
+    };
     let mut graph_check = match GraphCheck::prepare(
         &model,
-        options,
+        analysis,
         configuration.limits,
         configuration.acceptance,
         configuration.graph_labels,
@@ -332,7 +344,7 @@ fn check_configured_inner(
         Ok(true) => Some(crate::core_native_graph::SourceRowSetup {
             ir: ir.clone(),
             config: config.clone(),
-            options: options.clone(),
+            options: analysis.clone(),
             limits: configuration.limits,
             graph_labels: configuration.graph_labels,
         }),

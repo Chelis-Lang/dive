@@ -234,6 +234,47 @@ fn sequential_captures_a_temporal_check_inline_at_any_requested_width() {
     }
 }
 
+/// The temporal analysis sees the inline width too: a model whose error
+/// class depends on the one-worker row program gives the `--workers 1`
+/// result under `--sequential` at eight requested workers.
+#[test]
+fn sequential_takes_the_one_worker_temporal_analysis_at_any_requested_width() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fairness-primary");
+    for compat_tlc in [false, true] {
+        let check = |workers, sequential| {
+            let report = check_file(&CheckRequest {
+                file: fixtures.join("RowActionBeforeState.tla"),
+                config: Some(fixtures.join("RowActionBeforeState.cfg")),
+                workers: Some(workers),
+                sequential,
+                seed: Some(7),
+                fp: Some(0),
+                compat_tlc,
+                ..CheckRequest::default()
+            })
+            .expect("finite check");
+            (report.exit_code(), report.to_json())
+        };
+        let (one_exit, one) = check(1, false);
+        let (exit, inline) = check(8, true);
+        assert_eq!(exit, one_exit, "{inline}");
+        for field in [
+            "verdict",
+            "tlc",
+            "message",
+            "statistics",
+            "property",
+            "counterexample",
+        ] {
+            assert_eq!(inline[field], one[field], "{field}: {inline}");
+        }
+        let workers = &inline["options"]["workers"];
+        assert_eq!(workers["requested"], 8, "{workers}");
+        assert_eq!(workers["used"], 1, "{workers}");
+        assert_eq!(workers["sequential"], true, "{workers}");
+    }
+}
+
 #[test]
 fn conditional_diagnostics_preserve_source_order_and_membership_demand() {
     let dir = std::env::temp_dir().join(format!("dive-ordered-prints-{}", std::process::id()));
