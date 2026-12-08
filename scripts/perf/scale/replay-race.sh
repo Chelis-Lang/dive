@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Race decision-diagram back ends on symbolic replay fixtures and write one
+# Race dive-bdd against Python/CUDD on symbolic replay fixtures and write one
 # compact JSON summary. One process at a time, pinned with taskset, best of
 # three for a run under a minute and a single run above.
 #
@@ -8,10 +8,10 @@
 # FIXTURE-DIRECTORY holds RUNG.json files written by replay-fixtures.sh.
 # Environment:
 #   RUNGS       rungs to run (default: the headline ladder below)
-#   ENGINES     engines to run (default "cudd native oxidd"). An engine is
+#   ENGINES     engines to run (default "cudd native"). An engine is
 #                 cudd             scripts/symbolic/replay_reference.py --follow
 #                 cudd-drop        the same with --drop-layers
-#                 native, oxidd    the Rust replay with --follow --cluster NODES
+#                 native           the Rust replay with --follow --cluster NODES
 #                 NAME-plain       the Rust replay with --follow alone: the
 #                                  fixture's schedule operation for operation
 #                 NAME-drop        NAME with --layers drop
@@ -27,7 +27,7 @@
 #   PY          Python with scripts/symbolic/requirements.txt
 #               (default target/symbolic-python/bin/python)
 #   REPLAY      the replay example (default target/release/examples/replay,
-#               built with the oxidd feature when missing)
+#               built when missing)
 #   SUMMARIZE   when set, run nothing: summarize the runs WORK already holds,
 #               so that passes over different engines share one summary
 #   NOTE        free text stored in the summary, such as how busy the host was
@@ -40,7 +40,7 @@ root=$(cd "$(dirname "$0")/../../.." && pwd)
 fixtures=$(realpath "$1")
 summary=$(realpath -m "$2")
 rungs=${RUNGS:-kvs-medium kvs-small kvs-large kvs-2tx-7 kvs-3tx-4 tcommit-64 tcommit-128 tcommit-160 ewd998-3 ewd998-4 emergency-f3 emergency-full emergency-local-1}
-engines=${ENGINES:-cudd native oxidd}
+engines=${ENGINES:-cudd native}
 cpus=${CPUS:-2,3,4,5,6,7,8,9}
 cluster=${CLUSTER:-10000}
 memory_max=${MEMORY_MAX:-24G}
@@ -51,7 +51,7 @@ replay=${REPLAY:-$root/target/release/examples/replay}
 needs_rust=0
 for engine in $engines; do [[ $engine == cudd* ]] || needs_rust=1; done
 if [[ $needs_rust == 1 && ! -x $replay ]]; then
-    (cd "$root" && CARGO_TARGET_DIR=target cargo build --release --locked -p dive-bdd --features oxidd --example replay)
+    (cd "$root" && CARGO_TARGET_DIR=target cargo build --release --locked -p dive-bdd --example replay)
 fi
 
 cap=()
@@ -73,7 +73,7 @@ command_for() {
         command=("$py" "$root/scripts/symbolic/replay_reference.py" "$fixture" --follow)
     elif [[ $engine == cudd-drop ]]; then
         command=("$py" "$root/scripts/symbolic/replay_reference.py" "$fixture" --follow --drop-layers)
-    elif [[ $name != native && $name != oxidd ]]; then
+    elif [[ $name != native ]]; then
         return 1
     else
         command=("$replay" "$fixture" --backend "$name" --follow)

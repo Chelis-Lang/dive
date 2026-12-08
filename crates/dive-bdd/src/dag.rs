@@ -1,6 +1,6 @@
-//! Read-only algorithms shared by the back ends.
+//! Read-only algorithms over a stored diagram.
 //!
-//! Each back end exposes its stored diagram through [`Dag`]; the walks here
+//! A back end exposes its stored diagram through [`Dag`]; the walks here
 //! use an explicit stack, so their depth is not limited by the thread stack.
 
 use std::collections::{HashMap, HashSet};

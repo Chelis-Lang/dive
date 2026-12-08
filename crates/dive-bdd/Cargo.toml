@@ -10,14 +10,9 @@ homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
-[features]
-# The OxiDD back end, kept optional until the back-end decision is final.
-oxidd = ["dep:oxidd"]
-
 [dependencies]
 num-bigint.workspace = true
 num-traits.workspace = true
-oxidd = { workspace = true, optional = true }
 
 [dev-dependencies]
 proptest.workspace = true

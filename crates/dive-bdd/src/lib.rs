@@ -1,20 +1,18 @@
 //! Binary decision diagrams for dive's symbolic checker.
 //!
 //! The crate offers one interface, [`BddManager`], over a fixed variable
-//! order, and two back ends behind it:
+//! order, and its implementation, [`NativeManager`], written for dive: a node
+//! arena with a unique table, complement edges, a computed cache and
+//! mark-and-sweep collection at operation boundaries. Its operations run on
+//! an explicit stack, so the number of variable levels never threatens the
+//! thread stack.
 //!
-//! - [`NativeManager`], written for dive: a node arena with a unique table,
-//!   complement edges, a computed cache and mark-and-sweep collection at
-//!   operation boundaries. Its operations run on an explicit stack, so the
-//!   number of variable levels never threatens the thread stack.
-//! - `OxiddManager` (cargo feature `oxidd`), a wrapper around the
-//!   [oxidd](https://oxidd.net) complement-edge BDD.
-//!
-//! Both store the same canonical diagram as CUDD: one terminal (true), and a
+//! It stores the same canonical diagram as CUDD: one terminal (true), and a
 //! complement bit that may sit on a low edge or a root but never on a high
 //! edge. A function therefore has the same nodes, the same
 //! [`dag_size`](BddManager::dag_size) and the same
-//! [`finite-state-predicate-v1`](PredicateNodes) export in every back end.
+//! [`finite-state-predicate-v1`](PredicateNodes) export as in the Python
+//! checker.
 //!
 //! Every operation that can create nodes returns a [`BddError`] instead of
 //! growing past the configured [node budget](Config::with_node_budget) or
@@ -48,8 +46,6 @@
 
 mod dag;
 mod native;
-#[cfg(feature = "oxidd")]
-mod oxidd_backend;
 mod predicate;
 
 use std::fmt;
@@ -59,8 +55,6 @@ use std::sync::Arc;
 use num_bigint::BigUint;
 
 pub use native::{NativeBdd, NativeManager};
-#[cfg(feature = "oxidd")]
-pub use oxidd_backend::{OxiddBdd, OxiddManager};
 pub use predicate::{PREDICATE_FORMAT, PredicateNode, PredicateNodes};
 
 /// A decision variable, identified by its position in the manager's order.

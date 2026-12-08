@@ -1,6 +1,6 @@
-# 0167: A pure-Rust BDD back end for symbolic proofs
+# 0167: An in-house pure-Rust BDD engine for symbolic proofs
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-08
 
 ## Context
@@ -33,17 +33,16 @@ run under memory limits of 0.5 to 2.5 GiB.
    above, with a node budget, a cancellation hook, an exact `BigUint` model
    count and import/export of the predicate node list. Every operation that
    can create nodes is fallible.
-2. **Two back ends sit behind the trait until the owner rules on the verdict
-   below.**
-   - `NativeManager`, in-house and safe: node arena, unique table, complement
-     edges in CUDD's canonical form, computed cache, mark-and-sweep collection
-     between operations, and an explicit-stack interpreter instead of
-     recursion.
-   - `OxiddManager`, the `oxidd` crate's complement-edge BDD, behind the cargo
-     feature `oxidd` (MIT OR Apache-2.0; `default-features = false` with
-     `manager-index`, `bcdd`, `apply-cache-direct-mapped`).
-3. **The back end is chosen on these criteria**, measured by replaying the
-   headline proof models against today's Python/CUDD run:
+2. **The back end is the in-house `NativeManager`** (owner ruling,
+   2026-12-08): safe Rust with no dependency beyond `num-bigint`. It has a
+   node arena, a unique table, complement edges in CUDD's canonical form, a
+   computed cache, mark-and-sweep collection between operations, and an
+   explicit-stack interpreter instead of recursion.
+3. **It was chosen over the `oxidd` crate's complement-edge BDD on these
+   criteria**, measured by replaying the headline proof models against the
+   Python/CUDD run. Both candidates sat behind the trait for the race; oxidd
+   has since been removed from the crate, and its columns below are the
+   evidence for the choice.
    - identical state counts and identical node counts for every transferred
      predicate;
    - wall time at most 1.5 times Python/CUDD;
@@ -57,14 +56,14 @@ run under memory limits of 0.5 to 2.5 GiB.
 
 ## Evidence before the race
 
-Both back ends pass the same tests: random programs over at most 12 variables
-against truth tables for every operation, the back ends against each other
-(same sizes, same exported node lists), exact counts at 200 and 1,024
+Both candidates passed the same tests: random programs over at most 12
+variables against truth tables for every operation, the candidates against
+each other (same sizes, same exported node lists), exact counts at 200 and 1,024
 variables, node budget, cancellation, and 2,048 levels. A fixture written by
 `induction.encode` on CUDD is imported and re-exported byte for byte with
 CUDD's `dag_size` and the Python checker's state counts.
 
-What oxidd lacks and the wrapper adds: support, DAG size, a model count over a
+What oxidd lacked and its wrapper added: support, DAG size, a model count over a
 chosen variable list and the predicate export (this crate's own walks over
 oxidd's nodes); rename (oxidd's general substitution with variables as
 replacements). Cancellation is only polled between oxidd operations, and its
@@ -101,7 +100,7 @@ to five, more than the choice of back end did.
 
 `crates/dive-bdd/examples/replay` runs the reachability schedule of a
 `dive-symbolic-replay-v1` fixture (`docs/developer/symbolic-preview.md`) on
-either back end, and `scripts/symbolic/replay_reference.py` runs it on CUDD.
+`dive-bdd`, and `scripts/symbolic/replay_reference.py` runs it on CUDD.
 The fixtures are exported from the Python engine's own checks of the
 KeyValueStore, transaction-commit, EWD998 and EmergencyCall ladders. Every
 run below reproduced the engine's verdict, distinct and generated counts,
@@ -164,9 +163,8 @@ held, garbage included.
 
 ### What the time went on
 
-All of these leave every result identical. They sit behind `BddManager`, so
-the port gets them from either back end; the one-pass product is the in-house
-engine's own.
+All of these leave every result identical, and they sit behind `BddManager`.
+The one-pass product was the in-house engine's alone.
 
 - **Memory plan** (`Config::with_memory_estimate`). A collection discards the
   computed results that mention a reclaimed node, and the next layer asks for
@@ -207,7 +205,7 @@ engine's own.
 ### Threads
 
 `BddManager::image` computes the images of a layer's actions on several
-threads. oxidd's manager is shared between threads. The in-house engine gives
+threads. oxidd's manager was shared between threads. The in-house engine gives
 each thread a private manager holding the actions, copies the source set in,
 and merges the unions pairwise. That is as fast as the shared manager or
 faster at eight threads, and costs memory: up to 1.75 times CUDD's peak RSS
@@ -239,7 +237,7 @@ has no four-thread run.
 
 ## Verdict
 
-Both back ends meet the count and wall-time criteria on every rung, at one
+Both candidates met the count and wall-time criteria on every rung, at one
 thread: the in-house engine takes 0.02 to 0.56 of the Python/CUDD wall time
 and oxidd 0.04 to 0.46. KVS Large replays in 6.4 s against 32 s, and
 EmergencyCall local-3 in 678 s against 1,436 s (199 s on eight threads).
@@ -249,27 +247,22 @@ The in-house engine also meets the memory criterion on every rung: 0.23 to
 TCommit 64 and 128, and 1.5 to 3.4 on the small rungs, where its reserved
 node store dominates.
 
-**Recommendation: the in-house engine, with images on worker managers as an
-option.** At one thread it is faster than oxidd on KeyValueStore, TCommit and
+**The in-house engine, with images on worker managers as an option.** At one
+thread it is faster than oxidd on KeyValueStore, TCommit and
 EWD998 and 14 to 22% slower on EmergencyCall; it uses less memory
 everywhere, can be cancelled inside an operation and adds no dependency. On
 eight threads it matches or beats oxidd on every rung but KVS Large and
-TCommit 128, and is over the memory criterion on four of the eight. A unique
-table and computed cache that threads share would bring those back under
-it; the oxidd column shows the memory that takes, and the in-house engine's
-explicit task stack allows it without recursion.
+TCommit 128, and is over the memory criterion on four of the eight.
 
-Dropping oxidd from the crate takes:
+**Known next step: a unique table and computed cache that image threads
+share.** Private worker managers are what put eight threads over the memory
+criterion. The oxidd column shows the memory a shared manager takes, and the
+in-house engine's explicit task stack allows one without recursion.
 
-- `crates/dive-bdd/src/oxidd_backend.rs`, the `oxidd` feature and dependency
-  in `crates/dive-bdd/Cargo.toml`, and `oxidd` in `[workspace.dependencies]`;
-- the 31 crates it adds to `Cargo.lock`, and the `RUSTSEC-2024-0370` entry in
-  `deny.toml`, which exists only for oxidd's derive macros;
-- the oxidd instances of `tests/backends.rs`, `tests/truth_tables.rs` and
-  `tests/replay.rs`, and the `--backend oxidd` arms of the two examples and of
-  `replay-race.sh`. The in-house engine keeps its own truth-table tests and
-  the CUDD-written fixtures; what goes is the second implementation the
-  truth-table test compares it with.
+oxidd left the crate with this decision: its wrapper, the cargo feature, the
+31 crates it added to `Cargo.lock` and the `RUSTSEC-2024-0370` entry in
+`deny.toml`. The truth-table test remains the oracle: random programs
+evaluated by enumeration over at most 12 variables.
 
 ## Consequences
 
@@ -278,5 +271,5 @@ Dropping oxidd from the crate takes:
   the memory limit it runs under as the estimate.
 - The in-house engine is about 2,000 lines of BDD code that dive owns, along
   with its performance.
-- Neither back end reorders variables. If a model needs reordering, this
+- The engine does not reorder variables. If a model needs reordering, this
   decision is reopened.

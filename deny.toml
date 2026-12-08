@@ -4,11 +4,7 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
-ignore = [
-  # Build-time only, through `oxidd-derive`: the optional `oxidd` candidate back
-  # end of `dive-bdd`. Goes away with the verdict of ADR 0167 or an oxidd update.
-  { id = "RUSTSEC-2024-0370", reason = "proc-macro-error is unmaintained; compile-time dependency of the optional oxidd back end (ADR 0167)" },
-]
+ignore = []
 
 [licenses]
 version = 2

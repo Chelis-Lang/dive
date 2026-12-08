@@ -6,12 +6,12 @@
 //! `scripts/symbolic/replay_reference.py`, the same loop on CUDD.
 //!
 //! ```sh
-//! cargo run --release -p dive-bdd --features oxidd --example replay -- \
+//! cargo run --release -p dive-bdd --example replay -- \
 //!     scripts/symbolic/fixtures/replay-tiny.json --backend native --follow
 //! ```
 //!
 //! Options:
-//! - `--backend native|oxidd`
+//! - `--backend native`: the only back end.
 //! - `--follow`: take each layer's source from the fixture.
 //! - `--layers faithful|retain|export|drop`: keep the frontiers as the
 //!   exporting engine did, as handles, as node lists outside the manager, or
@@ -41,7 +41,7 @@ struct Args {
 }
 
 fn usage() -> String {
-    "usage: replay FIXTURE [--backend native|oxidd] [--follow] \
+    "usage: replay FIXTURE [--backend native] [--follow] \
      [--layers faithful|retain|export|drop] [--drop-layers] [--threads N] [--cluster NODES] \
      [--memory-estimate BYTES] [--cache-log2 N] [--gc-threshold NODES] [--node-budget NODES]"
         .to_owned()
@@ -175,10 +175,8 @@ fn main() -> ExitCode {
     };
     let outcome = match args.backend.as_str() {
         "native" => run::<NativeManager>(&args, started),
-        #[cfg(feature = "oxidd")]
-        "oxidd" => run::<dive_bdd::OxiddManager>(&args, started),
         other => {
-            eprintln!("unknown or disabled back end {other}");
+            eprintln!("unknown back end {other}");
             return ExitCode::from(2);
         }
     };

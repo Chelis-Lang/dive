@@ -1023,19 +1023,19 @@ counterexample reconstruction and induction are engine work outside it.
 EWD998 is exported from its source-specific benchmark
 (`--ewd998-nodes N`); its temporal checks are likewise outside the fixture.
 
-### Replay on the Rust back ends
+### Replay on `dive-bdd`
 
-`crates/dive-bdd/examples/replay` runs the same schedule on either back end of
+`crates/dive-bdd/examples/replay` runs the same schedule on
 `dive-bdd` and prints the same report, with `engine`, `peak_nodes`, `gc_runs`
 and the time spent in images, layer checks and node counts.
 
 ```sh
 export CARGO_TARGET_DIR=target
-cargo run --release -p dive-bdd --features oxidd --example replay -- \
-    scripts/symbolic/fixtures/replay-tiny.json --backend native --follow
+cargo run --release -p dive-bdd --example replay -- \
+    scripts/symbolic/fixtures/replay-tiny.json --follow
 ```
 
-Both back ends store CUDD's canonical diagram, so every expected number is
+The engine stores CUDD's canonical diagram, so every expected number is
 checked, per-layer node counts included. The manager plans its memory from the
 fixture's `engine.memory_estimate`, the figure the exporting engine gave CUDD.
 Options that change the operations but no result:

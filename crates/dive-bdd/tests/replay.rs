@@ -1,5 +1,5 @@
 //! The replay harness of `examples/replay` on the small committed fixture,
-//! for every back end and every schedule variant.
+//! for every schedule variant.
 
 #![allow(
     clippy::expect_used,
@@ -116,12 +116,4 @@ fn native_replays_the_tiny_fixture() {
     tiny_fixture_replays::<NativeManager>();
     tampered_expectation_is_named::<NativeManager>();
     violation_is_found::<NativeManager>();
-}
-
-#[cfg(feature = "oxidd")]
-#[test]
-fn oxidd_replays_the_tiny_fixture() {
-    tiny_fixture_replays::<dive_bdd::OxiddManager>();
-    tampered_expectation_is_named::<dive_bdd::OxiddManager>();
-    violation_is_found::<dive_bdd::OxiddManager>();
 }

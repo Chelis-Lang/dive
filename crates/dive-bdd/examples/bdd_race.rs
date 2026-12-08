@@ -1,4 +1,4 @@
-//! Back-end race on synthetic symbolic reachability (not run in CI).
+//! Race against CUDD on synthetic symbolic reachability (not run in CI).
 //!
 //! Builds a transition system the way the symbolic checker does (current and
 //! next bits interleaved, one partitioned relation per action, image by
@@ -8,7 +8,7 @@
 //! `dd`; state counts and the node count of the reached set must be identical.
 //!
 //! ```sh
-//! cargo run --release -p dive-bdd --features oxidd --example bdd_race -- \
+//! cargo run --release -p dive-bdd --example bdd_race -- \
 //!     --backend native --model permutation --size 10
 //! ```
 //!
@@ -249,7 +249,7 @@ fn main() -> ExitCode {
             }
             _ => {
                 eprintln!(
-                    "usage: bdd_race [--backend native|oxidd] [--model permutation|philosophers] \
+                    "usage: bdd_race [--backend native] [--model permutation|philosophers] \
                      [--size N] [--budget NODES] [--gc-threshold NODES] [--cache-log2 N]"
                 );
                 return ExitCode::from(2);
@@ -260,8 +260,6 @@ fn main() -> ExitCode {
     let start = Instant::now();
     let outcome = match backend.as_str() {
         "native" => run::<NativeManager>(&model, size, config),
-        #[cfg(feature = "oxidd")]
-        "oxidd" => run::<dive_bdd::OxiddManager>(&model, size, config),
         other => Err(format!("back end {other} is not built in")),
     };
     let seconds = start.elapsed().as_secs_f64();

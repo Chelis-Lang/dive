@@ -1,4 +1,4 @@
-//! Behaviour every back end must share: exact wide counts, the CUDD-written
+//! Behaviour a back end must have: exact wide counts, the CUDD-written
 //! predicate fixture, node budgets, cancellation, collection and deep orders.
 
 #![allow(
@@ -552,10 +552,6 @@ macro_rules! backend_tests {
 
 // The in-house engine keeps its work on the heap: a 64 KiB stack is enough.
 backend_tests!(native, NativeManager, 64 << 10);
-// oxidd recurses once per level; in a debug build 2,048 levels overflow the
-// 2 MiB stack of a test thread.
-#[cfg(feature = "oxidd")]
-backend_tests!(oxidd, dive_bdd::OxiddManager, 64 << 20);
 
 /// The in-house engine polls the hook inside one long operation.
 #[test]

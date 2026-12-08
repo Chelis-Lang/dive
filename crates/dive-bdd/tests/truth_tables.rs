@@ -1,5 +1,4 @@
-//! Every operation against explicit truth tables over at most 12 variables,
-//! for each back end, and the back ends against each other.
+//! Every operation against explicit truth tables over at most 12 variables.
 //!
 //! A random program builds a pool of functions. The same program runs on
 //! plain truth tables; afterwards each diagram must denote its table, and the
@@ -14,7 +13,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use dive_bdd::{BddError, BddManager, BddNode, Config, NativeManager, PredicateNodes, Var};
+use dive_bdd::{BddError, BddManager, BddNode, Config, NativeManager, Var};
 use num_bigint::BigUint;
 use proptest::prelude::*;
 
@@ -231,21 +230,13 @@ fn models(table: &Table, n: usize) -> Vec<Vec<(Var, bool)>> {
     all
 }
 
-/// What must be identical in every back end.
-#[derive(Debug, PartialEq, Eq)]
-struct Observed {
-    sizes: Vec<usize>,
-    exported: PredicateNodes,
-}
-
-fn check<M: BddManager>(n: usize, ops: &[Op]) -> Result<Observed, BddError> {
+fn check<M: BddManager>(n: usize, ops: &[Op]) -> Result<(), BddError> {
     let expected = reference(n, ops);
     let mut m = manager::<M>(n)?;
     let pool = build(&mut m, n, ops)?;
     let all: Vec<Var> = (0..n).map(var).collect();
     let mut memo = HashMap::new();
     let mut by_table: HashMap<&Table, &M::Bdd> = HashMap::new();
-    let mut sizes = Vec::new();
 
     for (index, (f, table)) in pool.iter().zip(&expected).enumerate() {
         assert_eq!(&*table_of(&m, f, n, &mut memo)?, table, "function {index}");
@@ -286,7 +277,6 @@ fn check<M: BddManager>(n: usize, ops: &[Op]) -> Result<Observed, BddError> {
         let exported = m.export_nodes(&all, &[f])?;
         assert_eq!(exported.nodes.len() + 1, size);
         assert_eq!(m.import_nodes(&all, &exported)?, vec![f.clone()]);
-        sizes.push(size);
     }
 
     // The whole pool as one shared node list, and back.
@@ -301,7 +291,7 @@ fn check<M: BddManager>(n: usize, ops: &[Op]) -> Result<Observed, BddError> {
         assert_eq!(&*table_of(&m, f, n, &mut memo)?, table);
     }
     assert_eq!(build(&mut m, n, ops)?, pool);
-    Ok(Observed { sizes, exported })
+    Ok(())
 }
 
 fn program() -> impl Strategy<Value = (usize, Vec<Op>)> {
@@ -309,18 +299,10 @@ fn program() -> impl Strategy<Value = (usize, Vec<Op>)> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(96))]
+    #![proptest_config(ProptestConfig::with_cases(256))]
 
     #[test]
     fn native_matches_truth_tables((n, ops) in program()) {
-        prop_assert!(check::<NativeManager>(n, &ops).is_ok());
-    }
-
-    #[cfg(feature = "oxidd")]
-    #[test]
-    fn oxidd_matches_truth_tables_and_native((n, ops) in program()) {
-        let native = check::<NativeManager>(n, &ops);
-        prop_assert!(native.is_ok());
-        prop_assert_eq!(check::<dive_bdd::OxiddManager>(n, &ops), native);
+        prop_assert_eq!(check::<NativeManager>(n, &ops), Ok(()));
     }
 }
