@@ -207,40 +207,45 @@ The one-pass product was the in-house engine's alone.
 `BddManager::image` computes the images of a layer's actions on several
 threads. oxidd's manager was shared between threads. The in-house engine gives
 each thread a private manager holding the actions, copies the source set in,
-and merges the unions pairwise. That is as fast as the shared manager or
-faster at eight threads, and costs memory: up to 1.75 times CUDD's peak RSS
-on EmergencyCall local-1, where one thread takes 0.82.
+and merges the unions pairwise. The caller and the workers together stay
+inside the manager's node budget and memory plan: the caller keeps half of
+the planned nodes and cache and the workers share the other half. Every run
+then stays within 1.25 times CUDD's peak RSS, and the threads pay for it:
+each worker has a sixteenth of the cache at eight threads, EmergencyCall
+gains a factor of 2.4 to 2.9, KeyValueStore and TCommit less than 1.5, and
+EWD998 loses.
 
 | Model | Engine | 1 thread s | 4 threads s | 8 threads s | CUDD / 8 threads | RSS MiB at 1, 4, 8 |
 |---|---|---:|---:|---:|---:|---|
-| KVS Large | native | 6.36 | 3.91 | 3.44 | 9.2× | 303, 461, 478 |
+| KVS Large | native | 6.36 | 5.06 | 4.56 | 7.0× | 303, 278, 319 |
 |  | oxidd | 6.44 | 3.19 | 2.73 | 11.7× | 391, 407, 404 |
-| KVS 3 txns, 4 keys | native | 88.9 | 50.6 | 40.0 | 7.4× | 491, 667, 809 |
+| KVS 3 txns, 4 keys | native | 88.9 | 67.8 | 66.2 | 4.4× | 491, 491, 724 |
 |  | oxidd | 134 | 66.8 | 51.8 | 5.7× | 617, 793, 833 |
-| TCommit 128 | native | 4.99 | 2.60 | 2.66 | 57.8× | 416, 436, 446 |
+| TCommit 128 | native | 4.99 | 3.65 | 3.53 | 43.5× | 416, 239, 244 |
 |  | oxidd | 9.02 | 2.98 | 2.45 | 62.7× | 525, 532, 548 |
-| TCommit 160 | native | 10.7 | 8.13 | 7.52 | 76.9× | 478, 472, 485 |
+| TCommit 160 | native | 10.7 | 10.6 | 9.70 | 59.7× | 478, 254, 266 |
 |  | oxidd | 20.8 | 20.1 | 12.2 | 47.4× | 524, 536, 540 |
-| EWD998 4 | native | 45.5 | 41.4 | 39.5 | 3.8× | 951, 1,615, 1,713 |
+| EWD998 4 | native | 45.5 | 48.0 | 79.3 | 1.9× | 951, 1,068, 1,212 |
 |  | oxidd | 49.3 | 43.8 | 41.1 | 3.6× | 1,069, 1,291, 1,260 |
-| EmergencyCall full | native | 75.7 | 37.5 | 33.0 | 4.1× | 964, 1,743, 1,838 |
+| EmergencyCall full | native | 75.7 | 39.7 | 30.5 | 4.4× | 964, 1,035, 1,085 |
 |  | oxidd | 62.2 | 38.5 | 33.0 | 4.1× | 1,150, 1,289, 1,316 |
-| EmergencyCall local-1 | native | 182 | 83.7 | 68.9 | 6.1× | 997, 2,009, 2,122 |
+| EmergencyCall local-1 | native | 182 | 98.4 | 77.0 | 5.5× | 997, 1,232, 1,455 |
 |  | oxidd | 159 | 93.0 | 86.7 | 4.8× | 1,159, 1,452, 1,492 |
-| EmergencyCall local-3 | native | 678 |  | 199 | 7.2× | 1,543, –, 2,687 |
+| EmergencyCall local-3 | native | 678 |  | 231 | 6.2× | 1,543, –, 2,399 |
 |  | oxidd | 575 |  | 301 | 4.8× | 1,873, –, 2,421 |
 
 The layer checks, the frontier and reached-set updates and the node counts
 stay on one thread: about 10 s of EmergencyCall full at any thread count,
 and the in-house engine's copies in and out add to it. EmergencyCall local-3
-has no four-thread run.
+has no four-thread run. The oxidd rows were measured before it left the
+crate.
 
 ## Verdict
 
 Both candidates met the count and wall-time criteria on every rung, at one
 thread: the in-house engine takes 0.02 to 0.56 of the Python/CUDD wall time
 and oxidd 0.04 to 0.46. KVS Large replays in 6.4 s against 32 s, and
-EmergencyCall local-3 in 678 s against 1,436 s (199 s on eight threads).
+EmergencyCall local-3 in 678 s against 1,436 s (231 s on eight threads).
 
 The in-house engine also meets the memory criterion on every rung: 0.23 to
 1.14 of CUDD's peak RSS. oxidd does not: 1.31 to 1.44 on KVS with 7 keys and
@@ -251,13 +256,14 @@ node store dominates.
 thread it is as fast as oxidd or faster on every rung but the three larger
 EmergencyCall ones, where it is 14 to 22% slower; it uses less memory
 everywhere, can be cancelled inside an operation and adds no dependency. On
-eight threads it matches or beats oxidd on every rung but KVS Large and
-TCommit 128, and is over the memory criterion on four of the eight.
+eight threads it stays inside the memory criterion and is faster than oxidd
+on TCommit 160 and EmergencyCall, slower on the other four rungs.
 
-**Known next step: a unique table and computed cache that image threads
-share.** Private worker managers are what put eight threads over the memory
-criterion. The oxidd column shows the memory a shared manager takes, and the
-in-house engine's explicit task stack allows one without recursion.
+**Known next step: a node store and unique table that image threads
+share.** Private worker managers copy the actions and the source set, and
+divide the cache; that is what the threads lose to. The oxidd column shows
+what a shared manager gains, and the in-house engine's explicit task stack
+allows one without recursion.
 
 oxidd left the crate with this decision: its wrapper, the cargo feature, the
 31 crates it added to `Cargo.lock` and the `RUSTSEC-2024-0370` entry in
