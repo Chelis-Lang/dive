@@ -124,6 +124,61 @@ fn temporal_capture_reports_inline_width_only_for_wide_cheap_initial_frontiers()
 }
 
 #[test]
+fn a_multiworker_temporal_report_gives_the_reason_for_its_serial_phases_in_both_outputs() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/user/examples");
+    let check = |config: &str, workers, compat_tlc| {
+        check_file(&CheckRequest {
+            file: examples.join("Counter.tla"),
+            config: Some(examples.join(config)),
+            workers: Some(workers),
+            seed: Some(7),
+            fp: Some(0),
+            compat_tlc,
+            ..CheckRequest::default()
+        })
+        .expect("finite check")
+    };
+    for compat_tlc in [false, true] {
+        let wide = check("CounterTemporal.cfg", 8, compat_tlc);
+        let json = wide.to_json();
+        assert_eq!(json["check_kind"], "temporal", "{json}");
+        assert_eq!(json["verdict"], "liveness-violation", "{json}");
+        assert_eq!(json["options"]["workers"]["requested"], 8);
+        let reason = json["core"]["temporal_workers"]["reason"]
+            .as_str()
+            .expect("reason");
+        assert!(reason.contains("discovery order"), "{reason}");
+        assert!(reason.contains("single-threaded"), "{reason}");
+        let human = wide.render_human();
+        let mut lines = human.lines().skip(1);
+        assert_eq!(
+            lines.next(),
+            Some(
+                "Worker width applies to source expansion. Initial states, ordered commits, temporal analysis and trace validation each use one thread when run."
+            ),
+            "{human}"
+        );
+        assert_eq!(
+            lines.next(),
+            Some(format!("Reason: {reason}.").as_str()),
+            "{human}"
+        );
+
+        // One requested worker and a safety check have nothing to explain.
+        for quiet in [
+            check("CounterTemporal.cfg", 1, compat_tlc),
+            check("Counter.cfg", 8, compat_tlc),
+        ] {
+            let json = quiet.to_json();
+            assert!(json["core"]["temporal_workers"].is_null(), "{json}");
+            let human = quiet.render_human();
+            assert!(!human.contains("Worker width applies"), "{human}");
+            assert!(!human.contains("Reason:"), "{human}");
+        }
+    }
+}
+
+#[test]
 fn conditional_diagnostics_preserve_source_order_and_membership_demand() {
     let dir = std::env::temp_dir().join(format!("dive-ordered-prints-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("private directory");

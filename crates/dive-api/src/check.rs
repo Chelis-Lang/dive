@@ -2070,7 +2070,8 @@ impl CheckReport {
             if self.multiworker_temporal_request() {
                 doc["core"]["temporal_workers"] = json!({
                     "width_applies_to": "source-expansion",
-                    "serial_phases": ["initial-states", "ordered-commit", "temporal-analysis", "trace-validation"]
+                    "serial_phases": ["initial-states", "ordered-commit", "temporal-analysis", "trace-validation"],
+                    "reason": TEMPORAL_SERIAL_REASON,
                 });
             }
             if !core.sample.is_null() {
@@ -2109,6 +2110,7 @@ impl CheckReport {
         );
         if self.multiworker_temporal_request() {
             out.push_str("Worker width applies to source expansion. Initial states, ordered commits, temporal analysis and trace validation each use one thread when run.\n");
+            let _ = writeln!(out, "Reason: {TEMPORAL_SERIAL_REASON}.");
         }
         if !o.eval.host_access.is_empty() {
             let _ = writeln!(
@@ -2539,6 +2541,10 @@ fn periodic_json(checks: dive_liveness::analyze::periodic::Checks) -> Value {
         "exhausted": checks.exhausted, "final_check": checks.final_check,
         "bounds_scope": "capture cumulative; label and product per property per check; no total-run work or byte cap"})
 }
+
+/// Why a multi-worker temporal check on Core runs its serial phases on one
+/// thread: `core.temporal_workers.reason` and the human header.
+const TEMPORAL_SERIAL_REASON: &str = "one thread evaluates Init and commits graph rows in discovery order, so every width gives the one-worker graph; temporal analysis and trace validation are single-threaded";
 
 const TEMPORAL_NOTE: &str = "Bounded short-lasso analysis: TLC-exact lasso selection and periodic timing are not claimed. Only independently validated periodic counterexamples are returned; prefix statistics describe the actual committed boundary.";
 

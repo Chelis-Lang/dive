@@ -170,6 +170,55 @@ fn human_header_names_actual_workers_and_no_engine() -> Result<(), Box<dyn std::
     Ok(())
 }
 
+#[test]
+fn a_multiworker_temporal_check_prints_why_its_serial_phases_use_one_thread()
+-> Result<(), Box<dyn std::error::Error>> {
+    let examples =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/user/examples");
+    let file = examples.join("Counter.tla");
+    let config = examples.join("CounterTemporal.cfg");
+    let (file, config) = (
+        file.to_str().ok_or("non-UTF-8 fixture path")?,
+        config.to_str().ok_or("non-UTF-8 fixture path")?,
+    );
+    let arguments = [
+        "check",
+        file,
+        "--config",
+        config,
+        "--workers=8",
+        "--seed=7",
+        "--fp=0",
+    ];
+    let json = dive(&[&arguments[..], &["--output", "json"]].concat())?;
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout)?;
+    assert_eq!(report["check_kind"], "temporal", "{report}");
+    let reason = report["core"]["temporal_workers"]["reason"]
+        .as_str()
+        .ok_or("missing core.temporal_workers.reason")?;
+    assert!(reason.contains("single-threaded"), "{reason}");
+    let human = String::from_utf8(dive(&arguments)?.stdout)?;
+    let mut lines = human.lines();
+    assert!(
+        lines
+            .next()
+            .is_some_and(|header| header.ends_with("8 worker(s) requested, 8 used")),
+        "{human}"
+    );
+    assert!(
+        lines
+            .next()
+            .is_some_and(|line| line.starts_with("Worker width applies to source expansion.")),
+        "{human}"
+    );
+    assert_eq!(
+        lines.next(),
+        Some(format!("Reason: {reason}.").as_str()),
+        "{human}"
+    );
+    Ok(())
+}
+
 /// Each hidden option, with the feature its refusal names. The listed
 /// `--symmetry-liveness tlc` (the TLC-profile default) is included for its
 /// refused combination with `SYMMETRY` and temporal properties.

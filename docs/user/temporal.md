@@ -56,7 +56,16 @@ This avoids dispatching each small expansion to workers before its ordered
 commit. The JSON report gives the requested and actual width and the reason
 in `options.workers`. The `core.temporal_workers` section of multiworker reports explains the execution policy. `width_applies_to`
 identifies source expansion. `serial_phases` lists the phases that use one
-thread when reached, including ordered commit and temporal analysis. See [workers and stores](checking.md#workers-and-stores).
+thread when reached, including ordered commit and temporal analysis, and
+`reason` says why. The human report prints the same two facts under its header:
+
+```text
+dive check Counter.tla: profile dive, store fingerprint (fp 0), seed 7, 8 worker(s) requested, 8 used
+Worker width applies to source expansion. Initial states, ordered commits, temporal analysis and trace validation each use one thread when run.
+Reason: one thread evaluates Init and commits graph rows in discovery order, so every width gives the one-worker graph; temporal analysis and trace validation are single-threaded.
+```
+
+Neither appears for one requested worker or for a safety check. See [workers and stores](checking.md#workers-and-stores).
 
 In an ordinary Core JSON report, `core.metrics.liveness.analysis_ms` measures
 elapsed milliseconds per serial analysis phase. `atoms` covers labeling states
