@@ -7,14 +7,15 @@ use dive_runtime::capture::CsrCapture;
 
 impl NativeAtoms {
     /// Only the ordinary live explorer promises that every generated original
-    /// in this run was available to the capture.
+    /// in this run was available to the capture. That holds at any worker
+    /// count: the ordered commit delivers each source's emissions to the
+    /// capture exactly as one worker does.
     pub(crate) fn enable_live_emissions(
         &mut self,
         model: &dive_model::Model,
         options: &dive_runtime::CheckOptions,
     ) {
-        self.live_emissions = options.workers == 1
-            && options.profile == dive_eval::Profile::Dive
+        self.live_emissions = options.profile == dive_eval::Profile::Dive
             && options.eval == dive_eval::Options::dive()
             && !model
                 .output

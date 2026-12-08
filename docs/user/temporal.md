@@ -762,8 +762,8 @@ physical row. These paths share an 8 MiB allowance for projected truth keys.
 The `projected_truth` counters distinguish state hits, enabledness hits,
 false generator prefixes, action guard hits and stutters.
 
-For an unrestricted one-worker check in the default profile, Core can answer
-`ENABLED` from the original successors of a fully expanded source. It matches
+For an unrestricted check in the default profile, at any worker count, Core
+can answer `ENABLED` from the original successors of a fully expanded source. It matches
 the whole action definition and its bound argument values. For example, each
 elevator car has its own copy of `OpenElevatorDoors(e)`. For a fairness
 subscript, Core checks whether any original emission of that exact branch

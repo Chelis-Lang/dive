@@ -55,6 +55,23 @@ fn startup_output_keeps_closed_enabledness_on_the_original_evaluator() {
 }
 
 #[test]
+fn closed_emissions_answer_enabledness_at_every_worker_count() {
+    for name in ["Fair", "Holds", "Wide"] {
+        let one = run(name, 1, false, false);
+        let four = run(name, 4, false, false);
+        assert_eq!(four["options"]["workers"]["used"], 4, "{name}: {four}");
+        let atoms = |report: &Value| report["core"]["metrics"]["liveness"]["atoms"].clone();
+        let closed = atoms(&one)["closed_enabled"].clone();
+        assert!(closed["present"].as_u64() > Some(0), "{name}: {one}");
+        assert_eq!(atoms(&four)["closed_enabled"], closed, "{name}: {four}");
+        assert_eq!(atoms(&four)["enabled_evaluations"], 0, "{name}: {four}");
+        for key in ["verdict", "property", "statistics", "counterexample"] {
+            assert_eq!(four[key], one[key], "{name}: {key}");
+        }
+    }
+}
+
+#[test]
 fn capture_budget_stop_retains_actual_periodic_checks() {
     for (tlc, min_states) in [(false, 2), (false, u64::MAX), (true, 2)] {
         for workers in [1, 4] {
