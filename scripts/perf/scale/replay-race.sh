@@ -28,6 +28,8 @@
 #               (default target/symbolic-python/bin/python)
 #   REPLAY      the replay example (default target/release/examples/replay,
 #               built with the oxidd feature when missing)
+#   SUMMARIZE   when set, run nothing: summarize the runs WORK already holds,
+#               so that passes over different engines share one summary
 #   NOTE        free text stored in the summary, such as how busy the host was
 set -eu
 if [[ $# -ne 2 ]]; then
@@ -96,6 +98,7 @@ for rung in $rungs; do
         for run in 1 2 3; do
             out=$work/$rung/$engine.$run
             if [[ ! -s $out.time ]]; then
+                [[ -z ${SUMMARIZE:-} ]] || break
                 LC_ALL=C "${cap[@]}" taskset -c "$pinned" /usr/bin/time -f '%e %M' -o "$out.time.partial" \
                     "${command[@]}" > "$out.json" 2> "$out.err" || true
                 tail -n 1 "$out.time.partial" > "$out.time"
