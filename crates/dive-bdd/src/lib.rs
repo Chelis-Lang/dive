@@ -195,9 +195,9 @@ impl Config {
 }
 
 impl Config {
-    /// Plan for about `bytes` of memory, as CUDD's `max_memory` does: half
-    /// for decision nodes before garbage is first collected and up to a third
-    /// for the computed cache. Collecting garbage also discards the computed
+    /// Plan for about `bytes` of memory, as CUDD's `max_memory` does: three
+    /// quarters for decision nodes before garbage is first collected and up
+    /// to a third for the computed cache, whose size is a power of two. Collecting garbage also discards the computed
     /// results that mention it, so a manager with room to keep its garbage
     /// repeats less work. [`with_gc_threshold`](Self::with_gc_threshold) and
     /// [`with_cache_log2`](Self::with_cache_log2) take precedence.
@@ -216,7 +216,7 @@ impl Config {
     /// that spends `node_bytes` on a node and its unique-table slot.
     pub(crate) fn planned_gc_threshold(&self, node_bytes: usize, default: usize) -> usize {
         self.gc_threshold
-            .or_else(|| self.memory_estimate.map(|bytes| bytes / 2 / node_bytes))
+            .or_else(|| self.memory_estimate.map(|bytes| bytes / 4 * 3 / node_bytes))
             .unwrap_or(default)
             .max(16)
     }
