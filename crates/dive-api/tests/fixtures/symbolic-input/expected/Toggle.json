@@ -1,0 +1,1 @@
+{"assumptions":[["StartIsBoolean",75],["",78]],"check_deadlock":true,"constants":[{"set":[{"model":"p1"},{"model":"p2"}]},false],"constraints":[47],"explicit_deadlock":false,"format":"dive-symbolic-input-v2","init":13,"invariants":[["TypeOK",45]],"ir":"<ir>","next":32,"overrides":{},"specification":null,"symmetry":null}

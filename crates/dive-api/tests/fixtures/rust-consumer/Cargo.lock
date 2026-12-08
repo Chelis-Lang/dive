@@ -125,6 +125,7 @@ dependencies = [
  "dive-syntax",
  "dive-trace",
  "dive-value",
+ "serde",
  "serde_json",
 ]
 

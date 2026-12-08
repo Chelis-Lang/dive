@@ -64,6 +64,7 @@ pub mod labeled_graph;
 #[doc(hidden)]
 pub mod orbit_graph;
 pub mod safety_projection;
+pub mod symbolic;
 
 pub mod debug;
 pub mod diagnostics;
