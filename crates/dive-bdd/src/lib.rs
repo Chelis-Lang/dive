@@ -1,0 +1,682 @@
+//! Binary decision diagrams for dive's symbolic checker.
+//!
+//! The crate offers one interface, [`BddManager`], over a fixed variable
+//! order, and two back ends behind it:
+//!
+//! - [`NativeManager`], written for dive: a node arena with a unique table,
+//!   complement edges, a computed cache and mark-and-sweep collection at
+//!   operation boundaries. Its operations run on an explicit stack, so the
+//!   number of variable levels never threatens the thread stack.
+//! - `OxiddManager` (cargo feature `oxidd`), a wrapper around the
+//!   [oxidd](https://oxidd.net) complement-edge BDD.
+//!
+//! Both store the same canonical diagram as CUDD: one terminal (true), and a
+//! complement bit that may sit on a low edge or a root but never on a high
+//! edge. A function therefore has the same nodes, the same
+//! [`dag_size`](BddManager::dag_size) and the same
+//! [`finite-state-predicate-v1`](PredicateNodes) export in every back end.
+//!
+//! Every operation that can create nodes returns a [`BddError`] instead of
+//! growing past the configured [node budget](Config::with_node_budget) or
+//! running on after the [cancellation hook](Config::with_cancel) fired.
+//!
+//! ```
+//! use dive_bdd::{BddManager, Config, NativeManager, Var};
+//!
+//! # fn main() -> Result<(), dive_bdd::BddError> {
+//! // Current and next bits interleaved, as the symbolic checker orders them.
+//! let mut m = NativeManager::from_order(["x", "x_next", "y", "y_next"], Config::default())?;
+//! let (x, xn, y, yn) = (Var::new(0), Var::new(1), Var::new(2), Var::new(3));
+//!
+//! // Relation: x' = ~x and y' = y.
+//! let (fx, fxn, fy, fyn) = (m.var(x)?, m.var(xn)?, m.var(y)?, m.var(yn)?);
+//! let flip = m.xor(&fx, &fxn)?;
+//! let keep = m.equiv(&fy, &fyn)?;
+//! let relation = m.and(&flip, &keep)?;
+//!
+//! // Image of the state x = 0, y = 1.
+//! let state = m.cube(&[(x, false), (y, true)])?;
+//! let next = m.and_exists(&state, &relation, &[x, y])?;
+//! let image = m.rename(&next, &[(xn, x), (yn, y)])?;
+//! assert_eq!(image, m.cube(&[(x, true), (y, true)])?);
+//! assert_eq!(m.sat_count(&image, &[x, y])?, 1u32.into());
+//! # Ok(())
+//! # }
+//! ```
+
+#![forbid(unsafe_code)]
+
+mod dag;
+mod native;
+#[cfg(feature = "oxidd")]
+mod oxidd_backend;
+mod predicate;
+
+use std::fmt;
+use std::hash::Hash;
+use std::sync::Arc;
+
+use num_bigint::BigUint;
+
+pub use native::{NativeBdd, NativeManager};
+#[cfg(feature = "oxidd")]
+pub use oxidd_backend::{OxiddBdd, OxiddManager};
+pub use predicate::{PREDICATE_FORMAT, PredicateNode, PredicateNodes};
+
+/// A decision variable, identified by its position in the manager's order.
+///
+/// The order is fixed when the manager is created, so a variable's index is
+/// also its level: variable 0 is tested first.
+///
+/// ```
+/// use dive_bdd::Var;
+///
+/// assert_eq!(Var::new(3).index(), 3);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Var(u32);
+
+impl Var {
+    /// The variable at position `index` of the order.
+    ///
+    /// ```
+    /// assert!(dive_bdd::Var::new(0) < dive_bdd::Var::new(1));
+    /// ```
+    #[must_use]
+    pub const fn new(index: u32) -> Self {
+        Self(index)
+    }
+
+    /// The position of the variable in the order.
+    ///
+    /// ```
+    /// assert_eq!(dive_bdd::Var::new(7).index(), 7);
+    /// ```
+    #[must_use]
+    pub const fn index(self) -> u32 {
+        self.0
+    }
+}
+
+/// A hook polled inside long operations. Returning `true` cancels the
+/// operation with [`BddError::Cancelled`].
+///
+/// ```
+/// use std::sync::Arc;
+/// use std::sync::atomic::{AtomicBool, Ordering};
+///
+/// let flag = Arc::new(AtomicBool::new(false));
+/// let seen = Arc::clone(&flag);
+/// let hook: dive_bdd::CancelHook = Arc::new(move || seen.load(Ordering::Relaxed));
+/// assert!(!hook());
+/// ```
+pub type CancelHook = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Limits and hooks for a manager.
+///
+/// ```
+/// use dive_bdd::{BddManager, Config, NativeManager};
+///
+/// let config = Config::default().with_node_budget(1_000_000);
+/// let manager = NativeManager::from_order(["a", "b"], config);
+/// assert!(manager.is_ok());
+/// ```
+#[derive(Clone, Default)]
+#[non_exhaustive]
+pub struct Config {
+    /// The largest number of decision nodes the manager may hold.
+    pub node_budget: Option<usize>,
+    /// Polled inside long operations.
+    pub cancel: Option<CancelHook>,
+    /// Base-2 logarithm of the largest computed cache, in entries.
+    pub cache_log2: Option<u8>,
+    /// Nodes in use below which garbage is never collected.
+    pub gc_threshold: Option<usize>,
+}
+
+impl Config {
+    /// Limit the manager to `nodes` decision nodes. An operation that needs
+    /// more, after garbage has been collected, fails with
+    /// [`BddError::NodeBudgetExceeded`].
+    ///
+    /// ```
+    /// let config = dive_bdd::Config::default().with_node_budget(4096);
+    /// assert_eq!(config.node_budget, Some(4096));
+    /// ```
+    #[must_use]
+    pub fn with_node_budget(mut self, nodes: usize) -> Self {
+        self.node_budget = Some(nodes);
+        self
+    }
+
+    /// Poll `hook` inside long operations.
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// let config = dive_bdd::Config::default().with_cancel(Arc::new(|| false));
+    /// assert!(config.cancel.is_some());
+    /// ```
+    #[must_use]
+    pub fn with_cancel(mut self, hook: CancelHook) -> Self {
+        self.cancel = Some(hook);
+        self
+    }
+
+    /// Cap the computed cache at `2^log2` entries.
+    ///
+    /// ```
+    /// let config = dive_bdd::Config::default().with_cache_log2(18);
+    /// assert_eq!(config.cache_log2, Some(18));
+    /// ```
+    #[must_use]
+    pub fn with_cache_log2(mut self, log2: u8) -> Self {
+        self.cache_log2 = Some(log2);
+        self
+    }
+}
+
+impl Config {
+    /// Do not collect garbage while fewer than `nodes` decision nodes are in
+    /// use. Above that, a collection runs whenever the node count has doubled
+    /// since the last one. A higher threshold trades memory for time.
+    ///
+    /// ```
+    /// let config = dive_bdd::Config::default().with_gc_threshold(1 << 20);
+    /// assert_eq!(config.gc_threshold, Some(1 << 20));
+    /// ```
+    #[must_use]
+    pub fn with_gc_threshold(mut self, nodes: usize) -> Self {
+        self.gc_threshold = Some(nodes);
+        self
+    }
+}
+
+impl fmt::Debug for Config {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Config")
+            .field("node_budget", &self.node_budget)
+            .field("cancel", &self.cancel.is_some())
+            .field("cache_log2", &self.cache_log2)
+            .field("gc_threshold", &self.gc_threshold)
+            .finish()
+    }
+}
+
+/// Why an operation did not produce a result.
+///
+/// ```
+/// use dive_bdd::{BddError, BddManager, Config, NativeManager, Var};
+///
+/// let mut m = NativeManager::from_order(["a"], Config::default()).unwrap();
+/// assert_eq!(m.var(Var::new(5)), Err(BddError::UnknownVariable(Var::new(5))));
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BddError {
+    /// The operation needed more decision nodes than the budget allows.
+    NodeBudgetExceeded {
+        /// The configured budget, in decision nodes.
+        budget: usize,
+    },
+    /// The cancellation hook returned `true`.
+    Cancelled,
+    /// The variable is not in the manager's order.
+    UnknownVariable(Var),
+    /// A name occurs twice in an order, or a variable twice in a mapping.
+    DuplicateVariable(String),
+    /// The function depends on a variable outside the given variable list.
+    VariableOutsideDomain(Var),
+    /// The handle belongs to another manager.
+    ForeignHandle,
+    /// The order has more variables than a manager can hold.
+    TooManyVariables,
+    /// A transferred node list is malformed.
+    InvalidPredicate(&'static str),
+    /// A bug in this crate.
+    Internal(&'static str),
+}
+
+impl fmt::Display for BddError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NodeBudgetExceeded { budget } => {
+                write!(f, "BDD node budget of {budget} nodes exceeded")
+            }
+            Self::Cancelled => f.write_str("BDD operation cancelled"),
+            Self::UnknownVariable(var) => write!(f, "unknown BDD variable {}", var.index()),
+            Self::DuplicateVariable(name) => write!(f, "duplicate BDD variable {name}"),
+            Self::VariableOutsideDomain(var) => write!(
+                f,
+                "function depends on variable {} outside the given variables",
+                var.index()
+            ),
+            Self::ForeignHandle => f.write_str("BDD handle belongs to another manager"),
+            Self::TooManyVariables => f.write_str("too many BDD variables"),
+            Self::InvalidPredicate(reason) => write!(f, "invalid predicate: {reason}"),
+            Self::Internal(reason) => write!(f, "internal BDD error: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for BddError {}
+
+/// One step of a diagram: a constant, or a decision on the top variable.
+///
+/// `low` and `high` are the functions obtained by fixing `var` to false and to
+/// true. Complement edges are already applied, so they are ordinary handles.
+///
+/// ```
+/// use dive_bdd::{BddManager, BddNode, Config, NativeManager, Var};
+///
+/// # fn main() -> Result<(), dive_bdd::BddError> {
+/// let mut m = NativeManager::from_order(["a"], Config::default())?;
+/// let a = m.var(Var::new(0))?;
+/// let BddNode::Inner { var, low, high } = m.node(&a)? else { unreachable!() };
+/// assert_eq!(var, Var::new(0));
+/// assert!(m.is_false(&low) && m.is_true(&high));
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BddNode<B> {
+    /// The constant function with this value.
+    Terminal(bool),
+    /// A decision on `var`.
+    Inner {
+        /// The top variable of the function.
+        var: Var,
+        /// The function when `var` is false.
+        low: B,
+        /// The function when `var` is true.
+        high: B,
+    },
+}
+
+/// Node counts of a manager.
+///
+/// ```
+/// use dive_bdd::{BddManager, Config, NativeManager, Var};
+///
+/// # fn main() -> Result<(), dive_bdd::BddError> {
+/// let mut m = NativeManager::from_order(["a"], Config::default())?;
+/// let _a = m.var(Var::new(0))?;
+/// assert_eq!(m.stats().nodes, 1);
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stats {
+    /// Decision nodes held now, including garbage not yet collected.
+    pub nodes: usize,
+    /// The largest value `nodes` has had.
+    pub peak_nodes: usize,
+    /// Completed garbage collections.
+    pub gc_runs: u64,
+}
+
+/// A satisfying assignment: one value for each requested variable, in order.
+pub type Assignment = Vec<(Var, bool)>;
+
+/// A BDD manager over a fixed variable order.
+///
+/// Handles ([`BddManager::Bdd`]) keep their function alive; dropping the last
+/// handle lets a later operation reclaim its nodes. Two handles of one manager
+/// are equal exactly when they denote the same Boolean function, so comparing
+/// with [`constant`](Self::constant) or using [`is_false`](Self::is_false)
+/// takes constant time.
+///
+/// ```
+/// use dive_bdd::{BddManager, Config, NativeManager, Var};
+///
+/// fn majority<M: BddManager>() -> Result<usize, dive_bdd::BddError> {
+///     let mut m = M::from_order(["a", "b", "c"], Config::default())?;
+///     let (a, b, c) = (m.var(Var::new(0))?, m.var(Var::new(1))?, m.var(Var::new(2))?);
+///     let ab = m.and(&a, &b)?;
+///     let a_or_b = m.or(&a, &b)?;
+///     let rest = m.and(&c, &a_or_b)?;
+///     let f = m.or(&ab, &rest)?;
+///     Ok(m.dag_size(&f)?)
+/// }
+///
+/// assert_eq!(majority::<NativeManager>(), Ok(5));
+/// ```
+pub trait BddManager: Sized {
+    /// A handle to a Boolean function of this manager.
+    type Bdd: Clone + Eq + Hash + fmt::Debug;
+
+    /// Create a manager whose variables are `names`, first name on top.
+    ///
+    /// # Errors
+    ///
+    /// [`BddError::DuplicateVariable`] if a name repeats and
+    /// [`BddError::TooManyVariables`] beyond the supported number of levels.
+    fn from_order<I, S>(names: I, config: Config) -> Result<Self, BddError>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>;
+
+    /// The number of variables.
+    fn var_count(&self) -> usize;
+
+    /// The name given to `var` in [`from_order`](Self::from_order).
+    fn var_name(&self, var: Var) -> Option<&str>;
+
+    /// The variable called `name`.
+    fn var_by_name(&self, name: &str) -> Option<Var>;
+
+    /// The level of `var`. The order is fixed, so this is its index.
+    fn level_of_var(&self, var: Var) -> Option<u32> {
+        (usize::try_from(var.index()).ok()? < self.var_count()).then_some(var.index())
+    }
+
+    /// The constant function `value`.
+    fn constant(&self, value: bool) -> Self::Bdd;
+
+    /// Whether `f` is the constant true, in constant time.
+    fn is_true(&self, f: &Self::Bdd) -> bool;
+
+    /// Whether `f` is the constant false, in constant time.
+    fn is_false(&self, f: &Self::Bdd) -> bool;
+
+    /// The function that is true exactly when `var` is.
+    ///
+    /// # Errors
+    ///
+    /// [`BddError::UnknownVariable`], or a budget or cancellation error.
+    fn var(&mut self, var: Var) -> Result<Self::Bdd, BddError>;
+
+    /// Negation.
+    ///
+    /// # Errors
+    ///
+    /// [`BddError::ForeignHandle`].
+    fn not(&mut self, f: &Self::Bdd) -> Result<Self::Bdd, BddError>;
+
+    /// Conjunction.
+    ///
+    /// # Errors
+    ///
+    /// A budget, cancellation or foreign-handle error.
+    fn and(&mut self, f: &Self::Bdd, g: &Self::Bdd) -> Result<Self::Bdd, BddError>;
+
+    /// Disjunction.
+    ///
+    /// # Errors
+    ///
+    /// A budget, cancellation or foreign-handle error.
+    fn or(&mut self, f: &Self::Bdd, g: &Self::Bdd) -> Result<Self::Bdd, BddError>;
+
+    /// Exclusive or.
+    ///
+    /// # Errors
+    ///
+    /// A budget, cancellation or foreign-handle error.
+    fn xor(&mut self, f: &Self::Bdd, g: &Self::Bdd) -> Result<Self::Bdd, BddError>;
+
+    /// Equivalence: true where `f` and `g` agree.
+    ///
+    /// # Errors
+    ///
+    /// A budget, cancellation or foreign-handle error.
+    fn equiv(&mut self, f: &Self::Bdd, g: &Self::Bdd) -> Result<Self::Bdd, BddError>;
+
+    /// If-then-else: `(f and g) or (not f and h)`.
+    ///
+    /// # Errors
+    ///
+    /// A budget, cancellation or foreign-handle error.
+    fn ite(&mut self, f: &Self::Bdd, g: &Self::Bdd, h: &Self::Bdd) -> Result<Self::Bdd, BddError>;
+
+    /// Existential quantification of `vars` in `f`.
+    ///
+    /// # Errors
+    ///
+    /// A budget, cancellation, unknown-variable or foreign-handle error.
+    fn exist(&mut self, f: &Self::Bdd, vars: &[Var]) -> Result<Self::Bdd, BddError>;
+
+    /// The relational product `exists vars. f and g`, computed without
+    /// building the conjunction.
+    ///
+    /// # Errors
+    ///
+    /// A budget, cancellation, unknown-variable or foreign-handle error.
+    fn and_exists(
+        &mut self,
+        f: &Self::Bdd,
+        g: &Self::Bdd,
+        vars: &[Var],
+    ) -> Result<Self::Bdd, BddError>;
+
+    /// Replace variables by variables, simultaneously: each `(from, to)` pair
+    /// substitutes `to` for `from`.
+    ///
+    /// # Errors
+    ///
+    /// [`BddError::DuplicateVariable`] if a `from` variable repeats, or a
+    /// budget, cancellation, unknown-variable or foreign-handle error.
+    fn rename(&mut self, f: &Self::Bdd, pairs: &[(Var, Var)]) -> Result<Self::Bdd, BddError>;
+
+    /// Replace variables by functions, simultaneously.
+    ///
+    /// # Errors
+    ///
+    /// [`BddError::DuplicateVariable`] if a substituted variable repeats, or
+    /// a budget, cancellation, unknown-variable or foreign-handle error.
+    fn compose(
+        &mut self,
+        f: &Self::Bdd,
+        substitution: &[(Var, Self::Bdd)],
+    ) -> Result<Self::Bdd, BddError>;
+
+    /// The conjunction of the given literals. Contradictory literals give
+    /// false; no literals give true.
+    ///
+    /// # Errors
+    ///
+    /// A budget, cancellation or unknown-variable error.
+    fn cube(&mut self, literals: &[(Var, bool)]) -> Result<Self::Bdd, BddError>;
+
+    /// The top decision of `f`.
+    ///
+    /// # Errors
+    ///
+    /// [`BddError::ForeignHandle`].
+    fn node(&self, f: &Self::Bdd) -> Result<BddNode<Self::Bdd>, BddError>;
+
+    /// Whether the edge to `f` carries the complement bit, that is, whether
+    /// `f` is false when every variable is true. The predicate transfer
+    /// format writes such an edge as a negative reference.
+    ///
+    /// # Errors
+    ///
+    /// [`BddError::ForeignHandle`].
+    fn is_complemented(&self, f: &Self::Bdd) -> Result<bool, BddError>;
+
+    /// The variables `f` depends on, in order.
+    ///
+    /// # Errors
+    ///
+    /// [`BddError::ForeignHandle`].
+    fn support(&self, f: &Self::Bdd) -> Result<Vec<Var>, BddError>;
+
+    /// The number of nodes of `f`, counting the terminal, as CUDD's
+    /// `Cudd_DagSize` does. A constant has size 1.
+    ///
+    /// # Errors
+    ///
+    /// [`BddError::ForeignHandle`].
+    fn dag_size(&self, f: &Self::Bdd) -> Result<usize, BddError>;
+
+    /// The exact number of assignments to `vars` that satisfy `f`.
+    ///
+    /// # Errors
+    ///
+    /// [`BddError::VariableOutsideDomain`] if `f` depends on a variable that
+    /// is not in `vars`.
+    fn sat_count(&self, f: &Self::Bdd, vars: &[Var]) -> Result<BigUint, BddError>;
+
+    /// Write the shared diagram of `roots` as `finite-state-predicate-v1`
+    /// nodes. Position `i` of `bits` is the variable written as bit `i`.
+    ///
+    /// # Errors
+    ///
+    /// [`BddError::VariableOutsideDomain`] if a root depends on a variable
+    /// that is not in `bits`.
+    fn export_nodes(&self, bits: &[Var], roots: &[&Self::Bdd]) -> Result<PredicateNodes, BddError>;
+
+    /// Decision nodes held, the peak, and the collection count.
+    fn stats(&self) -> Stats;
+
+    /// Reclaim the nodes of functions without handles now.
+    fn collect_garbage(&mut self);
+
+    /// Build the functions of a `finite-state-predicate-v1` node list.
+    /// Bit `i` of the list is variable `bits[i]`. Returns one handle per
+    /// entry of `predicate.roots`.
+    ///
+    /// The list need not be reduced or ordered; a list written by
+    /// [`export_nodes`](Self::export_nodes) or by CUDD in the same order is
+    /// rebuilt node for node.
+    ///
+    /// # Errors
+    ///
+    /// [`BddError::InvalidPredicate`] for an out-of-range bit or reference, or
+    /// a budget, cancellation or unknown-variable error.
+    fn import_nodes(
+        &mut self,
+        bits: &[Var],
+        predicate: &PredicateNodes,
+    ) -> Result<Vec<Self::Bdd>, BddError> {
+        predicate::import(self, bits, predicate)
+    }
+
+    /// One satisfying assignment of `f` over `care`, or `None` if `f` is
+    /// false. Among the candidates it is the first in the order of
+    /// [`pick_iter`](Self::pick_iter).
+    ///
+    /// # Errors
+    ///
+    /// [`BddError::VariableOutsideDomain`] if `f` depends on a variable that
+    /// is not in `care`.
+    fn pick(&self, f: &Self::Bdd, care: &[Var]) -> Result<Option<Assignment>, BddError> {
+        Ok(self.pick_iter(f, care)?.next())
+    }
+
+    /// Every satisfying assignment of `f` over `care`, in lexicographic order
+    /// with false before true and the top variable most significant.
+    ///
+    /// # Errors
+    ///
+    /// [`BddError::VariableOutsideDomain`] if `f` depends on a variable that
+    /// is not in `care`.
+    fn pick_iter(&self, f: &Self::Bdd, care: &[Var]) -> Result<PickIter<'_, Self>, BddError> {
+        PickIter::new(self, f, care)
+    }
+}
+
+/// Iterator over the satisfying assignments of a function, returned by
+/// [`BddManager::pick_iter`].
+///
+/// ```
+/// use dive_bdd::{BddManager, Config, NativeManager, Var};
+///
+/// # fn main() -> Result<(), dive_bdd::BddError> {
+/// let mut m = NativeManager::from_order(["a", "b"], Config::default())?;
+/// let (a, b) = (Var::new(0), Var::new(1));
+/// let (fa, fb) = (m.var(a)?, m.var(b)?);
+/// let f = m.or(&fa, &fb)?;
+/// let all: Vec<_> = m.pick_iter(&f, &[a, b])?.collect();
+/// assert_eq!(all.len(), 3);
+/// assert_eq!(all[0], vec![(a, false), (b, true)]);
+/// # Ok(())
+/// # }
+/// ```
+pub struct PickIter<'a, M: BddManager> {
+    manager: &'a M,
+    care: Vec<Var>,
+    /// The function entering each decided depth and the value chosen there.
+    path: Vec<(M::Bdd, bool)>,
+    root: Option<M::Bdd>,
+    done: bool,
+}
+
+impl<'a, M: BddManager> PickIter<'a, M> {
+    fn new(manager: &'a M, f: &M::Bdd, care: &[Var]) -> Result<Self, BddError> {
+        let mut care = care.to_vec();
+        care.sort_unstable();
+        care.dedup();
+        for var in manager.support(f)? {
+            if care.binary_search(&var).is_err() {
+                return Err(BddError::VariableOutsideDomain(var));
+            }
+        }
+        Ok(Self {
+            manager,
+            care,
+            path: Vec::new(),
+            root: Some(f.clone()),
+            done: manager.is_false(f),
+        })
+    }
+
+    /// The cofactors of `f` for `var`, which is at or above `f`'s top variable.
+    fn cofactors(&self, f: &M::Bdd, var: Var) -> (M::Bdd, M::Bdd) {
+        match self.manager.node(f) {
+            Ok(BddNode::Inner {
+                var: top,
+                low,
+                high,
+            }) if top == var => (low, high),
+            _ => (f.clone(), f.clone()),
+        }
+    }
+
+    /// Extend the path from `f` to full depth, preferring false.
+    fn descend(&mut self, mut f: M::Bdd) {
+        while let Some(&var) = self.care.get(self.path.len()) {
+            let (low, high) = self.cofactors(&f, var);
+            let value = self.manager.is_false(&low);
+            self.path.push((f, value));
+            f = if value { high } else { low };
+        }
+    }
+}
+
+impl<M: BddManager> Iterator for PickIter<'_, M> {
+    type Item = Assignment;
+
+    fn next(&mut self) -> Option<Assignment> {
+        if self.done {
+            return None;
+        }
+        if let Some(root) = self.root.take() {
+            self.descend(root);
+        } else {
+            // Flip the deepest false choice whose true branch is satisfiable.
+            loop {
+                let Some((f, value)) = self.path.pop() else {
+                    self.done = true;
+                    return None;
+                };
+                if value {
+                    continue;
+                }
+                let var = self.care[self.path.len()];
+                let (_, high) = self.cofactors(&f, var);
+                if !self.manager.is_false(&high) {
+                    self.path.push((f, true));
+                    self.descend(high);
+                    break;
+                }
+            }
+        }
+        Some(
+            self.care
+                .iter()
+                .zip(&self.path)
+                .map(|(&var, &(_, value))| (var, value))
+                .collect(),
+        )
+    }
+}

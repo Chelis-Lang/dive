@@ -64,6 +64,8 @@ divan = "0.1"
 mimalloc = { package = "mimalloc3", version = "=0.1.61", default-features = false }
 # Safe native process RSS on macOS (ADR 0109).
 memory-stats = { version = "1.2.0", default-features = false }
+# Candidate BDD back end behind `dive-bdd`'s `oxidd` feature (ADR 0167).
+oxidd = { version = "0.13", default-features = false, features = ["manager-index", "bcdd", "apply-cache-direct-mapped"] }
 
 [workspace.lints.rust]
 missing_docs = "deny"
