@@ -62,7 +62,7 @@ hold to tag `v0.3.0`.
 | **R7 Sail with dive** | Sail pinned to the dive release candidate. Through Sail's native temporal backend, checks on small specs and a session of many small checks are much faster than the standard TLC approach (a fresh JVM per check), with the same verdicts and distinct-state counts as the goldens and independently replayed counterexamples. A slower or disagreeing case blocks the release. | S7 of the [release performance qualification](developer/release-performance-plan.md), on one quiet host, 5 alternating repetitions, pinned TLC with its standard invocation |
 | **Y1 Port agrees** | The Rust engine agrees with the Python oracle on the full symbolic differential suite: verdicts, counts, depth, exit codes, reports and independently replayed witnesses, for every strategy. The Python worker is deleted only after this holds. | The differential suite in CI (#1410), run on the candidate with both engines |
 | **Y2 Scale reproduced** | Each headline scale result in [large-models.md](developer/large-models.md) that the Python worker produced is reproduced on the Rust engine, with the same counts and independently replayed verdicts. Time and peak memory are recorded next to the Python figures; a regression gets a `perf` issue. | One run per result on the quiet reference host, with a compact record under `conformance/reports/perf/` |
-| **Y3 Every route** | Every strategy works from `cargo install dive-cli --locked`, the Linux x86_64 and aarch64 archives and the macOS arm64 archive, and through Sail with no `--dive` flag. No route needs Python, CUDD or a companion download; `--strategy compiled` has its pinned toolchain on each route (#1411). | One smoke per strategy on each route with an empty `PATH`, and Sail's `symbolic-check` and `source-obligations` on the candidate (Chelis-Lang/sail#805) |
+| **Y3 Every route** | Every strategy works from `cargo install dive-cli --locked`, the Linux x86_64 and aarch64 archives and the macOS arm64 archive, and through Sail with no `--dive` flag. No route needs Python, CUDD or a companion download; `--strategy compiled` needs no Rust toolchain at run time (#1411). | One smoke per strategy on each route with an empty `PATH`, and Sail's `symbolic-check` and `source-obligations` on the candidate (Chelis-Lang/sail#805) |
 | **Y4 Peer panel** | dive has a measured column on the 46-configuration Apalache/Manyan panel (#1299): every configuration has a result, and a resource cutoff is reported as inconclusive. | The panel on the quiet reference host, same limits as the peers, compact record under `conformance/reports/perf/` |
 
 The [release performance qualification](developer/release-performance-plan.md)
@@ -92,7 +92,7 @@ Each item is a checkbox in #1417.
    ADR. CUDD FFI is not a candidate.
 2. **Port** (#1409). Move the worker into a Rust crate behind the existing
    strategies, with the differential suite in CI as the oracle (#1410). The
-   port includes the `--strategy compiled` toolchain (#1411), an `auto`
+   port includes a `--strategy compiled` that needs no toolchain at run time (#1411), an `auto`
    fallback that keeps the user's store and output (#1412) and the ADR 0161
    amendment (#1413). The Python worker is deleted when Y1 holds.
 3. **Formats** (#1416). Version and freeze the symbolic report, receipt and
@@ -116,7 +116,8 @@ Each item is a checkbox in #1417.
    - a dry run of `release.yml`.
 8. **Release.** Lockstep version bump to `0.3.0`, the curated `## 0.3.0`
    CHANGELOG section with measured numbers, then tag and publish dive
-   `v0.3.0` on an explicit owner go.
+   `v0.3.0` once every gate holds (owner, 2026-12-08). The launch post stays a
+   draft for the owner.
 9. **Sail point release** on Sail 0.4.0, pinned to the published dive
    (Chelis-Lang/sail#805).
 10. **Docs surfaces**, before the tag and after publication, per the
