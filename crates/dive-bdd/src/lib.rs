@@ -195,9 +195,9 @@ impl Config {
 }
 
 impl Config {
-    /// Plan for about `bytes` of memory, as CUDD's `max_memory` does: three
-    /// quarters for decision nodes before garbage is first collected and up
-    /// to a third for the computed cache, whose size is a power of two. Collecting garbage also discards the computed
+    /// Plan for about `bytes` of memory, as CUDD's `max_memory` does: five
+    /// eighths for decision nodes before garbage is first collected and
+    /// three eighths for the computed cache at its largest. Collecting garbage also discards the computed
     /// results that mention it, so a manager with room to keep its garbage
     /// repeats less work. [`with_gc_threshold`](Self::with_gc_threshold) and
     /// [`with_cache_log2`](Self::with_cache_log2) take precedence.
@@ -216,20 +216,21 @@ impl Config {
     /// that spends `node_bytes` on a node and its unique-table slot.
     pub(crate) fn planned_gc_threshold(&self, node_bytes: usize, default: usize) -> usize {
         self.gc_threshold
-            .or_else(|| self.memory_estimate.map(|bytes| bytes / 4 * 3 / node_bytes))
+            .or_else(|| self.memory_estimate.map(|bytes| bytes / 8 * 5 / node_bytes))
             .unwrap_or(default)
             .max(16)
     }
 
-    /// Base-2 logarithm of the largest computed cache, for a back end that
-    /// spends `entry_bytes` on an entry.
-    pub(crate) fn planned_cache_log2(&self, entry_bytes: usize, default: u8) -> u8 {
+    /// Entries of the largest computed cache, for a back end that spends
+    /// `entry_bytes` on an entry and holds `2^default_log2` without a plan.
+    pub(crate) fn planned_cache_entries(&self, entry_bytes: usize, default_log2: u8) -> usize {
         self.cache_log2
+            .map(|log2| 1 << log2.min(30))
             .or_else(|| {
-                let entries = self.memory_estimate? / 3 / entry_bytes;
-                u8::try_from(entries.checked_ilog2()?).ok()
+                self.memory_estimate
+                    .map(|bytes| bytes / 8 * 3 / entry_bytes)
             })
-            .unwrap_or(default)
+            .unwrap_or(1 << default_log2)
     }
 }
 

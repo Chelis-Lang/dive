@@ -303,10 +303,12 @@ impl BddManager for OxiddManager {
             }
         }
         let budget = config.node_budget.unwrap_or(DEFAULT_CAPACITY);
+        // oxidd's cache holds a power of two.
         let cache = 1usize
             << config
-                .planned_cache_log2(CACHE_ENTRY_BYTES, DEFAULT_CACHE_LOG2)
-                .clamp(10, 30);
+                .planned_cache_entries(CACHE_ENTRY_BYTES, DEFAULT_CACHE_LOG2)
+                .clamp(1 << 10, 1 << 30)
+                .ilog2();
         let gc_threshold = config.planned_gc_threshold(NODE_BYTES, MIN_GC_TRIGGER);
         let manager = oxidd::bcdd::new_manager(budget, cache, 1);
         let (top, bottom) = manager.with_manager_exclusive(|manager| {

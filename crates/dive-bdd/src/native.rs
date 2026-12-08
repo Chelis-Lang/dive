@@ -145,6 +145,17 @@ const fn slot(hash: u64, mask: usize) -> usize {
     (hash as usize) & mask
 }
 
+/// The slot of `hash` in a cache of `len` entries. The cache need not hold a
+/// power of two, so that it can use the memory planned for it exactly.
+#[inline]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "the product shifted right by 64 bits is below `len`"
+)]
+const fn cache_slot(hash: u64, len: usize) -> usize {
+    ((hash as u128 * len as u128) >> 64) as usize
+}
+
 #[inline]
 fn hash3(a: u32, b: u32, c: u32) -> u64 {
     let mut h = (u64::from(a) | (u64::from(b) << 32)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -183,9 +194,9 @@ struct Engine {
 
 impl Engine {
     fn new(var_count: usize, config: &Config) -> Self {
-        let max_cache_log2 = config
-            .planned_cache_log2(size_of::<CacheEntry>(), DEFAULT_MAX_CACHE_LOG2)
-            .clamp(MIN_CACHE_LOG2, 30);
+        let max_cache = config
+            .planned_cache_entries(size_of::<CacheEntry>(), DEFAULT_MAX_CACHE_LOG2)
+            .clamp(1 << MIN_CACHE_LOG2, 1 << 30);
         let gc_threshold = config.planned_gc_threshold(NODE_BYTES, MIN_GC_TRIGGER);
         Self {
             nodes: vec![NodeRec {
@@ -202,8 +213,8 @@ impl Engine {
                 .node_budget
                 .unwrap_or(MAX_NODES - 1)
                 .min(MAX_NODES - 1),
-            cache: vec![CacheEntry::default(); 1 << INITIAL_CACHE_LOG2.min(max_cache_log2)],
-            max_cache: 1 << max_cache_log2,
+            cache: vec![CacheEntry::default(); (1 << INITIAL_CACHE_LOG2).min(max_cache)],
+            max_cache,
             tasks: Vec::new(),
             values: Vec::new(),
             table: vec![KEEP; var_count],
@@ -324,28 +335,35 @@ impl Engine {
     }
 
     fn grow_cache(&mut self) {
-        let size = self.cache.len() * 2;
-        let old = std::mem::replace(&mut self.cache, vec![CacheEntry::default(); size]);
-        for entry in old {
+        // In place, so that the old and the new table are never both
+        // resident. A slot grows with the hash, so an entry moves up or stays;
+        // walking down from the top, it never lands on one not yet moved.
+        let old = self.cache.len();
+        let size = (old * 2).min(self.max_cache);
+        self.cache.resize(size, CacheEntry::default());
+        for index in (0..old).rev() {
+            let entry = self.cache[index];
             if entry.op != 0 {
-                let at = slot(
-                    hash3(entry.a, entry.b, entry.c ^ entry.op.rotate_left(28)),
-                    size - 1,
-                );
-                self.cache[at] = entry;
+                let hash = hash3(entry.a, entry.b, entry.c ^ entry.op.rotate_left(28));
+                let at = cache_slot(hash, size);
+                if at != index {
+                    self.cache[index] = CacheEntry::default();
+                    self.cache[at] = entry;
+                }
             }
         }
     }
 
     #[inline]
     fn cached(&self, op: u32, a: u32, b: u32, c: u32) -> Option<u32> {
-        let entry = &self.cache[slot(hash3(a, b, c ^ op.rotate_left(28)), self.cache.len() - 1)];
+        let hash = hash3(a, b, c ^ op.rotate_left(28));
+        let entry = &self.cache[cache_slot(hash, self.cache.len())];
         (entry.op == op && entry.a == a && entry.b == b && entry.c == c).then_some(entry.result)
     }
 
     #[inline]
     fn remember(&mut self, op: u32, a: u32, b: u32, c: u32, result: u32) {
-        let at = slot(hash3(a, b, c ^ op.rotate_left(28)), self.cache.len() - 1);
+        let at = cache_slot(hash3(a, b, c ^ op.rotate_left(28)), self.cache.len());
         self.cache[at] = CacheEntry {
             a,
             b,
