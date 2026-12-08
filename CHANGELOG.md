@@ -5,6 +5,8 @@ are in git history.
 
 ## Unreleased
 
+- A multi-worker temporal `dive check` report gives the reason its serial phases use one thread: `core.temporal_workers.reason` in JSON, a `Reason:` line under the human header. The field is an optional addition to report schema 4. See [temporal checking](docs/user/temporal.md).
+
 ## 0.2.0
 
 ### Highlights
