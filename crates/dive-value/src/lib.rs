@@ -2,7 +2,7 @@
 //! fingerprints; model values; lazy and enumerable sets.
 //!
 //! The crate has no dependencies on other dive crates. The design records behind it
-//! are in the repository's [decision records](https://github.com/Chelis-Lang/dive/tree/main/docs/decisions).
+//! are in the repository's [decision records](https://github.com/jeffreykentjr/dive/tree/main/docs/decisions).
 //!
 //! # Overview
 //!

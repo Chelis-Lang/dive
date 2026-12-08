@@ -5,7 +5,7 @@
 //! which worker ran a trace, so `-seed` alone does not replay them. dive always
 //! reports the seed it used, and `--seed` alone replays a run exactly at any worker
 //! count; `--compat=tlc` reproduces TLC's draws bit for bit. See
-//! [Differences from TLC](https://github.com/Chelis-Lang/dive/blob/main/docs/tlc-differences.md).
+//! [Differences from TLC](https://github.com/jeffreykentjr/dive/blob/main/docs/tlc-differences.md).
 //!
 //! # Layers
 //!

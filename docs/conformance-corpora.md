@@ -526,7 +526,7 @@ The first-error model remains `agree-pending-trace-validation`: its reported
 observables match, but the independent validator cannot re-raise an error while
 expanding the last state. That named gap earns no agreement credit.
 Independent terminal-error certification is tracked in
-[#434](https://github.com/Chelis-Lang/dive/issues/434). Both profiles agree on
+[#434](https://github.com/jeffreykentjr/dive/issues/434). Both profiles agree on
 the new witness and retain the first-error case as pending; neither model changes
 the established small-tier denominator. The
 [qualification evidence](internal/survey/data/enabled-interval-qualification-2026-10-23.json)
@@ -640,7 +640,7 @@ then reports the initial `Bad` violation at `x = 0`. All four clean/trace runs
 exit 12 uncensored; no counts or depth are emitted. These exact generated
 goldens precede the corrected stream constructor. Independent pointwise Init
 replay rejects these two generated words as non-tuple/non-record membership
-errors; [issue #443](https://github.com/Chelis-Lang/dive/issues/443) retains that
+errors; [issue #443](https://github.com/jeffreykentjr/dive/issues/443) retains that
 validation finding. They receive no trace-validation or agreement credit. The original four large
 controls and their corpus digest remain unchanged.
 [Compact constructor provenance](internal/survey/data/compound-domain-emptiness-oracle-2026-10-23.json)

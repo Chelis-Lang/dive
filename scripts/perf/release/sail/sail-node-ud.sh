@@ -18,7 +18,7 @@ cat > /home/bench/setup.sh <<'INNER'
 set -eu
 cd ~
 T=$(cat ~/.gh-token)
-git config --global url."https://x-access-token:$T@github.com/Chelis-Lang/dive".insteadOf "https://github.com/Chelis-Lang/dive"
+git config --global url."https://x-access-token:$T@github.com/jeffreykentjr/dive".insteadOf "https://github.com/jeffreykentjr/dive"
 git clone -q https://github.com/Chelis-Lang/sail.git ~/sail
 cd ~/sail && git checkout -q "$1"
 TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
@@ -27,7 +27,7 @@ source ~/.cargo/env
 export CARGO_NET_GIT_FETCH_WITH_CLI=true
 cargo build -q --release --locked -p sail-solve --bins
 git clone -q https://github.com/tlaplus/Examples.git ~/examples && git -C ~/examples checkout -q 6a7b26a31c1a6aeec789b455e9bbfa3b3ad2728f
-git clone -q https://github.com/Chelis-Lang/dive.git ~/dive
+git clone -q https://github.com/jeffreykentjr/dive.git ~/dive
 touch ~/SETUP_DONE
 INNER
 chmod 755 /home/bench/setup.sh; chown bench: /home/bench/setup.sh

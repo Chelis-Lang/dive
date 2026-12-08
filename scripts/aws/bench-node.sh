@@ -54,7 +54,7 @@ cd ~
 curl -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.99.0 --profile minimal >/dev/null
 source ~/.cargo/env
 T=$(cat ~/.gh-token)
-git clone -q https://x-access-token:$T@github.com/Chelis-Lang/dive.git ~/dive
+git clone -q https://x-access-token:$T@github.com/jeffreykentjr/dive.git ~/dive
 cd ~/dive && git checkout -q "$1"; shift
 GH_TOKEN=$T cargo run -q -p dive-conformance --release -- oracle fetch >/dev/null
 GH_TOKEN=$T cargo run -q -p dive-conformance --release -- corpus fetch >/dev/null

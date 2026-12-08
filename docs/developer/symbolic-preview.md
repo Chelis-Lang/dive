@@ -1,7 +1,7 @@
 # Finite symbolic safety checking (source-tree preview)
 
 This is a preview of the symbolic proofs planned for dive 0.3
-([#1417](https://github.com/Chelis-Lang/dive/issues/1417)). The worker is not
+([#1417](https://github.com/jeffreykentjr/dive/issues/1417)). The worker is not
 part of the 0.2 release archive or `cargo install`, and its strategies are not
 listed in `dive --help`. It runs from a source checkout once the worker sits
 in `libexec/dive-symbolic` beside the built `dive`:

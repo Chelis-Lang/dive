@@ -293,7 +293,7 @@ with `GH_TOKEN`, `GITHUB_TOKEN` or `gh auth login`.
 
 ## Tracking and docs
 
-- GitHub milestones on `Chelis-Lang/dive` track phases; `docs/ROADMAP.md` is the
+- GitHub milestones on `jeffreykentjr/dive` track phases; `docs/ROADMAP.md` is the
   narrative. One issue per deliverable or defect; every conformance disagreement
   becomes an issue with a minimal reproducing spec. Close issues by hand after
   verifying the fix.

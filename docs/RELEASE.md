@@ -5,8 +5,8 @@ defines when dive 0.3.0 ships and what work is on the path to it. It gives no
 dates and no effort estimates. Progress is the measured gate numbers below.
 
 The owner set this direction on 2026-12-08. Tracking:
-[epic #1417](https://github.com/Chelis-Lang/dive/issues/1417), milestone
-[`v0.3: symbolic proofs`](https://github.com/Chelis-Lang/dive/milestone/13).
+[epic #1417](https://github.com/jeffreykentjr/dive/issues/1417), milestone
+[`v0.3: symbolic proofs`](https://github.com/jeffreykentjr/dive/milestone/13).
 
 dive 0.2.0 shipped on 2026-11-28 with Sail 0.3.1. Its qualification results
 are in [scoreboard.md](scoreboard.md) and the
