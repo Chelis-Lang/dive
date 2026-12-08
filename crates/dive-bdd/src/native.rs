@@ -1165,6 +1165,9 @@ struct ImagePool {
     loads: Vec<Vec<ImageAction<NativeBdd>>>,
     /// The caller's actions the workers were loaded with.
     signature: Vec<u32>,
+    /// Handles to those actions' diagrams. While they live, no other
+    /// function can take over an edge named in `signature`.
+    _held: Vec<NativeBdd>,
     /// The worker that computes each action's image.
     owner: Vec<usize>,
     /// Seconds each action's images have taken so far.
@@ -1644,6 +1647,7 @@ impl NativeManager {
             workers,
             loads,
             signature,
+            _held: roots.into_iter().cloned().collect(),
             owner: (0..actions.len()).map(|action| action % threads).collect(),
             cost: vec![0.0; actions.len()],
             next_deal: FIRST_DEAL_SECONDS,

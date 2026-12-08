@@ -429,6 +429,34 @@ fn images<M: BddManager>() -> Result<(), BddError> {
     Ok(())
 }
 
+/// A manager that computed images of one set of actions on several threads
+/// computes those of another set afterwards, even when the first set's nodes
+/// have been reclaimed and their places taken.
+fn images_of_replaced_actions<M: BddManager>() -> Result<(), BddError> {
+    let mut m: M = numbered(8, config().with_gc_threshold(16));
+    let states = m.constant(true);
+    for round in 0..4usize {
+        let mut actions = Vec::new();
+        for target in 0..4 {
+            let source = m.var(var(2 * ((target + round) % 4)))?;
+            let value = if round % 2 == 0 {
+                source
+            } else {
+                m.not(&source)?
+            };
+            actions.push(ImageAction {
+                guard: m.var(var(2 * ((target + 1) % 4)))?,
+                parts: vec![assign(&mut m, target, &value)?],
+            });
+        }
+        let expected = image_by_definition(&mut m, &states, &actions)?;
+        assert_eq!(m.image(&states, &actions, 3)?, expected, "round {round}");
+        drop(actions);
+        m.collect_garbage();
+    }
+    Ok(())
+}
+
 /// A memory estimate plans the collection threshold and the cache; explicit
 /// settings win, and results do not depend on either.
 fn memory_estimate<M: BddManager>() -> Result<(), BddError> {
@@ -502,6 +530,11 @@ macro_rules! backend_tests {
             #[test]
             fn images_equal_their_definition() {
                 assert_eq!(images::<$manager>(), Ok(()));
+            }
+
+            #[test]
+            fn images_follow_replaced_actions() {
+                assert_eq!(images_of_replaced_actions::<$manager>(), Ok(()));
             }
 
             #[test]
