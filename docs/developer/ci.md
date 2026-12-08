@@ -19,9 +19,15 @@ xtask protect-main`:
   `scripts/conformance-gate.sh conformance/gates/smoke.txt --workers 1,4`
   in the TLC profile, the Core golden gate (the same script with
   `DIVE_GATE_PROFILE=dive` over `conformance/gates/core-smoke.txt`: Core must
-  agree with the TLC goldens or match a registered expected divergence), and
+  agree with the TLC goldens or match a registered expected divergence),
   the bare-use smoke (`scripts/bare-use-smoke.py`), whose every report must
-  name `engine: core`.
+  name `engine: core`, and the fast tier of the symbolic differential suite
+  (`scripts/symbolic/run-differential.sh --tier fast`; see
+  [Run the differential tests](symbolic-preview.md#run-the-differential-tests)).
+  That step builds `symbolic_input`, installs the `dd` wheel (which bundles
+  CUDD) from the pip cache, and fetches the pinned Recomp-Verify inputs into
+  their own cache. A test that takes more than a couple of minutes on a
+  hosted runner belongs in the slow tier, not here.
 
 The push run on `main` checks the merged result (branch protection is not
 strict) and saves the rust-cache entries that PR runs restore. A newer push to
@@ -313,6 +319,15 @@ small-tier dispatch): the same two corpus runs as the full gate, against the
 committed baselines. It is not a required check. A nightly whose `main` commit
 already passed a nightly skips the baseline job; after a failed nightly the
 next one always runs.
+
+The `symbolic` job runs on the same nightly and small-tier dispatch
+conditions. It packages the worker with `scripts/symbolic/package-worker.sh`
+(bundled CPython and CUDD built from source, cached by
+`DIVE_SYMBOLIC_RUNTIME_CACHE` on the hash of that script and
+`release-requirements.txt`) and runs
+`scripts/symbolic/run-differential.sh --tier all` against that release
+layout: the fast tier again, plus the slow tier that the required check
+leaves out.
 
 ## Corpus baselines
 

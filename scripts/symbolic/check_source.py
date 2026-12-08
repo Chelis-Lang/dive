@@ -6,10 +6,10 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import tomllib
 
+from checker_command import checker
 from check_property_proof import check_named_fragment
 from test_fragment import check_fragment, check_pair_truth
 
@@ -31,7 +31,7 @@ def main():
         commit = next(item["commit"] for item in pins["corpus"] if item["id"] == "examples")
         cache = Path(os.environ.get("DIVE_CACHE_DIR", Path.home() / ".cache/dive"))
         args.kvs = cache / "git/examples" / commit / "specifications/KeyValueStore"
-    runner = [sys.executable, SCRIPT, "--dive", args.dive, "--exporter", args.exporter]
+    runner = [*checker(), "--dive", args.dive, "--exporter", args.exporter]
 
     def run(module, config, *flags, code=0):
         proc = subprocess.run([*runner, module, config, *flags], text=True, capture_output=True)

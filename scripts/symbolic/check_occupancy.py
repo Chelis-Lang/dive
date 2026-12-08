@@ -6,10 +6,10 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import tomllib
 
+from checker_command import checker
 from check_transaction_commit import expected
 from check_occupancy_predicate import check_certificates
 
@@ -55,7 +55,7 @@ def main():
         if args.installed:
             cmd = [args.dive, "check", module, "--config", cfg, "--strategy", "occupancy", *flags, "--output", "json"]
         else:
-            cmd = [sys.executable, Path(__file__).with_name("check.py"), module, cfg, "--occupancy", *flags,
+            cmd = [*checker(), module, cfg, "--occupancy", *flags,
                    "--exporter", args.exporter, "--dive", args.dive]
         proc = subprocess.run(cmd, capture_output=True, text=True)
         assert proc.returncode == code, (cmd, proc.returncode, proc.stdout, proc.stderr)

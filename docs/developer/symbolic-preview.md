@@ -852,3 +852,84 @@ requires the same source, CFG, exporter, layout, bounds and induction depth
 and independently repeats the check. Temporal and implied obligations,
 symmetry, action constraints and explicit deadlock checks currently refuse
 with a reason. The strategy uses the normal symbolic time and memory limits.
+
+## Run the differential tests
+
+The Python worker's tests are the regression oracle for the Rust port
+([#1409](https://github.com/Chelis-Lang/dive/issues/1409)). One command runs
+them all and prints a row per test with its result, wall time and peak
+resident memory:
+
+```sh
+export CARGO_TARGET_DIR=target
+cargo build --release --locked -p dive-cli --bin dive
+cargo build --release --locked -p dive-api --example symbolic_input
+scripts/symbolic/run-differential.sh              # fast tier
+scripts/symbolic/run-differential.sh --tier all   # fast and slow tiers
+scripts/symbolic/run-differential.sh test_auto test_compiled
+```
+
+The runner creates `target/symbolic-python` from `requirements.txt` when it
+is absent (Python 3.11; the `dd` wheel bundles CUDD), stages
+`libexec/dive-symbolic` beside a copy of `dive` from the module list in
+`package-worker.sh`, and writes each test's output to
+`target/symbolic-differential/<test>.log`. It needs the pinned Examples
+corpus in `DIVE_CACHE_DIR` (`dive-conformance corpus fetch --corpus
+examples`) and `rustc` 1.99.0 through `rustup` for the compiled strategy.
+`fetch-recomp-inputs.sh` downloads the fourteen pinned Recomp-Verify sources
+into `DIVE_CACHE_DIR` on first use and checks their SHA-256 on every run.
+No test needs Java, TLC or an SMT solver.
+
+| Test | Tier | Entry | Inputs beyond the checkout |
+|---|---|---|---|
+| `check_source` | fast | worker | Examples `KeyValueStore`, its TLC goldens |
+| `check_occupancy` | fast | worker | Examples `transaction_commit` |
+| `check_occupancy_installed` | fast | cli | Examples `transaction_commit` |
+| `check_transaction_commit` | fast | worker | Examples `transaction_commit` |
+| `check_property_proof` | fast | worker | Recomp `lockserv/20`, `two_phase_counter/9` |
+| `test_auto` | fast | cli | `rustc` 1.99.0 |
+| `test_bounded_path` | fast | worker | |
+| `test_compiled` | fast | python | `rustc` 1.99.0 through `rustup` |
+| `test_finite_certificate` | fast | cli | |
+| `test_inferred_layout` | fast | cli | Recomp `toy_mutex/2` |
+| `test_learning_switch` | fast | cli | Recomp `learning_switch_trans/3` |
+| `test_learning_switch_i4` | slow | cli | Recomp `learning_switch_i4/4-3` |
+| `test_named_induction` | fast | python | |
+| `test_property_relations` | fast | cli | Recomp `client_server_ae/2-4-2`, `lockserver/2-2` |
+| `test_verified_obligations` | fast | python | |
+| `test_whole_value_predicate` | fast | cli | |
+| `test_installed` | fast | cli | `jq` |
+| `check_source_large` | slow | worker | Examples `KeyValueStore` (`--large --growth`) |
+
+`test_fragment.py`, `check_occupancy_predicate.py` and the named-fragment
+controls of `check_property_proof.py` have no entry point of their own;
+`check_source` and `check_occupancy` run them. `test_whole_value_predicate`
+also accepts `--sail PATH` for the Sail session check, which the runner does
+not pass.
+
+CI's `Conformance gate` runs the fast tier on every ready PR. The nightly
+`symbolic` job of `conformance.yml` runs both tiers against the release
+layout that `package-worker.sh` builds ([CI](ci.md)).
+
+### Point the tests at another checker
+
+The entry column says how a test reaches the checker, and so how it can be
+aimed at a different implementation:
+
+- **cli** tests take an installed `dive` and run `dive check --strategy ...`.
+  `--install DIR` substitutes any installation that has `DIR/dive` (with
+  `DIR/libexec/dive-symbolic` while the worker is a companion directory).
+- **worker** tests spawn the checker command with the worker's own flags.
+  `--checker 'CMD ARGS'` (or `DIVE_SYMBOLIC_CHECKER`) replaces
+  `python check.py`; `checker_command.py` is the one place that reads it.
+  `check_source` and `check_occupancy` additionally call a few worker modules
+  in-process (`engine.SourceModel`, `finite_relation`, `kvs_symbolic`,
+  `occupancy_predicate.successors`); those controls stay on the Python code.
+- **python** tests are tied to the Python implementation.
+  `test_verified_obligations` imports `verified_obligations`,
+  `test_named_induction` runs `check_named_induction.py`, and `test_compiled`
+  assembles its own `libexec/dive-symbolic` from the Python sources.
+
+`--impl` names the implementation under test. Only `python` exists; the Rust
+port adds its value there and maps it to an installation and a checker
+command.
