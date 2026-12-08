@@ -27,7 +27,7 @@ CLEAN_DIVE = {
     "## 0.1.0\n\nRun `dive check --strategy symbolic` (history, TODO).\n",
     "README.md": "# dive\n\n```sh\ncargo install dive-cli --locked\n```\n\nSince 0.1.0, dive is faster.\n",
     "crates/dive-api/README.md": "# dive-api\n\n[docs](https://docs.rs/dive-api/0.2.0/)\n",
-    "docs/user/install.md": "# Install\n\nbase=https://github.com/Chelis-Lang/dive/releases/download/v0.2.0\n"
+    "docs/user/install.md": "# Install\n\nbase=https://github.com/jeffreykentjr/dive/releases/download/v0.2.0\n"
     "name=dive-v0.2.0-x86_64-unknown-linux-gnu\n",
     "docs/user/rust-api.md": '# Rust API\n\n```toml\n[dependencies]\ndive-api = "0.2"\n```\n',
     "skills/dive/SKILL.md": "# dive\n\nInstall with `cargo install dive-cli --locked`.\n",

@@ -515,7 +515,7 @@ golden on the holds/refuted class and the distinct-state count, and every
 Sail refutation carried an independently validated trace. Sail 0.3.1 replays
 a check whose identical job already completed in the same cache, so every
 timed Sail job below carries its own `wall_time_ms` and is a fresh check. The
-Sail page is `docs/validation/sail-dive-0.2-vs-tlc.md` (Chelis-Lang/sail#815);
+Sail page is `docs/validation/sail-dive-0.2-vs-tlc.md` (jeffreykentjr/sail#815);
 the record is `2026-11-27-release-s7-sail-vs-tlc-5bb88063.json`.
 
 **Rerun on the release commit.** S7 ran again the same way on Sail 0.3.1's
@@ -553,7 +553,7 @@ Median milliseconds:
 - **Memory.** Sail jobs peak at 25 to 141 MiB against TLC's 161 MiB to
   3.5 GiB on the same models; a warm `sail serve` holds 12 MiB.
 - **First job.** The first job after installing a worker takes 238 ms, then
-  12.2 ms (0.3.0: 207 ms; Chelis-Lang/sail#814).
+  12.2 ms (0.3.0: 207 ms; jeffreykentjr/sail#814).
 - **Large models** are the speed measurement's engine comparison and were not
   rerun. The Sail worker takes 1.05x (MCLamportMutex) to 1.12x
   (ElevatorLivenessMedium) the CLI's time with Sail's settings, so a large
@@ -573,7 +573,7 @@ Median milliseconds:
 - #1433: directional exact-store ratios and `SlushLarge` 1-worker stop
   latencies worse than in 0.1.0, and D6 needs a temporal model that outlasts
   its limits.
-- Chelis-Lang/sail#814: Sail's first job after install and the worker / CLI
+- jeffreykentjr/sail#814: Sail's first job after install and the worker / CLI
   factor on MCLamportMutex.
 
 Closed since 0.1.0: #979 (`MCKVsnap` above 1x), #940 (`AllocatorImplementation`

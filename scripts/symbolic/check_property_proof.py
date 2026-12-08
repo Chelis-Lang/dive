@@ -5,8 +5,9 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
+
+from checker_command import checker
 
 
 def run(check, module, cfg, prop, *options, status=0):
@@ -84,7 +85,7 @@ def main():
     parser.add_argument("--exporter", required=True)
     parser.add_argument("--dive", required=True)
     args = parser.parse_args()
-    check = [sys.executable, Path(__file__).with_name("check.py"), "--exporter", args.exporter,
+    check = [*checker(), "--exporter", args.exporter,
              "--dive", args.dive, "--time-limit", "90", "--max-memory", "4096"]
     lock, counter = args.lock, args.counter
     cfg = lock.with_suffix(".cfg")

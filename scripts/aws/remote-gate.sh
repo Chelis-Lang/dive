@@ -11,7 +11,7 @@ export AWS_REGION=${AWS_REGION:-us-east-1} AWS_PAGER=""
 I=$DIVE_GATE_NODE; REF=$1; MODE=$2
 case $MODE in fast|full) ;; *) echo "mode must be fast or full"; exit 2;; esac
 if [[ $REF =~ '^[0-9a-f]{40}$' ]]; then SHA=$REF; else
-  SHA=$(git ls-remote https://github.com/Chelis-Lang/dive.git "refs/heads/$REF" | cut -f1)
+  SHA=$(git ls-remote https://github.com/jeffreykentjr/dive.git "refs/heads/$REF" | cut -f1)
   [ -n "$SHA" ] || { echo "branch $REF not found on origin; push it first"; exit 2; }
 fi
 R=/home/gate/reports/$SHA-$MODE

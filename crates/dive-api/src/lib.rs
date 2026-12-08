@@ -151,7 +151,7 @@ use std::path::Path;
 /// CHANGELOG entry and advance notice to known consumers. Optional fields and
 /// diagnostic codes may be added; readers must reject unknown outcomes and
 /// versions. The compatibility policy is in the
-/// [reports and errors guide](https://github.com/Chelis-Lang/dive/blob/main/docs/user/reports-and-errors.md).
+/// [reports and errors guide](https://github.com/jeffreykentjr/dive/blob/main/docs/user/reports-and-errors.md).
 pub const REPORT_SCHEMA_VERSION: u32 = 4;
 
 /// Version of the JSON document produced by [`ParseReport::to_json`].

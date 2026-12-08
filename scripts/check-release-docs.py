@@ -436,7 +436,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--previous", required=True, help="the previous release, A.B.C")
     parser.add_argument("--tag-commit", help="commit of the dive release tag")
     parser.add_argument("--mesite", help="checkout of jeffreykentjr/mesite")
-    parser.add_argument("--sail", help="checkout of Chelis-Lang/sail at the paired release")
+    parser.add_argument("--sail", help="checkout of jeffreykentjr/sail at the paired release")
     parser.add_argument("--sail-version", help="the paired Sail release, X.Y.Z")
     parser.add_argument("--sail-tag-commit", help="commit of the Sail release tag")
     parser.add_argument("--website", help="checkout of Chelis-Lang/website")

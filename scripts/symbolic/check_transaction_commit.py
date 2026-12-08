@@ -5,8 +5,9 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
+
+import checker_command
 
 
 def expected(n):
@@ -32,7 +33,7 @@ def main():
     old = "RM = {r1, r2, r3}"
     if cfg.read_text().count(old) != 1:
         p.error("unexpected original RM domain")
-    checker = [sys.executable, Path(__file__).with_name("check.py"),
+    checker = [*checker_command.checker(),
                "--type-invariant", "TCTypeOK", "--dive", args.dive, "--exporter", args.exporter]
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)

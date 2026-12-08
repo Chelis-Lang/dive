@@ -1,7 +1,7 @@
 # Finite symbolic safety checking (source-tree preview)
 
 This is a preview of the symbolic proofs planned for dive 0.3
-([#1417](https://github.com/Chelis-Lang/dive/issues/1417)). The worker is not
+([#1417](https://github.com/jeffreykentjr/dive/issues/1417)). The worker is not
 part of the 0.2 release archive or `cargo install`, and its strategies are not
 listed in `dive --help`. It runs from a source checkout once the worker sits
 in `libexec/dive-symbolic` beside the built `dive`:
@@ -852,3 +852,173 @@ requires the same source, CFG, exporter, layout, bounds and induction depth
 and independently repeats the check. Temporal and implied obligations,
 symmetry, action constraints and explicit deadlock checks currently refuse
 with a reason. The strategy uses the normal symbolic time and memory limits.
+
+## Run the differential tests
+
+The Python worker's tests are the regression oracle for the Rust port
+([#1409](https://github.com/jeffreykentjr/dive/issues/1409)). One command runs
+them all and prints a row per test with its result, wall time and peak
+resident memory:
+
+```sh
+export CARGO_TARGET_DIR=target
+cargo build --release --locked -p dive-cli --bin dive
+cargo build --release --locked -p dive-api --example symbolic_input
+scripts/symbolic/run-differential.sh              # fast tier
+scripts/symbolic/run-differential.sh --tier all   # fast and slow tiers
+scripts/symbolic/run-differential.sh test_auto test_compiled
+```
+
+The runner creates `target/symbolic-python` from `requirements.txt` when it
+is absent (Python 3.11; the `dd` wheel bundles CUDD), stages
+`libexec/dive-symbolic` beside a copy of `dive` from the module list in
+`package-worker.sh`, and writes each test's output to
+`target/symbolic-differential/<test>.log`. It needs the pinned Examples
+corpus in `DIVE_CACHE_DIR` (`dive-conformance corpus fetch --corpus
+examples`) and `rustc` 1.99.0 through `rustup` for the compiled strategy.
+`fetch-recomp-inputs.sh` downloads the fourteen pinned Recomp-Verify sources
+into `DIVE_CACHE_DIR` on first use and checks their SHA-256 on every run.
+No test needs Java, TLC or an SMT solver.
+
+| Test | Tier | Entry | Inputs beyond the checkout |
+|---|---|---|---|
+| `check_source` | fast | worker | Examples `KeyValueStore`, its TLC goldens |
+| `check_occupancy` | fast | worker | Examples `transaction_commit` |
+| `check_occupancy_installed` | fast | cli | Examples `transaction_commit` |
+| `check_transaction_commit` | fast | worker | Examples `transaction_commit` |
+| `check_property_proof` | fast | worker | Recomp `lockserv/20`, `two_phase_counter/9` |
+| `test_auto` | fast | cli | `rustc` 1.99.0 |
+| `test_bounded_path` | fast | worker | |
+| `test_compiled` | fast | python | `rustc` 1.99.0 through `rustup` |
+| `test_finite_certificate` | fast | cli | |
+| `test_inferred_layout` | fast | cli | Recomp `toy_mutex/2` |
+| `test_learning_switch` | fast | cli | Recomp `learning_switch_trans/3` |
+| `test_learning_switch_i4` | slow | cli | Recomp `learning_switch_i4/4-3` |
+| `test_named_induction` | fast | python | |
+| `test_property_relations` | fast | cli | Recomp `client_server_ae/2-4-2`, `lockserver/2-2` |
+| `test_replay` | fast | python | |
+| `test_verified_obligations` | fast | python | |
+| `test_whole_value_predicate` | fast | cli | |
+| `test_installed` | fast | cli | `jq` |
+| `check_source_large` | slow | worker | Examples `KeyValueStore` (`--large --growth`) |
+
+`test_fragment.py`, `check_occupancy_predicate.py` and the named-fragment
+controls of `check_property_proof.py` have no entry point of their own;
+`check_source` and `check_occupancy` run them. `test_whole_value_predicate`
+also accepts `--sail PATH` for the Sail session check, which the runner does
+not pass.
+
+CI's `Conformance gate` runs the fast tier on every ready PR. The nightly
+`symbolic` job of `conformance.yml` runs both tiers against the release
+layout that `package-worker.sh` builds ([CI](ci.md)).
+
+### Point the tests at another checker
+
+The entry column says how a test reaches the checker, and so how it can be
+aimed at a different implementation:
+
+- **cli** tests take an installed `dive` and run `dive check --strategy ...`.
+  `--install DIR` substitutes any installation that has `DIR/dive` (with
+  `DIR/libexec/dive-symbolic` while the worker is a companion directory).
+- **worker** tests spawn the checker command with the worker's own flags.
+  `--checker 'CMD ARGS'` (or `DIVE_SYMBOLIC_CHECKER`) replaces
+  `python check.py`; `checker_command.py` is the one place that reads it.
+  `check_source` and `check_occupancy` additionally call a few worker modules
+  in-process (`engine.SourceModel`, `finite_relation`, `kvs_symbolic`,
+  `occupancy_predicate.successors`); those controls stay on the Python code.
+- **python** tests are tied to the Python implementation.
+  `test_verified_obligations` imports `verified_obligations`,
+  `test_named_induction` runs `check_named_induction.py`, `test_replay`
+  exports from `engine.py`, and `test_compiled` assembles its own
+  `libexec/dive-symbolic` from the Python sources.
+
+`--impl` names the implementation under test. Only `python` exists; the Rust
+port adds its value there and maps it to an installation and a checker
+command.
+
+## Replay a reachability fixed point on another decision-diagram package
+
+`scripts/symbolic/export_replay.py MODULE CONFIG -o fixture.json` binds a model
+as the symbolic strategy does, runs the engine's check and writes a
+`dive-symbolic-replay-v1` fixture. The fixture holds the bound diagrams, the
+layer schedule and the engine's results, so a harness with no TLA+ knowledge
+can redo the search. `scripts/symbolic/replay_reference.py fixture.json` is
+that harness on CUDD. It imports nothing from the engine, checks every
+expected number and reports wall time and peak RSS.
+`scripts/perf/scale/replay-fixtures.sh RUNG NEW-DIRECTORY` does both for the
+KeyValueStore, transaction-commit, EmergencyCall and EWD998 ladders. A `.gz`
+output suffix compresses the fixture. `scripts/symbolic/fixtures/` holds a
+small symmetric, constrained example.
+
+### Fixture format
+
+One JSON object. Counts that can exceed 64 bits are decimal strings.
+
+| Field | Content |
+|---|---|
+| `levels`, `variables` | `levels` is twice the number of state bits. Each variable gives the level of its current-state bit and of its next-state bit. Level 0 is the root. The order is fixed; the engine never reorders. |
+| `nodes` | One list shared by every diagram, children first. Entry `k` is `[level, low, high]` and has reference `k + 2`. Reference `1` is TRUE and a negative reference is the complement, so `-1` is FALSE. A node is `ite(variable at level, high, low)`. `high` is never negative. |
+| `initial`, `constraint` | References. `constraint` is TRUE without a state constraint. |
+| `partitions` | `relation` reference, `quantify` (current-bit levels) and `rename` (pairs `[next level, current level]`). |
+| `actions` | In engine order: `guard`, the indices of its `partitions` in application order, and `count_guard`. |
+| `checks` | `holds` reference with a `name`, a `kind` (`invariant`, `deadlock` or `encoding`) and `when` (`layer` or `final`). |
+| `count.permutations` | One list of references per symmetry-group element; one empty list without symmetry. |
+| `initial_generated` | Initial occurrences added to the generated count. |
+| `expected` | `verdict`, `distinct`, `generated`, `depth`, `reachable_bdd_nodes` and one `iterations` entry per layer. A violation instead names the failed `check` and its `depth`. |
+| `model`, `engine`, `schedule` | Source names, the CUDD settings and timings of the exporting run, and labels for the schedule below. |
+
+### Schedule
+
+```
+reached = frontier = initial
+while frontier != FALSE:
+    every `layer` check: frontier AND NOT holds == FALSE, else a violation at this layer
+    sources  = frontier AND constraint
+    admitted = reached  AND constraint
+    if nodes(admitted) < nodes(sources): sources = admitted
+    successors = FALSE
+    for action in actions:
+        image = sources AND action.guard
+        for part in action.partitions:
+            image = rename(part.rename, and_exists(image, part.relation, part.quantify))
+        successors = successors OR image
+    frontier = successors AND NOT reached
+    reached  = reached OR frontier
+final = reached AND constraint
+every `final` check: final AND NOT holds == FALSE
+depth = max(1, layers - (1 if the last frontier AND constraint == FALSE else 0))
+for equations in count.permutations:
+    subset = final; for e in equations: subset = subset AND e, stopping at FALSE
+    distinct  += count(subset)
+    generated += sum over actions of count(subset AND action.count_guard)
+distinct  = distinct / |permutations|
+generated = initial_generated + generated / |permutations|
+```
+
+`count` is the number of assignments to the current-state bits. `nodes` is
+CUDD's `Cudd_DagSize`: the nodes of a diagram with complement edges, counting
+the terminal. Each `iterations` entry records `frontier_nodes`,
+`reached_nodes`, the chosen `source` (`frontier` or `reached`) and
+`source_nodes` before the layer's images. A package with another node
+representation takes `source` from the fixture
+(`replay_reference.py --follow`) to perform the same operations.
+
+With `schedule.retain_layers` the engine keeps every frontier referenced
+until the search ends, for counterexample reconstruction, and a faithful
+replay does the same. The live nodes cost time as well as memory:
+EmergencyCall with one extra local number replays in 309 s when each
+frontier is released (`--drop-layers`) and in 439 s when they are kept.
+
+The engine's `rename` is `Cudd_bddVectorCompose` (`Cudd_bddCompose` for one
+bit). Every pair maps a next-state bit onto its own current-state bit after
+that bit has been quantified, so any substitution giving the same function is
+faithful. The engine recomputes the deadlock predicate and the symmetry
+equations on each use; the fixture stores them as finished diagrams. Symmetry
+reduction needs no operation beyond conjunction and counting: Burnside's
+lemma counts the states fixed by each group element.
+
+The fixture covers a fresh exhaustive check. Binding, equivariance
+verification, set-domain refinement, layer reuse under `--recheck`,
+counterexample reconstruction and induction are engine work outside it.
+EWD998 is exported from its source-specific benchmark
+(`--ewd998-nodes N`); its temporal checks are likewise outside the fixture.

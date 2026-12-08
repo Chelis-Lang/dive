@@ -78,7 +78,7 @@ depth 30 in 6,693.531 s with an empty frontier. The sampled maximum process
 RSS plus swap was 18.31 GiB on the workstation. The limits were 24 GiB and
 7,200 s. These single engineering runs used release builds with LTO disabled
 and 16 codegen units. The earlier memory stop reported in
-[issue #1034](https://github.com/Chelis-Lang/dive/issues/1034) used a different host.
+[issue #1034](https://github.com/jeffreykentjr/dive/issues/1034) used a different host.
 
 Run the allocation probes in a checkout with its own target directory.
 

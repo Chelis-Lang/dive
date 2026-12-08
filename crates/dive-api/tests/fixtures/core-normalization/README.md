@@ -35,7 +35,7 @@ reports initial-state context 2102 with deciding fingerprint failure 2147,
 while the reference reports 2103 (both exit 75 and 1/1/depth 1). The test checks
 the preserved core outcomes and Auto/reference consistency
 without claiming reference/TLC class parity for this control
-([#620](https://github.com/Chelis-Lang/dive/issues/620)).
+([#620](https://github.com/jeffreykentjr/dive/issues/620)).
 
 `core_normalization.rs` consumes every case and summary, checking both profiles,
 1/4 workers, and folding/memo/hash-consing controls. Reference error words are

@@ -14,6 +14,6 @@ dive check MySpec.tla
 ```
 
 Installing needs Rust 1.99 or later and a C compiler. See the
-[dive repository](https://github.com/Chelis-Lang/dive) for the user guide and
+[dive repository](https://github.com/jeffreykentjr/dive) for the user guide and
 how the numbers were measured. Rust callers can embed the `dive-api` library
 instead.

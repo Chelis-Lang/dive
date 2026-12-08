@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2034  # the test table is evaluated with the variables set up below
+# Run the symbolic differential suite and print one summary row per test.
+#
+#   scripts/symbolic/run-differential.sh [options] [TEST...]
+#
+#   --tier fast|slow|all   fast (default) is what CI's Conformance gate runs;
+#                          slow is the nightly remainder
+#   --impl python          checker implementation under test (only `python` today)
+#   --dive PATH            dive executable (default target/release/dive)
+#   --exporter PATH        symbolic_input (default target/release/examples/symbolic_input)
+#   --install DIR          a ready installation (DIR/dive, DIR/libexec/dive-symbolic)
+#                          for the `cli` tests, instead of one staged from the checkout
+#   --checker 'CMD ARGS'   command the `worker` tests run in place of
+#                          `python check.py` (exported as DIVE_SYMBOLIC_CHECKER)
+#   --python PATH          Python 3.11 with dd/CUDD (default target/symbolic-python,
+#                          created from requirements.txt when absent)
+#   --logs DIR             per-test output (default target/symbolic-differential)
+#   --list                 print the tests and exit
+#
+# Each test has an entry kind, shown in the table:
+#   cli     drives `dive check --strategy ...` of an installation; follows --install
+#   worker  spawns the checker command directly; follows --checker
+#   python  imports the Python worker's modules in-process; has no alternative
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+target=${CARGO_TARGET_DIR:-$repo/target}
+[[ $target == /* ]] || target=$repo/$target
+
+tier=fast impl=python dive=$target/release/dive exporter=$target/release/examples/symbolic_input
+install='' checker='' python=${DIVE_SYMBOLIC_PYTHON:-} logs=$target/symbolic-differential list=''
+selected=()
+while (($#)); do
+    case $1 in
+        --tier) tier=$2; shift 2 ;;
+        --impl) impl=$2; shift 2 ;;
+        --dive) dive=$(realpath "$2"); shift 2 ;;
+        --exporter) exporter=$(realpath "$2"); shift 2 ;;
+        --install) install=$(realpath "$2"); shift 2 ;;
+        --checker) checker=$2; shift 2 ;;
+        --python) python=$(realpath -s "$2"); shift 2 ;;
+        --logs) logs=$(realpath -m "$2"); shift 2 ;;
+        --list) list=1; shift ;;
+        -h|--help) sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -*) echo "unknown option: $1" >&2; exit 2 ;;
+        *) selected+=("$1"); shift ;;
+    esac
+done
+case $tier in fast|slow|all) ;; *) echo "unknown tier: $tier" >&2; exit 2 ;; esac
+[[ $impl == python ]] || { echo "unknown implementation: $impl (only python exists)" >&2; exit 2; }
+
+# name | tier | entry | command. The command is evaluated with the variables
+# set up below: $py, $dive, $exporter, $installed, $examples, $recomp.
+tests=(
+    'check_source|fast|worker|"$py" "$here/check_source.py" "$examples/KeyValueStore" --dive "$dive" --exporter "$exporter"'
+    'check_occupancy|fast|worker|"$py" "$here/check_occupancy.py" "$examples/transaction_commit" --dive "$dive" --exporter "$exporter"'
+    'check_occupancy_installed|fast|cli|"$py" "$here/check_occupancy.py" "$examples/transaction_commit" --installed --dive "$installed"'
+    'check_transaction_commit|fast|worker|"$py" "$here/check_transaction_commit.py" "$examples/transaction_commit" --dive "$dive" --exporter "$exporter"'
+    'check_property_proof|fast|worker|"$py" "$here/check_property_proof.py" "$recomp/lockserv/20/lockserv.tla" "$recomp/two_phase_counter/9/TwoPhaseCounter.tla" --dive "$dive" --exporter "$exporter"'
+    'test_auto|fast|cli|"$py" "$here/test_auto.py" "$installed"'
+    'test_bounded_path|fast|worker|"$py" "$here/test_bounded_path.py" --dive "$dive" --exporter "$exporter"'
+    'test_compiled|fast|python|"$py" "$here/test_compiled.py" "$dive" "$exporter"'
+    'test_finite_certificate|fast|cli|"$py" "$here/test_finite_certificate.py" "$installed"'
+    'test_inferred_layout|fast|cli|"$py" "$here/test_inferred_layout.py" "$installed" --toy-mutex "$recomp/toy_mutex/2/ToyMutex.tla"'
+    'test_learning_switch|fast|cli|"$py" "$here/test_learning_switch.py" "$installed" "$recomp/learning_switch_trans/3"'
+    'test_learning_switch_i4|slow|cli|"$py" "$here/test_learning_switch.py" "$installed" "$recomp/learning_switch_i4/4-3" --i4'
+    'test_named_induction|fast|python|"$py" "$here/test_named_induction.py" --exporter "$exporter"'
+    'test_property_relations|fast|cli|"$py" "$here/test_property_relations.py" "$installed" --client-server "$recomp/client_server_ae/2-4-2/client_server_ae.tla" --lockserver "$recomp/lockserver/2-2/lockserver.tla"'
+    'test_replay|fast|python|"$py" "$here/test_replay.py" --exporter "$exporter"'
+    'test_verified_obligations|fast|python|"$py" "$here/test_verified_obligations.py"'
+    'test_whole_value_predicate|fast|cli|"$py" "$here/test_whole_value_predicate.py" "$installed"'
+    'test_installed|fast|cli|"$here/test-installed.sh" "$installed"'
+    'check_source_large|slow|worker|"$py" "$here/check_source.py" "$examples/KeyValueStore" --large --growth --dive "$dive" --exporter "$exporter"'
+)
+
+chosen=()
+for row in "${tests[@]}"; do
+    IFS='|' read -r name row_tier _ _ <<<"$row"
+    if ((${#selected[@]})); then
+        [[ " ${selected[*]} " == *" $name "* ]] || continue
+    elif [[ $tier != all && $tier != "$row_tier" ]]; then
+        continue
+    fi
+    chosen+=("$row")
+done
+if [[ $list ]]; then
+    printf '%-28s %-5s %s\n' TEST TIER ENTRY
+    for row in "${tests[@]}"; do
+        IFS='|' read -r name row_tier entry _ <<<"$row"
+        printf '%-28s %-5s %s\n' "$name" "$row_tier" "$entry"
+    done
+    exit 0
+fi
+((${#chosen[@]})) || { echo "no test matches: ${selected[*]}" >&2; exit 2; }
+
+fail() { echo "run-differential: $*" >&2; exit 2; }
+[[ -x $dive ]] || fail "missing $dive (cargo build --release --locked -p dive-cli --bin dive)"
+[[ -x $exporter ]] || fail "missing $exporter (cargo build --release --locked -p dive-api --example symbolic_input)"
+
+# Python 3.11 with the dd wheel, which bundles CUDD.
+if [[ -z $python ]]; then
+    python=$target/symbolic-python/bin/python
+    if [[ ! -x $python ]]; then
+        python3.11 -m venv "$target/symbolic-python"
+        "$target/symbolic-python/bin/pip" install -q --only-binary=dd -r "$here/requirements.txt"
+    fi
+fi
+py=$python
+"$py" -c 'import sys; from dd import cudd; assert sys.version_info[:2] == (3, 11)' ||
+    fail "$py is not Python 3.11 with dd.cudd"
+
+pin() { "$py" - "$repo/conformance/corpora.toml" <<'PY'
+import sys, tomllib
+pins = tomllib.load(open(sys.argv[1], "rb"))["corpus"]
+print(next(item["commit"] for item in pins if item["id"] == "examples"))
+PY
+}
+cache=${DIVE_CACHE_DIR:-$HOME/.cache/dive}
+examples=$cache/git/examples/$(pin)/specifications
+[[ -d $examples/KeyValueStore ]] ||
+    fail "missing the pinned Examples corpus (dive-conformance corpus fetch --corpus examples)"
+recomp=$("$here/fetch-recomp-inputs.sh")
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# The `cli` tests need `libexec/dive-symbolic` beside dive. Stage the files
+# package-worker.sh installs, with this Python in place of the bundled one.
+if [[ -n $install ]]; then
+    installed=$install/dive
+    [[ -x $installed && -d $install/libexec/dive-symbolic ]] || fail "$install is not an installation"
+else
+    pack=$work/install/libexec/dive-symbolic
+    mkdir -p "$pack/capabilities"
+    cp "$dive" "$work/install/dive"
+    installed=$work/install/dive
+    ln -s "$("$py" -c 'import sys; print(sys.prefix)')" "$pack/python"
+    ln -s "$exporter" "$pack/symbolic_input"
+    ln -s "$here/packed_worker.rs.in" "$pack/"
+    touch "$pack/capabilities/named-predicate-repair-v1"
+    modules=$(sed -n 's/^install -m 644 "\$source_dir"\/{\(.*\)}\.py worker\/$/\1/p' "$here/package-worker.sh")
+    [[ -n $modules ]] || fail "could not read the worker module list from package-worker.sh"
+    for module in ${modules//,/ }; do ln -s "$here/$module.py" "$pack/"; done
+fi
+[[ -z $checker ]] || export DIVE_SYMBOLIC_CHECKER=$checker
+
+# Run one command; record its wall seconds and the largest resident set, in
+# MiB, of any process it waited for.
+measure='
+import resource, subprocess, sys, time
+start = time.monotonic()
+status = subprocess.run(sys.argv[2:], stdin=subprocess.DEVNULL).returncode
+peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024
+open(sys.argv[1], "w").write(f"{time.monotonic() - start:.2f} {peak}\n")
+sys.exit(1 if status else 0)
+'
+mkdir -p "$logs"
+failed=0
+summary=$work/summary
+printf '%-28s %-6s %-7s %8s %9s\n' TEST ENTRY RESULT SECONDS PEAK_MIB | tee "$summary"
+for row in "${chosen[@]}"; do
+    IFS='|' read -r name _ entry command <<<"$row"
+    log=$logs/$name.log
+    status=0
+    (cd "$repo" && eval "\"\$py\" -c \"\$measure\" \"\$work/time\" $command") >"$log" 2>&1 || status=$?
+    read -r seconds mib <"$work/time"
+    result=pass
+    if ((status)); then
+        result=FAIL
+        failed=1
+    fi
+    printf '%-28s %-6s %-7s %8s %9s\n' "$name" "$entry" "$result" "$seconds" "$mib" | tee -a "$summary"
+    if ((status)); then
+        echo "--- $name failed; last lines of $log" >&2
+        tail -n 30 "$log" >&2
+    fi
+done
+if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+    { echo '```'; cat "$summary"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+fi
+exit "$failed"
