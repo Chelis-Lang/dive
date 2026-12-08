@@ -2,9 +2,9 @@
  "schema": "dive-symbolic-replay-race-v1",
  "date": "2026-12-08",
  "issue": "https://github.com/jeffreykentjr/dive/issues/1408",
- "note": "Directional: a shared workstation with other jobs running, one process at a time on CPUs 8 to 15. The replay binary was built at 5f57a66d0; the later commits change no engine code on a timed path. The CUDD runs were pinned to CPU 4.",
+ "note": "Directional: a shared workstation with other jobs running, one process at a time on CPUs 8 to 15. The replay binary was built before the last engine commit, which changes no timed path. The CUDD runs were pinned to CPU 4.",
  "source": {
-  "commit": "3e38b3c3e4bb4260d9da33fdaada759874c53768",
+  "commit": "cab3b552f8d104122e93bd74d90ad23ec43bab84",
   "dirty": false
  },
  "host": {
