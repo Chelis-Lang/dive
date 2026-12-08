@@ -259,11 +259,16 @@ everywhere, can be cancelled inside an operation and adds no dependency. On
 eight threads it stays inside the memory criterion and is faster than oxidd
 on TCommit 160 and EmergencyCall, slower on the other four rungs.
 
-**Known next step: a node store and unique table that image threads
-share.** Private worker managers copy the actions and the source set, and
-divide the cache; that is what the threads lose to. The oxidd column shows
-what a shared manager gains, and the in-house engine's explicit task stack
-allows one without recursion.
+**The next step is in: image threads share one node store and unique
+table.** The private worker managers are gone. A manager keeps the plain
+arena while its images run on one thread, so the one-thread path is
+unchanged. The first image on several threads moves the nodes, index for
+index, to an arena and unique table of atomics; the threads insert with a
+compare-and-swap on the bucket head and each keeps a private slice of the
+computed cache. The node budget and the memory plan are the manager's own
+again. The thread rows above were measured with the worker managers; the
+evidence campaign measures the shared store on a quiet host and refreshes
+the record.
 
 oxidd left the crate with this decision: its wrapper, the cargo feature, the
 31 crates it added to `Cargo.lock` and the `RUSTSEC-2024-0370` entry in
