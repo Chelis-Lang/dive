@@ -594,6 +594,7 @@ impl<'a> Run<'a> {
                 (k > 0).then(|| St::action(trace.states[k - 1].clone(), trace.states[k].clone()));
             match &step {
                 None => {
+                    self.seal(!m.init.iter().any(|init| self.foreseen(&init.pred)));
                     // Init uses startup level 0; generated-state predicates
                     // keep the separate Clear context in `here` (level 1).
                     if self.private_init {
@@ -672,6 +673,7 @@ impl<'a> Run<'a> {
                     }
                     self.host.startup.store(false, Ordering::Relaxed);
                     self.host.predicate_init.store(false, Ordering::Relaxed);
+                    self.seal(false);
                 }
                 Some(step) => {
                     if !(named_lasso && trace.states[k - 1] == trace.states[k]) {
@@ -795,7 +797,11 @@ impl<'a> Run<'a> {
                 if let DrawnEnding::Decided(decided) = drawn {
                     decided
                 } else if let Some(next) = &m.next {
-                    match crate::enabled::deadlock_successor(m, next, &trace.states[last]) {
+                    self.seal(true);
+                    let successor =
+                        crate::enabled::deadlock_successor(m, next, &trace.states[last]);
+                    self.seal(false);
+                    match successor {
                         Ok(false) => None,
                         Ok(true) => {
                             return Err(invalid(
@@ -1130,15 +1136,40 @@ impl<'a> Run<'a> {
         }
     }
 
-    fn next(&mut self, step: &St, k: usize, what: &str) -> Result<(), Stop> {
+    /// Tells the search whether the check about to run was judged free of
+    /// draws ([`crate::choices::Search::seal`]).
+    fn seal(&self, sealed: bool) {
+        if let Some(choices) = &self.host.choices {
+            choices.seal(sealed);
+        }
+    }
+
+    /// Whether `pred` can draw or otherwise act on the host, by the model's
+    /// effects or through a lazy value its context holds.
+    fn foreseen(&self, pred: &Pred) -> bool {
         let m = self.model;
-        let Some(next) = &m.next else {
+        m.ir.node(pred.expr)
+            .effects
+            .intersects(dive_ir::Effects::IMPURE)
+            || m.evaluator.scope_has_effects(&pred.scope)
+    }
+
+    fn next(&mut self, step: &St, k: usize, what: &str) -> Result<(), Stop> {
+        let Some(next) = &self.model.next else {
             return Err(invalid(
                 k,
                 Check::Next,
                 "the model has no next-state relation, so a trace has one state",
             ));
         };
+        self.seal(!self.foreseen(next));
+        let result = self.next_step(next, step, k, what);
+        self.seal(false);
+        result
+    }
+
+    fn next_step(&mut self, next: &Pred, step: &St, k: usize, what: &str) -> Result<(), Stop> {
+        let m = self.model;
         if let Some(choices) = &self.host.choices
             && m.ir
                 .node(next.expr)
@@ -1417,7 +1448,12 @@ impl<'a> Run<'a> {
         }
         // The last state is the source: its level, as for a step out of it.
         let level = last.saturating_add(1);
-        choices.begin_ending();
+        // A draw bound outside the actions' disjunction is one draw in all.
+        let shared = m.actions.iter().any(|action| {
+            m.evaluator.action_shares_side_effects(action)
+                || m.evaluator.scope_has_effects(&action.scope())
+        });
+        choices.begin_ending(shared);
         // The calls made before a successor was generated, and an error.
         let mut successor = None;
         let mut error = None;

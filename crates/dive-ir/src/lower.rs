@@ -1726,6 +1726,8 @@ impl<'a> Lowerer<'a> {
             lexical_names: crate::intern::lexical_names(self.analysis),
             sema_nodes: self.sema_nodes,
             prime_origins: self.prime_origins,
+            bound_consts: std::collections::BTreeMap::new(),
+            bound_defs: std::collections::BTreeMap::new(),
         };
         crate::analysis::compute_effects(&mut ir);
         crate::analysis::compute_hashes(&mut ir);

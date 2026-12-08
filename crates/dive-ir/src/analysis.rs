@@ -218,13 +218,23 @@ pub(crate) fn effect_tables(
         }
         let mut changed = false;
         for (i, d) in ir.defs.iter().enumerate() {
-            if d.std.is_some() || fixed(i) {
-                continue;
-            }
-            let e = node_eff
-                .get(d.body.index())
-                .copied()
-                .unwrap_or(Effects::MAY_FAIL);
+            // A use of a definition the configuration replaces runs the
+            // replacement.
+            let replaced = ir
+                .bound_defs
+                .get(&DefId::from_index(i))
+                .and_then(|by| def_eff.get(by.index()))
+                .map(|by| by.host());
+            let e = if d.std.is_some() || fixed(i) {
+                let Some(replaced) = replaced else { continue };
+                replaced
+            } else {
+                node_eff
+                    .get(d.body.index())
+                    .copied()
+                    .unwrap_or(Effects::MAY_FAIL)
+                    .union(replaced.unwrap_or(Effects::NONE))
+            };
             if let Some(slot) = def_eff.get_mut(i) {
                 let new = slot.union(e);
                 if new != *slot {
@@ -240,6 +250,13 @@ pub(crate) fn effect_tables(
     (node_eff, def_eff)
 }
 
+/// The effects of the definition a configuration substitutes for a constant.
+fn const_effects(ir: &Ir, c: Option<crate::ids::ConstId>, def_eff: &[Effects]) -> Effects {
+    c.and_then(|c| ir.bound_consts.get(&c))
+        .and_then(|by| def_eff.get(by.index()))
+        .map_or(Effects::NONE, |by| by.host())
+}
+
 fn opref_effects(ir: &Ir, r: &OpRef, def_eff: &[Effects], escape: Effects) -> Effects {
     match r {
         OpRef::Def(d) => {
@@ -248,13 +265,15 @@ fn opref_effects(ir: &Ir, r: &OpRef, def_eff: &[Effects], escape: Effects) -> Ef
         OpRef::Param(_) => escape | Effects::MAY_FAIL,
         OpRef::Std(op) => std_effects(*op, None),
         OpRef::Builtin(b) => builtin_effects(*b) | Effects::MAY_FAIL,
-        OpRef::Const(_) => Effects::OPEN | Effects::MAY_FAIL,
+        OpRef::Const(c) => Effects::OPEN | Effects::MAY_FAIL | const_effects(ir, Some(*c), def_eff),
         OpRef::Subst(decl) => {
-            let open = ir
-                .decls
-                .get(decl.index())
-                .is_some_and(|d| d.constant.is_some());
-            escape | Effects::MAY_FAIL | if open { Effects::OPEN } else { Effects::NONE }
+            let constant = ir.decls.get(decl.index()).and_then(|d| d.constant);
+            let open = if constant.is_some() {
+                Effects::OPEN
+            } else {
+                Effects::NONE
+            };
+            escape | Effects::MAY_FAIL | open | const_effects(ir, constant, def_eff)
         }
         OpRef::Unbound(_) => Effects::MAY_FAIL,
     }
@@ -290,13 +309,15 @@ fn node_effects(
             }
             _ => Effects::MAY_FAIL,
         },
-        Expr::Const(_) => Effects::OPEN | Effects::MAY_FAIL,
+        Expr::Const(c) => Effects::OPEN | Effects::MAY_FAIL | const_effects(ir, Some(*c), def_eff),
         Expr::SubstRef { decl, .. } => {
-            let open = ir
-                .decls
-                .get(decl.index())
-                .is_some_and(|d| d.constant.is_some());
-            Effects::MAY_FAIL | if open { Effects::OPEN } else { Effects::NONE }
+            let constant = ir.decls.get(decl.index()).and_then(|d| d.constant);
+            let open = if constant.is_some() {
+                Effects::OPEN
+            } else {
+                Effects::NONE
+            };
+            Effects::MAY_FAIL | open | const_effects(ir, constant, def_eff)
         }
         Expr::Def(d) => {
             def_eff.get(d.index()).copied().unwrap_or(Effects::NONE) | Effects::MAY_FAIL

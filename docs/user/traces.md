@@ -39,22 +39,31 @@ deadlock claim is `unsupported`.
 When Next draws (`RandomElement`, `RandomSubset`), a `dive check` deadlock
 lists what Next drew on the last state under `ending_draws`: one list per
 action of Next, each in the order drawn. The validator generates the last
-state's successors once with those results. Each place in the specification
-that draws takes the next listed value of its action, only when the
-validator's own evaluation shows the operator can return it, and keeps that
-value on every branch, so a draw bound by `LET` has one result wherever it is
-used. The trace is `valid` when every draw had such a value, no listed value
-is left over and no successor exists; a note says the deadlock holds for the
-listed draws. A successor found before any draw makes the claim `invalid`.
-Anything else is `unsupported`: a missing, extra or impossible value, a
-successor under the listed draws, or one place that draws two different
-results on the last state, as under `\E` or in a recursive definition.
+state's successors once with those results. Within an action, each place in
+the specification that draws takes the action's next listed value, only when
+the validator's own evaluation shows the operator can return it, and keeps
+that value on every branch, so a draw bound by `LET` has one result wherever
+it is used. Two actions draw separately, so a helper such as
+`Pick(T) == RandomElement(T)` called by two disjuncts of Next has a result in
+each. A draw bound outside the disjuncts, by a `LET` around them or as an
+operator's argument, is one draw for all of them. The trace is `valid` when
+every draw had such a value, no listed value is left over and no successor
+exists; a note says the deadlock holds for the listed draws. A successor found
+before any draw makes the claim `invalid`. Anything else is `unsupported`: a
+missing, extra or impossible value, a successor under the listed draws, or one
+action that draws two different results at one place, as under an `\E` inside
+the action or in a recursive definition.
+
+A draw that reaches Init or Next only through the configuration, as with
+`CONSTANT Pick <- Real` where `Real(T) == RandomElement(T)`, is checked the
+same way as one written in the module.
 
 `unsupported` names what could not be checked; it is never a decision. These
 always give it: a random draw (`RandomElement`, `Randomization`) that the
 document's recorded `draws` do not settle and that has too many results to
-try each, a random draw under an `ENABLED` claim, a deadlock of a drawing
-Next that uses `\E`, `CASE` or a membership test that binds no variable,
+try each, a random draw under an `ENABLED` claim, a step of a drawing Next
+that uses `CASE`, an `\E` below its top-level disjuncts or a membership test
+that binds no variable (a one-state deadlock has no step and is still checked),
 register access after Init, missing finite deadlock or `ENABLED` covers,
 effects, and unknown closing evidence. Decoding a document is separate from
 validating it, and the trace format has known representation gaps: a checker

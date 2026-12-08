@@ -27,16 +27,25 @@
 //! next would prove nothing: a draw shared by two branches would get both.
 //! So the last state's successors are generated once, by the evaluator's
 //! own generator. Between [`Search::begin_ending`] and
-//! [`Search::finish_ending`] a call takes no choice: the first call at a
-//! place of the specification is given the next value the trace records
-//! for the action being generated ([`crate::TraceDoc::ending_draws`]) when
-//! [`crate::draws::admits`] shows the operator can return it, every later
-//! call at that place is given the same value, and the generation fails
-//! otherwise. The reference generator evaluates a `LET`-bound draw again
-//! at each use where the checker draws it once, so the place, not the
-//! evaluation, identifies a draw. One admitted value per place is a
-//! possible outcome of the expansion however its calls share draws; no
+//! [`Search::finish_ending`] a call takes no choice: the first call an
+//! action makes at a place of the specification is given the next value
+//! the trace records for that action ([`crate::TraceDoc::ending_draws`])
+//! when [`crate::draws::admits`] shows the operator can return it, every
+//! later call of the action at that place is given the same value, and the
+//! generation fails otherwise. The reference generator evaluates a
+//! `LET`-bound draw again at each use where the checker draws it once, so
+//! the place, not the evaluation, identifies a draw within an action. Two
+//! actions draw apart, so a helper operator both call takes a value in
+//! each, unless some action's context holds a lazy value with side effects
+//! (a draw bound outside the disjunction the actions were split from):
+//! then a place has one value in the whole expansion. One admitted value
+//! per place is a possible outcome however the calls share draws; no
 //! successor under it is the deadlock the checker reports.
+//!
+//! **A draw nothing announced.** Each check says beforehand whether the
+//! expression it evaluates can draw ([`Search::seal`]). A random call made
+//! while the search is sealed refuses the verdict: no purity test saw it,
+//! so the check may have taken a route that is sound only without draws.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -76,6 +85,8 @@ struct Choices {
     ending_draws: Vec<Vec<Value>>,
     /// The replay of the last state's expansion, while it runs.
     ending: Option<Replay>,
+    /// The check being run was judged free of draws ([`Search::seal`]).
+    sealed: bool,
 }
 
 /// The single generation of a claimed deadlock's successors.
@@ -95,9 +106,16 @@ struct Replay {
     leftover: bool,
     /// Why a call had no usable recorded value.
     failure: Option<String>,
-    /// The value given to each place of the specification that drew.
-    assigned: Vec<(dive_ir::ExprId, Value)>,
+    /// The value given to each place of the specification that drew, with
+    /// the action that drew it (`None` when places are shared by actions).
+    assigned: Vec<((Option<usize>, dive_ir::ExprId), Value)>,
+    /// A place has one value in the whole expansion, not one per action.
+    shared: bool,
 }
+
+/// The reason given when a random operator is applied by a check whose
+/// expression no purity test found a draw in.
+pub(crate) const UNFORESEEN_DRAW: &str = "a random draw in an expression the validator judged free of draws; its checks are sound only with every draw announced";
 
 /// What the replay of a claimed deadlock's expansion consumed.
 #[derive(Debug)]
@@ -135,6 +153,13 @@ impl Search {
         choices.binding = true;
         choices.ending_draws.clear();
         choices.ending = None;
+        choices.sealed = false;
+    }
+
+    /// Says whether the check about to run was judged free of draws. While
+    /// `sealed`, a random call refuses the verdict ([`UNFORESEEN_DRAW`]).
+    pub(crate) fn seal(&self, sealed: bool) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).sealed = sealed;
     }
 
     /// The recorded draws of the last state's expansion, for this attempt.
@@ -147,12 +172,16 @@ impl Search {
 
     /// Starts the single generation of the last state's successors: from
     /// here each random call is given its recorded value and nothing else.
-    pub(crate) fn begin_ending(&self) {
+    /// `shared`: some action's context holds a lazy value with side effects,
+    /// so a place takes one value in the whole expansion.
+    pub(crate) fn begin_ending(&self, shared: bool) {
         let mut choices = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let records = std::mem::take(&mut choices.ending_draws);
         choices.binding = false;
+        choices.sealed = false;
         choices.ending = Some(Replay {
             records,
+            shared,
             ..Replay::default()
         });
     }
@@ -291,6 +320,9 @@ impl Search {
             choices.random = true;
             if let Some(replay) = &mut choices.ending {
                 return replay.draw(site, op, args, ctx);
+            }
+            if choices.sealed {
+                return Err(choices.refuse(format!("{}: {UNFORESEEN_DRAW}", op.qualified_name())));
             }
             let startup = if choices.binding {
                 let hint = choices.startup.get(choices.startup_next).cloned();
@@ -483,14 +515,14 @@ impl Search {
 }
 
 impl Replay {
-    /// The value of a call at `site`. The first call at a place takes the
-    /// next recorded value of the current action, when the operator can
-    /// return it. A later call at the same place is given the same value
-    /// again, which its own arguments must admit too: whether the two are
-    /// one draw (a `LET`-bound draw used on two branches) or two is then
-    /// immaterial, since equal results of two draws are a possible outcome.
-    /// It consumes the next recorded value only when that is the same
-    /// value. Anything else fails the generation.
+    /// The value of a call at `site`. The first call the current action
+    /// makes at a place takes the action's next recorded value, when the
+    /// operator can return it. A later call of the action at the same place
+    /// is given the same value again, which its own arguments must admit
+    /// too: whether the two are one draw (a `LET`-bound draw used on two
+    /// branches) or two is then immaterial, since equal results of two draws
+    /// are a possible outcome. It consumes the next recorded value only when
+    /// that is the same value. Anything else fails the generation.
     fn draw(
         &mut self,
         site: Option<dive_ir::ExprId>,
@@ -502,10 +534,11 @@ impl Replay {
         self.calls += 1;
         let name = op.qualified_name();
         let recorded = self.records.get(action).and_then(|record| record.get(call));
+        let owner = (!self.shared).then_some(action);
         let earlier = site.and_then(|site| {
             self.assigned
                 .iter()
-                .find_map(|(place, value)| (*place == site).then_some(value))
+                .find_map(|(place, value)| (*place == (owner, site)).then_some(value))
         });
         let failure = match (site, earlier, recorded) {
             (None, ..) => format!("the place of a {name} call is unknown"),
@@ -520,7 +553,7 @@ impl Replay {
             }
             (Some(site), None, Some(value)) if crate::draws::admits(op, args, value, ctx) => {
                 self.next += 1;
-                self.assigned.push((site, value.clone()));
+                self.assigned.push(((owner, site), value.clone()));
                 return Ok(value.clone());
             }
             (Some(_), None, Some(_)) => {
@@ -667,7 +700,42 @@ fn scalar_equal(left: &Value, right: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_SUBSETS, subsets};
+    use super::{MAX_SUBSETS, Search, UNFORESEEN_DRAW, subsets};
+    use dive_ir::StdOp;
+    use dive_value::{Ctx, Value};
+
+    /// A draw made by a check that was judged free of draws refuses the
+    /// verdict, and keeps refusing it after the seal is lifted.
+    #[test]
+    fn a_draw_in_a_sealed_check_refuses_the_verdict() {
+        let ctx = Ctx::dive();
+        let set = Value::set_raw(vec![Value::Int(1), Value::Int(2)], ctx);
+        let draw = |search: &Search| {
+            search.random(
+                None,
+                StdOp::TlcRandomElement,
+                std::slice::from_ref(&set),
+                ctx,
+            )
+        };
+        let search = Search::default();
+        assert!(draw(&search).is_ok());
+        assert_eq!(search.refusal(), None);
+        search.seal(true);
+        let error = draw(&search).expect_err("a sealed search offers nothing");
+        assert!(error.message.contains(UNFORESEEN_DRAW), "{}", error.message);
+        search.seal(false);
+        assert!(
+            search
+                .refusal()
+                .is_some_and(|why| why.contains(UNFORESEEN_DRAW))
+        );
+        // A new attempt starts unsealed and without the refusal.
+        search.seal(true);
+        search.rewind();
+        assert_eq!(search.refusal(), None);
+        assert!(draw(&search).is_ok());
+    }
 
     #[test]
     fn subset_counts_are_binomials_up_to_the_bound() {
