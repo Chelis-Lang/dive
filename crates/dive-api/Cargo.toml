@@ -38,5 +38,11 @@ dive-symbolic = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
+# The proof-key file: one no-follow open and the user's id, without unsafe.
+# Not inherited: the workspace pins rustix exactly for the conformance harness
+# (ADR 0112), and a published library must not pass that pin to its users.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["fs", "process"] }
+
 [lints]
 workspace = true
