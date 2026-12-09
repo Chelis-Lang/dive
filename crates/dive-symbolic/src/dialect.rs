@@ -8,6 +8,12 @@
 //! that returns `None` (or `false`) leaves the work to the base body, which
 //! is what [`Base`] does for all of them.
 //!
+//! `FiniteValueModel` is not a dialect: it never runs the base constructor
+//! and has a manager and evaluator of its own, ported as [`crate::whole`].
+//! Its overrides (`node`, `branches`, `decode`, `check`) are bodies of that
+//! model. `tests/fragment.rs` scans the Python source and checks that every
+//! override has its hook here or its home in [`crate::whole`].
+//!
 //! # Calling convention
 //!
 //! - Engine code calls the function of this module (or [`crate::eval::eval`])
