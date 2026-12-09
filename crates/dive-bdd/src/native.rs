@@ -2305,7 +2305,8 @@ const fn wide(count: usize) -> u128 {
 }
 
 /// The union of the images of `2^rank` neighbouring actions, the first of
-/// them action `index << rank`.
+/// them action `index << rank`; or, with the rank `TAIL`, of every action
+/// from `index` on.
 ///
 /// An image is the union of its blocks, joined as one thread joins them: two
 /// blocks of one rank into the block of the next rank that holds both, and
@@ -2321,15 +2322,56 @@ struct Block {
     index: usize,
 }
 
+/// The rank of a block that reaches to the last action.
+const TAIL: u32 = u32::MAX;
+
 impl Block {
     /// The first action of the block.
     const fn start(self) -> usize {
-        self.index << self.rank
+        if self.rank == TAIL {
+            self.index
+        } else {
+            self.index << self.rank
+        }
     }
 
     /// Whether `self` and `right` are the two halves of a block.
     const fn pairs_with(self, right: Self) -> bool {
-        self.rank == right.rank && self.index.is_multiple_of(2) && self.index + 1 == right.index
+        self.rank != TAIL
+            && self.rank == right.rank
+            && self.index.is_multiple_of(2)
+            && self.index + 1 == right.index
+    }
+
+    /// Whether the block is one of those left over when the images of
+    /// `count` actions are joined in halves: it has no other half.
+    const fn is_left_over(self, count: usize) -> bool {
+        self.rank < usize::BITS
+            && (count >> self.rank) & 1 == 1
+            && self.index + 1 == count >> self.rank
+    }
+
+    /// Whether `tail` is everything after `self` and the two are joined
+    /// next when what is left over is joined from the last action down.
+    const fn folds_with(self, tail: Self, count: usize) -> bool {
+        self.is_left_over(count)
+            && (self.index + 1) << self.rank == tail.start()
+            && (tail.rank == TAIL
+                || (tail.is_left_over(count) && (tail.index + 1) << tail.rank == count))
+    }
+
+    /// The block of `self` and `right`, which are two halves or a left-over
+    /// block and everything after it, joined into `union`.
+    const fn merged(self, right: Self, union: u32) -> Self {
+        if self.pairs_with(right) {
+            self.joined(union)
+        } else {
+            Self {
+                union,
+                rank: TAIL,
+                index: self.start(),
+            }
+        }
     }
 
     /// The block of two halves that have been joined into `union`.
@@ -2341,13 +2383,23 @@ impl Block {
         }
     }
 
-    /// The pairs of halves among `blocks`, which are in the order of their
-    /// actions, and the blocks that have no other half there.
-    fn pair_up(blocks: impl Iterator<Item = Self>) -> (Vec<(Self, Self)>, Vec<Self>) {
+    /// The blocks to join now among `blocks` of an image of `count` actions,
+    /// which are in the order of their actions, and the other blocks: every
+    /// pair of halves, and the last two blocks once they are left over. The
+    /// left-over blocks are a chain of joins that one thread makes at the
+    /// end; here it advances while the halves before it are still joined.
+    fn pair_up(blocks: &[Self], count: usize) -> (Vec<(Self, Self)>, Vec<Self>) {
         let (mut pairs, mut single) = (Vec::new(), Vec::new());
-        let mut blocks = blocks.peekable();
-        while let Some(left) = blocks.next() {
-            match blocks.next_if(|&right| left.pairs_with(right)) {
+        let mut halves = blocks;
+        if let [rest @ .., left, tail] = blocks
+            && left.folds_with(*tail, count)
+        {
+            pairs.push((*left, *tail));
+            halves = rest;
+        }
+        let mut halves = halves.iter().copied().peekable();
+        while let Some(left) = halves.next() {
+            match halves.next_if(|&right| left.pairs_with(right)) {
                 Some(right) => pairs.push((left, right)),
                 None => single.push(left),
             }
@@ -2361,13 +2413,13 @@ impl Block {
 struct Round {
     /// The actions whose images it computes.
     mine: Vec<usize>,
-    /// The halves it joins after that.
+    /// The blocks it joins after that, two by two.
     joins: Vec<(Block, Block)>,
 }
 
 /// What an image thread hands back when it stops.
 struct Worked {
-    /// The blocks it made, and the halves it was given and did not join.
+    /// The blocks it made, and those it was given and did not join.
     blocks: Vec<Block>,
     /// The actions it finished in this round and the steps each took.
     finished: Vec<(usize, u64)>,
@@ -2455,7 +2507,7 @@ impl Run<Shared<'_>> {
             .err();
         for &(left, right) in &round.joins {
             match abort.is_none().then(|| self.or(left.union, right.union)) {
-                Some(Ok(union)) => blocks.push(left.joined(union)),
+                Some(Ok(union)) => blocks.push(left.merged(right, union)),
                 Some(Err(failed)) => {
                     abort = Some(failed);
                     blocks.extend([left, right]);
@@ -2911,9 +2963,8 @@ impl NativeManager {
         Ok((jobs, held))
     }
 
-    /// Join the blocks of an image that are halves of one block, on the
-    /// threads, until none are. Stops when a join runs into the node budget;
-    /// the caller joins what is left.
+    /// Join the blocks of an image on the threads, until one is left. Stops
+    /// when a join runs into the node budget; the caller joins what is left.
     fn merge(
         &mut self,
         source: u32,
@@ -2923,7 +2974,8 @@ impl NativeManager {
     ) -> Result<(), BddError> {
         loop {
             blocks.sort_by_key(|(block, _)| block.start());
-            let (pairs, mut kept) = Block::pair_up(blocks.iter().map(|(block, _)| *block));
+            let sorted: Vec<Block> = blocks.iter().map(|(block, _)| *block).collect();
+            let (pairs, mut kept) = Block::pair_up(&sorted, jobs.len());
             if pairs.is_empty() {
                 return Ok(());
             }
@@ -3038,7 +3090,7 @@ impl NativeManager {
         }
         deal.record(&spent);
         self.merge(source, &jobs, threads, &mut blocks)?;
-        // What is left over, from the last action down.
+        // One block, unless a join ran into the budget.
         blocks.sort_by_key(|(block, _)| block.start());
         let mut union = self.constant(false);
         while let Some((_, block)) = blocks.pop() {
@@ -3586,7 +3638,7 @@ mod tests {
         }
         fn join(terms: &mut Vec<String>, left: Block, right: Block) -> Block {
             let text = format!("({} {})", terms[ix(left.union)], terms[ix(right.union)]);
-            left.joined(term(terms, text))
+            left.merged(right, term(terms, text))
         }
         let mut terms: Vec<String> = Vec::new();
         let mut all = Vec::new();
@@ -3610,10 +3662,11 @@ mod tests {
             all.extend(blocks);
             start = end;
         }
-        // The rounds of `NativeManager::merge`, then what is left over.
+        // The rounds of `NativeManager::merge`.
+        let mut rounds = 0;
         loop {
             all.sort_by_key(|block| block.start());
-            let (pairs, single) = Block::pair_up(all.iter().copied());
+            let (pairs, single) = Block::pair_up(&all, count);
             if pairs.is_empty() {
                 break;
             }
@@ -3621,14 +3674,12 @@ mod tests {
             for (left, right) in pairs {
                 all.push(join(&mut terms, left, right));
             }
+            rounds += 1;
         }
-        let mut result = all
-            .pop()
-            .map_or_else(String::new, |block| terms[ix(block.union)].clone());
-        while let Some(block) = all.pop() {
-            result = format!("({} {result})", terms[ix(block.union)]);
-        }
-        result
+        assert_eq!(all.len(), 1, "{count} actions, threads end at {ends:?}");
+        // The left-over blocks are joined beside the halves, not after them.
+        assert!(rounds <= count.ilog2() + 1, "{rounds} rounds for {count}");
+        terms[ix(all[0].union)].clone()
     }
 
     /// However the actions are divided between threads, their images are
