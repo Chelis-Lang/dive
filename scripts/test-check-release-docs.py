@@ -64,7 +64,9 @@ def write_tree(root, files):
         path.write_text(text)
 
 
-class ReleaseDocsTests(unittest.TestCase):
+class Trees(unittest.TestCase):
+    """A clean dive, Sail, mesite and website tree for each test."""
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
@@ -104,6 +106,9 @@ class ReleaseDocsTests(unittest.TestCase):
         self.assertIn(old, text)
         path.write_text(text.replace(old, new))
 
+
+
+class ReleaseDocsTests(Trees):
     def test_clean_tree_passes(self):
         self.assertEqual(self.run_check(), [])
         self.assertEqual(self.run_check(full=False), [])
@@ -287,6 +292,167 @@ class ReleaseDocsTests(unittest.TestCase):
                 with self.assertRaises(SystemExit) as caught:
                     CHECK.parse(argv)
                 self.assertEqual(caught.exception.code, 2)
+
+
+SYMBOLIC_GUIDE = """# Symbolic checking
+
+Run `dive check Spec.tla --strategy auto`, `--strategy symbolic`,
+`--strategy occupancy`, `--strategy compiled`, `--strategy finite-induction`
+or `--strategy symbolic-path --path-bound 5`.
+
+## Property proofs
+
+Add `--property-proof Mutex`.
+
+## Named induction
+
+Call `dive_api::symbolic::source_obligations` from Rust.
+"""
+
+# dive 0.3.0 after 0.2.1: the strategies ship in process, so naming them is
+# required and the 0.2 preview's surfaces are findings.
+DIVE_0_3 = {
+    "CHANGELOG.md": "# Changelog\n\n## 0.3.0\n\nSymbolic checking runs in process on Linux and macOS.\n"
+    "It no longer needs Python, CUDD or `libexec/dive-symbolic`.\n\n"
+    "## 0.2.1\n\nRun `pip install dd` (history).\n",
+    "docs/user/rust-api.md": '# Rust API\n\n```toml\n[dependencies]\ndive-api = "0.3"\n```\n',
+    "docs/user/symbolic.md": SYMBOLIC_GUIDE,
+    "docs/user/README.md": "# Overview\n\nCheck a model with `dive check`, or see\n"
+    "[symbolic checking](symbolic.md).\n",
+    "book/src/SUMMARY.md": "# Summary\n\n- [Overview](index.md)\n- [Symbolic checking](symbolic.md)\n",
+    "book/src/symbolic.md": "{{#include ../../docs/user/symbolic.md}}\n",
+}
+SAIL_0_3 = {
+    "README.md": CLEAN_SAIL["README.md"] + "\n## Proof caching\n\nSail caches z3 and Verus results.\n\n"
+    "## Witness recheck\n\n```sh\nsail runtime witness-recheck --dive /path/to/dive --module M.tla\n```\n",
+    "docs/release-notes/0.3.1.md": "# 0.3.1\n\nRun `sail runtime symbolic-check --dive FILE`.\n",
+    "book/src/release-0.3.1.md": "{{#include ../../docs/release-notes/0.3.1.md}}\n",
+    "skills/sail/SKILL.md": "# Sail\n\n## Symbolic checks\n\nRun `sail runtime symbolic-check --session DIR`.\n",
+}
+MESITE_0_3 = {
+    "src/content/guides/dive.md": "# dive\n\nInstall with `cargo install dive-cli`.\n",
+    "src/content/blog/dive-0-2-0.md": "# dive 0.2.0\n\nThe symbolic worker needs CUDD.\n",
+}
+
+
+class Release03Tests(Trees):
+    def setUp(self):
+        super().setUp()
+        write_tree(self.dive, DIVE_0_3)
+        write_tree(self.sail, SAIL_0_3)
+        write_tree(self.mesite, MESITE_0_3)
+        write_tree(self.website, {"apps/cproof-site/src/copy/home.ts": "export const home = 'Proofs';\n"})
+
+    def run_check(self, *extra, full=True):
+        argv = ["--root", str(self.dive), "--version", "0.3.0", "--previous", "0.2.1", *extra]
+        if full:
+            argv += [
+                "--tag-commit", DIVE_SHA, "--mesite", str(self.mesite),
+                "--sail", str(self.sail), "--sail-version", "0.3.1",
+                "--sail-tag-commit", SAIL_SHA, "--website", str(self.website),
+            ]  # fmt: skip
+        return CHECK.run(CHECK.parse(argv))
+
+    def test_clean_0_3_tree_passes(self):
+        # The 0.2 tree's `--strategy symbolic` notes, Sail's z3 and
+        # witness-recheck sections, the removal note in the CHANGELOG, the
+        # 0.2.1 section, Sail's release notes and the mesite blog all pass.
+        self.assertEqual(self.run_check(), [])
+        self.assertEqual(self.run_check(full=False), [])
+
+    def test_rules_follow_the_dive_release(self):
+        self.assertIs(CHECK.rules_for("0.2.1"), CHECK.RULES_0_2)
+        self.assertIs(CHECK.rules_for("0.2.99"), CHECK.RULES_0_2)
+        self.assertIs(CHECK.rules_for("0.3.0"), CHECK.RULES_0_3)
+        self.assertIs(CHECK.rules_for("1.0.0"), CHECK.RULES_0_3)
+
+    def test_strategies_ship_in_0_3(self):
+        self.edit(self.dive, "README.md", "Since 0.1.0", "Use `dive check --strategy occupancy`. Since 0.1.0")
+        self.edit(self.sail, "README.md", "# Sail", "# Sail\n\nRun `sail runtime source-obligations`.")
+        self.assertEqual(self.run_check(), [])
+
+    def test_removed_symbolic_surfaces(self):
+        cases = [
+            ("dive", "README.md", "Put the worker in libexec/dive-symbolic."),
+            ("dive", "docs/user/install.md", "Then `pip install --only-binary=dd dd`."),
+            ("dive", "docs/user/install.md", "Pin `dd==0.6.0`."),
+            ("dive", "docs/user/symbolic.md", "The engine uses CUDD."),
+            ("dive", "docs/user/symbolic.md", "Symbolic checking is Linux-only."),
+            ("dive", "docs/user/symbolic.md", "The compiled strategy requires 64-bit Linux."),
+            ("dive", "docs/user/symbolic.md", "Discharge obligations with z3."),
+            ("dive", "CHANGELOG.md", "Symbolic checking runs on Linux only."),
+            ("sail", "skills/sail/SKILL.md", "Pass `--dive FILE` too."),
+            ("sail", "skills/sail/SKILL.md", "Use `--backend z3`."),
+        ]
+        for tree, name, line in cases:
+            with self.subTest(file=name, line=line):
+                self.reset()
+                path = getattr(self, tree) / name
+                text = path.read_text()
+                anchor = "## 0.2.1" if name == "CHANGELOG.md" else None
+                text = text.replace(anchor, f"{line}\n\n{anchor}") if anchor else text + f"\n{line}\n"
+                path.write_text(text)
+                label = "sail/" + name if tree == "sail" else name
+                self.assertEqual(self.kinds(self.run_check()), [(label, "removed symbolic surface")])
+
+    def test_sail_symbolic_check_page_is_user_facing(self):
+        # A preview page under 0.2, the guide of a shipped command from 0.3.
+        self.assertEqual(
+            self.kinds(self.run_check()), []
+        )
+        self.edit(self.sail, "docs/design/symbolic-check.md", "preview.", "preview.\n\nPass `--dive FILE`.")
+        self.assertEqual(
+            self.kinds(self.run_check()), [("sail/docs/design/symbolic-check.md", "removed symbolic surface")]
+        )
+
+    def test_context_scoped_surfaces_outside_symbolic_sections(self):
+        # z3, --dive and a Linux note under a heading that is not about
+        # symbolic checking are not findings.
+        self.edit(self.dive, "docs/user/install.md", "# Install", "# Install\n\nThe archive for Linux x86_64 and z3.\n")
+        self.assertEqual(self.run_check(), [])
+
+    def test_site_guides_and_pages(self):
+        self.edit(self.mesite, "src/content/guides/dive.md", "Install", "Run the symbolic worker from libexec/dive-symbolic. Install")
+        write_tree(self.website, {"apps/cproof-site/src/pages/sail.astro": "<p>Symbolic checks need CUDD.</p>\n"})
+        self.assertEqual(
+            self.kinds(self.run_check()),
+            [
+                ("mesite/src/content/guides/dive.md", "removed symbolic surface"),
+                ("website/apps/cproof-site/src/pages/sail.astro", "removed symbolic surface"),
+            ],
+        )
+
+    def test_removed_surfaces_are_not_checked_for_0_2(self):
+        # A 0.2.x release still describes the preview's worker and CUDD.
+        self.edit(self.mesite, "src/content/guides/dive.md", "Install", "The symbolic worker needs CUDD. Install")
+        self.edit(self.dive, "CHANGELOG.md", "## 0.2.1\n", "## 0.2.2\n\nFixes.\n\n## 0.2.1\n")
+        argv = ["--root", str(self.dive), "--version", "0.2.2", "--previous", "0.2.1",
+                "--tag-commit", DIVE_SHA, "--mesite", str(self.mesite)]  # fmt: skip
+        self.assertNotIn("removed symbolic surface", {f.kind for f in CHECK.run(CHECK.parse(argv))})
+
+    def test_symbolic_guide_documents_every_strategy(self):
+        for term in ("--strategy finite-induction", "--strategy symbolic-path", "--property-proof", "source_obligations"):
+            with self.subTest(term=term):
+                self.reset()
+                self.edit(self.dive, "docs/user/symbolic.md", term, "something else")
+                self.assertEqual(
+                    self.kinds(self.run_check()), [("docs/user/symbolic.md", "symbolic docs")]
+                )
+        self.reset()
+        # `--strategy symbolic-path` does not stand in for `--strategy symbolic`.
+        self.edit(self.dive, "docs/user/symbolic.md", "`--strategy symbolic`,", "")
+        self.assertEqual(self.kinds(self.run_check()), [("docs/user/symbolic.md", "symbolic docs")])
+
+    def test_symbolic_guide_is_required_and_linked(self):
+        (self.dive / "docs/user/symbolic.md").unlink()
+        self.assertEqual(self.kinds(self.run_check()), [("docs/user/symbolic.md", "symbolic docs")])
+        self.reset()
+        self.edit(self.dive, "book/src/SUMMARY.md", "- [Symbolic checking](symbolic.md)\n", "")
+        self.edit(self.dive, "docs/user/README.md", "(symbolic.md)", "(checking.md)")
+        self.assertEqual(
+            self.kinds(self.run_check()),
+            [("book/src/SUMMARY.md", "symbolic docs"), ("docs/user/README.md", "symbolic docs")],
+        )
 
 
 if __name__ == "__main__":
