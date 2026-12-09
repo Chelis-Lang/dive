@@ -214,10 +214,14 @@ jobs:
       # check script against exact Core, TLC goldens and independent trace
       # validation. The slow tier and the release worker layout run nightly
       # (conformance.yml). The pip cache above holds the dd wheel with CUDD.
+      # `--impl both` adds the port's ladder: the Rust probe against the
+      # Python probe on every corpus entry, each held to its gate
+      # (scripts/symbolic/differential/README.md).
       - name: Symbolic differential suite (fast tier)
         run: |
           cargo build --release --locked -p dive-api --example symbolic_input
+          cargo build --release --locked -p dive-symbolic --example probe
           python -m venv "$RUNNER_TEMP/dive-symbolic"
           "$RUNNER_TEMP/dive-symbolic/bin/pip" install --only-binary=dd -r scripts/symbolic/requirements.txt
-          scripts/symbolic/run-differential.sh --tier fast \
+          scripts/symbolic/run-differential.sh --tier fast --impl both \
             --python "$RUNNER_TEMP/dive-symbolic/bin/python" --logs "$RUNNER_TEMP/symbolic-differential"

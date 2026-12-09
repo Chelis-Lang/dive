@@ -207,12 +207,13 @@ def compare_streams(left, right, ranks, through=None, required=True, patterns=()
     # A side that stopped past the gate's stage does not say whether later revisions exist.
     last = min((ended for _, ended in selected if ended is not None), default=None)
     sides = [[event for event in kept if last is None or event["revision"] <= last] for kept, _ in selected]
-    previous = None
+    previous = reached = None
     for position in range(max(map(len, sides))):
         a, b = (side[position] if position < len(side) else None for side in sides)
         unported = next((event for event in (a, b) if event and event["stage"] == "unported"), None)
         if unported is not None and not required:
-            return dict(status="partial", stage=unported.get("at"), compared=position, last=previous)
+            return dict(status="partial", stage=unported.get("at"), feature=unported.get("feature"),
+                        compared=position, last=previous, reached=reached)
         if a is None or b is None:
             found = ("stage", label(a), label(b))
         else:
@@ -231,7 +232,26 @@ def compare_streams(left, right, ranks, through=None, required=True, patterns=()
                         left_seq=a and a.get("seq"), right_seq=b and b.get("seq"),
                         left_note=a and a.get("note"), right_note=b and b.get("note"))
         previous = label(a)
-    return dict(status="agree", compared=len(sides[0]), last=previous)
+        stage = a.get("at") if a["stage"] in LOCATED else a["stage"]
+        if reached is None or ranks[stage] > ranks[reached]:
+            reached = stage
+    return dict(status="agree", compared=len(sides[0]), last=previous, reached=reached)
+
+
+def ratchet(outcome, through, ranks, exact=True):
+    """Hold a port to its gate exactly: the furthest stage it emits and agrees on is the gate's stage.
+
+    Behind the gate it has regressed. Ahead of it, a gate file must be raised
+    in the same change, so that what a slice ported cannot be lost later.
+    """
+    if through is None or outcome["status"] == "diverged":
+        return outcome
+    reached = outcome["reached"]
+    if reached is None or ranks[reached] < ranks[through]:
+        return {**outcome, "status": "behind"}
+    if exact and ranks[reached] > ranks[through]:
+        return {**outcome, "status": "ahead"}
+    return outcome
 
 
 def short(value, width=300):
@@ -242,8 +262,16 @@ def short(value, width=300):
 def report(entry, through, outcome):
     if outcome["status"] == "agree":
         return f"{entry}: agree ({outcome['compared']} events{', through ' + through if through else ''})"
-    if outcome["status"] == "partial":
-        return f"{entry}: agree for {outcome['compared']} events, then not ported at {outcome['stage']}"
+    if outcome["status"] in ("partial", "behind", "ahead"):
+        missing = f"{outcome['stage']} ({outcome['feature']})" if outcome.get("feature") else outcome.get("stage")
+        text = (f"{entry}: agree for {outcome['compared']} events through {outcome['reached'] or 'nothing'}"
+                + (f", then not ported at {missing}" if missing else ""))
+        if outcome["status"] == "behind":
+            text += f"\n  BEHIND its gate, which requires agreement through {through}"
+        if outcome["status"] == "ahead":
+            text += (f"\n  AHEAD of its gate ({through}): add a [[gate]] with through = \"{outcome['reached']}\" "
+                     "for this entry to the slice's file in gates/")
+        return text
     envelope = ", ".join(f"{key} {value}" for key, value in outcome["envelope"].items() if key != "entry")
     lines = [f"{entry}: DIVERGED at {outcome['event']} ({envelope})",
              f"  last agreeing event: {outcome['last'] or 'none'}",
@@ -434,8 +462,14 @@ def run_entry(entry, args, roots, ranks, gates, patterns):
         if process.returncode:
             raise Harness(f"{entry['id']}: the {side} probe exited {process.returncode}: {errors.strip()[-2000:]}")
     through = required_through(entry, gates, ranks, args.mode, args.slice)
-    outcome = compare_streams(read_stream(folder / "left.jsonl"), read_stream(folder / "right.jsonl"), ranks,
-                              through, through is not None, patterns)
+    left, right = (read_stream(folder / f"{side}.jsonl") for side in ("left", "right"))
+    if args.mode == "port":
+        # Everything a port emits must agree; its gate says how far it must get.
+        # With --slice only that slice's gates are read, so later slices may have moved the entry on.
+        outcome = ratchet(compare_streams(left, right, ranks, None, False, patterns), through, ranks,
+                          exact=not args.slice)
+    else:
+        outcome = compare_streams(left, right, ranks, through, through is not None, patterns)
     if outcome["status"] == "diverged" and args.dump:
         for side in ("left", "right"):
             if outcome[side + "_seq"] is not None:
@@ -458,6 +492,8 @@ def recomp_root():
 
 
 def command_run(args):
+    if args.mode is None:
+        args.mode = "self" if args.right == args.left else "port"
     ranks, gates, _ = load_gates()
     corpus = load_corpus()
     chosen = [corpus[name] for name in args.entry] if args.entry else list(corpus.values())
@@ -480,12 +516,12 @@ def command_run(args):
                     status = 2
                     continue
                 if args.json:
-                    keys = ("status", "stage", "index", "field", "compared")
+                    keys = ("status", "stage", "index", "field", "compared", "reached")
                     print(json.dumps(dict(entry=entry["id"], through=through,
                                           **{key: outcome.get(key) for key in keys})), flush=True)
                 else:
                     print(report(entry["id"], through, outcome), flush=True)
-                if outcome["status"] == "diverged":
+                if outcome["status"] in ("diverged", "behind", "ahead"):
                     status = status or 1
     finally:
         if cleanup is not None:
@@ -583,6 +619,24 @@ def comparator_cases(streams, ranks, patterns):
         yield "layer of a later revision, gated through layer", planted(
             session, "layer", lambda event: event["reached"].update(nodes=event["reached"]["nodes"] + 1),
             stage="layer", revision=1, index=2)
+    if any_stream:
+        # A port's stream against its gate: stopping where the gate says passes, and nothing else does.
+        def port(right, through):
+            return ratchet(compare_streams(any_stream, right, ranks, None, False, patterns), through, ranks)["status"]
+
+        def stops(count, at):
+            head = any_stream[:count]
+            envelope = {key: head[-1][key] for key in ENVELOPE[2:]}
+            return [*head, dict(seq=count, stage="unported", at=at, **envelope),
+                    dict(seq=count + 1, stage="end", exit=2, **envelope)]
+
+        yield "a port that stops where its gate says passes", port(stops(1, "constants"), "input") == "partial"
+        yield "a port behind its gate", port(stops(1, "constants"), "constants") == "behind"
+        yield "a port ahead of its gate", port(stops(2, any_stream[2]["stage"]), "input") == "ahead"
+        yield "a port that ends without saying where it stopped", port(stops(1, "constants")[::2], "input") == "diverged"
+        yield "a port that stops with a wrong event before it", port(
+            [any_stream[0], {**any_stream[1], "planted": True}, *stops(2, "spec")[2:]], "input") == "diverged"
+        yield "an empty port stream", refused(any_stream, [], required=False)
     named = stream("volatile-names")
     if named:
         yield "a state variable named seconds", planted(
@@ -616,8 +670,9 @@ def main():
     python = f"{shlex.quote(sys.executable)} {shlex.quote(str(HERE / 'probe.py'))}"
     run.add_argument("--left", default=python, help="probe command; the request path is appended")
     run.add_argument("--right", default=python)
-    run.add_argument("--mode", choices=("self", "port"), default="port",
-                     help="which gates apply: the oracle against itself, or the port against the oracle")
+    run.add_argument("--mode", choices=("self", "port"),
+                     help="which gates apply: the oracle against itself (the default without --right), "
+                          "or the port against the oracle")
     run.add_argument("--slice", action="append", default=[], help="apply only this slice's gates")
     run.add_argument("--entry", action="append", default=[])
     run.add_argument("--exporter", default=str(REPO / "target/release/examples/symbolic_input"))

@@ -1,0 +1,16 @@
+# Slice H3: the Rust probe against the Python probe.
+#
+# The Rust engine reads the same document as the oracle and then stops at the
+# first part that is not ported. Every entry of every slice agrees through
+# `input` and shows `unported`, then `end`.
+#
+# A port gate is exact. An entry's gate is the furthest `through` any file in
+# this directory gives it, and `compare.py run --mode port` fails when the
+# Rust probe agrees through an earlier stage (it regressed) or a later one
+# (the gate was not raised). So a slice that ports a stage adds
+# `gates/<slice>.toml` with a later `through` for the entries it moves, and
+# no later change can take that back without the ladder failing.
+
+[[gate]]
+entries = ["*"]
+through = "input"

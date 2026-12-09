@@ -12,21 +12,30 @@ every corpus entry.
 scripts/symbolic/differential/
   probe.py        the Python engine's emitter
   compare.py      run, diff, selftest, list
+  rowdiff.py      the checker rows of both engines, compared
   volatile.toml   fields that are never compared
   corpus/*.toml   corpus entries, one file per slice
   gates/*.toml    stage order, required agreement and planted mutations, one file per slice
+  rows/*.toml     checker invocations whose rows both engines must agree on
+  normalize/*.toml  declared differences between the engines' rows
 ```
 
-A slice adds `corpus/<slice>.toml` and `gates/<slice>.toml`. The tools read
-every file in both directories, so a slice does not edit another slice's file
-or the tools.
+A slice adds `corpus/<slice>.toml` and `gates/<slice>.toml`, and
+`rows/<slice>.toml` and `normalize/<slice>.toml` when it has them. The tools
+read every file in those directories, so a slice does not edit another
+slice's file or the tools.
+
+The Rust emitter is `crates/dive-symbolic/examples/probe.rs`, built with
+`cargo build --release --locked -p dive-symbolic --example probe`.
+`scripts/symbolic/run-differential.sh` runs the self-test and the ladder as
+its `probe_selftest` and `probe_ladder` tests.
 
 ## Running
 
 ```sh
 py=target/symbolic-python/bin/python
 $py scripts/symbolic/differential/compare.py selftest
-$py scripts/symbolic/differential/compare.py run --right "$rust_probe"
+$py scripts/symbolic/differential/compare.py run --right "$PWD/target/release/examples/probe"
 $py scripts/symbolic/differential/compare.py run --slice H3 --entry kvs-small --dump target/probe-dump
 $py scripts/symbolic/differential/compare.py diff left.jsonl right.jsonl --through witness
 ```
@@ -36,14 +45,18 @@ $py scripts/symbolic/differential/compare.py diff left.jsonl right.jsonl --throu
 `probe.py`) with the request path appended and that directory as the working
 directory, and compares their standard output. Leading `NAME=VALUE` words of a
 command set its environment. The exit status is 0 for agreement, 1 for a
-divergence and 2 when a probe or the harness failed.
+divergence or an entry that is not where its gate says, and 2 when a probe or
+the harness failed. `--mode` is `port` when `--right` names another emitter
+and `self` otherwise.
 
 `selftest` runs `probe.py` against itself under two hash seeds over the whole
 corpus, checks each stream against this file, runs each `[[mutation]]` of the
 gate files and requires it to be reported at its declared event, and then
 gives the comparator streams it must not pass: empty and truncated streams,
-differences behind a gate's stage in a later pass, and differences in state
-variables whose names look like timing fields.
+differences behind a gate's stage in a later pass, differences in state
+variables whose names look like timing fields, and port streams that are
+empty, behind their gate, ahead of it, cut off without `unported` or wrong
+before it.
 
 ## Request
 
@@ -296,3 +309,52 @@ given inline as `text`.
 
 An entry that no gate of the chosen mode requires is still compared: it must
 agree until one side emits `unported`, which ends it as partial agreement.
+
+### The port's ratchet
+
+In `port` mode every event the Rust probe emits must agree with the oracle's,
+whatever the gates say, up to its `unported` event; a stream that is empty,
+stops without `end`, or ends early without `unported` fails. An entry's gate
+is the furthest `through` that any file in `gates/` gives it, and the gate is
+exact: the furthest stage the entry agrees on must be that stage. Behind it,
+the port regressed and the run fails. Ahead of it, the run fails until a gate
+file says so, which is how progress is recorded.
+
+So a slice that ports a stage moves its entries by adding its own file, and
+leaves earlier files alone:
+
+```toml
+# gates/K1.toml
+[[gate]]
+entries = ["*"]
+through = "constants"
+```
+
+When entries stop at different stages, the slice lists them by glob or `kinds`
+in several `[[gate]]` tables; the report of an entry that is ahead names the
+stage to write. Because the furthest gate wins, a later change cannot lower
+an entry's gate without editing the file of the slice that raised it.
+`--slice NAME` reads only that slice's gates and then checks only that the
+entry is not behind them.
+
+## Checker rows
+
+`rowdiff.py` compares what the two checkers print, where the probe compares
+how they got there. `rows/<slice>.toml` holds `[[row]]` tables:
+
+```toml
+[[row]]
+id = "tcommit-nocommit"
+entry = "tcommit-nocommit"          # the corpus entry whose files the check reads
+argv = ["TCommit.tla", "TCommit.cfg", "--type-invariant", "TCTypeOK", "--trace", "t.json"]
+artifacts = ["t.json"]              # JSON files the check writes, compared too
+exit = 1                            # optional: what the Python checker must exit with
+```
+
+Each engine runs the row in its own copy of the entry's files. Their exit
+codes, JSON rows and artifacts must be equal without the `[row]` fields of
+`volatile.toml`. A difference the port keeps on purpose is declared in
+`normalize/<slice>.toml` as a `[[rule]]` with `id`, `rows` (glob patterns over
+row ids), `drop` (key patterns) and `reason`. A row the Rust checker answers
+with `not ported to the Rust engine: ...`, and every row while there is no
+Rust checker, is reported as not ported and does not fail.

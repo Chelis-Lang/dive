@@ -872,6 +872,8 @@ cargo build --release --locked -p dive-api --example symbolic_input
 scripts/symbolic/run-differential.sh              # fast tier
 scripts/symbolic/run-differential.sh --tier all   # fast and slow tiers
 scripts/symbolic/run-differential.sh test_auto test_compiled
+cargo build --release --locked -p dive-symbolic --example probe
+scripts/symbolic/run-differential.sh --impl both  # also the Rust port's tests
 ```
 
 The runner creates `target/symbolic-python` from `requirements.txt` when it
@@ -906,6 +908,9 @@ No test needs Java, TLC or an SMT solver.
 | `test_verified_obligations` | fast | python | |
 | `test_whole_value_predicate` | fast | cli | |
 | `test_installed` | fast | cli | `jq` |
+| `probe_selftest` | fast | python | the probe corpus: Examples and Recomp sources |
+| `probe_ladder` | fast | port | the probe corpus, the `probe` example of `dive-symbolic` |
+| `checker_rows` | fast | port | the probe corpus |
 | `check_source_large` | slow | worker | Examples `KeyValueStore` (`--large --growth`) |
 
 `test_fragment.py`, `check_occupancy_predicate.py` and the named-fragment
@@ -925,11 +930,17 @@ Rust port: `probe.py` prints one JSON event per pipeline checkpoint of a
 check, and `compare.py` reports the first event at which two such streams
 differ. Its `README.md` is the protocol, and `compare.py selftest` checks the
 Python engine against itself under two hash seeds and finds three planted
-mutations.
+mutations. `probe_ladder` runs the Rust engine's probe
+(`crates/dive-symbolic/examples/probe.rs`) against the Python one on every
+corpus entry. Each entry must agree exactly as far as the gate files say and
+then show where the port stops; an entry that falls behind its gate, or gets
+ahead of it without a gate file saying so, fails. `checker_rows` compares the
+rows both checkers print for the invocations of `rows/*.toml`.
 
-CI's `Conformance gate` runs the fast tier on every ready PR. The nightly
-`symbolic` job of `conformance.yml` runs both tiers against the release
-layout that `package-worker.sh` builds ([CI](ci.md)).
+CI's `Conformance gate` runs the fast tier with `--impl both` on every ready
+PR. The nightly `symbolic` job of `conformance.yml` runs both tiers of the
+Python tests against the release layout that `package-worker.sh` builds
+([CI](ci.md)).
 
 ### Point the tests at another checker
 
@@ -945,15 +956,18 @@ aimed at a different implementation:
   `check_source` and `check_occupancy` additionally call a few worker modules
   in-process (`engine.SourceModel`, `finite_relation`, `kvs_symbolic`,
   `occupancy_predicate.successors`); those controls stay on the Python code.
+- **port** tests run the Rust engine beside the Python one. `--probe PATH`
+  and `--rust-checker 'CMD ARGS'` name the Rust side; a comparison that holds
+  only because the Rust side stops at a part that is not ported shows
+  `unported` in the result column and does not fail.
 - **python** tests are tied to the Python implementation.
   `test_verified_obligations` imports `verified_obligations`,
   `test_named_induction` runs `check_named_induction.py`, `test_replay`
   exports from `engine.py`, and `test_compiled` assembles its own
   `libexec/dive-symbolic` from the Python sources.
 
-`--impl` names the implementation under test. Only `python` exists; the Rust
-port adds its value there and maps it to an installation and a checker
-command.
+`--impl` names the implementation under test: `python` (the default) runs
+every test but the port ones, `rust` runs only those, and `both` runs all.
 
 ## Replay a reachability fixed point on another decision-diagram package
 
