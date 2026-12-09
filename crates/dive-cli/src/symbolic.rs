@@ -1,9 +1,18 @@
-//! Dispatch the explicitly requested finite safety strategy to its release companion.
+//! Dispatch the explicitly requested finite safety strategy: to the Python
+//! worker of the release companion, or in process to the Rust engine when
+//! `DIVE_SYMBOLIC_ENGINE=rust` (ADR 0168).
+
+mod auto;
+mod signals;
 
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
 use dive_api::BudgetSetting;
+use dive_api::symbolic::{
+    self, CheckRequest, Flags, Json, Mode, Outcome, PathReceipt, Revision, Row, Strategy,
+    StrategyKind,
+};
 
 pub(super) fn requested(args: &[String]) -> bool {
     args.iter()
@@ -106,67 +115,36 @@ fn options(args: &[String], command: &mut Command) -> Result<(), String> {
     Ok(())
 }
 
-// Only a single explicit selector may be removed. Leave duplicates for the
-// regular strategy parser to reject, even when the first selector is auto.
-fn without_auto(args: &[String]) -> Option<Vec<String>> {
-    let mut selectors = args
-        .iter()
-        .enumerate()
-        .filter(|(_, arg)| arg.as_str() == "--strategy" || arg.starts_with("--strategy="));
-    let (start, flag) = selectors.next()?;
-    if selectors.next().is_some() {
-        return None;
-    }
-    let count = match flag.as_str() {
-        "--strategy=auto" => 1,
-        "--strategy" if args.get(start + 1).is_some_and(|s| s == "auto") => 2,
-        _ => return None,
-    };
-    let mut ordinary = args.to_vec();
-    ordinary.drain(start..start + count);
-    Some(ordinary)
+/// The engine `DIVE_SYMBOLIC_ENGINE` selects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Engine {
+    /// The Python worker of the release companion (the default).
+    Python,
+    /// The Rust engine, in process.
+    Rust,
 }
 
-// Core owns every other option, including non-JSON reporting, compatibility,
-// limits on state counts and changes to the model's search path.
-fn finite_request(args: &[String]) -> bool {
-    if std::env::vars_os().any(|(key, _)| {
-        matches!(
-            key.to_str(),
-            Some("DIVE_COMPAT" | "DIVE_CORE_OPT" | "DIVE_CHAOS" | "DIVE_NATIVE_ATOM_AUDIT")
-        )
-    }) {
-        return false;
+fn engine() -> Result<Engine, String> {
+    match std::env::var("DIVE_SYMBOLIC_ENGINE").ok().as_deref() {
+        None | Some("" | "python") => Ok(Engine::Python),
+        Some("rust") => Ok(Engine::Rust),
+        Some(_) => Err("DIVE_SYMBOLIC_ENGINE expects rust or python".to_owned()),
     }
-    let mut it = args.iter();
-    while let Some(arg) = it.next() {
-        if !arg.starts_with('-') {
-            continue;
-        }
-        let (key, inline) = arg
-            .split_once('=')
-            .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
-        let value = inline.or_else(|| it.next().map(String::as_str));
-        match (key, value) {
-            ("--config" | "--time-limit", Some(_)) | ("--output", Some("json")) => {}
-            ("--max-memory", Some(v)) if v != "auto" => {}
-            ("--workers", Some(v)) if v.parse::<u8>().is_ok_and(|w| (1..=8).contains(&w)) => {}
-            _ => return false,
-        }
-    }
-    true
 }
 
-fn ordinary(
+pub(super) fn run(
     args: &[String],
     out: &mut impl std::io::Write,
     err: &mut impl std::io::Write,
 ) -> ExitCode {
-    let _ = writeln!(err, "dive: auto selected Core");
-    super::check_command(args, out, err)
+    match engine() {
+        Ok(Engine::Python) => python(args, out, err),
+        Ok(Engine::Rust) => in_process(args, out, err),
+        Err(reason) => super::simulation_usage_error(err, &reason),
+    }
 }
 
-pub(super) fn run(
+fn python(
     args: &[String],
     out: &mut impl std::io::Write,
     err: &mut impl std::io::Write,
@@ -180,31 +158,32 @@ pub(super) fn run(
     let worker = bin.join("libexec/dive-symbolic");
     let python = worker.join("python/bin/python3.11");
     let mut command = Command::new(&python);
-    let mut auto = without_auto(args);
-    if let Some(core) = &mut auto {
-        if !finite_request(core) {
-            return ordinary(core, out, err);
-        }
-        // Both the finite worker and its Core alternative use exact identity.
-        if !core
-            .iter()
-            .any(|a| a == "--output" || a.starts_with("--output="))
-        {
-            core.extend(["--output".to_owned(), "json".to_owned()]);
-        }
-        core.extend(["--store".to_owned(), "exact".to_owned()]);
-        if !cfg!(target_os = "linux")
+    let auto = auto::without_auto(args);
+    if let Some(core) = &auto {
+        // Without a worker, the user gets exactly the Core check they would
+        // have got without `--strategy auto` (#1412).
+        if !auto::finite_request(core)
+            || !cfg!(target_os = "linux")
             || !python.is_file()
             || !worker.join("symbolic_input").is_file()
             || !worker.join("auto.py").is_file()
         {
-            return ordinary(core, out, err);
+            return auto::ordinary(core, out, err);
         }
+        // Both the finite worker and its Core alternative use exact identity.
+        let mut exact = core.clone();
+        if !exact
+            .iter()
+            .any(|a| a == "--output" || a.starts_with("--output="))
+        {
+            exact.extend(["--output".to_owned(), "json".to_owned()]);
+        }
+        exact.extend(["--store".to_owned(), "exact".to_owned()]);
         command
             .arg("-Es")
             .arg(worker.join("check.py"))
             .arg("--auto-core-args")
-            .arg(serde_json::Value::from(core.clone()).to_string());
+            .arg(serde_json::Value::from(exact).to_string());
     } else {
         command.arg("-Es").arg(worker.join("check.py"));
     }
@@ -237,7 +216,7 @@ pub(super) fn run(
         ),
         Err(error) => {
             if let Some(core) = auto {
-                return ordinary(&core, out, err);
+                return auto::ordinary(&core, out, err);
             }
             let _ = writeln!(
                 err,
@@ -245,5 +224,245 @@ pub(super) fn run(
             );
             ExitCode::from(super::EXIT_UNSUPPORTED)
         }
+    }
+}
+
+/// `int(value)` as the worker's argument parser reads it.
+fn int(option: &str, value: &str) -> Result<i64, String> {
+    value
+        .trim()
+        .parse()
+        .map_err(|_| format!("argument {option}: invalid int value: '{value}'"))
+}
+
+/// The arguments of `dive check --strategy ...` as the rule table reads
+/// them, checked against the table, and the request they make.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one option table, option for option with the worker's launcher"
+)]
+fn parse(args: &[String]) -> Result<CheckRequest, String> {
+    let mut flags = Flags::default();
+    let mut module = None;
+    let mut config = None;
+    let mut strategy = None;
+    let mut type_invariant = None;
+    let mut write_predicate = None;
+    let mut verify_predicate = None;
+    let mut trace = None;
+    let mut write_receipt = None;
+    let mut verify_receipt = None;
+    let mut recheck = Vec::new();
+    let mut time_limit = None;
+    let mut max_memory = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let (key, inline) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
+        let mut value = || {
+            inline
+                .or_else(|| args.next().map(String::as_str))
+                .ok_or_else(|| format!("{key} needs a value"))
+        };
+        match key {
+            "--strategy" => {
+                if strategy.replace(value()?).is_some() {
+                    return Err("--strategy given twice".to_owned());
+                }
+            }
+            "--config" => {
+                if config.replace(PathBuf::from(value()?)).is_some() {
+                    return Err("--config given twice".to_owned());
+                }
+            }
+            "--property-proof" => flags.property_proof = Some(value()?.to_owned()),
+            "--type-invariant" => {
+                type_invariant = Some(value()?.to_owned());
+                flags.type_invariant = true;
+            }
+            "--write-predicate" => {
+                write_predicate = Some(PathBuf::from(value()?));
+                flags.write_predicate = true;
+            }
+            "--verify-predicate" => {
+                verify_predicate = Some(PathBuf::from(value()?));
+                flags.verify_predicate = true;
+            }
+            "--trace" => {
+                trace = Some(PathBuf::from(value()?));
+                flags.trace = true;
+            }
+            "--max-orbits" => flags.max_orbits = Some(int(key, value()?)?),
+            "--workers" => {
+                let workers = int(key, value()?)?;
+                if !(1..=8).contains(&workers) {
+                    return Err(format!(
+                        "argument --workers: invalid choice: {workers} (choose from 1, 2, 3, 4, 5, 6, 7, 8)"
+                    ));
+                }
+                flags.workers = Some(workers);
+            }
+            "--path-bound" => flags.path_bounds.push(int(key, value()?)?),
+            "--k-induction" => flags.k_induction = Some(int(key, value()?)?),
+            "--write-path-receipt" => {
+                write_receipt = Some(PathBuf::from(value()?));
+                flags.write_path_receipt = true;
+            }
+            "--verify-path-receipt" => {
+                verify_receipt = Some(PathBuf::from(value()?));
+                flags.verify_path_receipt = true;
+            }
+            "--recheck" if inline.is_none() => {
+                let revision = value()?;
+                let config = args
+                    .next()
+                    .ok_or_else(|| "--recheck needs MODULE CONFIG".to_owned())?;
+                recheck.push(Revision::new(revision, config));
+                flags.recheck = true;
+            }
+            "--prove-inductive" if inline.is_none() => flags.prove_inductive = true,
+            "--refine-domains" if inline.is_none() => flags.refine_domains = true,
+            "--output" if value()? == "json" => {}
+            "--time-limit" => match super::time_limit(value()?) {
+                Some(BudgetSetting::Explicit(time)) => time_limit = Some(time),
+                Some(BudgetSetting::Unlimited) => time_limit = None,
+                _ => return Err("expected a positive duration or none".to_owned()),
+            },
+            "--max-memory" => match super::max_memory(value()?) {
+                Some(BudgetSetting::Explicit(bytes)) if bytes >= 1 << 20 => {
+                    max_memory = Some(bytes >> 20 << 20);
+                }
+                Some(BudgetSetting::Unlimited) => max_memory = None,
+                _ => {
+                    return Err("symbolic memory budget must be at least 1 MiB, or none".to_owned());
+                }
+            },
+            _ if !arg.starts_with('-') && module.is_none() => module = Some(PathBuf::from(arg)),
+            _ => return Err(format!("unsupported symbolic argument: {arg}")),
+        }
+    }
+    flags.strategy = match strategy {
+        Some("auto") => StrategyKind::Auto,
+        Some("symbolic") => StrategyKind::Symbolic,
+        Some("occupancy") => StrategyKind::Occupancy,
+        Some("compiled") => StrategyKind::Compiled,
+        Some("symbolic-path") => StrategyKind::SymbolicPath,
+        Some("finite-induction") => StrategyKind::FiniteInduction,
+        _ => {
+            return Err(
+                "--strategy expects auto, symbolic, occupancy, compiled, finite-induction or symbolic-path"
+                    .to_owned(),
+            );
+        }
+    };
+    let module = module.ok_or_else(|| "missing TLA+ module".to_owned())?;
+    let config = config.unwrap_or_else(|| module.with_extension("cfg"));
+    symbolic::usage(&flags).map_err(|error| error.message().to_owned())?;
+
+    let workers = flags
+        .workers
+        .and_then(|workers| u8::try_from(workers).ok())
+        .unwrap_or(1);
+    let strategy = match flags.strategy {
+        StrategyKind::Auto => Strategy::auto(workers),
+        StrategyKind::Occupancy => Strategy::occupancy(
+            flags
+                .max_orbits
+                .and_then(|orbits| u64::try_from(orbits).ok()),
+        ),
+        StrategyKind::Compiled => Strategy::compiled(workers),
+        StrategyKind::FiniteInduction => Strategy::FiniteInduction,
+        StrategyKind::SymbolicPath => Strategy::symbolic_path(
+            flags
+                .path_bounds
+                .iter()
+                .map(|bound| u32::try_from(*bound))
+                .collect::<Result<_, _>>()
+                .map_err(|_| "--path-bound exceeds the largest path bound".to_owned())?,
+            flags
+                .k_induction
+                .map(u32::try_from)
+                .transpose()
+                .map_err(|_| "--k-induction exceeds the largest induction length".to_owned())?,
+            PathReceipt::new(write_receipt, verify_receipt),
+        ),
+        _ => Strategy::Symbolic,
+    };
+    let mut request = CheckRequest::new(module, config, strategy);
+    request.revisions.extend(recheck);
+    request.mode = match flags.property_proof {
+        Some(property) => Mode::PropertyProof { property },
+        None if flags.prove_inductive => Mode::ProveInductive,
+        None => Mode::Search,
+    };
+    request.compat_tlc = std::env::var("DIVE_COMPAT").is_ok_and(|v| v == "tlc");
+    request.type_invariant = type_invariant;
+    request.refine_domains = flags.refine_domains;
+    request.write_predicate = write_predicate;
+    request.verify_predicate = verify_predicate;
+    request.trace = trace;
+    request.budget.time_limit = time_limit;
+    request.budget.max_memory = max_memory;
+    Ok(request)
+}
+
+/// Prints `row` as one line, as the Python worker prints it.
+fn print(out: &mut impl std::io::Write, row: &Row) {
+    let line = row
+        .dumps()
+        .or_else(|error| Row::terminal(&error).dumps())
+        .unwrap_or_else(|_| r#"{"verdict": "error"}"#.to_owned());
+    let _ = writeln!(out, "{line}");
+    let _ = out.flush();
+}
+
+/// `value` as the engine's JSON.
+fn to_json(value: &serde_json::Value) -> Json {
+    match value {
+        serde_json::Value::Null => Json::Null,
+        serde_json::Value::Bool(flag) => Json::Bool(*flag),
+        serde_json::Value::Number(number) => number
+            .as_i64()
+            .map(Json::from)
+            .or_else(|| number.as_u64().map(Json::from))
+            .unwrap_or_else(|| Json::Float(number.as_f64().unwrap_or(f64::NAN))),
+        serde_json::Value::String(text) => Json::Str(text.clone()),
+        serde_json::Value::Array(items) => Json::Array(items.iter().map(to_json).collect()),
+        serde_json::Value::Object(members) => Json::object(
+            members
+                .iter()
+                .map(|(key, value)| (key.clone(), to_json(value))),
+        ),
+    }
+}
+
+/// `dive check --strategy ...` on the Rust engine, in process.
+fn in_process(
+    args: &[String],
+    out: &mut impl std::io::Write,
+    err: &mut impl std::io::Write,
+) -> ExitCode {
+    let core = auto::without_auto(args);
+    if let Some(core) = &core
+        && !auto::finite_request(core)
+    {
+        return auto::ordinary(core, out, err);
+    }
+    let request = match parse(args) {
+        Ok(request) => request,
+        Err(reason) => return super::simulation_usage_error(err, &reason),
+    };
+    if let Err(reason) = super::engine_from_env() {
+        return super::simulation_usage_error(err, &reason);
+    }
+    match symbolic::check(&request, &mut |row| print(out, row)) {
+        Err(error) => super::simulation_usage_error(err, error.message()),
+        Ok(Outcome::Done(status)) => ExitCode::from(status.exit_code()),
+        Ok(Outcome::UseCore { reason, .. }) => match (&core, request.revisions.first()) {
+            (Some(core), Some(revision)) => auto::use_core(core, revision, &reason, out, err),
+            _ => super::simulation_usage_error(err, "auto selected Core without a Core request"),
+        },
+        Ok(_) => ExitCode::from(3),
     }
 }

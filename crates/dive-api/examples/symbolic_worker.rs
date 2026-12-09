@@ -284,7 +284,10 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
     }
     unrecognized.extend(positional);
     if !unrecognized.is_empty() {
-        return Err(format!("unrecognized arguments: {}", unrecognized.join(" ")));
+        return Err(format!(
+            "unrecognized arguments: {}",
+            unrecognized.join(" ")
+        ));
     }
     Ok(parsed)
 }
@@ -347,7 +350,9 @@ pub fn request(parsed: &Parsed) -> Result<CheckRequest, String> {
     request.type_invariant.clone_from(&parsed.type_invariant);
     request.refine_domains = flags.refine_domains;
     request.write_predicate.clone_from(&parsed.write_predicate);
-    request.verify_predicate.clone_from(&parsed.verify_predicate);
+    request
+        .verify_predicate
+        .clone_from(&parsed.verify_predicate);
     request.trace.clone_from(&parsed.trace);
     request.budget.time_limit = parsed.time_limit.map(Duration::from_secs_f64);
     request.budget.max_memory = parsed.max_memory.map(|mib| mib << 20);
@@ -500,8 +505,10 @@ fn json(value: &serde_json::Value) -> Json {
             .unwrap_or_else(|| Json::Float(number.as_f64().unwrap_or(f64::NAN))),
         serde_json::Value::String(text) => Json::Str(text.clone()),
         serde_json::Value::Array(items) => Json::Array(items.iter().map(json).collect()),
-        serde_json::Value::Object(members) => {
-            Json::object(members.iter().map(|(key, value)| (key.clone(), json(value))))
-        }
+        serde_json::Value::Object(members) => Json::object(
+            members
+                .iter()
+                .map(|(key, value)| (key.clone(), json(value))),
+        ),
     }
 }

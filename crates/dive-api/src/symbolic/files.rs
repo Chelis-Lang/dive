@@ -43,7 +43,10 @@ pub(super) fn read_capped(path: &Path, limit: usize) -> io::Result<Option<Vec<u8
 /// not JSON, as a refusal.
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "the predicate and finite-induction slices read with it")
+    expect(
+        dead_code,
+        reason = "the predicate and finite-induction slices read with it"
+    )
 )]
 pub(super) fn read_json(path: &Path) -> Result<serde_json::Value, Error> {
     let bytes = read_capped(path, MAX_BYTES)
@@ -196,7 +199,10 @@ impl JsonReader<'_> {
 /// A counter that keeps the temporary names of one process apart.
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "the strategy files publish traces and predicates with write_atomic")
+    expect(
+        dead_code,
+        reason = "the strategy files publish traces and predicates with write_atomic"
+    )
 )]
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -209,7 +215,10 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 /// Why the file could not be created, written, synced or renamed.
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "the strategy files publish traces and predicates with it")
+    expect(
+        dead_code,
+        reason = "the strategy files publish traces and predicates with it"
+    )
 )]
 pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = match path.parent() {
@@ -343,17 +352,15 @@ mod tests {
 
     use super::super::request::{CheckRequest, PathReceipt, Strategy};
     use super::{
-        MAX_BYTES, MAX_DEPTH, TOO_DEEP, TOO_LARGE, parse_json, read_capped, read_json, separate_paths,
-        write_atomic,
+        MAX_BYTES, MAX_DEPTH, TOO_DEEP, TOO_LARGE, parse_json, read_capped, read_json,
+        separate_paths, write_atomic,
     };
 
     type Checked = Result<(), Box<dyn std::error::Error>>;
 
     fn scratch(name: &str) -> std::io::Result<PathBuf> {
-        let folder = std::env::temp_dir().join(format!(
-            "dive-symbolic-files-{name}-{}",
-            std::process::id()
-        ));
+        let folder =
+            std::env::temp_dir().join(format!("dive-symbolic-files-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder)?;
         Ok(folder)
@@ -408,7 +415,10 @@ mod tests {
         // Deeper than serde_json's own limit, and past the bound.
         let nested = |depth: usize| format!("{}1{}", "[".repeat(depth), "]".repeat(depth));
         let deep = serde_json::from_str::<serde_json::Value>(&format!("[{}]", nested(100)))?;
-        assert_eq!(parse_json(format!("[{}]", nested(100)).as_bytes()).ok(), Some(deep));
+        assert_eq!(
+            parse_json(format!("[{}]", nested(100)).as_bytes()).ok(),
+            Some(deep)
+        );
         assert!(parse_json(nested(MAX_DEPTH).as_bytes()).is_ok());
         assert_eq!(
             parse_json(nested(MAX_DEPTH + 1).as_bytes())

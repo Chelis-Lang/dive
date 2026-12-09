@@ -108,7 +108,10 @@ fn depth(trace: &Value) -> Option<usize> {
 /// # Errors
 ///
 /// A stop when Core stopped, and an error when Core found something else.
-pub(super) fn core_witness(revision: &Revision, depths: &[(&str, usize)]) -> Result<Finding, Error> {
+pub(super) fn core_witness(
+    revision: &Revision,
+    depths: &[(&str, usize)],
+) -> Result<Finding, Error> {
     let checked = search(revision, Replay::Tlc)?;
     let (verdict, trace) = counterexample(&checked.report);
     if matches!(verdict, "stopped" | "resource-limit") {
@@ -213,10 +216,8 @@ pub(super) mod tests {
     /// The KVS model, with `mutant` applied once to `KeyValueStore.tla`, in
     /// a fresh folder named for `name`.
     fn kvs(name: &str, mutant: Option<(&str, &str)>) -> std::io::Result<Revision> {
-        let folder = std::env::temp_dir().join(format!(
-            "dive-symbolic-kvs-{name}-{}",
-            std::process::id()
-        ));
+        let folder =
+            std::env::temp_dir().join(format!("dive-symbolic-kvs-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder)?;
         for (file, text) in KVS {
