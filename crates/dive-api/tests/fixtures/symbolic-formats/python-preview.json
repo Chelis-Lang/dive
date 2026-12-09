@@ -1,0 +1,228 @@
+{
+ "artifacts": {
+  "cache": {
+   "context": "2ae3f294acdfd85a2520eacd29803b8dcf7c7d66b53da7fe0d2868463e845e89",
+   "file": "cache.json",
+   "namespace": [
+    "bdd-v1",
+    "Bounds",
+    "fa02223e5069a3e3d1f55dc3203c5efff200f1f3759cc8a2bfaca67b16b5ff87",
+    "Layout",
+    "All",
+    "Safety",
+    [],
+    {},
+    [
+     [
+      [
+       "x"
+      ],
+      [
+       "b0"
+      ],
+      [
+       [
+        "int",
+        0
+       ],
+       [
+        "int",
+        1
+       ]
+      ]
+     ],
+     [
+      [
+       "y"
+      ],
+      [
+       "b1"
+      ],
+      [
+       [
+        "int",
+        2
+       ],
+       [
+        "padding",
+        1
+       ]
+      ]
+     ]
+    ]
+   ]
+  },
+  "certificate": {
+   "file": "certificate.json",
+   "row": {
+    "action_inventory": [
+     "Next"
+    ],
+    "authorized_closure": false,
+    "encoding": "finite-induction",
+    "failed_obligation": null,
+    "format": "dive-finite-induction-report-v1",
+    "freshly_checked": [
+     "Init",
+     "target-on-prestates-and-boundary",
+     "Next"
+    ],
+    "proof": "inductive-safety",
+    "reused_obligations": 0,
+    "transition_obligations": 1
+   },
+   "worker": "da9a5ad1d0ba3aa4bf4c13842a5ba241f9b4ad307d9fa6cbf0674237c19834ec"
+  },
+  "closure": {
+   "file": "closure.json",
+   "row": {
+    "closure_sweeps": 0,
+    "failed_obligation": null,
+    "format": "dive-property-proof-v1",
+    "projected_integers": [],
+    "proof": "inductive-safety",
+    "property": "Diagonal",
+    "reused_obligations": 0,
+    "support_bits": 6,
+    "support_variables": [
+     "chosen",
+     "seen"
+    ],
+    "transition_obligations": 5
+   }
+  },
+  "named": {
+   "file": "named.json"
+  },
+  "path": {
+   "file": "path.json",
+   "row": {
+    "active_properties": [
+     "TypeOK",
+     "Safe"
+    ],
+    "completed_bounds": [
+     {
+      "admitted_states": 1,
+      "bad_prefix": "unsat",
+      "executions": "sat",
+      "path_bound": 0
+     },
+     {
+      "admitted_states": 1,
+      "bad_prefix": "unsat",
+      "executions": "sat",
+      "path_bound": 2
+     }
+    ],
+    "induction": {
+     "base": "unsat",
+     "bound": 2,
+     "final_assignment": {
+      "x": 3
+     },
+     "step": "sat"
+    },
+    "model_proved": false,
+    "query": {
+     "bounds": [
+      0,
+      2
+     ],
+     "exporter_sha256": "97145046df16fced78394ede2a71b7b7ce7df72d051aee7bb96080d02de4abf7",
+     "format": "dive-symbolic-path-receipt-v1",
+     "input_sha256": "3d65519a2de4a2dba6631675bccdd8b6606a3cc12f0afa39352e5776ab6a0ee4",
+     "k_induction": 2,
+     "source_sha256": [
+      "88604ee8c33356830d8d304fe989a04f50a478d6196df5f735ab20cc25ff9085",
+      "c51a1ac011d35d1248b8ebaaf6b5705e0aadeaf5a15251eee658cea47a9a5f30"
+     ],
+     "type_invariant": "TypeOK"
+    },
+    "relation_actions": 2,
+    "state_bits": 2,
+    "strategy": "symbolic-path",
+    "verdict": "induction-inconclusive"
+   }
+  },
+  "predicate": {
+   "file": "predicate.json",
+   "row": {
+    "depth": 3,
+    "distinct": 4,
+    "format": "dive-symbolic-report-v1",
+    "generated": 5,
+    "invariants": [
+     "TypeOK"
+    ],
+    "reachable_bdd_nodes": 2,
+    "reused": false,
+    "verdict": "success"
+   }
+  },
+  "support": {
+   "file": "support.json",
+   "row": {
+    "depth": 3,
+    "distinct": 7,
+    "distinct_decimal": "7",
+    "format": "dive-occupancy-report-v1",
+    "generated": 7,
+    "generated_decimal": "7",
+    "invariants": [
+     "Bounds",
+     "Safe"
+    ],
+    "occupancies": 3,
+    "predicate_format": "dive-occupancy-support-v1",
+    "verdict": "success"
+   },
+   "verified": {
+    "failed_obligation": "Safe",
+    "format": "dive-occupancy-report-v1",
+    "invariants": [
+     "Bounds",
+     "Safe"
+    ],
+    "predicate_format": "dive-occupancy-support-v1",
+    "proof": "inconclusive"
+   }
+  },
+  "whole": {
+   "file": "whole.json",
+   "row": {
+    "depth": 2,
+    "distinct": 2,
+    "encoding": "whole-values",
+    "format": "dive-symbolic-report-v1",
+    "generated": 2,
+    "initial": 1,
+    "invariants": [
+     "TypeInvariant",
+     "Bounded"
+    ],
+    "reachable_bdd_nodes": 6,
+    "reused": false,
+    "verdict": "success"
+   }
+  }
+ },
+ "implementation": [
+  "3.11.14 (main, Feb  3 2026, 22:51:56) [Clang 21.1.4 ]",
+  "x86_64",
+  [
+   "5dbe473ef848223999034e4b8037124dad6405bf9295576db3e31e0e0e9ddec9",
+   "39ac2591ab3b1825f6540a28ebe708c35c2c16a83a8bbee93f90166d4560a62d",
+   "70b379e33c0b1fe15d4afcf8168123f9db4b9da06db5587aef95b0a172547111",
+   "690fe878303cf4e1ae865c10ff2e0126703aafa14bcb5a4024a2457f72894212",
+   "aadb0f8844d6099533eae41385c9d9691e407fd0c77fd90ecd509a9e14fe7ad9",
+   "b5f1505e92f4b2113e0d93a7e711f4c94c78bc0e8fcefe2770dbb87893ee806f",
+   "310294e83ac7f4155e1e077dd2841a0a0f0dab35b77cdcd80eb8aeca3baaf32a",
+   "4bdca8628dbd1723d2c8bd95d68837bc94cfcce438c5bf654a4b94eaea8d3005",
+   "97145046df16fced78394ede2a71b7b7ce7df72d051aee7bb96080d02de4abf7",
+   "29bd214dd26cda886a43e864cc2979bf3cce798367a99897249cc4b0eb68f2bd",
+   "edca1fc80dbd58182c849c13707fb6bfb522b0d7049adc408225f7c69b124d3b"
+  ]
+ ],
+ "key": "65666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f8081828384"
+}
