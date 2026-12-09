@@ -2654,6 +2654,9 @@ impl NativeManager {
     /// trigger, or runs into the budget, asks the others to stop after their
     /// current action. The function computed does not depend on which thread
     /// owns which action.
+    ///
+    /// A budget error means only that the threads together did not fit: the
+    /// threads' partial unions are live at once, which one thread's are not.
     fn image_shared(
         &mut self,
         states: &NativeBdd,
@@ -2732,16 +2735,9 @@ impl NativeManager {
                         // followed by another like it. Either the threads'
                         // garbage does not fit together, or the manager is
                         // so full that every thread stopped for a collection
-                        // before its first action. This thread alone
-                        // collects between two operations: it finishes the
-                        // image or reports the budget.
-                        let mut rest = Union::default();
-                        for (action, _) in actions.iter().zip(&done).filter(|(_, done)| !**done) {
-                            let image = self.image_here(states, std::slice::from_ref(action))?;
-                            rest.push(self, image)?;
-                        }
-                        unions.push(rest.finish(self)?);
-                        break;
+                        // before its first action. The caller computes the
+                        // image on one thread instead.
+                        return Err(self.error(Abort::Budget));
                     }
                 }
                 Some(abort) => return Err(self.error(abort)),
@@ -2991,7 +2987,15 @@ impl BddManager for NativeManager {
     ) -> Result<NativeBdd, BddError> {
         let threads = threads.min(actions.len()).min(1 << MIN_CACHE_LOG2);
         if threads > 1 {
-            self.image_shared(states, actions, threads)
+            match self.image_shared(states, actions, threads) {
+                // Whether an image fits the budget is decided on one
+                // thread, so that it does not depend on the thread count.
+                Err(BddError::NodeBudgetExceeded { .. }) => {
+                    self.engine.collect(&self.roots);
+                    self.image_here(states, actions)
+                }
+                outcome => outcome,
+            }
         } else {
             self.image_here(states, actions)
         }
