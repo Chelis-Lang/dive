@@ -15,9 +15,10 @@ the model.
 
 | Task | Guide | Scope |
 | --- | --- | --- |
-| Install dive | [Install](install.md) | crates.io, Linux archives, source |
+| Install dive | [Install](install.md) | crates.io, Linux and macOS archives, source |
 | Check a first model | [Getting started](getting-started.md) | Counter example, written inline |
 | Check safety properties | [Safety checking](checking.md) | Exhaustive BFS, safety symmetry |
+| Check or prove safety symbolically | [Symbolic checking](symbolic.md) | Finite safety models; search, induction and proofs |
 | Run with TLC's arguments | [TLC checking entrypoints](checking.md#tlc-checking-entrypoints) | Checking only; `-tool` and other TLC protocols refuse |
 | Match TLC's behavior | [Compatibility](compatibility.md) | `--compat=tlc` and its gaps |
 | Check temporal properties | [Temporal checking](temporal.md) | Bounded pure subset |
@@ -65,8 +66,9 @@ Help marks tuning options as experimental: `--lncheck cold-fair|periodic-all`,
 `--independent-frontier`, `--seen-disk-entries`, `--partitioned-fingerprints`
 and `validate-trace --repair`. They work, but their flags and behavior may
 change in a later release. `--strategy bounded-path` is a supported Core mode.
-The symbolic proof strategies are not part of 0.2; see the
-[source-tree preview](../developer/symbolic-preview.md).
+The symbolic strategies (`--strategy auto`, `symbolic`, `compiled`,
+`occupancy`, `finite-induction` and `symbolic-path`) are covered in
+[symbolic checking](symbolic.md).
 
 The [differences from TLC](../tlc-differences.md) list the known limitations
 and every place where dive's default answer differs from TLC's. The
