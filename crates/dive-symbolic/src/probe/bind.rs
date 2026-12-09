@@ -74,24 +74,35 @@ pub fn constants(cx: &mut Cx<'_>) -> Result<(), Error> {
 }
 
 /// `assume[i]`: the name and the value of one `ASSUME`, before it is
-/// required to hold.
+/// required to hold. An unnamed `ASSUME` has the empty name.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] under a probe, until slice K2 lands.
+/// A stop, or a name with a character above U+00FF.
 pub fn assume(cx: &mut Cx<'_>, name: &str, value: &Value) -> Result<(), Error> {
-    let _ = (name, value);
-    pending(cx.probe, "probe event assume")
+    if !cx.probe.enabled() {
+        return Ok(());
+    }
+    let value = encode::value(cx.manager, cx.probe, value)?;
+    let mut fields = Row::new();
+    fields.insert("name", name).insert("value", value);
+    cx.probe.event("assume", &fields);
+    Ok(())
 }
 
 /// `spec`: the checked `SPECIFICATION`, or none.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] under a probe, until slice K2 lands.
+/// None; the emitters' signature.
 pub fn spec(cx: &mut Cx<'_>, name: Option<&str>) -> Result<(), Error> {
-    let _ = name;
-    pending(cx.probe, "probe event spec")
+    if !cx.probe.enabled() {
+        return Ok(());
+    }
+    let mut fields = Row::new();
+    fields.insert("name", name);
+    cx.probe.event("spec", &fields);
+    Ok(())
 }
 
 /// `layout.types`: the bound of each variable as allocation receives it,

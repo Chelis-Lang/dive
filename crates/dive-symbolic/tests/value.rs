@@ -471,17 +471,21 @@ fn a_typed_model_value_is_told_by_its_second_utf16_unit() -> Outcome<()> {
 
 #[test]
 fn a_literal_nested_past_the_depth_limit_is_refused() -> Outcome<()> {
-    with_cx(&Base, |cx| {
-        let mut nested = json!(1);
-        for _ in 0..=cx.limits.depth_limit {
-            nested = json!({"set": [nested]});
-        }
-        assert_eq!(
-            refusal(ops::literal(cx, &nested))?,
-            "expression nesting exceeds the depth limit"
-        );
-        Ok(())
+    // The default limit needs the engine's stack.
+    dive_symbolic::limits::on_engine_stack(|| {
+        with_cx(&Base, |cx| {
+            let mut nested = json!(1);
+            for _ in 0..=cx.limits.depth_limit {
+                nested = json!({"set": [nested]});
+            }
+            assert_eq!(
+                refusal(ops::literal(cx, &nested))?,
+                "expression nesting exceeds the depth limit"
+            );
+            Ok(())
+        })
     })
+    .map_err(text)?
 }
 
 #[test]

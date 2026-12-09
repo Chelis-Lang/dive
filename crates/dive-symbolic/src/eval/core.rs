@@ -5,80 +5,158 @@
 //! set builtins and quantifiers. [`call`] and [`bindings`] are shared with
 //! the witness walk.
 //!
-//! Slice K2 fills this file. Ported from `scripts/symbolic/engine.py` (`call`,
-//! `bindings`, and the matching arms of `eval`).
+//! Ported from `scripts/symbolic/engine.py` (`call`, `bindings`,
+//! `set_enumeration` and the matching arms of `eval`). Refusals carry the
+//! Python engine's text and come in its order, and subexpressions are
+//! evaluated in its order: the operands of a builtin left to right, the
+//! arguments of a call left to right before its body, an `EXCEPT` base before
+//! its path, and every binding's body, also under a false guard.
+//!
+//! Where the Python engine fails by accident (a `KeyError`, an `IndexError`
+//! or a `ValueError` it never worded), the port refuses by name instead:
+//!
+//! | Python | Refusal |
+//! |---|---|
+//! | `int(x)` of a numeral that is not decimal (`\hFF`) | `number literal outside decimal digits: <text>` |
+//! | an operator passed as an argument (`a["Expr"]`) | `operator argument` |
+//! | a primed variable read before it is assigned | `primed state read before assignment: <name>` |
+//! | a state variable the layout does not hold | `state read outside the layout: <name>` |
+//! | a local slot the environment does not bind | `unbound local` |
+//! | `@` outside an `EXCEPT` update | `@ outside an EXCEPT update` |
+//! | a constant an orbit proof leaves unassigned, read by the base evaluator | `unbound constant` |
+//! | `int(x)` of a decimal numeral over 4300 digits (`sys.int_max_str_digits`) | none: the exact value is used, and only a value outside the nominal TLC range is refused |
+//! | `RecursionError` past the interpreter's recursion limit | none below [`EVAL_DEPTH_LIMIT`] levels, then `expression nesting exceeds the depth limit` |
+//!
+//! The probe compares such a refusal with the oracle's accidental one by
+//! stage and verdict only. The last two rows are declared differences
+//! (`scripts/symbolic/differential/normalize/K2.toml`): Rust answers where
+//! Python fails by accident, and never refuses what Python accepts.
+//!
+//! [`EVAL_DEPTH_LIMIT`]: crate::limits::EVAL_DEPTH_LIMIT
+
+use std::rc::Rc;
 
 use dive_ir::{
-    Arg, Bound, BuiltinOp, ConstId, DefId, ExceptUpdate, ExprId, JunctionKind, LocalRef, OpRef,
-    QuantKind, VarId,
+    Arg, Bound, BuiltinOp, ConstId, DefId, DefScope, ExceptUpdate, ExprId, JunctionKind, LocalRef,
+    OpRef, QuantKind, Slot, VarId,
 };
 
-use crate::dialect::{Binder, EmitBinding};
-use crate::error::Error;
+use crate::bdd::Bdd;
+use crate::dialect::{self, Binder, EmitBinding};
+use crate::error::{Error, require};
+use crate::eval;
 use crate::model::{Assigned, Cx, Env};
-use crate::value::Value;
+use crate::ops;
+use crate::ordered::OrderedMap;
+use crate::pyrepr::Key;
+use crate::value::{Enumeration, Function, Members, Value};
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "evaluator core";
+/// The most bindings one binder may enumerate.
+pub const BINDING_LIMIT: u128 = 100_000;
 
 /// A number literal (`Num`).
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// A refusal of a numeral that is not decimal and of an integer outside the
+/// nominal TLC range.
 pub fn num(cx: &mut Cx<'_>, text: &str) -> Result<Value, Error> {
-    let _ = (cx, text);
-    Err(Error::not_ported(AREA))
+    // Python's `int(x)`: the lowering keeps `\b`, `\o` and `\h` numerals as
+    // written, and `int` rejects them.
+    let value = if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) {
+        num_bigint::BigInt::parse_bytes(text.as_bytes(), 10)
+    } else {
+        None
+    };
+    let Some(value) = value else {
+        return Err(Error::refusal(format!(
+            "number literal outside decimal digits: {text}"
+        )));
+    };
+    let key = ops::integer(&value)?;
+    dialect::atom(cx, &key)
 }
 
 /// A string literal (`Str`).
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// The [`atom`](crate::dialect::Dialect::atom) hook's refusal.
 pub fn string(cx: &mut Cx<'_>, text: &str) -> Result<Value, Error> {
-    let _ = (cx, text);
-    Err(Error::not_ported(AREA))
+    dialect::atom(cx, &Key::Str(text.to_owned()))
 }
 
 /// `TRUE` or `FALSE` (`Bool`).
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// None; the evaluator's signature.
 pub fn boolean(cx: &mut Cx<'_>, flag: bool) -> Result<Value, Error> {
-    let _ = (cx, flag);
-    Err(Error::not_ported(AREA))
+    Ok(Value::Bool(cx.manager.constant(flag)))
 }
 
-/// A state variable, primed or not (`Var`).
+/// A state variable, primed or not (`Var`). While `Init` or the layout is
+/// read, only the unprimed variables assigned so far can be read.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// A refusal of a read the model cannot answer.
 pub fn var(cx: &mut Cx<'_>, var: VarId, primed: bool, assigned: &Assigned) -> Result<Value, Error> {
-    let _ = (cx, var, primed, assigned);
-    Err(Error::not_ported(AREA))
+    let Some(name) = cx.model.names.get(var.index()) else {
+        return Err(Error::Bug(format!(
+            "state variable {} is outside the specification",
+            var.0
+        )));
+    };
+    if cx.model.reading_init {
+        let value = assigned.get(&var).filter(|_| !primed);
+        return value.cloned().ok_or_else(|| {
+            Error::refusal(format!("unbound state read in Init or layout: {name}"))
+        });
+    }
+    if primed {
+        assigned
+            .get(&var)
+            .cloned()
+            .ok_or_else(|| Error::refusal(format!("primed state read before assignment: {name}")))
+    } else {
+        cx.model
+            .state
+            .get(&var)
+            .cloned()
+            .ok_or_else(|| Error::refusal(format!("state read outside the layout: {name}")))
+    }
 }
 
 /// A bound variable, operator argument or `LET` value (`Local`).
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// A refusal of a slot of an enclosing frame and of a slot the environment
+/// does not bind.
 pub fn local(cx: &mut Cx<'_>, local: LocalRef, env: &Env) -> Result<Value, Error> {
-    let _ = (cx, local, env);
-    Err(Error::not_ported(AREA))
+    let _ = cx;
+    require(local.up == 0, "captured local")?;
+    env.locals
+        .get(&local.slot)
+        .cloned()
+        .ok_or_else(|| Error::refusal("unbound local"))
 }
 
 /// A declared constant (`Const`).
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// A refusal of a constant without a value.
 pub fn constant(cx: &mut Cx<'_>, constant: ConstId) -> Result<Value, Error> {
-    let _ = (cx, constant);
-    Err(Error::not_ported(AREA))
+    match cx.model.constants.get(constant.index()) {
+        Some(Some(value)) => Ok(value.clone()),
+        Some(None) => Err(Error::refusal("unbound constant")),
+        None => Err(Error::Bug(format!(
+            "constant {} is outside the document",
+            constant.0
+        ))),
+    }
 }
 
 /// A definition without arguments (`Def`): its configured value when the
@@ -86,17 +164,21 @@ pub fn constant(cx: &mut Cx<'_>, constant: ConstId) -> Result<Value, Error> {
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// The refusals of [`call`] and of the body.
 pub fn def(cx: &mut Cx<'_>, def: DefId, env: &Env, assigned: &Assigned) -> Result<Value, Error> {
-    let _ = (cx, def, env, assigned);
-    Err(Error::not_ported(AREA))
+    if let Some(value) = cx.model.overrides.get(&def) {
+        return Ok(value.clone());
+    }
+    let (body, frame) = call(cx, def, &[], env, assigned)?;
+    eval::eval(cx, body, &frame, assigned)
 }
 
 /// An application of a user operator (`Apply`).
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// A refusal of an operator parameter, constant operator or other dynamic
+/// callee; the refusals of [`call`] and of the body.
 pub fn apply(
     cx: &mut Cx<'_>,
     callee: &OpRef,
@@ -104,16 +186,26 @@ pub fn apply(
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Value, Error> {
-    let _ = (cx, callee, args, env, assigned);
-    Err(Error::not_ported(AREA))
+    let OpRef::Def(def) = callee else {
+        return Err(Error::refusal(
+            "unsupported operator argument or dynamic callee",
+        ));
+    };
+    let (body, frame) = call(cx, *def, args, env, assigned)?;
+    eval::eval(cx, body, &frame, assigned)
 }
 
 /// The body of a user operator and the environment of its arguments:
-/// the Python engine's `call`.
+/// the Python engine's `call`. The arguments are evaluated left to right in
+/// the caller's environment; the frame binds slot `i` to argument `i` and
+/// nothing else.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// A refusal of a definition the configuration replaces by a value, of a
+/// local, instantiated, recursive or standard operator, of a wrong number of
+/// arguments, of an operator passed as an argument, and the arguments'
+/// refusals.
 pub fn call(
     cx: &mut Cx<'_>,
     def: DefId,
@@ -121,16 +213,68 @@ pub fn call(
     env: &Env,
     assigned: &Assigned,
 ) -> Result<(ExprId, Env), Error> {
-    let _ = (cx, def, args, env, assigned);
-    Err(Error::not_ported(AREA))
+    require(
+        !cx.model.overrides.contains_key(&def),
+        "operator or layout body replaced by a value",
+    )?;
+    let ir = cx.ir;
+    let Some(definition) = ir.defs().get(def.index()) else {
+        return Err(Error::Bug(format!(
+            "definition {} is outside the specification",
+            def.0
+        )));
+    };
+    require(
+        matches!(definition.scope, DefScope::TopLevel)
+            && definition.source.is_none()
+            && !definition.recursive
+            && definition.std.is_none(),
+        &format!(
+            "local, instantiated, recursive or standard operator: {}",
+            definition.name
+        ),
+    )?;
+    require(args.len() == definition.params.len(), "operator arity")?;
+    let mut frame = Env::default();
+    for (index, arg) in args.iter().enumerate() {
+        let Arg::Expr { expr, .. } = arg else {
+            return Err(Error::refusal("operator argument"));
+        };
+        let value = eval::eval(cx, *expr, env, assigned)?;
+        let slot = u32::try_from(index)
+            .map_err(|_| Error::Bug("an operator with more than 2^32 arguments".to_owned()))?;
+        frame.locals.insert(Slot(slot), value);
+    }
+    Ok((definition.body, frame))
+}
+
+/// The next combination of `positions` below `sizes`, the last position
+/// varying fastest: `itertools.product`'s order. `false` after the last.
+fn advance(positions: &mut [usize], sizes: &[usize]) -> bool {
+    for (position, size) in positions.iter_mut().zip(sizes).rev() {
+        *position += 1;
+        if *position < *size {
+            return true;
+        }
+        *position = 0;
+    }
+    false
 }
 
 /// The bindings of a binder, in domain order. Base body of the
 /// [`bindings`](crate::dialect::Dialect::bindings) hook.
 ///
+/// The domains are read bound by bound, each before the next bound is
+/// checked; then every combination of members is emitted with the last
+/// variable varying fastest. A binding's environment is the caller's with
+/// each slot bound to its member, and its guard is the conjunction of the
+/// members' conditions.
+///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// A refusal of an unbounded or tuple binder, of a domain that is not a
+/// set, of more than one variable where one is expected, of more than
+/// 100000 bindings, and the domains' and `emit`'s refusals.
 pub fn bindings(
     cx: &mut Cx<'_>,
     binder: &Binder<'_>,
@@ -138,15 +282,77 @@ pub fn bindings(
     assigned: &Assigned,
     emit: &mut EmitBinding<'_>,
 ) -> Result<(), Error> {
-    let _ = (cx, binder, env, assigned, emit);
-    Err(Error::not_ported(AREA))
+    let mut slots = Vec::new();
+    let mut domains: Vec<Rc<Members>> = Vec::new();
+    for (index, bound) in binder.bounds.iter().enumerate() {
+        let Bound {
+            vars,
+            tuple: false,
+            domain: Some(expr),
+        } = bound
+        else {
+            return Err(Error::refusal("unbounded or tuple binder"));
+        };
+        let domain = match binder.known_domains {
+            None => dialect::member_domain(cx, *expr, env, assigned)?,
+            Some(known) => known.get(index).cloned().ok_or_else(|| {
+                Error::Bug("a binder with fewer known domains than bounds".to_owned())
+            })?,
+        };
+        let Value::Members(members) = domain else {
+            return Err(Error::refusal("binder over a non-atomic set"));
+        };
+        for slot in vars {
+            slots.push(*slot);
+            domains.push(Rc::clone(&members));
+        }
+    }
+    require(
+        !slots.is_empty() && (slots.len() == 1 || binder.multiple),
+        "expected a single bound variable",
+    )?;
+    let sizes: Vec<usize> = domains.iter().map(|domain| domain.items.len()).collect();
+    // Python's `math.prod` is exact: an empty domain makes any product 0.
+    let total = if sizes.contains(&0) {
+        0
+    } else {
+        sizes.iter().fold(1_u128, |product, &size| {
+            product.saturating_mul(u128::try_from(size).unwrap_or(u128::MAX))
+        })
+    };
+    require(total <= BINDING_LIMIT, "quantifier exceeds 100000 bindings")?;
+    if total == 0 {
+        return Ok(());
+    }
+    let mut positions = vec![0; domains.len()];
+    loop {
+        let mut keys = Vec::with_capacity(domains.len());
+        let mut guards = Vec::with_capacity(domains.len());
+        for (domain, &position) in domains.iter().zip(&positions) {
+            let Some((key, when)) = domain.items.get_index(position) else {
+                return Err(Error::Bug("a binding outside its domain".to_owned()));
+            };
+            keys.push(key.clone());
+            guards.push(when.clone());
+        }
+        let mut scope = env.clone();
+        for (slot, key) in slots.iter().zip(&keys) {
+            let value = ops::bound_value(cx, key)?;
+            scope.locals.insert(*slot, value);
+        }
+        let guard = cx.manager.conjunction(&guards)?;
+        emit(cx, &keys, guard, &scope)?;
+        if !advance(&mut positions, &sizes) {
+            return Ok(());
+        }
+    }
 }
 
 /// `[domain -> range]` (`FcnSet`).
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// The operands' refusals.
 pub fn fcn_set(
     cx: &mut Cx<'_>,
     domain: ExprId,
@@ -154,15 +360,27 @@ pub fn fcn_set(
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Value, Error> {
-    let _ = (cx, domain, range, env, assigned);
-    Err(Error::not_ported(AREA))
+    let domain = eval::eval(cx, domain, env, assigned)?;
+    let range = eval::eval(cx, range, env, assigned)?;
+    Ok(Value::function_space(domain, range))
+}
+
+/// The one key of a binding of a single-variable binder.
+fn single(keys: &[Key]) -> Result<&Key, Error> {
+    match keys {
+        [key] => Ok(key),
+        _ => Err(Error::Bug(
+            "a single-variable binder bound several keys".to_owned(),
+        )),
+    }
 }
 
 /// `[x \in S |-> e]` (`FcnCons`).
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// A refusal of a domain member that is not there under every state, and
+/// the binder's and the body's refusals.
 pub fn fcn_cons(
     cx: &mut Cx<'_>,
     bounds: &[Bound],
@@ -170,15 +388,28 @@ pub fn fcn_cons(
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Value, Error> {
-    let _ = (cx, bounds, body, env, assigned);
-    Err(Error::not_ported(AREA))
+    let binder = Binder {
+        bounds,
+        multiple: false,
+        known_domains: None,
+    };
+    let mut out = OrderedMap::new();
+    dialect::bindings(cx, &binder, env, assigned, &mut |cx, keys, guard, scope| {
+        require(cx.manager.is_true(&guard), "symbolic function domain")?;
+        let key = single(keys)?.clone();
+        let value = eval::eval(cx, body, scope, assigned)?;
+        out.insert(key, value);
+        Ok(())
+    })?;
+    Ok(Function(out).into())
 }
 
-/// `\A` or `\E` over finite domains (`Quant`).
+/// `\A` or `\E` over finite domains (`Quant`). The body is evaluated under
+/// every binding, also one whose guard is false.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// A refusal of `CHOOSE`, and the binder's and the body's refusals.
 pub fn quant(
     cx: &mut Cx<'_>,
     kind: QuantKind,
@@ -187,15 +418,51 @@ pub fn quant(
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Value, Error> {
-    let _ = (cx, kind, bounds, body, env, assigned);
-    Err(Error::not_ported(AREA))
+    // The Python engine checks the kind before it starts the bindings'
+    // generator, so before any domain is read.
+    let forall = match kind {
+        QuantKind::Forall => true,
+        QuantKind::Exists => false,
+        QuantKind::Choose => return Err(Error::refusal("quantifier Choose")),
+    };
+    let binder = Binder {
+        bounds,
+        multiple: true,
+        known_domains: None,
+    };
+    let mut result = cx.manager.constant(forall);
+    dialect::bindings(
+        cx,
+        &binder,
+        env,
+        assigned,
+        &mut |cx, _keys, guard, scope| {
+            let value = eval::eval(cx, body, scope, assigned)?;
+            let value = dialect::boolean(cx, &value)?;
+            let term = if forall {
+                let outside = cx.manager.not(&guard)?;
+                cx.manager.or(&outside, &value)?
+            } else {
+                cx.manager.and(&guard, &value)?
+            };
+            result = if forall {
+                cx.manager.and(&result, &term)?
+            } else {
+                cx.manager.or(&result, &term)?
+            };
+            Ok(())
+        },
+    )?;
+    Ok(Value::Bool(result))
 }
 
-/// `f[x]` (`FcnApply`).
+/// `f[x]` (`FcnApply`). The function is evaluated and checked before the
+/// argument.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// A refusal of a value that is not a function, of an argument that is not
+/// a ground scalar, and of an argument outside the domain.
 pub fn fcn_apply(
     cx: &mut Cx<'_>,
     fcn: ExprId,
@@ -203,40 +470,101 @@ pub fn fcn_apply(
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Value, Error> {
-    let _ = (cx, fcn, arg, env, assigned);
-    Err(Error::not_ported(AREA))
+    let function = eval::eval(cx, fcn, env, assigned)?;
+    let Value::Function(function) = function else {
+        return Err(Error::refusal("function application"));
+    };
+    let argument = eval::eval(cx, arg, env, assigned)?;
+    let key = ops::key(cx, &argument)?;
+    function
+        .0
+        .get(&key)
+        .cloned()
+        .ok_or_else(|| Error::refusal("index outside finite function domain"))
 }
 
-/// `{a, b}` (`SetEnum`).
+/// `{a, b}` (`SetEnum`). A Boolean member becomes a Boolean-valued scalar;
+/// the set is a literal, so its enumeration is reducible.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// A refusal of a member that is not a scalar and of members of different
+/// kinds.
 pub fn set_enum(
     cx: &mut Cx<'_>,
     items: &[ExprId],
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Value, Error> {
-    let _ = (cx, items, env, assigned);
-    Err(Error::not_ported(AREA))
+    let mut out: OrderedMap<Key, Bdd> = OrderedMap::new();
+    for &item in items {
+        let mut member = eval::eval(cx, item, env, assigned)?;
+        if let Value::Bool(function) = &member {
+            member = ops::boolean_atom(cx, function)?;
+        }
+        let Value::Atom(atom) = member else {
+            return Err(Error::refusal("set of nonscalars"));
+        };
+        for (key, when) in atom.0.iter() {
+            let merged = match out.get(key) {
+                Some(seen) => cx.manager.or(seen, when)?,
+                None => when.clone(),
+            };
+            out.insert(key.clone(), merged);
+        }
+    }
+    ops::comparable([out.keys()])?;
+    Ok(Members::new(out, Enumeration::Reducible).into())
 }
 
 /// `@` inside an `EXCEPT` update (`ExceptAt`).
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// A refusal outside an update.
 pub fn except_at(cx: &mut Cx<'_>, env: &Env) -> Result<Value, Error> {
-    let _ = (cx, env);
-    Err(Error::not_ported(AREA))
+    let _ = cx;
+    env.at
+        .clone()
+        .ok_or_else(|| Error::refusal("@ outside an EXCEPT update"))
 }
 
-/// `[f EXCEPT ![a] = e]` (`Except`).
+/// The value of `value` with the member at `path[depth..]` replaced by the
+/// update, `@` standing for the member replaced.
+fn replace(
+    cx: &mut Cx<'_>,
+    value: Value,
+    path: &[Key],
+    update: ExprId,
+    env: &Env,
+    assigned: &Assigned,
+) -> Result<Value, Error> {
+    let Some((key, rest)) = path.split_first() else {
+        let mut scope = env.clone();
+        scope.at = Some(value);
+        return eval::eval(cx, update, &scope, assigned);
+    };
+    let Value::Function(function) = value else {
+        return Err(Error::refusal("EXCEPT through a nonfunction"));
+    };
+    let Some(member) = function.0.get(key) else {
+        return Err(Error::refusal(
+            "EXCEPT index outside finite function domain",
+        ));
+    };
+    let replaced = replace(cx, member.clone(), rest, update, env, assigned)?;
+    let mut copy = (*function).clone();
+    copy.0.insert(key.clone(), replaced);
+    Ok(copy.into())
+}
+
+/// `[f EXCEPT ![a] = e]` (`Except`). The base is evaluated first, then the
+/// path left to right, then the new value.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// A refusal of more than one clause, of a path through a value that is
+/// not a function or outside its domain, and the operands' refusals.
 pub fn except(
     cx: &mut Cx<'_>,
     base: ExprId,
@@ -244,15 +572,24 @@ pub fn except(
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Value, Error> {
-    let _ = (cx, base, updates, env, assigned);
-    Err(Error::not_ported(AREA))
+    let base = eval::eval(cx, base, env, assigned)?;
+    let [update] = updates else {
+        return Err(Error::refusal("multiple EXCEPT clauses"));
+    };
+    let mut path = Vec::with_capacity(update.path.len());
+    for &step in &update.path {
+        let index = eval::eval(cx, step, env, assigned)?;
+        path.push(ops::key(cx, &index)?);
+    }
+    replace(cx, base, &path, update.value, env, assigned)
 }
 
-/// A conjunction or disjunction list (`Junction`).
+/// A conjunction or disjunction list (`Junction`). Every item is evaluated,
+/// in order, whatever the items before it are.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// The items' refusals.
 pub fn junction(
     cx: &mut Cx<'_>,
     kind: JunctionKind,
@@ -260,30 +597,41 @@ pub fn junction(
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Value, Error> {
-    let _ = (cx, kind, items, env, assigned);
-    Err(Error::not_ported(AREA))
+    let conjunction = matches!(kind, JunctionKind::And);
+    let mut result = cx.manager.constant(conjunction);
+    for &item in items {
+        let value = eval::eval(cx, item, env, assigned)?;
+        let value = dialect::boolean(cx, &value)?;
+        result = if conjunction {
+            cx.manager.and(&result, &value)?
+        } else {
+            cx.manager.or(&result, &value)?
+        };
+    }
+    Ok(Value::Bool(result))
 }
 
 /// `~e` (`Not`).
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// The operand's refusal.
 pub fn not(
     cx: &mut Cx<'_>,
     operand: ExprId,
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Value, Error> {
-    let _ = (cx, operand, env, assigned);
-    Err(Error::not_ported(AREA))
+    let value = eval::eval(cx, operand, env, assigned)?;
+    let value = dialect::boolean(cx, &value)?;
+    Ok(Value::Bool(cx.manager.not(&value)?))
 }
 
-/// `a => b` (`Implies`).
+/// `a => b` (`Implies`). Both operands are evaluated.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// The operands' refusals.
 pub fn implies(
     cx: &mut Cx<'_>,
     premise: ExprId,
@@ -291,15 +639,20 @@ pub fn implies(
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Value, Error> {
-    let _ = (cx, premise, conclusion, env, assigned);
-    Err(Error::not_ported(AREA))
+    let premise = eval::eval(cx, premise, env, assigned)?;
+    let premise = dialect::boolean(cx, &premise)?;
+    let premise = cx.manager.not(&premise)?;
+    let conclusion = eval::eval(cx, conclusion, env, assigned)?;
+    let conclusion = dialect::boolean(cx, &conclusion)?;
+    Ok(Value::Bool(cx.manager.or(&premise, &conclusion)?))
 }
 
-/// `IF c THEN a ELSE b` (`If`).
+/// `IF c THEN a ELSE b` (`If`). A constant condition evaluates one branch;
+/// any other evaluates both and selects between them.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// The operands' refusals and those of [`ops::select`].
 pub fn if_then_else(
     cx: &mut Cx<'_>,
     cond: ExprId,
@@ -308,16 +661,78 @@ pub fn if_then_else(
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Value, Error> {
-    let _ = (cx, cond, then, other, env, assigned);
-    Err(Error::not_ported(AREA))
+    let condition = eval::eval(cx, cond, env, assigned)?;
+    let condition = dialect::boolean(cx, &condition)?;
+    if cx.manager.is_true(&condition) {
+        return eval::eval(cx, then, env, assigned);
+    }
+    if cx.manager.is_false(&condition) {
+        return eval::eval(cx, other, env, assigned);
+    }
+    let then = eval::eval(cx, then, env, assigned)?;
+    let other = eval::eval(cx, other, env, assigned)?;
+    ops::select(cx, &condition, &then, &other)
 }
 
-/// `=`, `/=`, `\in`, `\notin`, `\subseteq`, `\cup`, `\cap`, `\` and `SUBSET`
-/// (`Builtin`).
+/// The enumeration of a set operation's result while `Init` is read.
+///
+/// TLC's `Tool.getInitStates` walks `elements()`, which can repeat members:
+/// a lazy union concatenates its operands, and a filter or difference walks
+/// its source. Earlier normalisation can remove any repetition.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K2 lands.
+/// A stop.
+pub fn set_enumeration(
+    cx: &mut Cx<'_>,
+    op: BuiltinOp,
+    left: &Members,
+    right: &Members,
+) -> Result<Enumeration, Error> {
+    let (a, b) = (left.enumeration, right.enumeration);
+    match op {
+        BuiltinOp::SetMinus => return Ok(a),
+        BuiltinOp::Cap => {
+            return Ok(
+                if a == Enumeration::Reducible || b == Enumeration::Reducible {
+                    Enumeration::Reducible
+                } else {
+                    a
+                },
+            );
+        }
+        _ => {}
+    }
+    if a == Enumeration::Reducible && b == Enumeration::Reducible {
+        return Ok(Enumeration::Reducible);
+    }
+    if a == Enumeration::Unproved || b == Enumeration::Unproved {
+        return Ok(Enumeration::Unproved);
+    }
+    for (key, when) in left.items.iter() {
+        if let Some(other) = right.items.get(key) {
+            let both = cx.manager.and(when, other)?;
+            if !cx.manager.is_false(&both) {
+                return Ok(Enumeration::Unproved);
+            }
+        }
+    }
+    Ok(Enumeration::Unique)
+}
+
+/// The name the Python engine's IR gives a builtin: the variant's name.
+fn builtin_name(op: BuiltinOp) -> String {
+    format!("{op:?}")
+}
+
+/// `=`, `/=`, `\in`, `\notin`, `\subseteq`, `\cup`, `\cap`, `\` and `SUBSET`
+/// (`Builtin`). The first operand is evaluated before the arity of the
+/// operator is checked, the second after.
+///
+/// # Errors
+///
+/// A refusal of any other builtin, of set operations on values that are not
+/// sets, and the operands' refusals and those of the comparison helpers.
 pub fn builtin(
     cx: &mut Cx<'_>,
     op: BuiltinOp,
@@ -325,6 +740,68 @@ pub fn builtin(
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Value, Error> {
-    let _ = (cx, op, args, env, assigned);
-    Err(Error::not_ported(AREA))
+    let Some((&first, rest)) = args.split_first() else {
+        return Err(Error::refusal(format!(
+            "unsupported nullary builtin {}",
+            builtin_name(op)
+        )));
+    };
+    let a = eval::eval(cx, first, env, assigned)?;
+    if op == BuiltinOp::PowerSet {
+        return Ok(Value::powerset(a));
+    }
+    let &[second] = rest else {
+        return Err(Error::refusal(format!(
+            "unsupported builtin {}",
+            builtin_name(op)
+        )));
+    };
+    let b = eval::eval(cx, second, env, assigned)?;
+    match op {
+        BuiltinOp::Eq | BuiltinOp::Neq => {
+            let equal = dialect::same(cx, &a, &b)?;
+            if op == BuiltinOp::Eq {
+                Ok(Value::Bool(equal))
+            } else {
+                Ok(Value::Bool(cx.manager.not(&equal)?))
+            }
+        }
+        BuiltinOp::In | BuiltinOp::NotIn => {
+            let inside = dialect::contains(cx, &a, &b)?;
+            if op == BuiltinOp::In {
+                Ok(Value::Bool(inside))
+            } else {
+                Ok(Value::Bool(cx.manager.not(&inside)?))
+            }
+        }
+        BuiltinOp::Subseteq => Ok(Value::Bool(ops::subset(cx, &a, &b)?)),
+        BuiltinOp::Cup | BuiltinOp::Cap | BuiltinOp::SetMinus => {
+            let (Value::Members(left), Value::Members(right)) = (&a, &b) else {
+                return Err(Error::refusal("set operation kind"));
+            };
+            ops::comparable([left.items.keys(), right.items.keys()])?;
+            let absent = cx.manager.constant(false);
+            let mut items = OrderedMap::new();
+            for key in ops::merged_keys(&left.items, &right.items) {
+                let u = left.items.get(key).unwrap_or(&absent);
+                let v = right.items.get(key).unwrap_or(&absent);
+                let when = match op {
+                    BuiltinOp::Cup => cx.manager.or(u, v)?,
+                    BuiltinOp::Cap => cx.manager.and(u, v)?,
+                    _ => {
+                        let outside = cx.manager.not(v)?;
+                        cx.manager.and(u, &outside)?
+                    }
+                };
+                items.insert(key.clone(), when);
+            }
+            let enumeration = if cx.model.reading_init {
+                set_enumeration(cx, op, left, right)?
+            } else {
+                Enumeration::Unproved
+            };
+            Ok(Members::new(items, enumeration).into())
+        }
+        _ => Err(Error::refusal(format!("IR builtin {}", builtin_name(op)))),
+    }
 }

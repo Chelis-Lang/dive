@@ -273,8 +273,10 @@ impl<'a> Cx<'a> {
     ///
     /// # Errors
     ///
-    /// A refusal when the nesting exceeds [`Limits::depth_limit`], or
-    /// `body`'s error.
+    /// A refusal when the nesting exceeds [`Limits::depth_limit`], or, off
+    /// [`on_engine_stack`](crate::limits::on_engine_stack)'s thread, when it
+    /// has used [`CALLER_STACK_BUDGET`](crate::limits::CALLER_STACK_BUDGET)
+    /// of the stack; or `body`'s error.
     pub fn nested<T>(
         &mut self,
         body: impl FnOnce(&mut Self) -> Result<T, Error>,
@@ -282,9 +284,11 @@ impl<'a> Cx<'a> {
         if self.depth >= self.limits.depth_limit {
             return Err(Error::refusal("expression nesting exceeds the depth limit"));
         }
+        let outermost = crate::limits::enter_stack()?;
         self.depth += 1;
         let result = body(self);
         self.depth -= 1;
+        crate::limits::leave_stack(outermost);
         result
     }
 }
