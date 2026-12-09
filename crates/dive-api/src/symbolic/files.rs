@@ -199,13 +199,6 @@ impl JsonReader<'_> {
 }
 
 /// A counter that keeps the temporary names of one process apart.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the strategy files publish traces and predicates with write_atomic"
-    )
-)]
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// Publishes `bytes` at `path` in one rename: a reader sees the old file or
@@ -215,13 +208,6 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 /// # Errors
 ///
 /// Why the file could not be created, written, synced or renamed.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the strategy files publish traces and predicates with it"
-    )
-)]
 pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,

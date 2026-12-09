@@ -1,0 +1,20 @@
+# Declared differences of `--strategy symbolic` on the Rust engine
+# (crates/dive-api/src/symbolic/strategy/symbolic.rs) from engine.py's
+# check_revisions. None shows in the rows rowdiff compares; they are listed
+# for X3's published list.
+#
+# - predicate-read-order: the --verify-predicate file is read after the
+#   revision is exported and before it is bound, where Python reads it after
+#   binding. A missing or unreadable predicate on a model the bind refuses is
+#   refused for the file here and for the model in Python. The message is
+#   Python's `[Errno N] <text>: '<path>'`.
+# - publish-error-text: a trace or predicate file that cannot be published
+#   is refused with Rust's io::Error text; Python's OSError text names its
+#   temporary file.
+# - non-utf8-path: `module`, `config` and `trace_file` print a path that is
+#   not UTF-8 with U+FFFD for each undecodable byte, where Python's
+#   json.dumps escapes the surrogates (`\udcff`).
+# - validation-deadline: a deadline that passes during export or trace
+#   validation stops the check before the row is printed, as Python's
+#   supervisor does, but only once the export or replay returns; neither
+#   polls the deadline.

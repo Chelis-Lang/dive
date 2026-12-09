@@ -1,0 +1,69 @@
+# Slice K7: the rows of `--strategy symbolic` (check.py against
+# examples/symbolic_worker.rs).
+#
+# The fresh KVS rows of check_source.py: the golden counts of Small and
+# Medium, and the NoWrites violation with its trace in a file and in the row.
+[[row]]
+id = "kvs-small"
+entry = "kvs-small"
+argv = ["MCKVS.tla", "MCKVSSafetySmall.cfg"]
+exit = 0
+
+[[row]]
+id = "kvs-medium"
+entry = "kvs-medium"
+argv = ["MCKVS.tla", "MCKVSSafetyMedium.cfg"]
+exit = 0
+
+[[row]]
+id = "kvs-small-nowrites-trace"
+entry = "kvs-small-nowrites"
+argv = ["MCKVS.tla", "bad.cfg", "--trace", "witness.json"]
+artifacts = ["witness.json"]
+exit = 1
+
+[[row]]
+id = "kvs-small-nowrites"
+entry = "kvs-small-nowrites"
+argv = ["MCKVS.tla", "bad.cfg"]
+exit = 1
+
+# check_transaction_commit.py: TCommit at 3, 32 and 64 managers, and the
+# NoCommit violation at depth 5.
+[[row]]
+id = "tcommit-3"
+entry = "tcommit-3"
+argv = ["TCommit.tla", "TCommit.cfg", "--type-invariant", "TCTypeOK"]
+exit = 0
+
+[[row]]
+id = "tcommit-32"
+entry = "tcommit-32"
+argv = ["TCommit.tla", "TCommit.cfg", "--type-invariant", "TCTypeOK"]
+exit = 0
+
+[[row]]
+id = "tcommit-64"
+entry = "tcommit-64"
+argv = ["TCommit.tla", "TCommit.cfg", "--type-invariant", "TCTypeOK"]
+exit = 0
+
+[[row]]
+id = "tcommit-nocommit"
+entry = "tcommit-nocommit"
+argv = ["TCommit.tla", "TCommit.cfg", "--type-invariant", "TCTypeOK"]
+exit = 1
+
+# Exporter refusals: reasons compared under normalize/K7.toml's
+# frontend-message rule.
+[[row]]
+id = "frontend-view"
+entry = "frontend-view"
+argv = ["Flag.tla", "view.cfg"]
+exit = 2
+
+[[row]]
+id = "refused-missing-config"
+entry = "kvs-small"
+argv = ["MCKVS.tla", "missing.cfg"]
+exit = 2

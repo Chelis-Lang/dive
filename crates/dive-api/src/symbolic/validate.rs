@@ -28,24 +28,10 @@ use crate::trace::{SpecModel, TraceDoc, TraceOptions, Validation, report_json};
 
 /// The prefix of the refusal of the symbolic engine's route when the
 /// validator rejects a candidate.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the symbolic strategy (K7b) words its rejected candidates with it"
-    )
-)]
 pub(super) const FAILED: &str = "independent trace validation failed: ";
 
 /// The most characters of the validator's report a refusal quotes, as
 /// `engine.py` quotes the tail of its output.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the symbolic strategy (K7b) quotes the validator with it"
-    )
-)]
 pub(super) const QUOTED: usize = 1500;
 
 /// Replays `trace`, a `dive-trace` document, against `revision` in the
@@ -99,13 +85,6 @@ pub(super) fn replay_value(
 }
 
 /// The last [`QUOTED`] characters of `text`, as Python's `text[-1500:]`.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the symbolic strategy (K7b) quotes the validator with it"
-    )
-)]
 pub(super) fn tail(text: &str) -> &str {
     let skip = text.chars().count().saturating_sub(QUOTED);
     text.char_indices()

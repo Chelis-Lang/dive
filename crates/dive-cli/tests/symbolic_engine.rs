@@ -121,10 +121,12 @@ fn the_rust_engine_answers_in_process() -> Checked {
 
     let (status, stdout, stderr) =
         dive(&folder.0, &["--strategy", "symbolic", "MCKVS.tla"], &rust)?;
-    assert_eq!(status, 2, "{stderr}");
-    assert_eq!(
-        stdout,
-        "{\"verdict\": \"unsupported\", \"reason\": \"not ported to the Rust engine: symbolic strategy\"}\n"
+    assert_eq!(status, 0, "{stderr}");
+    assert!(
+        stdout.starts_with(
+            "{\"verdict\": \"success\", \"distinct\": 96, \"generated\": 481, \"depth\": 12, "
+        ),
+        "{stdout}"
     );
 
     // The worker's rule table, first broken rule first.

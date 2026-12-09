@@ -1,26 +1,254 @@
 //! The symbolic engine: `--strategy symbolic`.
 //!
 //! Exports each revision, steps one engine session over them, replays
-//! every counterexample with [`Replay::Tlc`](super::super::Replay), and
-//! publishes the trace and predicate files. `--prove-inductive`,
-//! `--verify-predicate`, `--refine-domains` and `--recheck` are options of
-//! the same session.
+//! every counterexample with [`Replay::Tlc`], and publishes the trace and
+//! predicate files. `--prove-inductive`, `--verify-predicate`,
+//! `--refine-domains` and `--recheck` are options of the same session.
 //!
-//! Slice K7 fills this file. Ported from `scripts/symbolic/engine.py` (`main`,
-//! `run`).
+//! The whole session runs on the engine's stack
+//! ([`on_engine_stack`]): engine values are not `Send`, so the session is
+//! built there and every row crosses back to the caller's thread, which
+//! delivers it as soon as it is made.
+//!
+//! Ported from `scripts/symbolic/engine.py` (`run`, `check_revisions`,
+//! `validate_finding`).
 
-use dive_symbolic::{Error, Row};
+use std::fs::File;
+use std::io::{self, Read as _};
+use std::path::Path;
+use std::sync::mpsc;
+use std::time::Instant;
 
-use super::super::request::{CheckRequest, Outcome};
+use dive_symbolic::limits::on_engine_stack;
+use dive_symbolic::probe::Silent;
+use dive_symbolic::{
+    Error, Finding, Flow, InputFormat, Options, Row, Session, StopReason, formats, pyjson, pyrepr,
+};
 
-/// The area the refusal names until this strategy is ported.
-const AREA: &str = "symbolic strategy";
+use super::super::budget;
+use super::super::request::{CheckRequest, Outcome, Replay, Revision};
+use super::super::{ExportError, export_file, files, keyfile, validate};
+
+/// The prefix of an exporter refusal, as `engine.py` labels its exporter.
+pub(in crate::symbolic) const FRONTEND: &str = "Dive frontend: ";
 
 /// Runs the strategy, delivering its rows.
 pub(in crate::symbolic) fn run(
     request: &CheckRequest,
     rows: &mut dyn FnMut(&Row),
 ) -> Result<Outcome, Error> {
-    let _ = (request, rows);
-    Err(Error::not_ported(AREA))
+    let (sender, receiver) = mpsc::channel::<Row>();
+    std::thread::scope(|scope| {
+        let engine = std::thread::Builder::new()
+            .name("dive-symbolic-session".to_owned())
+            .spawn_scoped(scope, move || {
+                on_engine_stack(move || session(request, &sender)).and_then(|result| result)
+            })
+            .map_err(|_| {
+                Error::Stopped(StopReason::Budget(
+                    "the system did not start an engine thread".to_owned(),
+                ))
+            })?;
+        for row in receiver {
+            rows(&row);
+        }
+        engine
+            .join()
+            .map_err(|_| Error::Bug("the engine thread panicked".to_owned()))?
+    })
+}
+
+/// `engine.py`'s `check_revisions` over the request's revisions, on the
+/// engine stack. Each finished row goes to `rows`.
+fn session(request: &CheckRequest, rows: &mpsc::Sender<Row>) -> Result<Outcome, Error> {
+    let watch = budget::limits(&request.budget)?;
+    let options = options(request)?;
+    let mut engine = Session::new(watch.limits().clone());
+    for revision in &request.revisions {
+        let started = Instant::now();
+        let mut options = options.clone();
+        let step = (|| {
+            let input = export(revision)?;
+            watch.limits().check()?;
+            if let Some(path) = &request.verify_predicate {
+                options.verify_predicate = Some(read_predicate(path)?);
+            }
+            engine.step(&input, &options, &mut Silent)
+        })()
+        .map_err(|error| watch.reason(error))?;
+        let mut row = step.row;
+        if let Some((path, bytes)) = request.write_predicate.as_deref().zip(step.predicate) {
+            files::write_atomic(path, &bytes).map_err(|error| Error::refusal(error.to_string()))?;
+        }
+        if let Some(finding) = &step.finding {
+            validated(request, revision, &mut row, finding).map_err(|error| watch.reason(error))?;
+        }
+        watch
+            .limits()
+            .check()
+            .map_err(|error| watch.reason(error))?;
+        row.envelope(
+            formats::REPORT,
+            &python_path(&revision.module),
+            &python_path(&revision.config),
+        )
+        .seconds(started.elapsed().as_secs_f64());
+        if rows.send(row).is_err() {
+            return Err(Error::Bug("the caller stopped taking rows".to_owned()));
+        }
+        if let Flow::Stop(status) = step.flow {
+            return Ok(Outcome::Done(status));
+        }
+    }
+    Ok(Outcome::Done(engine.finish()))
+}
+
+/// The engine options of `request`, the same for every revision.
+fn options(request: &CheckRequest) -> Result<Options, Error> {
+    let mut options = Options::default();
+    options.mode = request.mode.clone();
+    options.type_invariant.clone_from(&request.type_invariant);
+    options.refine_domains = request.refine_domains;
+    options.order_by_path = request.ablation.order_by_path;
+    options.single_partition = request.ablation.single_partition;
+    options.write_predicate = request.write_predicate.is_some();
+    options.trace_file = request.trace.is_some();
+    // `bool(args.recheck or args.write_predicate)` and
+    // `keep_refined_layers = bool(args.recheck)`.
+    let recheck = request.revisions.len() > 1;
+    options.retain = recheck || request.write_predicate.is_some();
+    options.keep_refined_layers = recheck;
+    options.proof_key = keyfile::proof_key(&request.proof_key)?;
+    options.image_threads = request.budget.image_threads;
+    Ok(options)
+}
+
+/// The document of `revision`, or the exporter's refusal.
+fn export(revision: &Revision) -> Result<dive_symbolic::SymbolicInput, Error> {
+    export_file(&revision.module, &revision.config, InputFormat::Safety)
+        .map_err(|error: ExportError| Error::refusal(format!("{FRONTEND}{}", error.message())))
+}
+
+/// The first bytes of the predicate file at `path`, one more than the file
+/// limit at most, as `induction.read` reads them; the engine refuses an
+/// oversized file by name.
+fn read_predicate(path: &Path) -> Result<Vec<u8>, Error> {
+    let read = || -> io::Result<Vec<u8>> {
+        let cap = u64::try_from(files::MAX_BYTES)
+            .unwrap_or(u64::MAX)
+            .saturating_add(1);
+        let mut bytes = Vec::new();
+        File::open(path)?.take(cap).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    read().map_err(|error| Error::refusal(os_error(&error, path)))
+}
+
+/// `str(OSError)` for an error on `path`: `[Errno 2] No such file or
+/// directory: 'p.json'`. An error without an errno, or a path Python would
+/// quote with characters `pyrepr` does not write, keeps Rust's text.
+fn os_error(error: &io::Error, path: &Path) -> String {
+    let text = error.to_string();
+    let Some(code) = error.raw_os_error() else {
+        return text;
+    };
+    let suffix = format!(" (os error {code})");
+    let Some(message) = text.strip_suffix(&suffix) else {
+        return text;
+    };
+    match pyrepr::str_repr(&python_path(path)) {
+        Ok(name) => format!("[Errno {code}] {message}: {name}"),
+        Err(_) => text,
+    }
+}
+
+/// Replays `finding` with the validator in the TLC profile and records it
+/// in `row`: `validate_finding`. The session's first counterexample goes
+/// to the request's trace file, when it has one; the others stay in their
+/// rows.
+fn validated(
+    request: &CheckRequest,
+    revision: &Revision,
+    row: &mut Row,
+    finding: &Finding,
+) -> Result<(), Error> {
+    let trace = finding.trace.to_json();
+    if let Err(report) = validate::validate_trace(revision, &trace, Replay::Tlc) {
+        return Err(Error::refusal(format!(
+            "{}{}",
+            validate::FAILED,
+            validate::tail(&report)
+        )));
+    }
+    match request.trace.as_deref() {
+        Some(path) if finding.first => {
+            let mut raw = pyjson::dumps(&trace)?;
+            raw.push('\n');
+            files::write_atomic(path, raw.as_bytes())
+                .map_err(|error| Error::refusal(error.to_string()))?;
+            row.validated(Some(&python_path(path)), trace);
+        }
+        _ => {
+            row.validated(None, trace);
+        }
+    }
+    Ok(())
+}
+
+/// `str(Path(path))`: empty and `.` names dropped, separators collapsed, a
+/// trailing separator removed, and exactly two leading separators kept.
+fn python_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    let root = if text.starts_with("//") && !text.starts_with("///") {
+        "//"
+    } else if text.starts_with('/') {
+        "/"
+    } else {
+        ""
+    };
+    let names: Vec<&str> = text
+        .split('/')
+        .filter(|name| !name.is_empty() && *name != ".")
+        .collect();
+    let joined = format!("{root}{}", names.join("/"));
+    if joined.is_empty() {
+        ".".to_owned()
+    } else {
+        joined
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{os_error, python_path};
+
+    #[test]
+    fn paths_print_as_pathlib_prints_them() {
+        for (given, printed) in [
+            ("MCKVS.tla", "MCKVS.tla"),
+            ("./MCKVS.tla", "MCKVS.tla"),
+            ("a//b/./c/", "a/b/c"),
+            ("a/../b", "a/../b"),
+            ("", "."),
+            (".", "."),
+            ("/", "/"),
+            ("//x", "//x"),
+            ("///x", "/x"),
+        ] {
+            assert_eq!(python_path(Path::new(given)), printed, "{given}");
+        }
+    }
+
+    #[test]
+    fn os_errors_read_as_python_words_them() {
+        let missing = std::io::Error::from_raw_os_error(2);
+        assert_eq!(
+            os_error(&missing, Path::new("./p.json")),
+            "[Errno 2] No such file or directory: 'p.json'"
+        );
+        let other = std::io::Error::other("short read");
+        assert_eq!(os_error(&other, Path::new("p.json")), "short read");
+    }
 }

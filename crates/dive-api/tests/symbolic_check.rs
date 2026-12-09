@@ -336,7 +336,7 @@ fn an_accepted_command_reaches_the_engine() -> Checked {
     for name in ["M.tla", "M.cfg"] {
         std::fs::write(folder.0.join(name), "")?;
     }
-    // Until K7b, the symbolic strategy is a named stub.
+    // The symbolic strategy exports the (empty) module and refuses it.
     for extra in [
         &["--trace", "t.json"][..],
         &["--exporter", "x", "--dive", "y", "--order-by-path"][..],
@@ -346,8 +346,8 @@ fn an_accepted_command_reaches_the_engine() -> Checked {
             worker(&folder.0, &args),
             (
                 2,
-                "{\"verdict\": \"unsupported\", \"reason\": \"not ported to the Rust engine: \
-                 symbolic strategy\"}\n"
+                "{\"verdict\": \"unsupported\", \"reason\": \"Dive frontend: \
+                 semantic analysis: []\"}\n"
                     .to_owned(),
                 String::new()
             ),
