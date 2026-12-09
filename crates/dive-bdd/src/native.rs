@@ -10,16 +10,17 @@
 //! moves the nodes, index for index, to the shared one, whose arena and
 //! unique table are made of atomics. The threads of an image each run their
 //! own interpreter on it, find or insert nodes with a compare-and-swap on
-//! the bucket head, and keep their computed results in a private slice of
-//! the cache. Everything else, collection included, runs on one thread with
-//! exclusive access to whichever store the manager has.
+//! the bucket head, and share one computed cache, so each finds what the
+//! others computed. Everything else, collection included, runs on one thread
+//! with exclusive access to whichever store the manager has.
 //!
 //! A thread links a node into its bucket only after it has written the
 //! node's fields, and the compare-and-swap that links it releases them to
 //! every thread that later reads the bucket head. A thread only follows
-//! edges it made itself, found in a bucket, read from its own cache slice or
-//! was given when the round began, so it never reads a node another thread
-//! is still writing. A thread that loses the race for a bucket head looks
+//! edges it made itself, found in a bucket, read from the cache or was given
+//! when the round began, and a result enters the cache only after its node
+//! is linked, so a thread never reads a node another thread is still
+//! writing. A thread that loses the race for a bucket head looks
 //! through the nodes linked ahead of it before it tries again, so the table
 //! never holds a node twice.
 //!
@@ -32,10 +33,9 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize};
+use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::Instant;
 
 use num_bigint::BigUint;
 
@@ -64,8 +64,15 @@ const MAX_CUBES: usize = 1 << 12;
 /// Bytes a node costs: its record and its unique-table slot.
 const NODE_BYTES: usize = 24;
 const MIN_CACHE_LOG2: u8 = 12;
-/// Measured image time after which the actions are first dealt out again.
-const FIRST_DEAL_SECONDS: f64 = 0.25;
+/// Most threads of an image.
+const MAX_IMAGE_THREADS: usize = 1 << 12;
+/// Interpreter steps of an image for each of its threads: about a
+/// millisecond, many times what starting a thread costs.
+const THREAD_STEPS: u64 = 1 << 14;
+/// Interpreter steps of the first image that runs on several threads. The
+/// store that threads share makes every later operation slower by about a
+/// sixth, so a manager moves to it only for an image that two threads repay.
+const SHARE_STEPS: u64 = 1 << 16;
 const INITIAL_CACHE_LOG2: u8 = 16;
 const DEFAULT_MAX_CACHE_LOG2: u8 = 22;
 /// Tasks between two polls of the cancellation hook.
@@ -381,7 +388,8 @@ struct Local {
     /// The running `and_exists` relabels its result with `table`.
     relabel: bool,
     cancel: Option<CancelHook>,
-    ticks: u32,
+    /// Tasks this interpreter has run.
+    ticks: u64,
     /// Head of a claimed chain of free slots, 0 for none.
     free: u32,
     /// A claimed slot that lost the race for its node, 0 for none.
@@ -431,9 +439,11 @@ trait Home {
     /// The high child of the node at `index`.
     fn high(&self, index: u32) -> u32;
 
-    fn cache(&self) -> &[CacheEntry];
+    /// The result of `op` on `(a, b, c)`, if the computed cache holds it.
+    fn cached(&self, op: u32, a: u32, b: u32, c: u32) -> Option<u32>;
 
-    fn cache_mut(&mut self) -> &mut [CacheEntry];
+    /// Keep the result of `op` on `(a, b, c)` in the computed cache.
+    fn remember(&mut self, op: u32, a: u32, b: u32, c: u32, result: u32);
 
     /// The index of the node `(var, low, high)`, which is made if the unique
     /// table does not hold it. `high` is a regular edge.
@@ -469,13 +479,23 @@ impl Home for Single {
     }
 
     #[inline]
-    fn cache(&self) -> &[CacheEntry] {
-        &self.cache
+    fn cached(&self, op: u32, a: u32, b: u32, c: u32) -> Option<u32> {
+        let cache = &self.cache;
+        let entry = &cache[cache_slot(cache_hash(op, a, b, c), cache.len())];
+        (entry.op == op && entry.a == a && entry.b == b && entry.c == c).then_some(entry.result)
     }
 
     #[inline]
-    fn cache_mut(&mut self) -> &mut [CacheEntry] {
-        &mut self.cache
+    fn remember(&mut self, op: u32, a: u32, b: u32, c: u32, result: u32) {
+        let cache = &mut self.cache;
+        let at = cache_slot(cache_hash(op, a, b, c), cache.len());
+        cache[at] = CacheEntry {
+            a,
+            b,
+            c,
+            op,
+            result,
+        };
     }
 
     fn node(&mut self, _local: &mut Local, var: u32, low: u32, high: u32) -> Result<u32, Abort> {
@@ -534,9 +554,7 @@ trait Reach {
 
     fn store(&self) -> &Store;
 
-    fn entries(&self) -> &[CacheEntry];
-
-    fn entries_mut(&mut self) -> &mut [CacheEntry];
+    fn slots(&self) -> &[Slot];
 
     /// Count one new node, unless the budget is spent.
     fn count(&mut self, local: &mut Local) -> Result<(), Abort>;
@@ -565,13 +583,30 @@ impl<R: Reach> Home for R {
     }
 
     #[inline]
-    fn cache(&self) -> &[CacheEntry] {
-        self.entries()
+    fn cached(&self, op: u32, a: u32, b: u32, c: u32) -> Option<u32> {
+        let slots = self.slots();
+        let slot = &slots[cache_slot(cache_hash(op, a, b, c), slots.len())];
+        let (ab, cop) = (pair(a, b), pair(c, op));
+        if R::ALONE {
+            (slot.ab.load(Relaxed) == ab && slot.cop.load(Relaxed) == cop)
+                .then(|| low_half(slot.tail.load(Relaxed)))
+        } else {
+            slot.get(ab, cop)
+        }
     }
 
     #[inline]
-    fn cache_mut(&mut self) -> &mut [CacheEntry] {
-        self.entries_mut()
+    fn remember(&mut self, op: u32, a: u32, b: u32, c: u32, result: u32) {
+        let slots = self.slots();
+        let slot = &slots[cache_slot(cache_hash(op, a, b, c), slots.len())];
+        let (ab, cop) = (pair(a, b), pair(c, op));
+        if R::ALONE {
+            slot.ab.store(ab, Relaxed);
+            slot.cop.store(cop, Relaxed);
+            slot.tail.store(u64::from(result), Relaxed);
+        } else {
+            slot.put(ab, cop, result);
+        }
     }
 
     fn node(&mut self, local: &mut Local, var: u32, low: u32, high: u32) -> Result<u32, Abort> {
@@ -627,7 +662,7 @@ impl<R: Reach> Home for R {
 /// grow during an operation.
 struct Alone {
     store: Store,
-    cache: Vec<CacheEntry>,
+    cache: Vec<Slot>,
     max_cache: usize,
 }
 
@@ -640,13 +675,8 @@ impl Reach for Alone {
     }
 
     #[inline]
-    fn entries(&self) -> &[CacheEntry] {
+    fn slots(&self) -> &[Slot] {
         &self.cache
-    }
-
-    #[inline]
-    fn entries_mut(&mut self) -> &mut [CacheEntry] {
-        &mut self.cache
     }
 
     #[inline]
@@ -676,16 +706,16 @@ impl Reach for Alone {
         // Keep about one cache entry per node: results are reused across
         // operations, between one frontier's image and the next.
         if in_use > self.cache.len() && self.cache.len() < self.max_cache {
-            grow_cache(&mut self.cache, self.max_cache);
+            grow_slots(&mut self.cache, self.max_cache);
         }
     }
 }
 
-/// One thread of an image: the store is shared and keeps its size, and the
-/// cache is this thread's slice of the engine's.
+/// One thread of an image: the store and the cache are shared and keep
+/// their sizes.
 struct Shared<'a> {
     store: &'a Store,
-    cache: &'a mut [CacheEntry],
+    cache: &'a [Slot],
 }
 
 impl Shared<'_> {
@@ -732,12 +762,7 @@ impl Reach for Shared<'_> {
     }
 
     #[inline]
-    fn entries(&self) -> &[CacheEntry] {
-        self.cache
-    }
-
-    #[inline]
-    fn entries_mut(&mut self) -> &mut [CacheEntry] {
+    fn slots(&self) -> &[Slot] {
         self.cache
     }
 
@@ -769,7 +794,7 @@ fn grow_cache(cache: &mut Vec<CacheEntry>, max_cache: usize) {
     for index in (0..old).rev() {
         let entry = cache[index];
         if entry.op != 0 {
-            let hash = hash3(entry.a, entry.b, entry.c ^ entry.op.rotate_left(28));
+            let hash = cache_hash(entry.op, entry.a, entry.b, entry.c);
             let at = cache_slot(hash, size);
             if at != index {
                 cache[index] = CacheEntry::default();
@@ -787,6 +812,125 @@ struct CacheEntry {
     /// 0 marks an empty entry.
     op: u32,
     result: u32,
+}
+
+/// Where the computed cache keeps the result of `op` on `(a, b, c)`.
+#[inline]
+fn cache_hash(op: u32, a: u32, b: u32, c: u32) -> u64 {
+    hash3(a, b, c ^ op.rotate_left(28))
+}
+
+/// An entry of the computed cache on the shared store. The threads of an
+/// image read and write the same entries, so each finds what the others
+/// computed.
+///
+/// `BUSY` in `tail` is a lock that is tried once and never waited for: a
+/// thread that does not get it has a miss, or drops the result it wanted to
+/// keep. A thread reads the result only while it holds the lock, and
+/// only a thread that holds it writes any of the three words, so the operands
+/// and the result a reader sees are those of one write.
+#[derive(Default)]
+struct Slot {
+    /// Operands `a` and `b`.
+    ab: AtomicU64,
+    /// Operand `c` and, in the high half, the operation: 0 marks an empty
+    /// slot.
+    cop: AtomicU64,
+    /// The result and the lock.
+    tail: AtomicU64,
+}
+
+const BUSY: u64 = 1 << 32;
+
+impl Slot {
+    /// The result for these operands, read by one of several threads.
+    #[inline]
+    fn get(&self, ab: u64, cop: u64) -> Option<u32> {
+        // Other operands are a miss whatever is being written.
+        if self.ab.load(Relaxed) != ab {
+            return None;
+        }
+        let tail = self.lock()?;
+        let hit = self.ab.load(Relaxed) == ab && self.cop.load(Relaxed) == cop;
+        self.tail.store(tail, Release);
+        hit.then(|| low_half(tail))
+    }
+
+    /// Keep a result, written by one of several threads.
+    #[inline]
+    fn put(&self, ab: u64, cop: u64, result: u32) {
+        if self.lock().is_some() {
+            self.ab.store(ab, Relaxed);
+            self.cop.store(cop, Relaxed);
+            self.tail.store(u64::from(result), Release);
+        }
+    }
+
+    /// Take the lock if it is free. Returns `tail` as it was: storing a
+    /// value without `BUSY` gives the lock back.
+    #[inline]
+    fn lock(&self) -> Option<u64> {
+        let tail = self.tail.load(Relaxed);
+        (tail & BUSY == 0
+            && self
+                .tail
+                .compare_exchange(tail, tail | BUSY, Acquire, Relaxed)
+                .is_ok())
+        .then_some(tail)
+    }
+
+    /// The entry, read by the store's only owner.
+    fn entry(&mut self) -> CacheEntry {
+        let (ab, cop) = (*self.ab.get_mut(), *self.cop.get_mut());
+        CacheEntry {
+            a: low_half(ab),
+            b: low_half(ab >> 32),
+            c: low_half(cop),
+            op: low_half(cop >> 32),
+            result: low_half(*self.tail.get_mut()),
+        }
+    }
+
+    fn of(entry: CacheEntry) -> Self {
+        Self {
+            ab: AtomicU64::new(pair(entry.a, entry.b)),
+            cop: AtomicU64::new(pair(entry.c, entry.op)),
+            tail: AtomicU64::new(u64::from(entry.result)),
+        }
+    }
+}
+
+/// Two words as one, `low` in the low half.
+#[inline]
+const fn pair(low: u32, high: u32) -> u64 {
+    (low as u64) | ((high as u64) << 32)
+}
+
+/// The low half of `word`.
+#[inline]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "the truncation is the point"
+)]
+const fn low_half(word: u64) -> u32 {
+    word as u32
+}
+
+/// Double `cache`, up to `max_cache` slots, as `grow_cache` does.
+fn grow_slots(cache: &mut Vec<Slot>, max_cache: usize) {
+    let old = cache.len();
+    let size = (old * 2).min(max_cache);
+    cache.resize_with(size, Slot::default);
+    for index in (0..old).rev() {
+        let entry = cache[index].entry();
+        if entry.op != 0 {
+            let at = cache_slot(cache_hash(entry.op, entry.a, entry.b, entry.c), size);
+            if at != index {
+                cache[index] = Slot::default();
+                cache[at] = Slot::of(entry);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -937,23 +1081,12 @@ impl<H: Home> Run<H> {
 
     #[inline]
     fn cached(&self, op: u32, a: u32, b: u32, c: u32) -> Option<u32> {
-        let cache = self.home.cache();
-        let hash = hash3(a, b, c ^ op.rotate_left(28));
-        let entry = &cache[cache_slot(hash, cache.len())];
-        (entry.op == op && entry.a == a && entry.b == b && entry.c == c).then_some(entry.result)
+        self.home.cached(op, a, b, c)
     }
 
     #[inline]
     fn remember(&mut self, op: u32, a: u32, b: u32, c: u32, result: u32) {
-        let cache = self.home.cache_mut();
-        let at = cache_slot(hash3(a, b, c ^ op.rotate_left(28)), cache.len());
-        cache[at] = CacheEntry {
-            a,
-            b,
-            c,
-            op,
-            result,
-        };
+        self.home.remember(op, a, b, c, result);
     }
 
     #[inline]
@@ -988,7 +1121,7 @@ impl<H: Home> Run<H> {
     fn drain(&mut self) -> Result<u32, Abort> {
         while let Some(task) = self.st.tasks.pop() {
             self.st.ticks = self.st.ticks.wrapping_add(1);
-            if self.st.ticks & POLL_MASK == 0
+            if self.st.ticks & u64::from(POLL_MASK) == 0
                 && let Some(cancel) = &self.st.cancel
                 && cancel()
             {
@@ -1607,6 +1740,9 @@ trait Owner: Home {
     fn arena(&self) -> &Self::Store;
 
     fn arena_mut(&mut self) -> &mut Self::Store;
+
+    /// Drop the computed results `keep` does not hold for.
+    fn retain_cached(&mut self, keep: impl Fn(&CacheEntry) -> bool);
 }
 
 impl Owner for Single {
@@ -1619,6 +1755,14 @@ impl Owner for Single {
     fn arena_mut(&mut self) -> &mut Plain {
         &mut self.store
     }
+
+    fn retain_cached(&mut self, keep: impl Fn(&CacheEntry) -> bool) {
+        for entry in &mut self.cache {
+            if entry.op != 0 && !keep(entry) {
+                *entry = CacheEntry::default();
+            }
+        }
+    }
 }
 
 impl Owner for Alone {
@@ -1630,6 +1774,15 @@ impl Owner for Alone {
 
     fn arena_mut(&mut self) -> &mut Store {
         &mut self.store
+    }
+
+    fn retain_cached(&mut self, keep: impl Fn(&CacheEntry) -> bool) {
+        for slot in &mut self.cache {
+            let entry = slot.entry();
+            if entry.op != 0 && !keep(&entry) {
+                *slot = Slot::default();
+            }
+        }
     }
 }
 
@@ -1863,12 +2016,24 @@ impl Engine<Single> {
         local.free = plain.free_head;
         store.in_use.store(plain.in_use, Relaxed);
         store.peak.store(plain.peak, Relaxed);
+        // The same bytes of cache hold fewer slots than entries.
+        let entries = std::mem::take(&mut self.run.home.cache);
+        let max_cache = (self.run.home.max_cache / size_of::<Slot>() * size_of::<CacheEntry>())
+            .max(1 << MIN_CACHE_LOG2);
+        let mut cache = Vec::new();
+        cache.resize_with(entries.len().min(max_cache), Slot::default);
+        for entry in entries {
+            if entry.op != 0 {
+                let at = cache_slot(cache_hash(entry.op, entry.a, entry.b, entry.c), cache.len());
+                cache[at] = Slot::of(entry);
+            }
+        }
         let mut engine = Engine {
             run: Run {
                 home: Alone {
                     store,
-                    cache: std::mem::take(&mut self.run.home.cache),
-                    max_cache: self.run.home.max_cache,
+                    cache,
+                    max_cache,
                 },
                 st: local,
             },
@@ -1908,7 +2073,7 @@ impl<H: Owner> Engine<H> {
         self.next_id = self.next_id.wrapping_add(1);
         let wrapped = self.next_id == 0;
         if wrapped {
-            self.run.home.cache_mut().fill(CacheEntry::default());
+            self.run.home.retain_cached(|_| false);
             self.next_id = 1;
         }
         (self.next_id, wrapped)
@@ -1933,7 +2098,7 @@ impl<H: Owner> Engine<H> {
             let index = edge >> 1;
             index == 0 || marked[ix(index) / 64] & (1u64 << (index % 64)) != 0
         };
-        for entry in self.run.home.cache_mut() {
+        self.run.home.retain_cached(|entry| {
             let keep = match entry.op & OP_MASK {
                 OP_AND | OP_XOR | OP_EXIST => survives(entry.a) && survives(entry.b),
                 OP_ITE | OP_AND_EXISTS | OP_IMAGE => {
@@ -1943,10 +2108,8 @@ impl<H: Owner> Engine<H> {
                 OP_RENAME | OP_COMPOSE => survives(entry.a),
                 _ => false,
             };
-            if !(keep && survives(entry.result)) {
-                *entry = CacheEntry::default();
-            }
-        }
+            keep && survives(entry.result)
+        });
         let live = self.run.home.arena_mut().sweep(&marked);
         // The slots the interpreters had claimed are free ones now.
         self.run.st.forget_slots();
@@ -1972,6 +2135,11 @@ impl Engine<Alone> {
         if self.run.home.store.buckets.len() < wanted {
             self.run.home.store.rebuild_buckets(wanted);
         }
+        let in_use = self.in_use();
+        let home = &mut self.run.home;
+        while in_use > home.cache.len() && home.cache.len() < home.max_cache {
+            grow_slots(&mut home.cache, home.max_cache);
+        }
     }
 
     /// One round of an image: thread `i` does `rounds[i]`, until all are
@@ -1990,18 +2158,20 @@ impl Engine<Alone> {
         home.store.release(&mut self.run.st);
         *home.store.pause.get_mut() = false;
         let store = &home.store;
-        let slice = home.cache.len() / rounds.len().max(1);
+        let cache = &home.cache[..];
         let workers = &mut self.workers;
         let worked: Vec<Result<Worked, BddError>> = std::thread::scope(|scope| {
-            let handles: Vec<_> = workers
+            // The caller is one of the threads: it takes the first round
+            // that has work, once the others are started.
+            let mut here = None;
+            let turns: Vec<_> = workers
                 .iter_mut()
-                .zip(home.cache.chunks_mut(slice))
                 .zip(rounds)
-                .map(|((st, cache), round)| {
-                    if round.mine.is_empty() && round.other.is_none() {
-                        return Err(round.union);
+                .map(|(st, round)| {
+                    if round.mine.is_empty() && round.joins.is_empty() {
+                        return Turn::Idle;
                     }
-                    Ok(std::thread::Builder::new().spawn_scoped(scope, move || {
+                    let work = move || {
                         // The interpreter's state moves into the thread and
                         // back; a panic leaves an empty one behind.
                         let mut run = Run {
@@ -2011,22 +2181,30 @@ impl Engine<Alone> {
                         let worked = run.work(source, jobs, round, gc_trigger);
                         *st = run.st;
                         worked
-                    }))
+                    };
+                    if here.is_none() {
+                        here = Some(work);
+                        return Turn::Here;
+                    }
+                    Turn::Thread(std::thread::Builder::new().spawn_scoped(scope, work))
                 })
                 .collect();
-            handles
+            let mut here = here.map(|mut work| work());
+            turns
                 .into_iter()
-                .map(|handle| match handle {
-                    Ok(Ok(handle)) => handle
-                        .join()
-                        .map_err(|_| BddError::Internal("image thread panicked")),
-                    Ok(Err(_)) => Err(BddError::ThreadUnavailable),
-                    // Nothing to do: no thread.
-                    Err(union) => Ok(Worked {
-                        union,
+                .map(|turn| match turn {
+                    Turn::Idle => Ok(Worked {
+                        blocks: Vec::new(),
                         finished: Vec::new(),
                         abort: None,
                     }),
+                    Turn::Here => here
+                        .take()
+                        .ok_or(BddError::Internal("an image round was lost")),
+                    Turn::Thread(Ok(handle)) => handle
+                        .join()
+                        .map_err(|_| BddError::Internal("image thread panicked")),
+                    Turn::Thread(Err(_)) => Err(BddError::ThreadUnavailable),
                 })
                 .collect()
         });
@@ -2052,77 +2230,148 @@ struct JobPart {
     target: Vec<(u32, u32)>,
 }
 
-/// Which image thread computes which action. A deal is only a guess at a
-/// good division of the work: it holds no handle, so the actions it was made
-/// for may be gone and their edges taken over by other functions, and then
-/// the same guess serves those.
+/// Who computes one round of an image.
+enum Turn<T> {
+    /// Nobody: the round has no work.
+    Idle,
+    /// The calling thread.
+    Here,
+    /// A thread of its own, if the system started one.
+    Thread(std::io::Result<T>),
+}
+
+/// What the last images of some actions cost, for dividing the next one
+/// between threads. A deal is only a guess at a good division of the work:
+/// it holds no handle, so the actions it was made for may be gone and their
+/// edges taken over by other functions, and then the same guess serves those.
 struct Deal {
-    /// The actions that were dealt out.
+    /// The actions that were measured.
     signature: Vec<u32>,
-    threads: usize,
-    owner: Vec<usize>,
-    /// Seconds each action's images have taken so far.
-    cost: Vec<f64>,
-    /// Total seconds at which the actions are dealt out again.
-    redeal_at: f64,
+    /// Interpreter steps of each action's images: those of the last image,
+    /// plus half of what was here before it.
+    cost: Vec<u64>,
+    /// Interpreter steps of the last image.
+    last: u64,
 }
 
 impl Deal {
-    /// Deal the actions out again each time the measured work has grown
-    /// tenfold: every thread gets a run of neighbouring actions of about the
-    /// same cost. Neighbours tend to change the same variables, so the union
-    /// of their images is smaller than that of scattered ones. Between two
-    /// deals an action stays where it is: its thread's slice of the cache
-    /// holds the computed results of its earlier images, which a move would
-    /// forfeit.
-    fn rebalance(&mut self) {
-        let total: f64 = self.cost.iter().sum();
-        if total < self.redeal_at {
-            return;
+    fn new(signature: Vec<u32>, actions: usize) -> Self {
+        Self {
+            signature,
+            cost: vec![0; actions],
+            last: 0,
         }
-        self.redeal_at = total * 10.0;
-        let (mut thread, mut before) = (0, 0.0);
-        for (action, cost) in self.cost.iter().enumerate() {
-            // The thread in whose share of the total this action's middle
-            // falls, and never one before the last action's.
-            let middle = before + cost / 2.0;
-            while thread + 1 < self.threads
-                && middle * count_f64(self.threads) >= total * count_f64(thread + 1)
-            {
-                thread += 1;
-            }
-            self.owner[action] = thread;
-            before += cost;
+    }
+
+    /// Take in the steps each action took in an image.
+    fn record(&mut self, spent: &[u64]) {
+        for (cost, spent) in self.cost.iter_mut().zip(spent) {
+            *cost = *cost / 2 + spent;
         }
+        self.last = spent.iter().sum();
+    }
+
+    /// The thread of each action. Every thread gets a run of neighbouring
+    /// actions of about the same cost: neighbours tend to change the same
+    /// variables, so the union of their images is smaller than that of
+    /// scattered ones.
+    fn owners(&self, threads: usize) -> Vec<usize> {
+        // One more than the measure, so that actions never measured are
+        // divided by number.
+        let weight = |cost: &u64| u128::from(*cost) + 1;
+        let total: u128 = self.cost.iter().map(weight).sum();
+        let (mut thread, mut before) = (0, 0);
+        self.cost
+            .iter()
+            .map(|cost| {
+                // The thread in whose share of the total this action's
+                // middle falls, and never one before the last action's.
+                let middle_twice = 2 * before + weight(cost);
+                while thread + 1 < threads
+                    && middle_twice * wide(threads) >= 2 * total * wide(thread + 1)
+                {
+                    thread += 1;
+                }
+                before += weight(cost);
+                thread
+            })
+            .collect()
     }
 }
 
-/// A small count as a float.
-#[allow(
-    clippy::cast_precision_loss,
-    reason = "thread counts are far below 2^52"
-)]
-const fn count_f64(count: usize) -> f64 {
-    count as f64
+/// A small count as a wide integer.
+const fn wide(count: usize) -> u128 {
+    count as u128
+}
+
+/// The union of the images of `2^rank` neighbouring actions, the first of
+/// them action `index << rank`.
+///
+/// An image is the union of its blocks, joined as one thread joins them: two
+/// blocks of one rank into the block of the next rank that holds both, and
+/// what is left over at the end from the last action down. Which images are
+/// joined first therefore does not depend on how the actions are divided
+/// between the threads. It matters: actions that belong together tend to be
+/// neighbours from an even position on, and their images join into something
+/// small.
+#[derive(Clone, Copy)]
+struct Block {
+    union: u32,
+    rank: u32,
+    index: usize,
+}
+
+impl Block {
+    /// The first action of the block.
+    const fn start(self) -> usize {
+        self.index << self.rank
+    }
+
+    /// Whether `self` and `right` are the two halves of a block.
+    const fn pairs_with(self, right: Self) -> bool {
+        self.rank == right.rank && self.index.is_multiple_of(2) && self.index + 1 == right.index
+    }
+
+    /// The block of two halves that have been joined into `union`.
+    const fn joined(self, union: u32) -> Self {
+        Self {
+            union,
+            rank: self.rank + 1,
+            index: self.index / 2,
+        }
+    }
+
+    /// The pairs of halves among `blocks`, which are in the order of their
+    /// actions, and the blocks that have no other half there.
+    fn pair_up(blocks: impl Iterator<Item = Self>) -> (Vec<(Self, Self)>, Vec<Self>) {
+        let (mut pairs, mut single) = (Vec::new(), Vec::new());
+        let mut blocks = blocks.peekable();
+        while let Some(left) = blocks.next() {
+            match blocks.next_if(|&right| left.pairs_with(right)) {
+                Some(right) => pairs.push((left, right)),
+                None => single.push(left),
+            }
+        }
+        (pairs, single)
+    }
 }
 
 /// What an image thread does in one round.
+#[derive(Default)]
 struct Round {
     /// The actions whose images it computes.
     mine: Vec<usize>,
-    /// The union of its images so far.
-    union: u32,
-    /// Another thread's union to take over, once the images are done.
-    other: Option<u32>,
+    /// The halves it joins after that.
+    joins: Vec<(Block, Block)>,
 }
 
 /// What an image thread hands back when it stops.
 struct Worked {
-    /// The union of the images this thread has computed, in every round.
-    union: u32,
-    /// The actions it finished in this round and the seconds each took.
-    finished: Vec<(usize, f64)>,
-    /// Why it stopped before the last of its actions, if an operation failed.
+    /// The blocks it made, and the halves it was given and did not join.
+    blocks: Vec<Block>,
+    /// The actions it finished in this round and the steps each took.
+    finished: Vec<(usize, u64)>,
+    /// Why it stopped early, if an operation failed.
     abort: Option<Abort>,
 }
 
@@ -2139,19 +2388,17 @@ impl Run<Shared<'_>> {
         Ok(image)
     }
 
-    /// The images of `mine` and their union with `union`, as a balanced
-    /// tree. Stops early when another thread asks for a collection.
+    /// The images of `mine`, as blocks. Stops early when another thread asks
+    /// for a collection. The blocks made before a failure stay in `blocks`.
     fn images(
         &mut self,
         states: u32,
         jobs: &[Job],
         mine: &[usize],
-        union: u32,
         gc_trigger: usize,
-        finished: &mut Vec<(usize, f64)>,
-    ) -> Result<u32, Abort> {
-        // Unions of 2^rank images each, ranks falling: a binary counter.
-        let mut pending: Vec<(u32, u32)> = Vec::new();
+        blocks: &mut Vec<Block>,
+        finished: &mut Vec<(usize, u64)>,
+    ) -> Result<(), Abort> {
         for &action in mine {
             let store = self.home.store;
             if store.pause.load(Relaxed) {
@@ -2164,50 +2411,67 @@ impl Run<Shared<'_>> {
                 store.pause.store(true, Relaxed);
                 break;
             }
-            let started = Instant::now();
-            let (mut image, mut rank) = (self.image_of(states, &jobs[action])?, 0);
-            while let Some(&(other, _)) = pending.last().filter(|&&(_, below)| below == rank) {
-                pending.pop();
-                image = self.or(other, image)?;
-                rank += 1;
+            let before = self.st.ticks;
+            let union = self.image_of(states, &jobs[action])?;
+            blocks.push(Block {
+                union,
+                rank: 0,
+                index: action,
+            });
+            // Join halves while the last two blocks are a pair.
+            let mut joined = Ok(());
+            while let [.., left, right] = blocks[..]
+                && left.pairs_with(right)
+            {
+                match self.or(left.union, right.union) {
+                    Ok(union) => {
+                        blocks.truncate(blocks.len() - 2);
+                        blocks.push(left.joined(union));
+                    }
+                    Err(abort) => {
+                        joined = Err(abort);
+                        break;
+                    }
+                }
             }
-            pending.push((image, rank));
-            finished.push((action, started.elapsed().as_secs_f64()));
+            finished.push((action, self.st.ticks.wrapping_sub(before)));
+            joined?;
         }
-        pending
-            .into_iter()
-            .rev()
-            .try_fold(union, |union, (image, _)| self.or(union, image))
+        Ok(())
     }
 
     /// One round of an image thread.
     fn work(&mut self, states: u32, jobs: &[Job], round: &Round, gc_trigger: usize) -> Worked {
-        let union = round.union;
-        let mut finished = Vec::new();
-        let outcome = self
-            .images(states, jobs, &round.mine, union, gc_trigger, &mut finished)
-            .and_then(|union| match round.other {
-                Some(other) => self.or(union, other),
-                None => Ok(union),
-            });
+        let (mut blocks, mut finished) = (Vec::new(), Vec::new());
+        let mut abort = self
+            .images(
+                states,
+                jobs,
+                &round.mine,
+                gc_trigger,
+                &mut blocks,
+                &mut finished,
+            )
+            .err();
+        for &(left, right) in &round.joins {
+            match abort.is_none().then(|| self.or(left.union, right.union)) {
+                Some(Ok(union)) => blocks.push(left.joined(union)),
+                Some(Err(failed)) => {
+                    abort = Some(failed);
+                    blocks.extend([left, right]);
+                }
+                None => blocks.extend([left, right]),
+            }
+        }
         self.home.report(&mut self.st);
         self.home.store.release(&mut self.st);
-        match outcome {
-            Ok(union) => Worked {
-                union,
-                finished,
-                abort: None,
-            },
-            // The images of this round are lost with the union they were
-            // in: the actions count as not done.
-            Err(abort) => {
-                self.home.store.pause.store(true, Relaxed);
-                Worked {
-                    union,
-                    finished: Vec::new(),
-                    abort: Some(abort),
-                }
-            }
+        if abort.is_some() {
+            self.home.store.pause.store(true, Relaxed);
+        }
+        Worked {
+            blocks,
+            finished,
+            abort,
         }
     }
 }
@@ -2230,6 +2494,11 @@ macro_rules! on_engine {
 }
 
 impl Engines {
+    /// Tasks the engine's own interpreter has run.
+    fn steps(&self) -> u64 {
+        on_engine!(self, engine => engine.run.st.ticks)
+    }
+
     fn in_use(&self) -> usize {
         on_engine!(self, engine => engine.in_use())
     }
@@ -2428,6 +2697,8 @@ pub struct NativeManager {
     /// repeated on every image reuses its earlier results.
     renames: HashMap<Vec<(u32, u32)>, u32>,
     deal: Option<Deal>,
+    /// `Config::image_thread_steps`.
+    thread_steps: Option<u64>,
 }
 
 impl fmt::Debug for NativeManager {
@@ -2556,6 +2827,44 @@ impl NativeManager {
         union.finish(self)
     }
 
+    /// The number of threads the next image of `deal` is worth, going by
+    /// its last one.
+    fn worth(&self, deal: &Deal) -> usize {
+        let (each, first) = match self.thread_steps {
+            Some(steps) => (steps, steps),
+            None => (THREAD_STEPS, SHARE_STEPS),
+        };
+        if matches!(self.engine, Engines::Plain(_)) && deal.last < first {
+            return 1;
+        }
+        deal.last.checked_div(each).map_or(usize::MAX, |threads| {
+            usize::try_from(threads).unwrap_or(usize::MAX)
+        })
+    }
+
+    /// `image_here`, measuring each action for the deal.
+    fn image_counted(
+        &mut self,
+        states: &NativeBdd,
+        actions: &[ImageAction<NativeBdd>],
+        deal: &mut Deal,
+    ) -> Result<NativeBdd, BddError> {
+        let mut union = Union::default();
+        let mut spent = Vec::with_capacity(actions.len());
+        for action in actions {
+            let before = self.engine.steps();
+            let mut image = self.and(states, &action.guard)?;
+            for part in &action.parts {
+                image =
+                    self.and_exists_rename(&image, &part.relation, &part.quantify, &part.rename)?;
+            }
+            spent.push(self.engine.steps().wrapping_sub(before));
+            union.push(self, image)?;
+        }
+        deal.record(&spent);
+        union.finish(self)
+    }
+
     /// Everything that identifies `actions`: edges, variables and shape.
     fn signature(&self, actions: &[ImageAction<NativeBdd>]) -> Result<Vec<u32>, BddError> {
         let mut signature = Vec::new();
@@ -2602,83 +2911,72 @@ impl NativeManager {
         Ok((jobs, held))
     }
 
-    /// Join the unions of the image threads pairwise, on the threads: thread
-    /// `i` takes over the union of thread `i + stride`, and the stride
-    /// doubles. A union that is taken over becomes false. Stops when a join
-    /// runs into the node budget; the caller joins what is left.
+    /// Join the blocks of an image that are halves of one block, on the
+    /// threads, until none are. Stops when a join runs into the node budget;
+    /// the caller joins what is left.
     fn merge(
         &mut self,
         source: u32,
         jobs: &[Job],
         threads: usize,
-        unions: &mut [NativeBdd],
+        blocks: &mut Vec<(Block, NativeBdd)>,
     ) -> Result<(), BddError> {
-        let mut stride = 1;
-        while stride < threads {
+        loop {
+            blocks.sort_by_key(|(block, _)| block.start());
+            let (pairs, mut kept) = Block::pair_up(blocks.iter().map(|(block, _)| *block));
+            if pairs.is_empty() {
+                return Ok(());
+            }
+            let mut rounds: Vec<Round> = (0..threads).map(|_| Round::default()).collect();
+            for (pair, halves) in pairs.into_iter().enumerate() {
+                rounds[pair % threads].joins.push(halves);
+            }
             if self.engine.due() {
                 self.engine.collect(&self.roots);
             }
-            let rounds: Vec<Round> = (0..threads)
-                .map(|thread| Round {
-                    mine: Vec::new(),
-                    union: unions[thread].edge,
-                    other: (thread % (2 * stride) == 0 && thread + stride < threads)
-                        .then(|| unions[thread + stride].edge),
-                })
-                .collect();
             let worked = self.shared()?.round(source, jobs, &rounds);
             let mut stopped = false;
-            for (thread, worked) in worked.into_iter().enumerate() {
+            for worked in worked {
                 let worked = worked?;
+                kept.extend(worked.blocks);
                 match worked.abort {
-                    None if rounds[thread].other.is_some() => {
-                        unions[thread] = NativeBdd::new(worked.union, &self.roots);
-                        unions[thread + stride] = self.constant(false);
-                    }
                     None => {}
                     Some(Abort::Budget | Abort::Crowded) => stopped = true,
                     Some(abort) => return Err(self.error(abort)),
                 }
             }
+            // The handles of the round's operands are dropped only now that
+            // its results have theirs.
+            *blocks = kept
+                .into_iter()
+                .map(|block| (block, NativeBdd::new(block.union, &self.roots)))
+                .collect();
             if stopped {
-                break;
+                return Ok(());
             }
-            stride *= 2;
         }
-        Ok(())
     }
 
     /// The image of `states` under `actions` on `threads` threads that share
-    /// the node store.
+    /// the node store and the computed cache.
     ///
-    /// Each thread computes the union of its actions' images with its own
-    /// interpreter and its own slice of the computed cache. Garbage is
-    /// collected between rounds: a thread that sees the node count pass the
-    /// trigger, or runs into the budget, asks the others to stop after their
-    /// current action. The function computed does not depend on which thread
-    /// owns which action.
+    /// Each thread computes the images of a run of neighbouring actions with
+    /// its own interpreter and joins them into blocks. Garbage is collected
+    /// between rounds: a thread that sees the node count pass the trigger,
+    /// or runs into the budget, asks the others to stop after their current
+    /// action. The function computed does not depend on which thread owns
+    /// which action.
     ///
     /// A budget error means only that the threads together did not fit: the
-    /// threads' partial unions are live at once, which one thread's are not.
+    /// threads' blocks are live at once, which one thread's are not.
     fn image_shared(
         &mut self,
         states: &NativeBdd,
         actions: &[ImageAction<NativeBdd>],
         threads: usize,
+        deal: &mut Deal,
     ) -> Result<NativeBdd, BddError> {
-        let signature = self.signature(actions)?;
-        let mut deal = match self.deal.take() {
-            Some(deal) if deal.threads == threads && deal.signature == signature => deal,
-            _ => Deal {
-                signature,
-                threads,
-                owner: (0..actions.len())
-                    .map(|action| action * threads / actions.len())
-                    .collect(),
-                cost: vec![0.0; actions.len()],
-                redeal_at: FIRST_DEAL_SECONDS,
-            },
-        };
+        let owner = deal.owners(threads);
         let source = self.edge(states)?;
         let (jobs, _cubes) = self.jobs(actions)?;
         let var_count = self.names.len();
@@ -2689,33 +2987,33 @@ impl NativeManager {
             .resize_with(threads, || Local::new(var_count, cancel.clone()));
 
         let mut done = vec![false; actions.len()];
-        // Each thread's union so far, rooted across collections.
-        let mut unions: Vec<NativeBdd> = (0..threads).map(|_| self.constant(false)).collect();
+        let mut spent = vec![0; actions.len()];
+        // The blocks made so far, rooted across collections.
+        let mut blocks: Vec<(Block, NativeBdd)> = Vec::new();
         while done.iter().any(|done| !done) {
             if self.engine.due() {
                 self.engine.collect(&self.roots);
             }
-            let rounds: Vec<Round> = unions
-                .iter()
-                .enumerate()
-                .map(|(thread, union)| Round {
+            let rounds: Vec<Round> = (0..threads)
+                .map(|thread| Round {
                     mine: (0..jobs.len())
-                        .filter(|&action| deal.owner[action] == thread && !done[action])
+                        .filter(|&action| owner[action] == thread && !done[action])
                         .collect(),
-                    union: union.edge,
-                    other: None,
+                    joins: Vec::new(),
                 })
                 .collect();
             let worked = self.shared()?.round(source, &jobs, &rounds);
 
             let mut progressed = false;
             let mut failure = None;
-            for (thread, worked) in worked.into_iter().enumerate() {
+            for worked in worked {
                 let worked = worked?;
-                unions[thread] = NativeBdd::new(worked.union, &self.roots);
-                for (action, seconds) in worked.finished {
+                for block in worked.blocks {
+                    blocks.push((block, NativeBdd::new(block.union, &self.roots)));
+                }
+                for (action, steps) in worked.finished {
                     done[action] = true;
-                    deal.cost[action] += seconds;
+                    spent[action] = steps;
                     progressed = true;
                 }
                 failure = failure.or(worked.abort);
@@ -2738,14 +3036,15 @@ impl NativeManager {
                 Some(abort) => return Err(self.error(abort)),
             }
         }
-        deal.rebalance();
-        self.deal = Some(deal);
-        self.merge(source, &jobs, threads, &mut unions)?;
-        let mut union = Union::default();
-        for image in unions {
-            union.push(self, image)?;
+        deal.record(&spent);
+        self.merge(source, &jobs, threads, &mut blocks)?;
+        // What is left over, from the last action down.
+        blocks.sort_by_key(|(block, _)| block.start());
+        let mut union = self.constant(false);
+        while let Some((_, block)) = blocks.pop() {
+            union = self.or(&block, &union)?;
         }
-        union.finish(self)
+        Ok(union)
     }
 
     /// The positive cube of `vars`, as an edge that stays rooted.
@@ -2808,6 +3107,7 @@ impl BddManager for NativeManager {
             new_cubes: None,
             renames: HashMap::new(),
             deal: None,
+            thread_steps: config.image_thread_steps,
         })
     }
 
@@ -2984,10 +3284,24 @@ impl BddManager for NativeManager {
         actions: &[ImageAction<NativeBdd>],
         threads: usize,
     ) -> Result<NativeBdd, BddError> {
-        let threads = threads.min(actions.len()).min(1 << MIN_CACHE_LOG2);
-        if threads > 1 {
+        if threads.min(actions.len()) < 2 {
+            return self.image_here(states, actions);
+        }
+        let signature = self.signature(actions)?;
+        let mut deal = match self.deal.take() {
+            Some(deal) if deal.signature == signature => deal,
+            _ => Deal::new(signature, actions.len()),
+        };
+        // A thread is started for its share of an image that is large
+        // enough, going by the last one of the same actions: their first
+        // image runs on the calling thread alone.
+        let threads = threads
+            .min(actions.len())
+            .min(MAX_IMAGE_THREADS)
+            .min(self.worth(&deal));
+        let outcome = if threads > 1 {
             self.new_cubes = Some(Vec::new());
-            let outcome = self.image_shared(states, actions, threads);
+            let outcome = self.image_shared(states, actions, threads, &mut deal);
             let new_cubes = self.new_cubes.take().unwrap_or_default();
             match outcome {
                 // An image that fits the budget on one thread fits it on
@@ -3002,13 +3316,15 @@ impl BddManager for NativeManager {
                         self.cubes.remove(levels);
                     }
                     self.engine.collect(&self.roots);
-                    self.image_here(states, actions)
+                    self.image_counted(states, actions, &mut deal)
                 }
                 outcome => outcome,
             }
         } else {
-            self.image_here(states, actions)
-        }
+            self.image_counted(states, actions, &mut deal)
+        };
+        self.deal = Some(deal);
+        outcome
     }
 
     fn stats(&self) -> Stats {
@@ -3030,6 +3346,7 @@ mod tests {
     use std::sync::Barrier;
 
     use super::*;
+    use crate::{ImagePart, PredicateNodes};
 
     const THREADS: usize = 8;
     const LAYERS: u32 = 24;
@@ -3070,13 +3387,12 @@ mod tests {
         // Few buckets: long chains and many threads on each head.
         store.rebuild_buckets(1 << 8);
         let store = &store;
-        let mut cache = vec![CacheEntry::default(); THREADS << MIN_CACHE_LOG2];
+        let cache: Vec<Slot> = (0..1 << MIN_CACHE_LOG2).map(|_| Slot::default()).collect();
+        let cache = &cache[..];
         let barrier = &Barrier::new(THREADS);
         let made = std::thread::scope(|scope| {
-            let handles: Vec<_> = cache
-                .chunks_mut(1 << MIN_CACHE_LOG2)
-                .enumerate()
-                .map(|(thread, cache)| {
+            let handles: Vec<_> = (0..THREADS)
+                .map(|thread| {
                     scope.spawn(move || {
                         let mut run = Run {
                             home: Shared { store, cache },
@@ -3156,5 +3472,298 @@ mod tests {
                 assert!(nodes > budget / 2, "{nodes} nodes of {budget}");
             }
         }
+    }
+
+    /// The result the cache tests keep for an entry.
+    fn result_of(ab: u64, cop: u64) -> u32 {
+        low_half(hash3(low_half(ab), low_half(ab >> 32), low_half(cop)) >> 7)
+    }
+
+    /// Threads that read and write the same few cache slots at once only
+    /// ever read a result that was written with the operands they asked
+    /// for, and most of what they write stays.
+    #[test]
+    fn concurrent_cache_reads_are_whole() {
+        const SLOTS: usize = 8;
+        const KEYS: u32 = 64;
+        const ROUNDS: u32 = 200_000;
+        let slots: Vec<Slot> = (0..SLOTS).map(|_| Slot::default()).collect();
+        let slots = &slots[..];
+        let barrier = &Barrier::new(THREADS);
+        let hits: usize = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..THREADS)
+                .map(|thread| {
+                    scope.spawn(move || {
+                        barrier.wait();
+                        let mut hits = 0;
+                        let seed = u32::try_from(thread).unwrap_or(0);
+                        for round in 0..ROUNDS {
+                            let key = low_half(hash3(seed, round, 3)) % KEYS;
+                            let (ab, cop) = (pair(key, !key), pair(key ^ 5, OP_AND));
+                            let slot = &slots[cache_slot(hash3(key, 0, 0), SLOTS)];
+                            if round % 3 == 0 {
+                                slot.put(ab, cop, result_of(ab, cop));
+                            } else if let Some(result) = slot.get(ab, cop) {
+                                assert_eq!(result, result_of(ab, cop), "a torn entry");
+                                hits += 1;
+                            }
+                        }
+                        hits
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap_or(0))
+                .sum()
+        });
+        assert!(hits > 1_000, "{hits} hits");
+        // No slot is left locked.
+        assert!(slots.iter().all(|slot| slot.lock().is_some()));
+    }
+
+    /// The cache keeps its entries when it grows, and when the manager
+    /// moves from the plain store to the shared one.
+    #[test]
+    fn cache_entries_survive_growth() {
+        let mut slots: Vec<Slot> = (0..64).map(|_| Slot::default()).collect();
+        let keys: Vec<(u32, u32, u32)> = (0..24).map(|key| (key, 3 * key + 1, key ^ 9)).collect();
+        let place = |slots: &[Slot], &(a, b, c): &(u32, u32, u32)| {
+            cache_slot(cache_hash(OP_ITE, a, b, c), slots.len())
+        };
+        for key in &keys {
+            let at = place(&slots, key);
+            slots[at] = Slot::of(CacheEntry {
+                a: key.0,
+                b: key.1,
+                c: key.2,
+                op: OP_ITE,
+                result: key.0 + 100,
+            });
+        }
+        let kept: Vec<_> = keys
+            .iter()
+            .filter(|key| {
+                let at = place(&slots, key);
+                slots[at].entry().a == key.0
+            })
+            .collect();
+        assert!(kept.len() > keys.len() / 2);
+        grow_slots(&mut slots, 100);
+        assert_eq!(slots.len(), 100);
+        for key in kept {
+            let at = place(&slots, key);
+            let (ab, cop) = (pair(key.0, key.1), pair(key.2, OP_ITE));
+            assert_eq!(slots[at].get(ab, cop), Some(key.0 + 100));
+        }
+    }
+
+    /// How the images of `count` actions are joined, as a term: by one
+    /// thread's binary counter, or by threads that own the runs of actions
+    /// that end at `ends`.
+    fn joined_by_one_thread(count: usize) -> String {
+        let mut pending: Vec<(String, u32)> = Vec::new();
+        for action in 0..count {
+            let (mut term, mut rank) = (action.to_string(), 0);
+            while let Some((other, _)) = pending.pop_if(|(_, below)| *below == rank) {
+                term = format!("({other} {term})");
+                rank += 1;
+            }
+            pending.push((term, rank));
+        }
+        let mut result = pending.pop().map_or_else(String::new, |(term, _)| term);
+        while let Some((other, _)) = pending.pop() {
+            result = format!("({other} {result})");
+        }
+        result
+    }
+
+    fn joined_by_threads(count: usize, ends: &[usize]) -> String {
+        /// A new term, as the edge of a union.
+        fn term(terms: &mut Vec<String>, text: String) -> u32 {
+            terms.push(text);
+            u32::try_from(terms.len() - 1).unwrap_or(0)
+        }
+        fn join(terms: &mut Vec<String>, left: Block, right: Block) -> Block {
+            let text = format!("({} {})", terms[ix(left.union)], terms[ix(right.union)]);
+            left.joined(term(terms, text))
+        }
+        let mut terms: Vec<String> = Vec::new();
+        let mut all = Vec::new();
+        let mut start = 0;
+        for &end in ends.iter().chain([&count]) {
+            // One thread, as in `Run::images`.
+            let mut blocks: Vec<Block> = Vec::new();
+            for action in start..end {
+                blocks.push(Block {
+                    union: term(&mut terms, action.to_string()),
+                    rank: 0,
+                    index: action,
+                });
+                while let [.., left, right] = blocks[..]
+                    && left.pairs_with(right)
+                {
+                    blocks.truncate(blocks.len() - 2);
+                    blocks.push(join(&mut terms, left, right));
+                }
+            }
+            all.extend(blocks);
+            start = end;
+        }
+        // The rounds of `NativeManager::merge`, then what is left over.
+        loop {
+            all.sort_by_key(|block| block.start());
+            let (pairs, single) = Block::pair_up(all.iter().copied());
+            if pairs.is_empty() {
+                break;
+            }
+            all = single;
+            for (left, right) in pairs {
+                all.push(join(&mut terms, left, right));
+            }
+        }
+        let mut result = all
+            .pop()
+            .map_or_else(String::new, |block| terms[ix(block.union)].clone());
+        while let Some(block) = all.pop() {
+            result = format!("({} {result})", terms[ix(block.union)]);
+        }
+        result
+    }
+
+    /// However the actions are divided between threads, their images are
+    /// joined in the order one thread joins them.
+    #[test]
+    fn threads_join_images_as_one_thread_does() {
+        for count in 1..40 {
+            let expected = joined_by_one_thread(count);
+            assert_eq!(joined_by_threads(count, &[]), expected);
+            for first in 0..=count {
+                assert_eq!(joined_by_threads(count, &[first]), expected);
+                for second in (first..=count).step_by(3) {
+                    assert_eq!(
+                        joined_by_threads(count, &[first, second]),
+                        expected,
+                        "{count} actions, threads end at {first} and {second}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A deal gives every thread a run of neighbouring actions, of about
+    /// the same measured work.
+    #[test]
+    fn deals_follow_the_measured_work() {
+        let mut deal = Deal::new(Vec::new(), 8);
+        assert_eq!(deal.owners(4), [0, 0, 1, 1, 2, 2, 3, 3]);
+        assert_eq!(deal.owners(8), [0, 1, 2, 3, 4, 5, 6, 7]);
+        deal.record(&[900, 10, 10, 10, 10, 10, 10, 40]);
+        assert_eq!(deal.last, 1_000);
+        assert_eq!(deal.owners(2), [0, 1, 1, 1, 1, 1, 1, 1]);
+        deal.record(&[0, 300, 300, 0, 0, 300, 300, 0]);
+        assert_eq!(deal.cost, [450, 305, 305, 5, 5, 305, 305, 20]);
+        for threads in 1..=8 {
+            let owners = deal.owners(threads);
+            assert!(owners.is_sorted(), "{owners:?}");
+            assert!(owners.iter().all(|&owner| owner < threads));
+            let work = |thread: usize| -> u64 {
+                (0..8)
+                    .filter(|&action| owners[action] == thread)
+                    .map(|action| deal.cost[action])
+                    .sum()
+            };
+            let most = (0..threads).map(work).max().unwrap_or(0);
+            assert!(
+                most <= 1_700 / u64::try_from(threads).unwrap_or(1) + 450,
+                "{threads} threads: {owners:?}"
+            );
+        }
+    }
+
+    const BITS: u32 = 20;
+
+    /// `f` as nodes, the same for the same function in any manager.
+    fn exported(m: &NativeManager, f: &NativeBdd) -> Result<PredicateNodes, BddError> {
+        let bits: Vec<Var> = (0..2 * BITS).map(Var::new).collect();
+        m.export_nodes(&bits, &[f])
+    }
+
+    /// A manager whose every image flips one of `BITS` bits of the states,
+    /// which start as `minterms` random ones.
+    fn flips(
+        config: Config,
+        minterms: usize,
+    ) -> Result<(NativeManager, NativeBdd, Vec<ImageAction<NativeBdd>>), BddError> {
+        let mut m = NativeManager::from_order((0..2 * BITS).map(|v| format!("v{v}")), config)?;
+        let mut states = m.constant(false);
+        for minterm in 0..minterms {
+            let word = hash3(u32::try_from(minterm).unwrap_or(0), 11, 13);
+            let literals: Vec<(Var, bool)> = (0..BITS)
+                .map(|bit| (Var::new(2 * bit), word >> bit & 1 == 1))
+                .collect();
+            let cube = m.cube(&literals)?;
+            states = m.or(&states, &cube)?;
+        }
+        let mut actions = Vec::new();
+        for bit in 0..BITS {
+            let (now, next) = (m.var(Var::new(2 * bit))?, m.var(Var::new(2 * bit + 1))?);
+            actions.push(ImageAction {
+                guard: m.constant(true),
+                parts: vec![ImagePart {
+                    relation: m.xor(&now, &next)?,
+                    quantify: vec![Var::new(2 * bit)],
+                    rename: vec![(Var::new(2 * bit + 1), Var::new(2 * bit))],
+                }],
+            });
+        }
+        Ok((m, states, actions))
+    }
+
+    /// Small images stay on the calling thread and on the plain store
+    /// however many threads are asked for, unless the configuration says
+    /// otherwise.
+    #[test]
+    fn small_images_stay_on_the_calling_thread() -> Result<(), BddError> {
+        let (mut m, states, actions) = flips(Config::default(), 2)?;
+        let (mut one, same, same_actions) = flips(Config::default(), 2)?;
+        let mut image = states;
+        let mut expected = same;
+        for _ in 0..3 {
+            image = m.image(&image, &actions, 8)?;
+            expected = one.image(&expected, &same_actions, 1)?;
+            assert_eq!(exported(&m, &image)?, exported(&one, &expected)?);
+        }
+        assert!(matches!(m.engine, Engines::Plain(_)));
+
+        let (mut m, states, actions) = flips(Config::default().with_image_thread_steps(0), 2)?;
+        let (mut one, same, same_actions) = flips(Config::default(), 2)?;
+        let image = m.image(&states, &actions, 8)?;
+        assert!(matches!(m.engine, Engines::Shared(_)));
+        let expected = one.image(&same, &same_actions, 1)?;
+        assert_eq!(exported(&m, &image)?, exported(&one, &expected)?);
+        Ok(())
+    }
+
+    /// Images that are large enough move to threads by themselves, after
+    /// the first one, and stay what they are on one thread.
+    #[test]
+    fn large_images_move_to_threads() -> Result<(), BddError> {
+        let (mut m, states, actions) = flips(Config::default(), 1_200)?;
+        let (mut one, same, same_actions) = flips(Config::default(), 1_200)?;
+        let first = m.image(&states, &actions, 4)?;
+        assert!(matches!(m.engine, Engines::Plain(_)));
+        let worth = m.deal.as_ref().map_or(0, |deal| m.worth(deal));
+        assert!(
+            worth >= 4,
+            "worth {worth} threads {:?}",
+            m.deal.as_ref().map(|deal| deal.last)
+        );
+        let second = m.image(&first, &actions, 4)?;
+        assert!(matches!(m.engine, Engines::Shared(_)));
+        let expected = one.image(&same, &same_actions, 1)?;
+        let expected = one.image(&expected, &same_actions, 1)?;
+        assert_eq!(exported(&m, &second)?, exported(&one, &expected)?);
+        Ok(())
     }
 }

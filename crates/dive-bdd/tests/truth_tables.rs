@@ -145,7 +145,9 @@ fn var(index: usize) -> Var {
 }
 
 fn manager<M: BddManager>(n: usize) -> Result<M, BddError> {
-    let config = Config::default().with_node_budget(1 << 16);
+    let config = Config::default()
+        .with_node_budget(1 << 16)
+        .with_image_thread_steps(0);
     M::from_order((0..n).map(|i| format!("v{i}")), config)
 }
 

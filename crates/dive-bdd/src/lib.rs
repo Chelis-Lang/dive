@@ -128,6 +128,8 @@ pub struct Config {
     pub gc_threshold: Option<usize>,
     /// Memory the manager may plan to use, in bytes.
     pub memory_estimate: Option<usize>,
+    /// Interpreter steps of an image for each thread it runs on.
+    pub image_thread_steps: Option<u64>,
 }
 
 impl Config {
@@ -206,6 +208,23 @@ impl Config {
         self
     }
 
+    /// Run an image on one thread for every `steps` interpreter steps that
+    /// the last image of the same actions took, up to the number of threads
+    /// [`BddManager::image`] is asked for. A small image is faster on the
+    /// calling thread alone, and the default keeps it there; with 0, every
+    /// image runs on all the threads it is asked for. The image computed is
+    /// the same either way.
+    ///
+    /// ```
+    /// let config = dive_bdd::Config::default().with_image_thread_steps(0);
+    /// assert_eq!(config.image_thread_steps, Some(0));
+    /// ```
+    #[must_use]
+    pub fn with_image_thread_steps(mut self, steps: u64) -> Self {
+        self.image_thread_steps = Some(steps);
+        self
+    }
+
     /// Nodes in use below which garbage is not collected, for a back end
     /// that spends `node_bytes` on a node and its unique-table slot.
     pub(crate) fn planned_gc_threshold(&self, node_bytes: usize, default: usize) -> usize {
@@ -236,6 +255,7 @@ impl fmt::Debug for Config {
             .field("cache_log2", &self.cache_log2)
             .field("gc_threshold", &self.gc_threshold)
             .field("memory_estimate", &self.memory_estimate)
+            .field("image_thread_steps", &self.image_thread_steps)
             .finish()
     }
 }
@@ -627,8 +647,11 @@ pub trait BddManager: Sized {
     ///
     /// An image that fits the node budget on one thread fits it on any
     /// number of threads, and leaves the manager holding the same nodes. The
-    /// converse is not promised: several threads join their unions in
-    /// another order and may fit a budget that one thread does not.
+    /// converse is not promised: several threads may fit a budget that one
+    /// thread does not.
+    ///
+    /// Threads pay only for an image that is large enough; see
+    /// [`Config::with_image_thread_steps`].
     ///
     /// # Errors
     ///
