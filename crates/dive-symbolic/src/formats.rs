@@ -75,8 +75,9 @@ pub const IMPLEMENTATION: &str = concat!(
 /// ending in `/` covers every file below it. They are the decision diagrams
 /// themselves and the code that hashes, signs, discharges and checks the
 /// obligations an artifact can vouch for. The relation an obligation is
-/// about is bound by content (its diagrams' identities), so the evaluator
-/// and binder are not listed.
+/// about is bound by content (its diagrams' identities), so the evaluator,
+/// binder and layout inference are not listed. A slice that moves discharge
+/// code into a new file adds the file here.
 pub const EPOCH_COVERS: &[&str] = &[
     "crates/dive-bdd/src/",
     "crates/dive-symbolic/src/bdd.rs",
@@ -87,7 +88,9 @@ pub const EPOCH_COVERS: &[&str] = &[
     "crates/dive-symbolic/src/predicate.rs",
     "crates/dive-symbolic/src/named.rs",
     "crates/dive-symbolic/src/path.rs",
-    "crates/dive-symbolic/src/property/",
+    "crates/dive-symbolic/src/property/certify.rs",
+    "crates/dive-symbolic/src/property/closure.rs",
+    "crates/dive-symbolic/src/property/session.rs",
     "crates/dive-symbolic/src/whole/seal.rs",
     "crates/dive-symbolic/src/whole/predicate.rs",
     "crates/dive-api/src/symbolic/finite.rs",
@@ -97,7 +100,7 @@ pub const EPOCH_COVERS: &[&str] = &[
 /// `seal::digest` of the `[path, text]` pairs in path order.
 /// `crates/dive-symbolic/tests/formats.rs` recomputes it and prints the new
 /// value when a covered file changes.
-pub const EPOCH_SOURCES: &str = "d83aaa063997defa63e5f9ff4a09d21961e0d2c36efe6ae4b45195e195bf56c8";
+pub const EPOCH_SOURCES: &str = "300ae40e714cfdc8690e96006e178961373720d01328f79efa6f6aa4f1995168";
 
 /// The capabilities callers may probe for: the names the Python worker's
 /// installation listed under `libexec/dive-symbolic/capabilities/`.
