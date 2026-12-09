@@ -18,6 +18,19 @@ is Rust's Debug print of its `Err(String)` (`Error: "..."`)."""
 #   checker currently supports Linux"); the Rust engine has no such rule.
 # - path-resolution-error: "cannot resolve symbolic input or output path: "
 #   quotes Rust's io::Error text, not Python's OSError text.
+# - nested-links: paths resolve through at most 1000 symbolic links nested
+#   in one another, then are refused as "cannot resolve symbolic input or
+#   output path: more than 1000 nested symbolic links". Python stops at its
+#   recursion limit (about 992 links, a RecursionError), so chains of 993 to
+#   1000 links resolve in Rust and are refused in Python.
+# - integer-range: integer options are read with Python's int() grammar
+#   (ASCII digits only; non-ASCII digits are refused). A value outside the
+#   64-bit integers is refused as "argument OPTION: VALUE is outside the
+#   64-bit integers dive accepts", where Python accepts it or refuses it with
+#   a later rule; --path-bound and --k-induction above 2^32 - 1 are refused
+#   where Python accepts them.
+# - time-limit-underscores: --time-limit reads a plain float; `1_0` is
+#   refused where Python's float() reads 10.
 # - capped-json-read: files.rs reports a file that is not JSON with its own
 #   byte position, where Python quotes json.JSONDecodeError; it reads nesting
 #   up to 1000 levels and refuses deeper documents by name.

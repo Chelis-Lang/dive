@@ -300,55 +300,90 @@ fn names(text: &Path) -> (bool, Vec<OsString>) {
     (absolute, names)
 }
 
-/// `posixpath._joinrealpath(path, rest, strict=False, seen)`: `rest`
-/// resolved after `path`, and whether no symbolic link loops.
-fn join_realpath(
-    mut path: Lexical,
-    rest: &Path,
-    seen: &mut HashMap<PathBuf, Option<Lexical>>,
-) -> io::Result<(Lexical, bool)> {
-    let (absolute, rest) = names(rest);
-    if absolute {
-        path = Lexical {
-            absolute: true,
-            names: Vec::new(),
+/// The most symbolic links resolved inside one another. Python's
+/// `realpath` recurses once per nested link and stops near its recursion
+/// limit, about 992 links; this bound is above it, so no chain Python
+/// resolves is refused.
+const MAX_NESTED_LINKS: usize = 1000;
+
+/// One level of `posixpath._joinrealpath`: the names still to resolve, and
+/// the link whose target they are.
+struct Level {
+    names: Vec<OsString>,
+    at: usize,
+    link: Option<PathBuf>,
+}
+
+/// `posixpath._joinrealpath(path, rest, strict=False, seen)`, with its
+/// recursion as a stack: `rest` resolved after `path`, and whether no
+/// symbolic link loops.
+///
+/// # Errors
+///
+/// A link that cannot be read, and links nested deeper than
+/// [`MAX_NESTED_LINKS`].
+fn join_realpath(mut path: Lexical, rest: &Path) -> io::Result<(Lexical, bool)> {
+    let mut seen: HashMap<PathBuf, Option<Lexical>> = HashMap::new();
+    let mut levels: Vec<Level> = Vec::new();
+    let enter = |path: &mut Lexical, rest: &Path, link: Option<PathBuf>| {
+        let (absolute, names) = names(rest);
+        if absolute {
+            *path = Lexical {
+                absolute: true,
+                names: Vec::new(),
+            };
+        }
+        Level { names, at: 0, link }
+    };
+    levels.push(enter(&mut path, rest, None));
+    loop {
+        let Some(level) = levels.last_mut() else {
+            return Ok((path, true));
         };
-    }
-    for (at, name) in rest.iter().enumerate() {
+        let Some(name) = level.names.get(level.at).cloned() else {
+            if let Some(link) = levels.pop().and_then(|level| level.link) {
+                seen.insert(link, Some(path.clone()));
+            }
+            continue;
+        };
+        level.at += 1;
         if name == ".." {
             path.parent();
             continue;
         }
         let mut next = path.clone();
-        next.names.push(name.clone());
-        let link =
-            fs::symlink_metadata(next.path()).is_ok_and(|meta| meta.file_type().is_symlink());
+        next.names.push(name);
+        let key = next.path();
+        let link = fs::symlink_metadata(&key).is_ok_and(|meta| meta.file_type().is_symlink());
         if !link {
             path = next;
             continue;
         }
-        let key = next.path();
-        if let Some(known) = seen.get(&key) {
-            if let Some(known) = known {
+        match seen.get(&key) {
+            Some(Some(known)) => {
                 path = known.clone();
                 continue;
             }
-            // A loop: the rest stays as written.
-            next.names.extend(rest.iter().skip(at + 1).cloned());
-            return Ok((next, false));
+            Some(None) => {
+                // A loop: what is left of every level stays as written.
+                for level in levels.iter().rev() {
+                    next.names
+                        .extend(level.names.iter().skip(level.at).cloned());
+                }
+                return Ok((next, false));
+            }
+            None => {}
+        }
+        if levels.len() > MAX_NESTED_LINKS {
+            return Err(io::Error::other(format!(
+                "more than {MAX_NESTED_LINKS} nested symbolic links"
+            )));
         }
         seen.insert(key.clone(), None);
         let target = fs::read_link(&key)?;
-        let (resolved, ok) = join_realpath(path, &target, seen)?;
-        if !ok {
-            let mut stuck = resolved;
-            stuck.names.extend(rest.iter().skip(at + 1).cloned());
-            return Ok((stuck, false));
-        }
-        seen.insert(key, Some(resolved.clone()));
-        path = resolved;
+        let level = enter(&mut path, &target, Some(key));
+        levels.push(level);
     }
-    Ok((path, true))
 }
 
 /// `path` as Python 3.11's `Path.resolve()` gives it (`strict=False`):
@@ -358,10 +393,10 @@ fn join_realpath(
 ///
 /// # Errors
 ///
-/// A symbolic link loop, worded as Python's `RuntimeError`, and a link
-/// that cannot be read.
+/// A symbolic link loop, worded as Python's `RuntimeError`, a link that
+/// cannot be read, and links nested deeper than [`MAX_NESTED_LINKS`].
 fn resolve(path: &Path) -> io::Result<PathBuf> {
-    let (resolved, _) = join_realpath(Lexical::default(), path, &mut HashMap::new())?;
+    let (resolved, _) = join_realpath(Lexical::default(), path)?;
     // os.path.abspath: join the working directory and normalize.
     let mut absolute = if resolved.absolute {
         Lexical {
@@ -682,6 +717,22 @@ mod tests {
             ))
         );
 
+        // A chain of links, each naming the next: resolved below the bound,
+        // refused by name above it, never by exhausting the stack.
+        let chain = folder.join("chain");
+        std::fs::create_dir(&chain)?;
+        for link in 0..5000 {
+            symlink(format!("l{}", link + 1), chain.join(format!("l{link}")))?;
+        }
+        assert_eq!(super::resolve(&chain.join("l4100"))?, chain.join("l5000"));
+        request.write_predicate = Some(chain.join("l0"));
+        assert_eq!(
+            message(&request).as_deref(),
+            Some(
+                "cannot resolve symbolic input or output path: \
+                 more than 1000 nested symbolic links"
+            )
+        );
         std::fs::set_permissions(
             folder.join("closed"),
             std::fs::Permissions::from_mode(0o700),
