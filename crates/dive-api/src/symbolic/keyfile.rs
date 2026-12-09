@@ -203,8 +203,32 @@ mod tests {
 
     use dive_symbolic::Error;
 
-    use super::super::request::ProofKey;
+    use super::super::request::{CheckRequest, ObligationRequest, ProofKey, Revision, Strategy};
     use super::{from_file, proof_key};
+
+    #[test]
+    fn a_request_does_not_print_its_key() {
+        let key = [0xa7; 32];
+        let mut request =
+            CheckRequest::new("Spec.tla".into(), "Spec.cfg".into(), Strategy::Symbolic);
+        request.proof_key = ProofKey::Bytes(key);
+        let mut obligations = ObligationRequest::new(Revision::new("Spec.tla", "Spec.cfg"));
+        obligations.proof_key = ProofKey::Bytes(key);
+        for shown in [
+            format!("{request:?}"),
+            format!("{request:#?}"),
+            format!("{obligations:?}"),
+            format!("{:?}", ProofKey::Bytes(key)),
+        ] {
+            assert!(shown.contains("Bytes(..)"), "{shown}");
+            assert!(
+                !shown.contains("167") && !shown.to_lowercase().contains("a7"),
+                "{shown}"
+            );
+        }
+        assert_eq!(format!("{:?}", ProofKey::FromEnv), "FromEnv");
+        assert_eq!(format!("{:?}", ProofKey::None), "None");
+    }
 
     #[test]
     fn no_key_and_a_given_key_need_no_file() -> Result<(), Error> {
