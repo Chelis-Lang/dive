@@ -51,8 +51,9 @@ skip it. These signatures bind the implementation that made them:
 dive-symbolic <version> epoch <n>
 ```
 
-The epoch changes whenever the code that discharges obligations changes, also
-between releases. A receipt, seal or cache signed under another version,
+The epoch changes whenever any code that can change a symbolic verdict
+changes (the engine, the evaluator and the model binding), also between
+releases. A receipt, seal or cache signed under another version,
 another epoch, another key, or by the source-tree preview is read and
 authorizes nothing: the row reports `authorized_closure: false`,
 `reused_obligations: 0` or a cache input other than `authenticated`, every

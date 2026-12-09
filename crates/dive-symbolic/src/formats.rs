@@ -72,35 +72,34 @@ pub const IMPLEMENTATION: &str = concat!(
 );
 
 /// The sources [`EPOCH`] covers, relative to the workspace root; a path
-/// ending in `/` covers every file below it. They are the decision diagrams
-/// themselves and the code that hashes, signs, discharges and checks the
-/// obligations an artifact can vouch for. The relation an obligation is
-/// about is bound by content (its diagrams' identities), so the evaluator,
-/// binder and layout inference are not listed. A slice that moves discharge
-/// code into a new file adds the file here.
+/// ending in `/` covers every file below it. They are every source that can
+/// change a verdict an artifact vouches for: the decision diagrams, the
+/// whole symbolic engine, the evaluator, model, IR and value crates, and the
+/// `dive-api` symbolic code with the finite-induction helper. Some seals
+/// (the finite-induction certificate, the whole-values predicate) bind
+/// source-level data rather than diagram content, so a fix to evaluation or
+/// binding must change the identity too. This file itself is left out: it
+/// holds the digest.
 pub const EPOCH_COVERS: &[&str] = &[
     "crates/dive-bdd/src/",
-    "crates/dive-symbolic/src/bdd.rs",
-    "crates/dive-symbolic/src/count.rs",
-    "crates/dive-symbolic/src/pyjson.rs",
-    "crates/dive-symbolic/src/seal.rs",
-    "crates/dive-symbolic/src/induction.rs",
-    "crates/dive-symbolic/src/predicate.rs",
-    "crates/dive-symbolic/src/named.rs",
-    "crates/dive-symbolic/src/path.rs",
-    "crates/dive-symbolic/src/property/certify.rs",
-    "crates/dive-symbolic/src/property/closure.rs",
-    "crates/dive-symbolic/src/property/session.rs",
-    "crates/dive-symbolic/src/whole/seal.rs",
-    "crates/dive-symbolic/src/whole/predicate.rs",
-    "crates/dive-api/src/symbolic/finite.rs",
+    "crates/dive-symbolic/src/",
+    "crates/dive-eval/src/",
+    "crates/dive-model/src/",
+    "crates/dive-ir/src/",
+    "crates/dive-value/src/",
+    "crates/dive-api/src/symbolic.rs",
+    "crates/dive-api/src/symbolic/",
+    "crates/dive-api/examples/finite_induction/",
 ];
+
+/// The one file under [`EPOCH_COVERS`] the digest leaves out: this one.
+pub const EPOCH_EXCLUDES: &str = "crates/dive-symbolic/src/formats.rs";
 
 /// The digest of the files under [`EPOCH_COVERS`] at this [`EPOCH`]:
 /// `seal::digest` of the `[path, text]` pairs in path order.
 /// `crates/dive-symbolic/tests/formats.rs` recomputes it and prints the new
 /// value when a covered file changes.
-pub const EPOCH_SOURCES: &str = "300ae40e714cfdc8690e96006e178961373720d01328f79efa6f6aa4f1995168";
+pub const EPOCH_SOURCES: &str = "f14eccfda89cfed419bf86a76264fc625a82f71e23af1c92fcb4853a49bd2fc6";
 
 /// The capabilities callers may probe for: the names the Python worker's
 /// installation listed under `libexec/dive-symbolic/capabilities/`.

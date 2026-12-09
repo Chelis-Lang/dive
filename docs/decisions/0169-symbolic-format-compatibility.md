@@ -49,13 +49,17 @@ identity even when the discharge code differed.
    authorizes nothing, and its obligations are discharged again
    (`authorized_closure: false`, `reused_obligations: 0`, or a cache input
    other than `authenticated`).
-4. **The identity epoch** (`formats::EPOCH`) covers the sources listed in
-   `formats::EPOCH_COVERS`: `dive-bdd` and the code that hashes, signs,
-   discharges and checks obligations. `formats::EPOCH_SOURCES` records their
-   digest, and a test in `crates/dive-symbolic/tests/formats.rs` fails until a
-   change to any of them bumps the epoch and records the new digest. The
-   relation an obligation is about is bound by its diagrams' content, so the
-   evaluator and binder are not covered.
+4. **The identity epoch** (`formats::EPOCH`) covers every source that can
+   change a verdict an artifact vouches for, listed in
+   `formats::EPOCH_COVERS`: all of `dive-bdd`, `dive-symbolic`, `dive-eval`,
+   `dive-model`, `dive-ir` and `dive-value`, and the `dive-api` symbolic code
+   with the finite-induction helper. The evaluator and binder are covered
+   because the finite-induction certificate and whole-values seals bind
+   source-level data, not diagram content, so a fix there must not let an
+   old seal skip a closure check. `formats::EPOCH_SOURCES` records the
+   digest of those files, and a test in `crates/dive-symbolic/tests/formats.rs`
+   fails, printing the new digest, until a change to any of them bumps the
+   epoch.
 5. **Interchange formats** carry no promise: both sides come from one build,
    and a reader refuses any other version by name.
 6. **Capabilities** are `dive_api::symbolic::capabilities()`, the names the

@@ -154,6 +154,7 @@ fn the_epoch_covers_the_discharge_sources() {
             (name, text)
         })
         .collect();
+    pairs.retain(|(name, _)| name != formats::EPOCH_EXCLUDES);
     pairs.sort();
     let digest = seal::digest(&Json::Array(
         pairs
