@@ -1,0 +1,1041 @@
+# Slice H1: the base probe corpus, one or more entries for each model kind.
+#
+# An entry names its files, built in a fresh directory, and the revisions of
+# one session as [module, config] pairs. A file is copied from `examples:`
+# (the pinned Examples specifications), `recomp:` (fetch-recomp-inputs.sh) or
+# `repo:`, optionally with exact single replacements, or given as text.
+# `kind` is the model the entry ends up exercising; `options` are the checker
+# options of README.md.
+
+# Examples KeyValueStore: function constructors, EXCEPT, index symmetry.
+[[entry]]
+id = "kvs-small"
+kind = "source"
+revisions = [["MCKVS.tla", "MCKVSSafetySmall.cfg"]]
+[entry.files."MCKVS.tla"]
+from = "examples:KeyValueStore/MCKVS.tla"
+[entry.files."KeyValueStore.tla"]
+from = "examples:KeyValueStore/KeyValueStore.tla"
+[entry.files."MCKVSSafetySmall.cfg"]
+from = "examples:KeyValueStore/MCKVSSafetySmall.cfg"
+
+[[entry]]
+id = "kvs-medium"
+kind = "source"
+revisions = [["MCKVS.tla", "MCKVSSafetyMedium.cfg"]]
+[entry.files."MCKVS.tla"]
+from = "examples:KeyValueStore/MCKVS.tla"
+[entry.files."KeyValueStore.tla"]
+from = "examples:KeyValueStore/KeyValueStore.tla"
+[entry.files."MCKVSSafetyMedium.cfg"]
+from = "examples:KeyValueStore/MCKVSSafetyMedium.cfg"
+
+# A session: fresh search, an added invariant that holds on the kept layers, one that fails at depth 3.
+[[entry]]
+id = "kvs-small-edits"
+kind = "source"
+revisions = [["MCKVS.tla", "base.cfg"], ["MCKVS.tla", "clean.cfg"], ["MCKVS.tla", "bad.cfg"]]
+[entry.files."MCKVS.tla"]
+from = "examples:KeyValueStore/MCKVS.tla"
+replace = [
+    ['''====''', '''Clean == \A t \in TxId \ tx : missed[t] = {}
+NoWrites == \A t \in tx : written[t] = {}
+===='''],
+]
+[entry.files."KeyValueStore.tla"]
+from = "examples:KeyValueStore/KeyValueStore.tla"
+[entry.files."base.cfg"]
+from = "examples:KeyValueStore/MCKVSSafetySmall.cfg"
+[entry.files."clean.cfg"]
+from = "examples:KeyValueStore/MCKVSSafetySmall.cfg"
+replace = [
+    ['''INVARIANT''', '''INVARIANT Clean
+INVARIANT'''],
+]
+[entry.files."bad.cfg"]
+from = "examples:KeyValueStore/MCKVSSafetySmall.cfg"
+replace = [
+    ['''INVARIANT''', '''INVARIANT NoWrites
+INVARIANT'''],
+]
+
+# Examples TCommit: SPECIFICATION, strings, counts beyond 64 bits at 64 managers.
+[[entry]]
+id = "tcommit-3"
+kind = "source"
+revisions = [["TCommit.tla", "TCommit.cfg"]]
+[entry.options]
+type_invariant = "TCTypeOK"
+[entry.files."TCommit.tla"]
+from = "examples:transaction_commit/TCommit.tla"
+[entry.files."TCommit.cfg"]
+from = "examples:transaction_commit/TCommit.cfg"
+
+[[entry]]
+id = "tcommit-32"
+kind = "source"
+revisions = [["TCommit.tla", "TCommit.cfg"]]
+[entry.options]
+type_invariant = "TCTypeOK"
+[entry.files."TCommit.tla"]
+from = "examples:transaction_commit/TCommit.tla"
+[entry.files."TCommit.cfg"]
+from = "examples:transaction_commit/TCommit.cfg"
+replace = [
+    ['''RM = {r1, r2, r3}''', '''RM = {r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18, r19, r20, r21, r22, r23, r24, r25, r26, r27, r28, r29, r30, r31, r32}'''],
+]
+
+[[entry]]
+id = "tcommit-64"
+kind = "source"
+revisions = [["TCommit.tla", "TCommit.cfg"]]
+[entry.options]
+type_invariant = "TCTypeOK"
+[entry.files."TCommit.tla"]
+from = "examples:transaction_commit/TCommit.tla"
+[entry.files."TCommit.cfg"]
+from = "examples:transaction_commit/TCommit.cfg"
+replace = [
+    ['''RM = {r1, r2, r3}''', '''RM = {r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18, r19, r20, r21, r22, r23, r24, r25, r26, r27, r28, r29, r30, r31, r32, r33, r34, r35, r36, r37, r38, r39, r40, r41, r42, r43, r44, r45, r46, r47, r48, r49, r50, r51, r52, r53, r54, r55, r56, r57, r58, r59, r60, r61, r62, r63, r64}'''],
+]
+
+# A witness of five states.
+[[entry]]
+id = "tcommit-nocommit"
+kind = "source"
+revisions = [["TCommit.tla", "TCommit.cfg"]]
+[entry.options]
+type_invariant = "TCTypeOK"
+[entry.files."TCommit.tla"]
+from = "examples:transaction_commit/TCommit.tla"
+replace = [
+    ['''THEOREM TCSpec''', '''NoCommit == \A r \in RM : rmState[r] # "committed"
+THEOREM TCSpec'''],
+]
+[entry.files."TCommit.cfg"]
+from = "examples:transaction_commit/TCommit.cfg"
+replace = [
+    ['''INVARIANTS''', '''INVARIANTS NoCommit'''],
+]
+
+# A set of model values: 2^w states, repr order of p0..p47.
+[[entry]]
+id = "receipts-8"
+kind = "source"
+revisions = [["Receipts.tla", "Receipts.cfg"]]
+[entry.files."Receipts.tla"]
+text = '''
+---- MODULE Receipts ----
+CONSTANT IDs
+VARIABLE got
+TypeInvariant == got \subseteq IDs
+Init == got = {}
+Next == \/ \E i \in IDs \ got : got' = got \cup {i}
+        \/ UNCHANGED got
+====
+'''
+[entry.files."Receipts.cfg"]
+text = '''
+CONSTANT IDs = {p0, p1, p2, p3, p4, p5, p6, p7}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+[[entry]]
+id = "receipts-24"
+kind = "source"
+revisions = [["Receipts.tla", "Receipts.cfg"]]
+[entry.files."Receipts.tla"]
+text = '''
+---- MODULE Receipts ----
+CONSTANT IDs
+VARIABLE got
+TypeInvariant == got \subseteq IDs
+Init == got = {}
+Next == \/ \E i \in IDs \ got : got' = got \cup {i}
+        \/ UNCHANGED got
+====
+'''
+[entry.files."Receipts.cfg"]
+text = '''
+CONSTANT IDs = {p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18, p19, p20, p21, p22, p23}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+[[entry]]
+id = "receipts-48"
+kind = "source"
+revisions = [["Receipts.tla", "Receipts.cfg"]]
+[entry.files."Receipts.tla"]
+text = '''
+---- MODULE Receipts ----
+CONSTANT IDs
+VARIABLE got
+TypeInvariant == got \subseteq IDs
+Init == got = {}
+Next == \/ \E i \in IDs \ got : got' = got \cup {i}
+        \/ UNCHANGED got
+====
+'''
+[entry.files."Receipts.cfg"]
+text = '''
+CONSTANT IDs = {p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18, p19, p20, p21, p22, p23, p24, p25, p26, p27, p28, p29, p30, p31, p32, p33, p34, p35, p36, p37, p38, p39, p40, p41, p42, p43, p44, p45, p46, p47}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# The replay fixture's source: Cardinality constraint, index symmetry.
+[[entry]]
+id = "replay-tiny"
+kind = "source"
+revisions = [["ReplayTiny.tla", "ReplayTiny.cfg"]]
+[entry.files."ReplayTiny.tla"]
+from = "repo:scripts/symbolic/fixtures/ReplayTiny.tla"
+[entry.files."ReplayTiny.cfg"]
+from = "repo:scripts/symbolic/fixtures/ReplayTiny.cfg"
+
+# test_fragment's Paint: a search, then an invariant that fails in the initial state.
+[[entry]]
+id = "paint"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"], ["Paint.tla", "bad-paint.cfg"]]
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+Next == \/ \E pick \in Colors : pick \notin got /\ x' = x /\ got' = got \cup {pick}
+        \/ UNCHANGED <<x, got>>
+NeverBlue == B \notin got
+Outside == x \notin Colors
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+[entry.files."bad-paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+INVARIANT Outside
+'''
+
+# Refused while enumerating witnesses: overlapping arms inside a universal action guard.
+[[entry]]
+id = "paint-overlap"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+Next == \/ \E pick \in Colors : (\A q \in Colors : x = q \/ x \in Colors) /\ x' = x /\ got' = got \cup {pick}
+        \/ UNCHANGED <<x, got>>
+NeverBlue == B \notin got
+Outside == x \notin Colors
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# The witness order of a merged binder domain decides the reported word.
+[[entry]]
+id = "hash-order"
+kind = "source"
+revisions = [["HashOrder.tla", "HashOrder.cfg"]]
+[entry.options]
+type_invariant = "TypeOK"
+[entry.files."HashOrder.tla"]
+text = '''
+---- MODULE HashOrder ----
+CONSTANTS a, b, c, d
+VARIABLE x
+TypeOK == x \in {a, b, c, d}
+Init == x \in {a, b}
+Step(p) == x = p /\ x' = IF p = b THEN d ELSE IF x = a THEN d ELSE c
+Next == \E p \in (IF x # c THEN {b, a} ELSE {a}) \cup {c} : Step(p)
+Safe == x # d
+====
+'''
+[entry.files."HashOrder.cfg"]
+text = '''
+CONSTANTS a = a b = b c = c d = d
+INIT Init
+NEXT Next
+INVARIANTS TypeOK Safe
+CHECK_DEADLOCK FALSE
+'''
+
+# Two cyclically dependent fields in one partition; an unused choice doubles the generated count.
+[[entry]]
+id = "pair"
+kind = "source"
+revisions = [["Pair.tla", "Pair.cfg"]]
+[entry.options]
+type_invariant = "Bounds"
+[entry.files."Pair.tla"]
+text = '''
+---- MODULE Pair ----
+CONSTANTS Color, First, Second
+VARIABLES current, prior
+Bounds == current \in Color /\ prior \in Color
+Init == current = First /\ prior = Second
+Next == \E unused \in Color : current' = prior /\ prior' = current
+====
+'''
+[entry.files."Pair.cfg"]
+text = '''
+CONSTANTS Color = {red, blue} First = red Second = blue
+INIT Init
+NEXT Next
+INVARIANT Bounds
+'''
+
+# Deadlock in the initial state.
+[[entry]]
+id = "pair-deadlock"
+kind = "source"
+revisions = [["Pair.tla", "Pair.cfg"]]
+[entry.options]
+type_invariant = "Bounds"
+[entry.files."Pair.tla"]
+text = '''
+---- MODULE Pair ----
+CONSTANTS Color, First, Second
+VARIABLES current, prior
+Bounds == current \in Color /\ prior \in Color
+Init == current = First /\ prior = Second
+Next == \E unused \in Color : FALSE /\ current' = prior /\ prior' = current
+====
+'''
+[entry.files."Pair.cfg"]
+text = '''
+CONSTANTS Color = {red, blue} First = red Second = blue
+INIT Init
+NEXT Next
+INVARIANT Bounds
+'''
+
+# Refused: scalar assignment outside the finite layout.
+[[entry]]
+id = "pair-escape"
+kind = "source"
+revisions = [["Pair.tla", "Pair.cfg"]]
+[entry.options]
+type_invariant = "Bounds"
+[entry.files."Pair.tla"]
+text = '''
+---- MODULE Pair ----
+CONSTANTS Color, First, Second
+VARIABLES current, prior
+Bounds == current \in Color /\ prior \in Color
+Init == current = First /\ prior = Second
+Next == \E unused \in Color : current' = {prior} /\ prior' = current
+====
+'''
+[entry.files."Pair.cfg"]
+text = '''
+CONSTANTS Color = {red, blue} First = red Second = blue
+INIT Init
+NEXT Next
+INVARIANT Bounds
+'''
+
+# A permutation retry that the value-permutation model refuses as well.
+[[entry]]
+id = "asymmetric"
+kind = "permuted"
+revisions = [["Asymmetric.tla", "Asymmetric.cfg"]]
+[entry.files."Asymmetric.tla"]
+text = '''
+---- MODULE Asymmetric ----
+EXTENDS TLC
+CONSTANTS Full, Partial
+VARIABLE f
+TypeInvariant == f \in [Partial -> SUBSET {}]
+Init == f = [k \in Partial |-> {}]
+Next == UNCHANGED f
+Sym == Permutations(Full)
+====
+'''
+[entry.files."Asymmetric.cfg"]
+text = '''
+CONSTANTS Full={a,b} Partial={a}
+INIT Init NEXT Next INVARIANT TypeInvariant SYMMETRY Sym
+'''
+
+# Init witnesses counted before symmetry and deduplication; a one-state witness.
+[[entry]]
+id = "roles"
+kind = "source"
+revisions = [["Roles.tla", "init.cfg"], ["Roles.tla", "duplicates.cfg"], ["Roles.tla", "bad.cfg"]]
+[entry.files."Roles.tla"]
+text = '''
+---- MODULE Roles ----
+EXTENDS TLC
+CONSTANTS Roleset, Colors, A, B
+VARIABLE chosen
+TypeInvariant == chosen \in [Roleset -> Colors]
+Init == \E r \in Roleset : chosen = [u \in Roleset |-> IF u=r THEN A ELSE B]
+Duplicates == Init \/ Init
+Next == UNCHANGED chosen
+Sym == Permutations(Roleset)
+NoA == \A u \in Roleset: chosen[u] = B
+====
+'''
+[entry.files."init.cfg"]
+text = '''
+CONSTANTS Roleset={r1,r2} Colors={red,blue} A=red B=blue
+NEXT Next
+INVARIANT TypeInvariant
+INIT Init
+SYMMETRY Sym
+'''
+[entry.files."duplicates.cfg"]
+text = '''
+CONSTANTS Roleset={r1,r2} Colors={red,blue} A=red B=blue
+NEXT Next
+INVARIANT TypeInvariant
+INIT Duplicates
+SYMMETRY Sym
+'''
+[entry.files."bad.cfg"]
+text = '''
+CONSTANTS Roleset={r1,r2} Colors={red,blue} A=red B=blue
+NEXT Next
+INVARIANT TypeInvariant
+INIT Init
+INVARIANT NoA
+'''
+
+# Records, a set map and a definition override.
+[[entry]]
+id = "choice"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+TypeInvariant == x \in Product
+Init == x \in ({v : v \in Lazy})
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Refused in Init: a lazy union may enumerate duplicate witnesses.
+[[entry]]
+id = "choice-lazy"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+TypeInvariant == x \in Product
+Init == x \in (Lazy)
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Six revisions of Next in one manager: added and deleted edges over kept layers.
+[[entry]]
+id = "layer-edits"
+kind = "source"
+revisions = [["LayerEdits.tla", "Walk.cfg"], ["LayerEdits.tla", "Back.cfg"], ["LayerEdits.tla", "Jump.cfg"], ["LayerEdits.tla", "Grow.cfg"], ["LayerEdits.tla", "Back.cfg"], ["LayerEdits.tla", "Walk.cfg"]]
+[entry.files."LayerEdits.tla"]
+text = '''
+---- MODULE LayerEdits ----
+EXTENDS Integers
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..6 /\ mail \subseteq 0..1
+Init == /\ x = 0 /\ mail = {0}
+Step == /\ x # 5 /\ x' = IF x=0 THEN 1 ELSE IF x=1 THEN 2 ELSE IF x=2 THEN 3 ELSE IF x=3 THEN 4 ELSE 5
+Reset == x' = 0
+Late == /\ x=3 /\ x'=6
+Shortcut == /\ x=1 /\ x'=4
+Walk == (Step \/ UNCHANGED x) /\ UNCHANGED mail
+Back == Walk \/ (Reset /\ UNCHANGED mail)
+Jump == Back \/ (Shortcut /\ UNCHANGED mail)
+Grow == Jump \/ (Late /\ UNCHANGED mail)
+====
+'''
+[entry.files."Grow.cfg"]
+text = '''
+INIT Init
+NEXT Grow
+INVARIANT TypeInvariant
+'''
+[entry.files."Jump.cfg"]
+text = '''
+INIT Init
+NEXT Jump
+INVARIANT TypeInvariant
+'''
+[entry.files."Back.cfg"]
+text = '''
+INIT Init
+NEXT Back
+INVARIANT TypeInvariant
+'''
+[entry.files."Walk.cfg"]
+text = '''
+INIT Init
+NEXT Walk
+INVARIANT TypeInvariant
+'''
+
+# Record-valued domains under symmetry: each revision retries with the value-permutation model.
+[[entry]]
+id = "packet-roles"
+kind = "permuted"
+revisions = [["PacketRoles.tla", "both.cfg"], ["PacketRoles.tla", "one.cfg"], ["PacketRoles.tla", "nonempty.cfg"]]
+[entry.files."PacketRoles.tla"]
+text = '''
+---- MODULE PacketRoles ----
+EXTENDS TLC
+CONSTANTS Senders, Receivers, Preferred
+VARIABLES last, messages
+Packets == [sender : Senders, receiver : Receivers]
+TypeInvariant == last \in Packets /\ messages \subseteq Packets
+Init == /\ last \in Packets /\ messages = {}
+Next == \E s \in Senders, r \in Receivers :
+          /\ last' = [sender |-> s, receiver |-> r]
+          /\ messages' = messages \cup {last}
+Both == Permutations(Senders) \cup Permutations(Receivers)
+One == Permutations(Senders)
+Empty == messages = {}
+OnlyPreferred == last.sender = Preferred
+====
+'''
+[entry.files."both.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Both
+'''
+[entry.files."one.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY One
+'''
+[entry.files."nonempty.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Both
+INVARIANT Empty
+'''
+
+# Refused by the value-permutation model: an asymmetric invariant.
+[[entry]]
+id = "packet-preferred"
+kind = "permuted"
+revisions = [["PacketRoles.tla", "preferred.cfg"]]
+[entry.files."PacketRoles.tla"]
+text = '''
+---- MODULE PacketRoles ----
+EXTENDS TLC
+CONSTANTS Senders, Receivers, Preferred
+VARIABLES last, messages
+Packets == [sender : Senders, receiver : Receivers]
+TypeInvariant == last \in Packets /\ messages \subseteq Packets
+Init == /\ last \in Packets /\ messages = {}
+Next == \E s \in Senders, r \in Receivers :
+          /\ last' = [sender |-> s, receiver |-> r]
+          /\ messages' = messages \cup {last}
+Both == Permutations(Senders) \cup Permutations(Receivers)
+One == Permutations(Senders)
+Empty == messages = {}
+OnlyPreferred == last.sender = Preferred
+====
+'''
+[entry.files."preferred.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Both
+INVARIANT OnlyPreferred
+'''
+
+# The same model through the refinement worker.
+[[entry]]
+id = "packet-refined"
+kind = "permuted"
+revisions = [["PacketRoles.tla", "both.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."PacketRoles.tla"]
+text = '''
+---- MODULE PacketRoles ----
+EXTENDS TLC
+CONSTANTS Senders, Receivers, Preferred
+VARIABLES last, messages
+Packets == [sender : Senders, receiver : Receivers]
+TypeInvariant == last \in Packets /\ messages \subseteq Packets
+Init == /\ last \in Packets /\ messages = {}
+Next == \E s \in Senders, r \in Receivers :
+          /\ last' = [sender |-> s, receiver |-> r]
+          /\ messages' = messages \cup {last}
+Both == Permutations(Senders) \cup Permutations(Receivers)
+One == Permutations(Senders)
+Empty == messages = {}
+OnlyPreferred == last.sender = Preferred
+====
+'''
+[entry.files."both.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Both
+'''
+
+# The bit-level bind is refused and whole-value search takes over; an invariant recheck, then a witness.
+[[entry]]
+id = "whole"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"], ["Whole.tla", "reduced.cfg"], ["Whole.tla", "fails.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (\/ UNCHANGED <<r, x>> \/ /\ x' = 1 /\ UNCHANGED <<r>>) /\ UNCHANGED <<flag>>
+Safe == x = x
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+[entry.files."reduced.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+[entry.files."fails.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+INVARIANT Bad
+'''
+
+# Refused by the whole-value model.
+[[entry]]
+id = "whole-implication"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (\/ UNCHANGED <<r, x>> \/ /\ (x = 0 => x' = 1) /\ UNCHANGED <<r>>) /\ UNCHANGED <<flag>>
+Safe == x = x
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+
+# A variable and a record field whose names look like timing fields, in a witness.
+[[entry]]
+id = "volatile-names"
+kind = "whole"
+revisions = [["Names.tla", "Names.cfg"]]
+[entry.files."Names.tla"]
+text = '''
+---- MODULE Names ----
+VARIABLES r,seconds,flag
+TypeInvariant == r \in [delay_ms : {0, 1}] /\ seconds \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (\/ UNCHANGED <<r, seconds>> \/ /\ seconds' = 1 /\ UNCHANGED <<r>>) /\ UNCHANGED <<flag>>
+Safe == seconds = seconds
+Bad == seconds = 0
+====
+'''
+[entry.files."Names.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+INVARIANT Bad
+'''
+
+# Set-domain refinement: growth attempts, a warm revision, a witness, a cold restart.
+[[entry]]
+id = "mail-refined"
+kind = "source"
+revisions = [["Mail.tla", "Mail.cfg"], ["Mail.tla", "Mail.cfg"], ["Mail.tla", "edited.cfg"], ["Mail.tla", "Mail.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Mail.tla"]
+text = '''
+---- MODULE Mail ----
+EXTENDS Naturals, FiniteSets
+VARIABLES mail, step
+Letter == [key : 0..299, body : {"v"}]
+TypeInvariant == /\ mail \subseteq Letter /\ step \in 0..2
+Message(k) == [key |-> k, body |-> "v"]
+Init == /\ mail = {Message(0)} /\ step = 0
+Next == \/ /\ step < 2
+           /\ LET k == step + 1 IN mail' = mail \cup {Message(k)}
+           /\ step' = step + 1
+        \/ /\ step = 2 /\ UNCHANGED <<mail, step>>
+Small == Cardinality(mail) <= 2
+Safe == Message(2) \notin mail
+Escapes == /\ mail' = {Message(300)} /\ UNCHANGED step
+====
+'''
+[entry.files."Mail.cfg"]
+text = '''
+INIT Init
+INVARIANT TypeInvariant
+CONSTRAINT Small
+NEXT Next
+'''
+[entry.files."edited.cfg"]
+text = '''
+INIT Init
+INVARIANT TypeInvariant
+CONSTRAINT Small
+NEXT Next
+INVARIANT Safe
+'''
+
+# Refused under refinement: an emission outside the whole domain.
+[[entry]]
+id = "mail-escapes"
+kind = "source"
+revisions = [["Mail.tla", "Mail.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Mail.tla"]
+text = '''
+---- MODULE Mail ----
+EXTENDS Naturals, FiniteSets
+VARIABLES mail, step
+Letter == [key : 0..299, body : {"v"}]
+TypeInvariant == /\ mail \subseteq Letter /\ step \in 0..2
+Message(k) == [key |-> k, body |-> "v"]
+Init == /\ mail = {Message(0)} /\ step = 0
+Next == \/ /\ step < 2
+           /\ LET k == step + 1 IN mail' = mail \cup {Message(k)}
+           /\ step' = step + 1
+        \/ /\ step = 2 /\ UNCHANGED <<mail, step>>
+Small == Cardinality(mail) <= 2
+Safe == Message(2) \notin mail
+Escapes == /\ mail' = {Message(300)} /\ UNCHANGED step
+====
+'''
+[entry.files."Mail.cfg"]
+text = '''
+INIT Init
+INVARIANT TypeInvariant
+CONSTRAINT Small
+NEXT Escapes
+'''
+
+# Recomp-Verify lockserv: closure sweeps, then two revisions that reuse induction obligations.
+[[entry]]
+id = "lockserv-20"
+kind = "property"
+revisions = [["lockserv.tla", "lockserv.cfg"], ["edit/lockserv.tla", "lockserv.cfg"], ["lockserv.tla", "lockserv.cfg"]]
+[entry.options]
+property = "Mutex"
+type_invariant = "TypeOK"
+[entry.files."lockserv.tla"]
+from = "recomp:lockserv/20/lockserv.tla"
+[entry.files."lockserv.cfg"]
+from = "recomp:lockserv/20/lockserv.cfg"
+[entry.files."edit/lockserv.tla"]
+from = "recomp:lockserv/20/lockserv.tla"
+replace = [
+    ['''SendLock(n) == ''', '''SendLock(n) ==
+    /\ ~holds_lock[n]'''],
+]
+
+# A projected violation rebuilt as a concrete witness.
+[[entry]]
+id = "lockserv-fault"
+kind = "property"
+revisions = [["lockserv.tla", "lockserv.cfg"]]
+[entry.options]
+property = "Mutex"
+type_invariant = "TypeOK"
+[entry.files."lockserv.tla"]
+from = "recomp:lockserv/20/lockserv.tla"
+replace = [
+    ['''server_holds_lock' = FALSE''', '''server_holds_lock' = TRUE'''],
+]
+[entry.files."lockserv.cfg"]
+from = "recomp:lockserv/20/lockserv.cfg"
+
+# A projected integer counter.
+[[entry]]
+id = "two-phase-counter-9"
+kind = "property"
+revisions = [["TwoPhaseCounter.tla", "TwoPhaseCounter.cfg"]]
+[entry.options]
+property = "Consistent"
+type_invariant = "TypeOK"
+[entry.files."TwoPhaseCounter.tla"]
+from = "recomp:two_phase_counter/9/TwoPhaseCounter.tla"
+[entry.files."TwoPhaseCounter.cfg"]
+from = "recomp:two_phase_counter/9/TwoPhaseCounter.cfg"
+
+# Counter values 7, 10, 4 replayed onto the witness.
+[[entry]]
+id = "counter-trace"
+kind = "property"
+revisions = [["CounterTrace.tla", "CounterTrace.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "TypeOK"
+[entry.files."CounterTrace.tla"]
+text = '''
+---- MODULE CounterTrace ----
+EXTENDS Integers
+VARIABLES x, n
+TypeOK == x \in {0,1,2}
+Init == /\ x = 0 /\ n = 7
+Next == \/ /\ x = 0 /\ x' = 1 /\ n' = n + 3
+        \/ /\ x = 1 /\ x' = 2 /\ n' = 4
+Safe == x # 2
+WithinLayout == x \in {0,1,2}
+====
+'''
+[entry.files."CounterTrace.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe WithinLayout
+'''
+
+# An inferred layout grown over several trials.
+[[entry]]
+id = "toy-mutex"
+kind = "property"
+revisions = [["ToyMutex.tla", "ToyMutex.cfg"]]
+[entry.options]
+property = "Mutex"
+[entry.files."ToyMutex.tla"]
+from = "recomp:toy_mutex/2/ToyMutex.tla"
+[entry.files."ToyMutex.cfg"]
+from = "recomp:toy_mutex/2/ToyMutex.cfg"
+
+# Refused after eight trials: an assignment keeps leaving the inferred bounds.
+[[entry]]
+id = "toy-mutex-unguarded"
+kind = "property"
+revisions = [["ToyMutex.tla", "ToyMutex.cfg"]]
+[entry.options]
+property = "Mutex"
+[entry.files."ToyMutex.tla"]
+from = "recomp:toy_mutex/2/ToyMutex.tla"
+replace = [
+    ['''    /\ globalVar < Max
+''', ''''''],
+]
+[entry.files."ToyMutex.cfg"]
+from = "recomp:toy_mutex/2/ToyMutex.cfg"
+
+# Exact-depth layers and an inconclusive induction step.
+[[entry]]
+id = "path-controls"
+kind = "path"
+revisions = [["PathControls.tla", "PathControls.cfg"]]
+[entry.options]
+type_invariant = "TypeOK"
+path_bound = [0, 2, 5]
+k_induction = 2
+[entry.files."PathControls.tla"]
+text = '''
+---- MODULE PathControls ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == \/ /\ x = 0 /\ x' = 0
+        \/ /\ x \in 1..2 /\ x' = x + 1
+TypeOK == x \in 0..3
+Safe == x # 3
+Admitted == x # 3
+====
+'''
+[entry.files."PathControls.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS TypeOK Safe
+CHECK_DEADLOCK FALSE
+'''
+
+# A violation at path depth 3.
+[[entry]]
+id = "path-violation"
+kind = "path"
+revisions = [["PathControls.tla", "PathControls.cfg"]]
+[entry.options]
+type_invariant = "TypeOK"
+path_bound = [0, 2, 5]
+[entry.files."PathControls.tla"]
+text = '''
+---- MODULE PathControls ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == \/ /\ x = 0 /\ x' = 1
+        \/ /\ x \in 1..2 /\ x' = x + 1
+TypeOK == x \in 0..3
+Safe == x # 3
+Admitted == x # 3
+====
+'''
+[entry.files."PathControls.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS TypeOK Safe
+CHECK_DEADLOCK FALSE
+CONSTRAINT Admitted
+'''
+
+# Refused before binding: symbolic paths with SYMMETRY.
+[[entry]]
+id = "path-symmetry"
+kind = "path"
+revisions = [["ReplayTiny.tla", "ReplayTiny.cfg"]]
+[entry.options]
+path_bound = [1]
+[entry.files."ReplayTiny.tla"]
+from = "repo:scripts/symbolic/fixtures/ReplayTiny.tla"
+[entry.files."ReplayTiny.cfg"]
+from = "repo:scripts/symbolic/fixtures/ReplayTiny.cfg"
+
+# Named induction: a proved certificate.
+[[entry]]
+id = "bounds-all"
+kind = "induction"
+revisions = [["Bounds.tla", "Bounds.cfg"]]
+[entry.options]
+layout = "Layout"
+candidate = "All"
+property = "Safety"
+[entry.files."Bounds.tla"]
+text = '''
+---- MODULE Bounds ----
+EXTENDS Naturals
+VARIABLES x,y
+Init == /\ x \in {0,1} /\ y=2
+Next == UNCHANGED <<x,y>>
+Admit == x=0
+Safety == x=x
+Layout == /\ x \in {0,1} /\ y \in {2}
+All == y=2
+Subset == x=0
+====
+'''
+[entry.files."Bounds.cfg"]
+text = '''
+INIT Init
+NEXT Next
+CONSTRAINT Admit
+INVARIANT Safety
+CHECK_DEADLOCK FALSE
+'''
+
+# Named induction: undischarged initiation.
+[[entry]]
+id = "bounds-subset"
+kind = "induction"
+revisions = [["Bounds.tla", "Bounds.cfg"]]
+[entry.options]
+layout = "Layout"
+candidate = "Subset"
+property = "Safety"
+[entry.files."Bounds.tla"]
+text = '''
+---- MODULE Bounds ----
+EXTENDS Naturals
+VARIABLES x,y
+Init == /\ x \in {0,1} /\ y=2
+Next == UNCHANGED <<x,y>>
+Admit == x=0
+Safety == x=x
+Layout == /\ x \in {0,1} /\ y \in {2}
+All == y=2
+Subset == x=0
+====
+'''
+[entry.files."Bounds.cfg"]
+text = '''
+INIT Init
+NEXT Next
+CONSTRAINT Admit
+INVARIANT Safety
+CHECK_DEADLOCK FALSE
+'''
