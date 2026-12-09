@@ -670,6 +670,31 @@ fn a_model_counts_through_the_dialect_hook() -> Result<(), Error> {
     Ok(())
 }
 
+/// A care bit the manager never declared is a bug in the caller, for a pick
+/// as for every other operation: no state is invented for it.
+#[test]
+fn picks_reject_an_undeclared_care_bit() -> Result<(), Error> {
+    let mut m = Manager::with_bits(["x", "y"], &Limits::default())?;
+    let (x, y) = (m.current(Bit(0))?, m.current(Bit(1))?);
+    let f = m.xor(&x, &y)?;
+    let unknown = |var: u32| Error::Bug(format!("unknown BDD variable {var}"));
+    assert_eq!(m.current(Bit(2)), Err(unknown(4)));
+    for stranger in [Bit(2), Bit(PAIRS), Bit(u32::MAX)] {
+        let care = [Bit(0), stranger, Bit(1)];
+        let expected = unknown(stranger.current().index());
+        assert_eq!(m.pick(&f, &care), Err(expected.clone()));
+        assert_eq!(m.pick(&m.constant(false), &care), Err(expected.clone()));
+        assert_eq!(m.pick_iter(&f, &care).err(), Some(expected.clone()));
+        assert_eq!(m.sat_count(&f, &care), Err(expected));
+    }
+    assert_eq!(m.pick(&f, &[Bit(1), Bit(0)])?, Some(vec![true, false]));
+    let states: Vec<Vec<bool>> = m
+        .pick_iter(&f, &[Bit(1), Bit(0)])?
+        .collect::<Result<_, _>>()?;
+    assert_eq!(states, [[true, false], [false, true]]);
+    Ok(())
+}
+
 /// A function that needs many nodes under any order: the middle bit of a
 /// product.
 fn hard(m: &mut Manager, width: u32) -> Result<Bdd, Error> {

@@ -23,7 +23,7 @@
 //! | `b.let({name: function}, u)` | [`compose`](Manager::compose) |
 //! | `b.let({name: bool}, u)` | [`restrict`](Manager::restrict) |
 //! | `b.cube({name: bool})` | [`cube`](Manager::cube) |
-//! | `b.pick(u, care_vars=...)`, `b.pick_iter` | [`pick`](Manager::pick), [`native`](Manager::native) |
+//! | `b.pick(u, care_vars=...)`, `b.pick_iter` | [`pick`](Manager::pick), [`pick_iter`](Manager::pick_iter) |
 //! | `b.count(u, n)` | [`sat_count`](Manager::sat_count), [`count`](crate::count) |
 //! | `u.support`, `u.dag_size`, `b.level_of_var` | [`support`](Manager::support), [`dag_size`](Manager::dag_size), [`Var::index`] |
 //! | `u.var`, `u.low`, `u.high`, `u.negated` | [`node`](Manager::node), [`name`](Manager::name), [`is_complemented`](Manager::is_complemented) |
@@ -35,7 +35,10 @@
 
 use std::fmt;
 
-use dive_bdd::{BddManager, BddNode, ImageAction, ImagePart, NativeBdd, NativeManager, Stats, Var};
+use dive_bdd::{
+    Assignment, BddError, BddManager, BddNode, ImageAction, ImagePart, NativeBdd, NativeManager,
+    Stats, Var,
+};
 use num_bigint::BigUint;
 
 use crate::error::{Error, StopReason};
@@ -83,6 +86,19 @@ impl Bit {
     pub const fn of(var: Var) -> (Self, bool) {
         (Self(var.index() / 2), var.index() % 2 == 1)
     }
+}
+
+/// The values `assignment` gives the variables of `care`, in that order.
+/// The assignment is sorted by variable and has every care variable.
+fn point(care: &[Var], assignment: &Assignment) -> Result<Vec<bool>, Error> {
+    care.iter()
+        .map(|var| {
+            assignment
+                .binary_search_by_key(var, |&(assigned, _)| assigned)
+                .map(|at| assignment[at].1)
+                .map_err(|_| Error::Bug("a picked state misses a care bit".to_owned()))
+        })
+        .collect()
 }
 
 /// The manager of one session.
@@ -567,7 +583,7 @@ impl Manager {
     /// # Errors
     ///
     /// [`Error::Bug`] if `f` depends on a variable outside the current-state
-    /// `bits`.
+    /// `bits`, or for a bit that is not declared.
     ///
     /// ```
     /// use dive_symbolic::bdd::{Bit, Manager};
@@ -577,26 +593,64 @@ impl Manager {
     /// let mut m = Manager::new(&Limits::default())?;
     /// let y = m.current(Bit(1))?;
     /// assert_eq!(m.pick(&y, &[Bit(1), Bit(0)])?, Some(vec![true, false]));
+    /// assert!(matches!(m.pick(&y, &[Bit(1), Bit(5000)]), Err(Error::Bug(_))));
     /// let nowhere = m.constant(false);
     /// assert_eq!(m.pick(&nowhere, &[Bit(0)])?, None);
     /// # Ok(())
     /// # }
     /// ```
     pub fn pick(&self, f: &Bdd, bits: &[Bit]) -> Result<Option<Vec<bool>>, Error> {
-        let care: Vec<_> = bits.iter().map(|bit| bit.current()).collect();
-        let Some(assignment) = self.native.pick(f, &care)? else {
-            return Ok(None);
-        };
-        // The assignment is sorted by variable and has every care variable.
-        care.iter()
-            .map(|var| {
-                assignment
-                    .binary_search_by_key(var, |&(assigned, _)| assigned)
-                    .map(|at| assignment[at].1)
-                    .map_err(|_| Error::Bug("a picked state misses a care bit".to_owned()))
+        let care = self.care(bits)?;
+        match self.native.pick(f, &care)? {
+            Some(assignment) => point(&care, &assignment).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// `self.b.pick_iter(f, bits)`: every state of `f`, each as the value of
+    /// each of `bits` in the order given. The states come in the order that
+    /// reads the bits by level with false before true; CUDD lists the same
+    /// states in another order.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Bug`] if `f` depends on a variable outside the current-state
+    /// `bits`, or for a bit that is not declared.
+    ///
+    /// ```
+    /// use dive_symbolic::bdd::{Bit, Manager};
+    /// use dive_symbolic::{Error, Limits};
+    ///
+    /// # fn main() -> Result<(), Error> {
+    /// let mut m = Manager::new(&Limits::default())?;
+    /// let y = m.current(Bit(1))?;
+    /// let states: Vec<Vec<bool>> = m.pick_iter(&y, &[Bit(1), Bit(0)])?.collect::<Result<_, _>>()?;
+    /// assert_eq!(states, [[true, false], [true, true]]);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn pick_iter(
+        &self,
+        f: &Bdd,
+        bits: &[Bit],
+    ) -> Result<impl Iterator<Item = Result<Vec<bool>, Error>> + '_, Error> {
+        let care = self.care(bits)?;
+        let states = self.native.pick_iter(f, &care)?;
+        Ok(states.map(move |assignment| point(&care, &assignment)))
+    }
+
+    /// The current-state variables of `bits`, each of them declared. The
+    /// underlying picks would give an undeclared care variable a value.
+    fn care(&self, bits: &[Bit]) -> Result<Vec<Var>, Error> {
+        bits.iter()
+            .map(|bit| {
+                if bit.0 < self.pairs {
+                    Ok(bit.current())
+                } else {
+                    Err(BddError::UnknownVariable(bit.current()).into())
+                }
             })
-            .collect::<Result<Vec<_>, _>>()
-            .map(Some)
+            .collect()
     }
 
     /// The exact number of assignments to the current-state `bits` that
