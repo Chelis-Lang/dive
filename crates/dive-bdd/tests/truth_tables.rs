@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use dive_bdd::{BddError, BddManager, BddNode, Config, NativeManager, Var};
+use dive_bdd::{BddError, BddManager, BddNode, Config, ImageAction, NativeManager, Var};
 use num_bigint::BigUint;
 use proptest::prelude::*;
 
@@ -230,9 +230,19 @@ fn models(table: &Table, n: usize) -> Vec<Vec<(Var, bool)>> {
     all
 }
 
-fn check<M: BddManager>(n: usize, ops: &[Op]) -> Result<(), BddError> {
+fn check<M: BddManager>(n: usize, ops: &[Op], threaded: bool) -> Result<(), BddError> {
     let expected = reference(n, ops);
     let mut m = manager::<M>(n)?;
+    if threaded {
+        // An image on two threads first: the in-house engine then runs
+        // everything that follows on the node store that threads share.
+        let step = || ImageAction {
+            guard: m.constant(true),
+            parts: Vec::new(),
+        };
+        let all = m.constant(true);
+        assert_eq!(m.image(&all, &[step(), step()], 2)?, all);
+    }
     let pool = build(&mut m, n, ops)?;
     let all: Vec<Var> = (0..n).map(var).collect();
     let mut memo = HashMap::new();
@@ -302,7 +312,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
     #[test]
-    fn native_matches_truth_tables((n, ops) in program()) {
-        prop_assert_eq!(check::<NativeManager>(n, &ops), Ok(()));
+    fn native_matches_truth_tables((n, ops) in program(), threaded in any::<bool>()) {
+        prop_assert_eq!(check::<NativeManager>(n, &ops, threaded), Ok(()));
     }
 }

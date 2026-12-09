@@ -521,6 +521,202 @@ fn image_budget<M: BddManager>() {
     }
 }
 
+/// An image on several threads ends at every node budget, the smallest
+/// included, when the manager is as full as the budget allows.
+fn image_ends_when_full<M: BddManager>() -> Result<(), BddError> {
+    for budget in [0usize, 1, 2, 3, 7, 8, 9, 15, 16, 17, 64] {
+        for threads in [1, 2, 5] {
+            let mut m: M = numbered(64, Config::default().with_node_budget(budget));
+            let held = (0..budget)
+                .map(|index| m.var(var(index)))
+                .collect::<Result<Vec<_>, _>>()?;
+            assert_eq!(m.stats().nodes, budget);
+            let states = held.first().cloned().unwrap_or_else(|| m.constant(true));
+            let step = || ImageAction {
+                guard: m.constant(true),
+                parts: Vec::new(),
+            };
+            let actions = [step(), step(), step()];
+            assert_eq!(
+                m.image(&states, &actions, threads)?,
+                states,
+                "budget {budget}, {threads} threads"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// What an operation after an image does within the node budget does not
+/// depend on how many threads the image ran on: threads leave no claim on
+/// the manager's room behind.
+fn image_threads_leave_no_claim<M: BddManager>() -> Result<(), BddError> {
+    const VARS: usize = 128;
+    let mut held_nodes = Vec::new();
+    for threads in [1, 8, VARS - 1] {
+        let mut m: M = numbered(VARS, Config::default().with_node_budget(6_000));
+        let vars = (0..VARS)
+            .map(|index| m.var(var(index)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let last = &vars[VARS - 1];
+        let actions: Vec<ImageAction<M::Bdd>> = vars[..VARS - 1]
+            .iter()
+            .map(|guard| ImageAction {
+                guard: guard.clone(),
+                parts: Vec::new(),
+            })
+            .collect();
+        let image = m.image(last, &actions, threads)?;
+        // Hold what the image made: every conjunction and a tree of unions.
+        let mut held = Vec::new();
+        for guard in &vars[..VARS - 1] {
+            held.push(m.and(last, guard)?);
+        }
+        let mut layer = held.clone();
+        while layer.len() > 1 {
+            let mut next = Vec::new();
+            for pair in layer.chunks(2) {
+                next.push(match pair {
+                    [a, b] => m.or(a, b)?,
+                    _ => pair[0].clone(),
+                });
+            }
+            held.extend(next.iter().cloned());
+            layer = next;
+        }
+        assert_eq!(layer[0], image);
+        // New nodes, all kept, far below the budget.
+        for i in 0..60 {
+            for j in i + 1..60 {
+                held.push(m.and(&vars[i], &vars[j])?);
+            }
+        }
+        held_nodes.push(m.stats().nodes);
+    }
+    assert!(held_nodes.windows(2).all(|pair| pair[0] == pair[1]));
+    assert!(held_nodes[0] < 3_000);
+    Ok(())
+}
+
+/// `or` over `i < count` of `x[first + i] and x[second + i]`.
+fn pairs<M: BddManager>(
+    m: &mut M,
+    count: usize,
+    first: usize,
+    second: usize,
+) -> Result<M::Bdd, BddError> {
+    let mut all = m.constant(false);
+    for i in 0..count {
+        let (a, b) = (m.var(var(first + i))?, m.var(var(second + i))?);
+        let both = m.and(&a, &b)?;
+        all = m.or(&all, &both)?;
+    }
+    Ok(all)
+}
+
+/// An image that fits the node budget on one thread fits it on several,
+/// although the threads need every quantification cube from the start: a
+/// heavy first action, then sixteen light ones with a cube of their own each.
+/// An image that fails leaves the same nodes behind at every thread count.
+fn image_fits_as_on_one_thread<M: BddManager>() -> Result<(), BddError> {
+    let attempt = |budget: usize, threads: usize| -> Result<(bool, usize), BddError> {
+        let mut m: M = numbered(96, Config::default().with_node_budget(budget));
+        let fits = {
+            let states = pairs(&mut m, 5, 0, 16)?;
+            let guard = pairs(&mut m, 5, 8, 24)?;
+            let mut actions = vec![ImageAction {
+                guard,
+                parts: vec![ImagePart {
+                    relation: m.constant(true),
+                    quantify: (0..32).map(var).collect(),
+                    rename: Vec::new(),
+                }],
+            }];
+            for k in 0..16 {
+                actions.push(ImageAction {
+                    guard: m.constant(true),
+                    parts: vec![ImagePart {
+                        relation: m.constant(true),
+                        quantify: (32..80).chain([80 + k]).map(var).collect(),
+                        rename: Vec::new(),
+                    }],
+                });
+            }
+            match m.image(&states, &actions, threads) {
+                Ok(image) => {
+                    assert!(m.is_true(&image));
+                    true
+                }
+                Err(BddError::NodeBudgetExceeded { .. }) => false,
+                Err(error) => return Err(error),
+            }
+        };
+        m.collect_garbage();
+        Ok((fits, m.stats().nodes))
+    };
+    let mut fitted = 0;
+    let budgets: Vec<usize> = (1_800..=3_200).step_by(100).collect();
+    for &budget in &budgets {
+        let one = attempt(budget, 1)?;
+        fitted += usize::from(one.0);
+        for threads in [2, 4] {
+            let several = attempt(budget, threads)?;
+            assert!(several.0 || !one.0, "budget {budget}, {threads} threads");
+            if several.0 == one.0 {
+                assert_eq!(several.1, one.1, "budget {budget}, {threads} threads");
+            }
+        }
+    }
+    // The sweep crosses the smallest budget that fits on one thread.
+    assert!(0 < fitted && fitted < budgets.len(), "{fitted} fitted");
+    Ok(())
+}
+
+/// An image on several threads keeps nothing alive that the caller has
+/// dropped: afterwards the manager holds what it holds after the same image
+/// on one thread, and has the same room for what comes next.
+fn image_threads_keep_no_action<M: BddManager>() -> Result<(), BddError> {
+    let attempt = |budget: usize, threads: usize| -> Result<(usize, bool), BddError> {
+        let mut m: M = numbered(64, Config::default().with_node_budget(budget));
+        {
+            let (g1, g2) = (pairs(&mut m, 7, 0, 16)?, pairs(&mut m, 7, 8, 24)?);
+            let actions = [g1, g2].map(|guard| ImageAction {
+                guard,
+                parts: Vec::new(),
+            });
+            let empty = m.constant(false);
+            assert_eq!(m.image(&empty, &actions, threads)?, empty);
+        }
+        m.collect_garbage();
+        let left = m.stats().nodes;
+        let next = pairs(&mut m, 7, 32, 48).and_then(|a| Ok((a, pairs(&mut m, 7, 40, 56)?)));
+        match next {
+            Ok(_) => Ok((left, true)),
+            Err(BddError::NodeBudgetExceeded { .. }) => Ok((left, false)),
+            Err(error) => Err(error),
+        }
+    };
+    let mut fitted = 0;
+    let budgets: Vec<usize> = (500..=1_100).step_by(50).collect();
+    for &budget in &budgets {
+        let Ok(one) = attempt(budget, 1) else {
+            // The actions themselves do not fit.
+            continue;
+        };
+        assert_eq!(one.0, 0);
+        fitted += usize::from(one.1);
+        for threads in [2, 8] {
+            assert_eq!(
+                attempt(budget, threads)?,
+                one,
+                "budget {budget}, {threads} threads"
+            );
+        }
+    }
+    assert!(0 < fitted && fitted < budgets.len(), "{fitted} fitted");
+    Ok(())
+}
+
 /// A memory estimate plans the collection threshold and the cache; explicit
 /// settings win, and results do not depend on either.
 fn memory_estimate<M: BddManager>() -> Result<(), BddError> {
@@ -599,6 +795,26 @@ macro_rules! backend_tests {
             #[test]
             fn image_threads_share_the_node_budget() {
                 image_budget::<$manager>();
+            }
+
+            #[test]
+            fn images_end_when_the_manager_is_full() {
+                assert_eq!(image_ends_when_full::<$manager>(), Ok(()));
+            }
+
+            #[test]
+            fn image_threads_leave_no_claim_behind() {
+                assert_eq!(image_threads_leave_no_claim::<$manager>(), Ok(()));
+            }
+
+            #[test]
+            fn images_fit_the_budget_as_on_one_thread() {
+                assert_eq!(image_fits_as_on_one_thread::<$manager>(), Ok(()));
+            }
+
+            #[test]
+            fn image_threads_keep_no_dropped_action() {
+                assert_eq!(image_threads_keep_no_action::<$manager>(), Ok(()));
             }
 
             #[test]

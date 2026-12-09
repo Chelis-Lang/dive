@@ -625,6 +625,11 @@ pub trait BddManager: Sized {
     /// thread count. The provided implementation is the loop above on the
     /// calling thread.
     ///
+    /// An image that fits the node budget on one thread fits it on any
+    /// number of threads, and leaves the manager holding the same nodes. The
+    /// converse is not promised: several threads join their unions in
+    /// another order and may fit a budget that one thread does not.
+    ///
     /// # Errors
     ///
     /// A budget, cancellation, unknown-variable or foreign-handle error.
