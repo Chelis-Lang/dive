@@ -115,7 +115,8 @@ named refusal when it fails. The test has these parts:
   and `<>[]p`, and `WF`/`SF` with their subscripts, alone or under a quantifier
   bounded by constant sets, are skipped: TLC splits those off the tableau and
   evaluates them after `Next` (the `QuantifiedFairNext` and `FairSubscriptNext`
-  goldens).
+  goldens). `[][]F` counts as `[]F`, `[]WF_v(A)` as `WF_v(A)`, `TRUE ~> p` as
+  `[]<>p`, and `FALSE ~> p` holds.
 - Shapes TLC rejects before it computes a state fail it: a constant-level
   operand of a temporal operator or Boolean connective that fails or is not a
   Boolean, `<=>` between temporal formulas, and an action outside `[]<>A`,

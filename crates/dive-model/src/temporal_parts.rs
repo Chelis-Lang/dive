@@ -245,8 +245,10 @@ fn plain_body(
 /// off the tableau and evaluates `p` only when it checks a component, after
 /// Next, so such a `p`, state predicate or action, is skipped as well. The
 /// same holds for `WF` and `SF`, subscript included, alone or under a
-/// quantifier bounded by constant sets. `[][]F` is `[]F`, and `F ~> G` with a
-/// constant `FALSE` for `F` is `TRUE` to TLC.
+/// quantifier bounded by constant sets. `[][]F` is `[]F` and `[]WF_v(A)` is
+/// `WF_v(A)`; TLC rejects `[]` of `SF` or of a quantifier at startup. `F ~> G`
+/// with a constant `F` is `TRUE` to TLC when `F` is `FALSE`, and `[]<>G` when
+/// it is `TRUE`.
 fn state_parts_total(
     model: &Model,
     scope: &dive_eval::Scope,
@@ -291,19 +293,17 @@ fn state_parts_total(
     }
     if outer
         && let dive_ir::Expr::Always(inner) = expr
-        && matches!(model.ir.expr(*inner), dive_ir::Expr::Always(_))
+        && matches!(
+            model.ir.expr(*inner),
+            dive_ir::Expr::Always(_) | dive_ir::Expr::Wf { .. }
+        )
     {
         return state_parts_total(model, scope, *inner, state, outer, fuel);
     }
-    if let dive_ir::Expr::LeadsTo(from, _) = expr
-        && model.ir.node(*from).level == dive_ir::Level::Constant
+    if let dive_ir::Expr::LeadsTo(from, to) = expr
+        && constant_leads_to_holds(model, scope, *from, *to, outer)?
     {
-        let from = model
-            .evaluator
-            .eval_scoped(scope, *from, &dive_eval::St::constant());
-        if evaluated(from)? == Some(Value::Bool(false)) {
-            return Ok(true);
-        }
+        return Ok(true);
     }
     let outer = outer
         && !matches!(
@@ -343,6 +343,35 @@ fn state_parts_total(
         }
     }
     Ok(true)
+}
+
+/// Whether `from ~> to` with a constant `from` needs no evaluation before
+/// Next: `FALSE ~> to` is `TRUE` to TLC, and `TRUE ~> p` with a non-temporal
+/// `p` is `[]<>p`, split off the tableau like it where `outer` holds.
+fn constant_leads_to_holds(
+    model: &Model,
+    scope: &dive_eval::Scope,
+    from: dive_ir::ExprId,
+    to: dive_ir::ExprId,
+    outer: bool,
+) -> Result<bool, EvalError> {
+    if model.ir.node(from).level != dive_ir::Level::Constant {
+        return Ok(false);
+    }
+    let from = model
+        .evaluator
+        .eval_scoped(scope, from, &dive_eval::St::constant());
+    Ok(match evaluated(from)? {
+        Some(Value::Bool(false)) => true,
+        Some(Value::Bool(true)) => {
+            outer
+                && matches!(
+                    model.ir.node(to).level,
+                    dive_ir::Level::Constant | dive_ir::Level::State
+                )
+        }
+        _ => false,
+    })
 }
 
 /// `WF`/`SF`, or one under quantifiers whose bounds are constant sets,

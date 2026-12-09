@@ -227,6 +227,10 @@ fn a_next_error_is_neither_reported_nor_valid_when_a_property_predicate_fails_on
             "[]<>((1 \\div x) = 1) => <>(x = 1)",
             "[]([]<>((1 \\div x) = 1))",
             "FALSE ~> (x + 1)",
+            "TRUE ~> (x + 1)",
+            "TRUE ~> ((1 \\div x) = 1)",
+            "[](WF_x(Next))",
+            "[](WF_<<1 \\div x>>(Next))",
         ] {
             write(live);
             let one = same_at(&file, tlc, &WIDTHS);
@@ -250,6 +254,8 @@ fn a_next_error_is_neither_reported_nor_valid_when_a_property_predicate_fails_on
             "<>(IF x = 5 THEN 1 \\div 0 = 1 ELSE FALSE)",
             "([]<>(x + 1)) <=> <>(x = 5)",
             "<><<Next>>_x",
+            "[](SF_x(Next))",
+            "[](WF_x(Next) \\/ <>(x = 5))",
         ] {
             write(live);
             let one = same_at(&file, tlc, &WIDTHS);
@@ -356,99 +362,121 @@ fn a_next_error_on_an_initial_state_keeps_tlcs_result_when_no_tableau_predicate_
     }
 }
 
+const LATER_NEXT: &str = "x' = IF x = 1 THEN 3 ELSE 1 \\div 0";
+/// (Init, Next, fairness conjunct of Spec, Live) of the later-initial-state
+/// shapes; `LATER_NEXT` fails on the second initial state.
+const LATER_INIT_SHAPES: [(&str, &str, &str, &str); 23] = [
+    ("x \\in {1, 2}", LATER_NEXT, "", "<>(1 \\div (x - 3) = 1)"),
+    (
+        "x \\in {1, 2}",
+        LATER_NEXT,
+        "",
+        "<>(IF x = 3 THEN 7 ELSE FALSE)",
+    ),
+    (
+        "x \\in {1, 2}",
+        LATER_NEXT,
+        "",
+        "[]<><<x' = 1 \\div (x - 1)>>_x",
+    ),
+    (
+        "x \\in {1, 2}",
+        LATER_NEXT,
+        " /\\ SF_x(x' = 1 \\div (x - 1) /\\ Next)",
+        "<>(x = 5)",
+    ),
+    (
+        "x \\in {1, 2}",
+        LATER_NEXT,
+        " /\\ WF_x(x' = 1 \\div (x - 1) /\\ Next)",
+        "<>(x = 5)",
+    ),
+    (
+        "x \\in {1, 2}",
+        LATER_NEXT,
+        "",
+        "WF_<<1 \\div (x - 1)>>(Next)",
+    ),
+    (
+        "x \\in {1, 2}",
+        LATER_NEXT,
+        " /\\ WF_<<1 \\div (x - 1)>>(Next)",
+        "<>(x = 5)",
+    ),
+    ("x \\in {1, 2}", LATER_NEXT, "", "[]<>(1 \\div (x - 1) = 1)"),
+    ("x \\in {1, 2}", LATER_NEXT, "", "<>[](1 \\div (x - 1) = 1)"),
+    (
+        "x \\in {1, 2}",
+        LATER_NEXT,
+        "",
+        "[]<>(IF x = 1 THEN 7 ELSE FALSE)",
+    ),
+    ("x \\in {1, 2}", LATER_NEXT, "", "[]<>(1 \\div (x - 3) = 1)"),
+    (
+        "x \\in {1, 2}",
+        LATER_NEXT,
+        " /\\ \\A i \\in {1, 2} : WF_x(x' = i \\div (x - 1) /\\ Next)",
+        "<>(x = 5)",
+    ),
+    ("x \\in {1, 2}", LATER_NEXT, " /\\ WF_x(Next)", "<>(x = 5)"),
+    ("x \\in {1, 2}", LATER_NEXT, "", "[]<><<Next>>_x"),
+    (
+        "x \\in {1, 2}",
+        LATER_NEXT,
+        "",
+        "(x = 1) ~> (1 \\div (x - 3) = 1)",
+    ),
+    (
+        "x \\in {1, 2}",
+        "x' = IF x = 2 THEN 1 \\div 0 ELSE IF x = 1 THEN 3 ELSE 4",
+        "",
+        "<>(1 \\div (x - 4) = 1)",
+    ),
+    (
+        "x \\in {1, 2}",
+        LATER_NEXT,
+        " /\\ WF_x(x' = 1 \\div (x - 1))",
+        "<>(x = 5)",
+    ),
+    (
+        "x \\in {1, 2}",
+        "x' = IF x = 1 THEN 1 ELSE 1 \\div 0",
+        "",
+        "<>(1 \\div (x - 3) = 1)",
+    ),
+    (
+        "x \\in {1, 2}",
+        LATER_NEXT,
+        "",
+        "<><<x' = 1 \\div (x - 1)>>_x",
+    ),
+    (
+        "x \\in {1, 2}",
+        LATER_NEXT,
+        "",
+        "[]<>(ENABLED (x' = 1 \\div (x - 1)))",
+    ),
+    ("x \\in {1, 2}", LATER_NEXT, "", "<>(x = 5)"),
+    (
+        "x \\in {0, 1}",
+        "x' = IF x = 0 THEN 7 ELSE 1 \\div (x - 1)",
+        "",
+        "<>([i \\in 0..1 |-> FALSE][x])",
+    ),
+    (
+        "x \\in 0..49",
+        "x' = IF x = 49 THEN 1 \\div 0 ELSE x + 100",
+        "",
+        "<>(1 \\div (x - 120) = 1)",
+    ),
+];
+
 /// With one worker TLC finishes an earlier initial state, every temporal
 /// check on its row included, before it evaluates Next on a later one. dive
 /// does not model those rows: a Next error on a later initial state is refused
 /// at every worker count, and a word claiming it is never valid.
 #[test]
 fn a_next_error_on_a_later_initial_state_is_refused_and_never_valid() {
-    const NEXT: &str = "x' = IF x = 1 THEN 3 ELSE 1 \\div 0";
-    // (Init, Next, fairness conjunct of Spec, Live)
-    let shapes: [(&str, &str, &str, &str); 23] = [
-        ("x \\in {1, 2}", NEXT, "", "<>(1 \\div (x - 3) = 1)"),
-        ("x \\in {1, 2}", NEXT, "", "<>(IF x = 3 THEN 7 ELSE FALSE)"),
-        ("x \\in {1, 2}", NEXT, "", "[]<><<x' = 1 \\div (x - 1)>>_x"),
-        (
-            "x \\in {1, 2}",
-            NEXT,
-            " /\\ SF_x(x' = 1 \\div (x - 1) /\\ Next)",
-            "<>(x = 5)",
-        ),
-        (
-            "x \\in {1, 2}",
-            NEXT,
-            " /\\ WF_x(x' = 1 \\div (x - 1) /\\ Next)",
-            "<>(x = 5)",
-        ),
-        ("x \\in {1, 2}", NEXT, "", "WF_<<1 \\div (x - 1)>>(Next)"),
-        (
-            "x \\in {1, 2}",
-            NEXT,
-            " /\\ WF_<<1 \\div (x - 1)>>(Next)",
-            "<>(x = 5)",
-        ),
-        ("x \\in {1, 2}", NEXT, "", "[]<>(1 \\div (x - 1) = 1)"),
-        ("x \\in {1, 2}", NEXT, "", "<>[](1 \\div (x - 1) = 1)"),
-        (
-            "x \\in {1, 2}",
-            NEXT,
-            "",
-            "[]<>(IF x = 1 THEN 7 ELSE FALSE)",
-        ),
-        ("x \\in {1, 2}", NEXT, "", "[]<>(1 \\div (x - 3) = 1)"),
-        (
-            "x \\in {1, 2}",
-            NEXT,
-            " /\\ \\A i \\in {1, 2} : WF_x(x' = i \\div (x - 1) /\\ Next)",
-            "<>(x = 5)",
-        ),
-        ("x \\in {1, 2}", NEXT, " /\\ WF_x(Next)", "<>(x = 5)"),
-        ("x \\in {1, 2}", NEXT, "", "[]<><<Next>>_x"),
-        (
-            "x \\in {1, 2}",
-            NEXT,
-            "",
-            "(x = 1) ~> (1 \\div (x - 3) = 1)",
-        ),
-        (
-            "x \\in {1, 2}",
-            "x' = IF x = 2 THEN 1 \\div 0 ELSE IF x = 1 THEN 3 ELSE 4",
-            "",
-            "<>(1 \\div (x - 4) = 1)",
-        ),
-        (
-            "x \\in {1, 2}",
-            NEXT,
-            " /\\ WF_x(x' = 1 \\div (x - 1))",
-            "<>(x = 5)",
-        ),
-        (
-            "x \\in {1, 2}",
-            "x' = IF x = 1 THEN 1 ELSE 1 \\div 0",
-            "",
-            "<>(1 \\div (x - 3) = 1)",
-        ),
-        ("x \\in {1, 2}", NEXT, "", "<><<x' = 1 \\div (x - 1)>>_x"),
-        (
-            "x \\in {1, 2}",
-            NEXT,
-            "",
-            "[]<>(ENABLED (x' = 1 \\div (x - 1)))",
-        ),
-        ("x \\in {1, 2}", NEXT, "", "<>(x = 5)"),
-        (
-            "x \\in {0, 1}",
-            "x' = IF x = 0 THEN 7 ELSE 1 \\div (x - 1)",
-            "",
-            "<>([i \\in 0..1 |-> FALSE][x])",
-        ),
-        (
-            "x \\in 0..49",
-            "x' = IF x = 49 THEN 1 \\div 0 ELSE x + 100",
-            "",
-            "<>(1 \\div (x - 120) = 1)",
-        ),
-    ];
     let scratch = std::env::temp_dir().join(format!("dive-later-init-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).expect("temporary source directory");
     let file = scratch.join("LaterInit.tla");
@@ -466,7 +494,7 @@ fn a_next_error_on_a_later_initial_state_is_refused_and_never_valid() {
         )
         .expect("source");
     };
-    for (init, next, fair, live) in shapes {
+    for (init, next, fair, live) in LATER_INIT_SHAPES {
         // The state on which Next fails, as the only initial state: an honest
         // word for the same Next expression at the same source position.
         let failing = match init {
