@@ -154,19 +154,18 @@ pub(crate) fn replay(
     })
 }
 
-/// Admits a Next error on the only initial state of a temporal model to the
+/// Admits a Next error on an initial state of a temporal model to the
 /// ordinary Next replay, or says why not (`Some`).
 ///
 /// TLC reports an `EvalException` raised by Next on the first source itself:
 /// the fairness row it still processes afterwards cannot replace that primary
 /// (the `RowDifferentPrimary`, `DivRow` and `AssertNext` goldens of the
 /// `fairness-primary` corpus). Only temporal work before Next could: the
-/// tableau's state predicates on the initial state. Every state-level part of
-/// every temporal formula must therefore evaluate on that state.
+/// tableau's state predicates on the initial states. Every state-level part of
+/// every temporal formula must therefore evaluate on each of them.
 pub(crate) fn first_source(
     model: &Model,
     claimed: &State,
-    host: &crate::validate::TraceHost,
     control: Option<&dyn HostControl>,
 ) -> Result<Option<Validation>, EvalError> {
     let refuse = |message: &str| Ok(Some(Validation::Unsupported(message.into())));
@@ -200,28 +199,12 @@ pub(crate) fn first_source(
             return refuse("temporal Next prefix has effects or dynamic scopes");
         }
     }
-    let initial = Driver {
-        initial: true,
-        model,
-        source: claimed,
-        level: 0,
-        host,
-        control,
-    };
-    let first = match initial.sole_source()? {
-        Ok(source) => source,
-        Err(event) => return Ok(Some(event_result(event, 0))),
-    };
-    if &first != claimed {
-        return Ok(Some(Validation::Invalid(Failure {
-            state: 0,
-            check: Check::Ending,
-            detail: "claimed source is not the sole initial state".into(),
-        })));
+    if let Some(control) = control {
+        control.check().map_err(EvalError::interrupted)?;
     }
-    if !model.temporal_state_parts_total(&first)? {
+    if !model.temporal_state_parts_total_on_initial_states(claimed)? {
         return refuse(
-            "temporal first-source Next error: a state predicate of a temporal formula is not proved total on the initial state",
+            "temporal first-source Next error: a state predicate of a temporal formula is not proved total on every initial state",
         );
     }
     Ok(None)

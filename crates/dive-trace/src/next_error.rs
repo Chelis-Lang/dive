@@ -26,7 +26,7 @@ pub(crate) fn replay(
     poll()?;
     let temporal_first = crate::next_temporal::needed(model) && state_index == 0;
     if temporal_first {
-        if let Some(refusal) = crate::next_temporal::first_source(model, state, host, control)? {
+        if let Some(refusal) = crate::next_temporal::first_source(model, state, control)? {
             return Ok(refusal);
         }
     } else if crate::next_temporal::needed(model) {

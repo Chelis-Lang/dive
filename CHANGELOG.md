@@ -18,7 +18,7 @@ are in git history.
   - With more than one worker, dive refused (exit 3) five `fairness-primary` models that one worker reports as GENERAL 1000, exit 255, with a validated trace.
   - With one worker, dive refused a model whose `Next` divides by zero or fails an `Assert` while its fairness condition would also fail. Every worker count now reports the `Next` error (2179, exit 255; 2132, exit 14).
   - `dive validate-trace` confirms such a first-state `Next` error under the temporal configuration, where it refused before.
-  - When a state predicate of a property also fails on the initial state, TLC reports that error first. dive reported the `Next` error; it now refuses by name at every worker count.
+  - When a state predicate of a property fails, or is not a Boolean, on an initial state, TLC reports that first. dive reported the `Next` error; it now refuses by name at every worker count.
 
 ### Performance
 

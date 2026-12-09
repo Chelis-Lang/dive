@@ -252,22 +252,31 @@ fn a_next_error_is_neither_reported_nor_valid_when_a_property_predicate_fails_on
     std::fs::remove_dir_all(scratch).expect("remove temporary source inputs");
 }
 
-/// TLC evaluates a property's state predicates on the initial state before
-/// Next, so their error (GENERAL 1000 in both goldens) is its primary and the
-/// Next error is never reached. dive refuses by name at every worker count
-/// and never reports the Next error (#1467).
+fn golden(name: &str) -> Value {
+    serde_json::from_str(
+        &std::fs::read_to_string(root().join(format!(
+            "conformance/golden/tlc-2026.10.06.014338/fairness-primary/specifications/{name}/{name}.cfg.json"
+        )))
+        .expect("golden"),
+    )
+    .expect("golden JSON")
+}
+
+/// TLC evaluates a property's state predicates on every initial state before
+/// Next on any of them, so their error (GENERAL 1000, or 2102 for a value that
+/// is not a Boolean) is its primary and the Next error is never reached. dive
+/// refuses by name at every worker count and never reports the Next error
+/// (#1467).
 #[test]
 fn a_next_error_behind_a_failing_initial_tableau_predicate_is_refused_at_every_worker_count() {
-    for name in ["RowBehindTableauError", "TableauInitNextError"] {
+    for (name, code) in [
+        ("RowBehindTableauError", 1000),
+        ("TableauInitNextError", 1000),
+        ("TwoInitTableauError", 1000),
+        ("TableauNonBooleanNext", 2102),
+    ] {
         let file = corpus(name);
-        let golden: Value = serde_json::from_str(
-            &std::fs::read_to_string(root().join(format!(
-                "conformance/golden/tlc-2026.10.06.014338/fairness-primary/specifications/{name}/{name}.cfg.json"
-            )))
-            .expect("golden"),
-        )
-        .expect("golden JSON");
-        assert_eq!(golden["result"]["error_codes"][0], 1000, "{name}");
+        assert_eq!(golden(name)["result"]["error_codes"][0], code, "{name}");
         for tlc in [false, true] {
             let one = same_at(&file, tlc, &WIDTHS);
             assert_refusal(&one, &file);
@@ -277,6 +286,45 @@ fn a_next_error_behind_a_failing_initial_tableau_predicate_is_refused_at_every_w
                     .is_some_and(|message| message.contains("state predicates of the temporal")),
                 "{name}: {one}"
             );
+        }
+    }
+}
+
+/// Parts TLC does not evaluate before Next keep the Next error: quantified
+/// fairness, a fairness subscript, and predicates that evaluate on each of
+/// several initial states. Class, exit code and counts are the goldens', and
+/// the validator confirms the word, at every worker count.
+#[test]
+fn a_next_error_on_an_initial_state_keeps_tlcs_result_when_no_tableau_predicate_fails() {
+    for name in [
+        "QuantifiedFairNext",
+        "FairSubscriptNext",
+        "TwoInitNext",
+        "RepeatedInitNext",
+    ] {
+        let file = corpus(name);
+        let golden = golden(name);
+        let expected = &golden["result"];
+        assert_eq!(expected["verdict_code"], 2179, "{name}");
+        for tlc in [false, true] {
+            let one = same_at(&file, tlc, &WIDTHS);
+            assert_eq!(one["verdict"], "evaluation-error", "{name}: {one}");
+            assert_eq!(one["tlc"]["code"], 2179, "{name}");
+            assert_eq!(one["exit_code"], expected["exit_code"], "{name}");
+            assert_eq!(one["error_site"], "next-state", "{name}");
+            let counts = &expected["counts"];
+            let statistics = &one["statistics"];
+            assert_eq!(
+                statistics["generated"], counts["states_generated"],
+                "{name}"
+            );
+            assert_eq!(statistics["distinct"], counts["distinct_states"], "{name}");
+            assert_eq!(
+                statistics["left_on_queue"], counts["states_left_on_queue"],
+                "{name}"
+            );
+            assert_eq!(statistics["depth"], counts["depth"], "{name}");
+            assert_eq!(validation(&file, tlc, &one["trace"]), "valid", "{name}");
         }
     }
 }

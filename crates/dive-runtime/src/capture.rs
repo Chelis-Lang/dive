@@ -76,13 +76,13 @@ pub fn refuse_unproved_temporal_next_error(model: &Model, result: &mut CheckResu
     true
 }
 
-/// Refuses a Next error on an initial state unless that state is the only
-/// initial state and every state predicate of the temporal properties is
-/// proved to evaluate on it.
+/// Refuses a Next error on an initial state unless every state predicate of
+/// the temporal properties is proved to evaluate on every initial state.
 ///
 /// TLC evaluates the tableau's state predicates on an initial state before it
-/// evaluates Next there, so a failing predicate is its primary error (GENERAL
-/// 1000) and the Next error is never reached. The refusal holds at every
+/// evaluates Next on any of them, so a failing predicate is its primary error
+/// (GENERAL 1000, or 2102 for a non-Boolean value) and the Next error is never
+/// reached. The refusal holds at every
 /// worker count; a total property leaves the result unchanged.
 ///
 /// ```no_run
@@ -119,15 +119,13 @@ pub fn refuse_next_error_behind_initial_tableau_error(
     };
     let state: std::sync::Arc<[Option<dive_value::Value>]> =
         first.values.iter().cloned().map(Some).collect();
-    // With several initial states TLC evaluates the predicates on all of
-    // them before any Next; only the reported one is at hand here.
-    let complete = first.partial.is_none()
-        && state.len() == result.var_names.len()
-        && result
-            .stats
-            .as_ref()
-            .is_some_and(|stats| stats.initial_generated == 1);
-    if complete && matches!(model.temporal_state_parts_total(&state), Ok(true)) {
+    let complete = first.partial.is_none() && state.len() == result.var_names.len();
+    if complete
+        && matches!(
+            model.temporal_state_parts_total_on_initial_states(&state),
+            Ok(true)
+        )
+    {
         return false;
     }
     let observed = format!("Observed {site:?} evaluation error: {}", cause.tool_text());

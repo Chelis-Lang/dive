@@ -89,7 +89,7 @@
         "version_line": "openjdk version \"17.0.20.1\" 2026-08-18"
       }
     },
-    "corpus_commit": "sha256:bc85b91d681f13758ae1cbbec54ab83b8568cd36885bdae653103b091fa21984",
+    "corpus_commit": "sha256:5c401a4301eae3fc8f438f7dfd16fb9f39800d71e54458e8f0b6dde6110f6958",
     "command": [
       "$DIVE_CACHE_DIR/jre/0b2b640e3046b64c8ec504de0ab9d91bb5610182bda21fad454681ce54d45a62/jdk-17.0.20.1+1-jre/bin/java",
       "-XX:+UseParallelGC",
@@ -152,9 +152,9 @@
       "$TMP/trace.json"
     ],
     "timeout_seconds": 300,
-    "reason": "add RowBehindTableauError and TableauInitNextError models: TLC reports a failing tableau state predicate on the initial state before a Next error there (#1467); the corpus content hash changes",
+    "reason": "add TableauNonBooleanNext, QuantifiedFairNext, TwoInitNext, TwoInitTableauError, RepeatedInitNext and FairSubscriptNext models: which temporal parts TLC evaluates on the initial states before a Next error (#1467); the corpus content hash changes, so the model and SANY goldens are regenerated",
     "generator": "dive-conformance 0.2.0",
-    "generated_at": "2026-12-09T02:52:44Z",
-    "elapsed_ms": 605
+    "generated_at": "2026-12-09T04:12:42Z",
+    "elapsed_ms": 1438
   }
 }

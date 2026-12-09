@@ -85,22 +85,26 @@ first source event disables the producer's optional lane. Later rows or multiple
 initial emissions cannot borrow a skipped predecessor's temporal-row authority;
 they require a future extension that reconstructs every earlier row.
 
-A `Next` error the producer reports on that first source is validated by the
+A `Next` error the producer reports on an initial state is validated by the
 ordinary Next replay under the temporal configuration, once the validator has
-shown that the source is the sole initial state and that every state-level
-part of every temporal formula evaluates on it. TLC evaluates the tableau's
-state predicates on the initial state before `Next`, so a word whose predicate
-fails there is refused, not valid. The `RowDifferentPrimary`, `DivRow` and
+shown that the source is an initial state and that every state-level part of
+every temporal formula evaluates to a Boolean on every initial state. TLC
+evaluates the tableau's state predicates on the initial states before `Next`,
+so a word whose predicate fails on one of them is refused, not valid. The `RowDifferentPrimary`, `DivRow` and
 `AssertNext` goldens of the `fairness-primary` corpus pin TLC's result.
 
-The checker applies the same test (`Model::temporal_state_parts_total`) before
-it reports a `Next` error on an initial state, at every worker count: when the
-state is not the only initial state or a state-level part does not evaluate on
-it, the result is a named refusal. TLC reports the predicate's error there
-(GENERAL 1000; the `RowBehindTableauError` and `TableauInitNextError`
-goldens). The test skips `p` in `[]<>p` and `<>[]p` when only definitions and
-Boolean connectives enclose them: TLC splits those off the tableau and
-evaluates `p` after `Next`.
+The checker applies the same test
+(`Model::temporal_state_parts_total_on_initial_states`) before it reports a
+`Next` error on an initial state, at every worker count: when a state-level
+part does not evaluate to a Boolean on some initial state, the result is a
+named refusal. TLC reports the predicate's error there (GENERAL 1000, or 2102
+for a value that is not a Boolean; the `RowBehindTableauError`,
+`TableauInitNextError`, `TwoInitTableauError` and `TableauNonBooleanNext`
+goldens). Where only definitions and Boolean connectives enclose them, the
+test skips `p` in `[]<>p` and `<>[]p`, and `WF`/`SF` with their subscripts,
+alone or under a quantifier bounded by constant sets: TLC splits those off the
+tableau and evaluates them after `Next` (the `QuantifiedFairNext` and
+`FairSubscriptNext` goldens).
 
 Interruption, resource and internal failures carry typed progress and no Valid
 certificate, holding result or fabricated completion. Validation proves the

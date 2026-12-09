@@ -35,16 +35,85 @@ impl Model {
         }
         Ok(true)
     }
+
+    /// Whether `reported` is an initial state and
+    /// [`Self::temporal_state_parts_total`] holds on every initial state.
+    ///
+    /// TLC evaluates the tableau's state predicates on all initial states
+    /// before it evaluates Next on any of them. The initial predicate is
+    /// enumerated again here, so `false` is also the answer when it has
+    /// effects, leaves a variable unassigned or fails.
+    ///
+    /// # Errors
+    /// As [`Self::temporal_state_parts_total`].
+    pub fn temporal_state_parts_total_on_initial_states(
+        &self,
+        reported: &Arc<[Option<Value>]>,
+    ) -> Result<bool, EvalError> {
+        for action in &self.init_actions {
+            if self
+                .ir
+                .node(action.expr())
+                .effects
+                .intersects(dive_ir::Effects::IMPURE)
+                || self.evaluator.action_shares_side_effects(action)
+                || action.scope().has_substitutions()
+            {
+                return Ok(false);
+            }
+        }
+        let mut total = true;
+        let mut found = false;
+        let mut failure = None;
+        let outcome = self
+            .evaluator
+            .init_states(&self.init_actions, &mut |candidate| {
+                if !candidate.complete() {
+                    total = false;
+                    return dive_eval::next::Flow::Stop;
+                }
+                let state: Arc<[Option<Value>]> = candidate.state.into();
+                found |= state == *reported;
+                match self.temporal_state_parts_total(&state) {
+                    Ok(true) => dive_eval::next::Flow::Continue,
+                    Ok(false) => {
+                        total = false;
+                        dive_eval::next::Flow::Stop
+                    }
+                    Err(error) => {
+                        failure = Some(error);
+                        dive_eval::next::Flow::Stop
+                    }
+                }
+            });
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        match outcome {
+            Ok(_) => Ok(total && found),
+            Err(failure)
+                if matches!(
+                    failure.error.class(),
+                    ErrorClass::Eval | ErrorClass::Unsupported
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(failure) => Err(failure.error),
+        }
+    }
 }
 
 /// Whether every state-level part of the temporal formula `expression`
-/// evaluates on `state`. Action-level parts are evaluated by TLC only after
-/// Next and are skipped. An unrecognised temporal shape is not total.
+/// evaluates to a Boolean on `state`; TLC stops on any other value too.
+/// Action-level parts are evaluated by TLC only after Next and are skipped.
+/// An unrecognised temporal shape is not total.
 ///
 /// `outer` holds while only definitions and Boolean connectives enclose
 /// `expression`. There TLC splits `[]<>p` and `<>[]p` with a non-temporal `p`
 /// off the tableau and evaluates `p` only when it checks a component, after
-/// Next, so such a `p` is skipped as well.
+/// Next, so such a `p` is skipped as well. The same holds for `WF` and `SF`,
+/// subscript included, alone or under a quantifier bounded by constant sets.
 fn state_parts_total(
     model: &Model,
     scope: &dive_eval::Scope,
@@ -61,7 +130,8 @@ fn state_parts_total(
         dive_ir::Level::Constant | dive_ir::Level::State => {
             let st = dive_eval::St::state(state.clone());
             return match model.evaluator.eval_scoped(scope, expression, &st) {
-                Ok(_) => Ok(true),
+                Ok(Value::Bool(_)) => Ok(true),
+                Ok(_) => Ok(false),
                 Err(error)
                     if matches!(error.class(), ErrorClass::Eval | ErrorClass::Unsupported) =>
                 {
@@ -81,6 +151,9 @@ fn state_parts_total(
             (expr, model.ir.expr(*inner))
         && model.ir.node(*body).level != dive_ir::Level::Temporal
     {
+        return Ok(true);
+    }
+    if outer && fairness(model, expression) {
         return Ok(true);
     }
     let outer = outer
@@ -127,4 +200,23 @@ fn state_parts_total(
         }
     }
     Ok(true)
+}
+
+/// `WF`/`SF`, or one under quantifiers whose bounds are constant sets.
+fn fairness(model: &Model, expression: dive_ir::ExprId) -> bool {
+    match model.ir.expr(expression) {
+        dive_ir::Expr::Wf { .. } | dive_ir::Expr::Sf { .. } => true,
+        dive_ir::Expr::Quant {
+            kind: dive_ir::QuantKind::Forall | dive_ir::QuantKind::Exists,
+            bounds,
+            body,
+        } => {
+            bounds.iter().all(|bound| {
+                bound
+                    .domain
+                    .is_some_and(|domain| model.ir.node(domain).level == dive_ir::Level::Constant)
+            }) && fairness(model, *body)
+        }
+        _ => false,
+    }
 }
