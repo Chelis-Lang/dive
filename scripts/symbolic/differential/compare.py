@@ -384,25 +384,31 @@ def misplaced(unported, other, before, after, ranks):
     return None
 
 
-def judge_port(entry, oracle, port, gates, base_gates, ranks, patterns=()):
+def judge_port(entry, oracle, port, gates, base_gates, ranks, patterns=(), declarations=()):
     """Hold a port to its gate exactly, and its gate to the base's.
 
     Every event the port emits must agree. The number of agreeing events must
     be the number the entry's furthest gate names: fewer and the port has
     regressed, more and a gate file must record it in the same change. That
-    number may not be lower than the base's gates give.
+    number may not be lower than the base's gates give. A divergence that a
+    `[[probe]]` of normalize/*.toml declares ends the port's agreement there,
+    as `unported` does, and is graded DECLARED.
     """
-    return hold(compare_streams(oracle, port, ranks, None, False, patterns), entry, oracle, gates, base_gates, ranks)
+    return hold(compare_streams(oracle, port, ranks, None, False, patterns), entry, oracle, gates, base_gates, ranks,
+                declarations)
 
 
-def hold(outcome, entry, oracle, gates, base_gates, ranks):
+def hold(outcome, entry, oracle, gates, base_gates, ranks, declarations=()):
     """`judge_port` for a comparison already made."""
     required, gate = port_requirement(entry, gates, oracle, ranks)
     if required is None:
         raise Harness(f"no port gate in gates/*.toml names entry {entry['id']}")
     outcome.update(required=required, gate=gate_text(gate), measured=outcome["compared"])
     if outcome["status"] == "diverged":
-        return outcome
+        declared = declared_by(entry, outcome, declarations)
+        if declared is None:
+            return outcome
+        outcome.update(status="declared", declared=declared)
     base, base_gate = port_requirement(entry, base_gates, oracle, ranks) if base_gates is not None else (None, None)
     if outcome["compared"] != required:
         outcome["status"] = "behind" if outcome["compared"] < required else "ahead"
@@ -411,6 +417,57 @@ def hold(outcome, entry, oracle, gates, base_gates, ranks):
     elif base is not None and required < base:
         outcome.update(status="lowered", base=base, base_gate=f"gates/{base_gate['slice']}.toml: {gate_text(base_gate)}")
     return outcome
+
+
+# Declared differences: the `[[probe]]` tables of normalize/*.toml. A
+# divergence one of them names is reported as DECLARED with its id and the
+# event, never as agreement. Like `unported`, it ends the port's agreement, so
+# the entry's gate is held exactly to the events before it.
+
+NORMALIZE_TABLES = ("rule", "probe")
+
+
+def probe_faults(declaration, ranks):
+    """What is wrong with a `[[probe]]` table."""
+    faults = [f"no {key}" for key in ("id", "stage") if not declaration.get(key)]
+    if not declaration.get("reason") and not (declaration.get("python") and declaration.get("rust")):
+        faults.append("no reason (or python and rust)")
+    if declaration.get("stage") and declaration["stage"] not in ranks:
+        faults.append(f"undeclared stage {declaration['stage']}")
+    entries = declaration.get("entries", [])
+    if not isinstance(entries, list) or not all(isinstance(item, str) and item for item in entries):
+        faults.append("entries is not a list of patterns")
+    elif "*" in entries:
+        faults.append('entries = ["*"] would declare a divergence of every entry')
+    return faults
+
+
+def load_declarations(ranks, tables=None):
+    """Every `[[probe]]` of normalize/*.toml. One without `entries` documents a difference no corpus entry shows."""
+    declarations, seen = [], set()
+    for path, table in load_tables("normalize") if tables is None else tables:
+        unknown = sorted(set(table) - set(NORMALIZE_TABLES))
+        if unknown:
+            raise Harness(f"normalize/{path.name}: unknown table {', '.join(unknown)} (known: rule, probe)")
+        for declaration in table.get("probe", []):
+            faults = probe_faults(declaration, ranks)
+            if faults:
+                raise Harness(f"normalize/{path.name}: probe {declaration.get('id')}: {'; '.join(faults)}")
+            if declaration["id"] in seen:
+                raise Harness(f"normalize/{path.name}: duplicate probe declaration {declaration['id']}")
+            seen.add(declaration["id"])
+            declarations.append({**declaration, "slice": path.stem})
+    return declarations
+
+
+def declared_by(entry, outcome, declarations):
+    """The declaration naming this divergence: by entry, by the stage it is at and, if it gives one, by field."""
+    for declaration in declarations:
+        if (any(fnmatchcase(entry["id"], pattern) for pattern in declaration.get("entries", []))
+                and outcome.get("stage") == declaration["stage"]
+                and fnmatchcase(outcome.get("field") or "", declaration.get("field", "*"))):
+            return declaration
+    return None
 
 
 def git(*words):
@@ -453,6 +510,15 @@ def failing(status, allow_ahead=False):
     return status in ("diverged", "behind", "lowered") or (status == "ahead" and not allow_ahead)
 
 
+def declared_text(outcome):
+    """The DECLARED lines of a report: the declaration and the divergence it stands for."""
+    declaration = outcome["declared"]
+    envelope = ", ".join(f"{key} {value}" for key, value in outcome["envelope"].items() if key != "entry")
+    return (f"  DECLARED difference {declaration['id']} (normalize/{declaration['slice']}.toml) at "
+            f"{outcome['event']} ({envelope}), field {outcome['field']}\n"
+            f"    left:  {short(outcome['left'])}\n    right: {short(outcome['right'])}")
+
+
 def load_base(base):
     """The port gates and the corpus entry ids of the base commit."""
     commit = resolve_base(base)
@@ -469,11 +535,13 @@ def short(value, width=300):
 def report(entry, through, outcome):
     if outcome["status"] == "agree":
         return f"{entry}: agree ({outcome['compared']} events{', through ' + through if through else ''})"
-    if outcome["status"] in ("partial", "behind", "ahead", "lowered") or "required" in outcome and \
+    if outcome["status"] in ("partial", "behind", "ahead", "lowered", "declared") or "required" in outcome and \
             outcome["status"] == "agree":
         missing = f"{outcome['stage']} ({outcome['feature']})" if outcome.get("feature") else outcome.get("stage")
-        text = (f"{entry}: agree for {outcome['compared']} events through {outcome['reached'] or 'nothing'}"
-                + (f", then not ported at {missing}" if missing else ""))
+        text = (f"{entry}: agree for {outcome['compared']} events through {outcome['last'] or 'nothing'}"
+                + "\n" + declared_text(outcome)) if outcome.get("declared") else (
+            f"{entry}: agree for {outcome['compared']} events through {outcome['reached'] or 'nothing'}"
+            + (f", then not ported at {missing}" if missing else ""))
         if outcome["status"] == "behind":
             text += f"\n  BEHIND its gate ({outcome['gate']}), which requires {outcome['required']} agreeing events"
         if outcome["status"] == "ahead":
@@ -674,7 +742,8 @@ def run_entry(entry, args, roots, ranks, gates, patterns, base_gates=None):
             raise Harness(f"{entry['id']}: the {side} probe exited {process.returncode}: {errors.strip()[-2000:]}")
     left, right = (read_stream(folder / f"{side}.jsonl") for side in ("left", "right"))
     if args.mode == "port":
-        outcome = judge_port(entry, left, right, gates, base_gates, ranks, patterns)
+        outcome = judge_port(entry, left, right, gates, base_gates, ranks, patterns,
+                             getattr(args, "declarations", ()))
         through = outcome["gate"]
     else:
         through = required_through(entry, gates, ranks, args.mode)
@@ -716,6 +785,7 @@ def command_run(args):
     patterns = volatile()
     status = 0
     base_gates, base_entries = None, set()
+    args.declarations = load_declarations(ranks) if args.mode == "port" else ()
     if args.mode == "port":
         commit, base_gates, base_entries = load_base(args.base)
         for name in sorted(base_entries - set(corpus)):
@@ -739,7 +809,8 @@ def command_run(args):
                 if args.json:
                     keys = ("status", "stage", "index", "field", "compared", "reached", "required")
                     print(json.dumps(dict(entry=entry["id"], through=through,
-                                          **{key: outcome.get(key) for key in keys})), flush=True)
+                                          **{key: outcome.get(key) for key in keys},
+                                          declared=(outcome.get("declared") or {}).get("id"))), flush=True)
                 else:
                     print(report(entry["id"], through, outcome), flush=True)
                 if failing(outcome["status"], args.allow_ahead):
@@ -895,6 +966,7 @@ def comparator_cases(streams, ranks, patterns):
         yield "a result after the port said it stopped", port(
             any_stream, [*cut[:2], {**cut[1], "stage": "result", "row": {"verdict": "success"}}, cut[2]],
             first) == "diverged"
+        yield from declaration_cases(any_stream, ranks, patterns, first, second)
     if session:
         # Positions past the first revision: the gate names the segment, and the count of events decides.
         results = [number + 1 for number, event in enumerate(session) if event["stage"] == "result"]
@@ -982,6 +1054,57 @@ def comparator_cases(streams, ranks, patterns):
             named, None, lambda event: event["values"]["r"]["record"].update(delay_ms=7), stage="trace")
 
 
+def declaration_cases(oracle, ranks, patterns, first, second):
+    """`[[probe]]` declarations: a divergence one names is DECLARED, never agreement, and nothing else is."""
+    entry = dict(id=oracle[0]["entry"], kind="source")
+    stage = located(oracle[1])
+    # The port agrees on the first event, then differs in the second (a field the oracle does not have).
+    differs = [oracle[0], {**oracle[1], "planted": True}, *oracle[2:]]
+    declared = dict(id="planted", entries=[entry["id"]], stage=stage, field="planted", reason="a test", slice="test")
+
+    def grade(*declarations, gate=first, port=differs):
+        gates = [dict(entries=["*"], slice="test", **gate)]
+        outcome = judge_port(entry, oracle, port, gates, None, ranks, patterns, declarations)
+        return outcome["status"], outcome
+
+    status, outcome = grade(declared)
+    yield "a declared divergence is DECLARED", status == "declared" and outcome["declared"]["id"] == "planted"
+    yield "a declared divergence is reported with its id and event", (
+        "DECLARED difference planted (normalize/test.toml)" in report(entry["id"], None, outcome)
+        and label(oracle[1]) in report(entry["id"], None, outcome))
+    yield "a declared divergence does not fail the run", not failing("declared")
+    yield "a declared divergence before the entry's gate is behind it", grade(declared, gate=second)[0] == "behind"
+    yield "a declaration for another entry", grade({**declared, "entries": ["another-*"]})[0] == "diverged"
+    yield "a declaration for another stage", grade(
+        {**declared, "stage": next(name for name in ranks if name != stage)})[0] == "diverged"
+    yield "a declaration for another field", grade({**declared, "field": "other"})[0] == "diverged"
+    yield "a declaration without entries names no ladder entry", grade(
+        {key: value for key, value in declared.items() if key != "entries"})[0] == "diverged"
+    yield "a declaration does not touch an agreeing port", grade(declared, port=oracle)[0] in ("agree", "ahead")
+
+    def loads(*tables):
+        try:
+            return bool(load_declarations(ranks, [(Path(f"T{n}.toml"), table) for n, table in enumerate(tables)]))
+        except Harness:
+            return False
+
+    good = {key: value for key, value in declared.items() if key != "slice"}
+    yield "a declaration loads", loads({"probe": [good]})
+    yield "a declaration with python and rust texts loads", loads(
+        {"probe": [{**{key: value for key, value in good.items() if key != "reason"}, "python": "a", "rust": "b"}]})
+    yield "a declaration without a stage", not loads({"probe": [{**good, "stage": ""}]})
+    yield "a declaration at an undeclared stage", not loads({"probe": [{**good, "stage": "nowhere"}]})
+    yield "a declaration without a reason", not loads({"probe": [{**good, "reason": ""}]})
+    yield "a declaration of every entry", not loads({"probe": [{**good, "entries": ["*"]}]})
+    yield "two declarations with one id", not loads({"probe": [good]}, {"probe": [good]})
+    yield "a normalize table that is neither rule nor probe", not loads({"probe": [good], "probes": []})
+    try:
+        load_declarations(ranks)
+        yield "the declarations of normalize/*.toml load", True
+    except Harness as error:
+        yield f"the declarations of normalize/*.toml load ({error})", False
+
+
 def readme_samples():
     """Every ```toml block of README.md, parsed."""
     for number, text in enumerate(re.findall(r"```toml\n(.*?)```", (HERE / "README.md").read_text(), re.S)):
@@ -998,7 +1121,7 @@ def sample_cases(stream, ranks):
     """
     import rowdiff
     corpus = load_corpus()
-    tables = ("entry", "gate", "row", "rule")
+    tables = ("entry", "gate", "row", "rule", "probe")
     try:
         samples = list(readme_samples())
     except Harness as error:
@@ -1031,6 +1154,9 @@ def sample_cases(stream, ranks):
             good = good and not rowdiff.row_faults(row, corpus)
         for rule in sample.get("rule", []):
             good = good and not rowdiff.rule_faults(rule)
+        for declaration in sample.get("probe", []):
+            good = good and not probe_faults(declaration, ranks) and all(
+                any(fnmatchcase(name, pattern) for name in corpus) for pattern in declaration.get("entries", []))
         yield f"README.md TOML sample {number} loads and runs", good
 
 
