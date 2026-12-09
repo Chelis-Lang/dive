@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""Frozen digests of probe streams, so drift is found without the Python engine.
+
+    digest.py write --slice NAME [--probe PATH] [--exporter PATH] [--examples DIR] [--recomp DIR]
+    digest.py vectors
+    digest.py documents --out DIR [--exporter PATH] [--examples DIR] [--recomp DIR]
+
+`write` freezes what slice NAME made the Rust engine reproduce. For every
+corpus entry that a port gate of gates/NAME.toml names, it runs the Python
+probe and the Rust probe, cuts the oracle's stream at that slice's own gate
+position, checks that the Rust stream has the same digests up to there and
+writes crates/dive-symbolic/tests/fixtures/probes/NAME.json. A slice runs it
+when it merges; the file is generated, never edited.
+
+`vectors` writes fixtures/probes/vectors.json: synthetic streams and their
+digests, which tests/probes.rs recomputes so the two implementations of the
+digest cannot drift apart.
+
+`documents` exports the revisions of every entry the digest files name into
+DIR/<entry>/revision-N.json without running any engine. tests/probes.rs runs
+the Rust probe on them when DIVE_PROBE_DOCUMENTS=DIR is set:
+
+    scripts/symbolic/differential/digest.py documents --out target/probe-documents
+    DIVE_PROBE_DOCUMENTS=$PWD/target/probe-documents cargo test -p dive-symbolic --test probes
+
+Digest
+  The stream is cut into groups: maximal runs of consecutive events with the
+  same stage, kind, revision, attempt and trial; each control event and `end`
+  is a group of its own. The rolling state starts empty and takes, for each
+  event, sha256(state || canonical event). A group is recorded as
+  [stage, kind, revision, attempt, trial, events, hash], where hash is the
+  first 16 hex digits of the state after its last event, and an eighth
+  element "accidental" when the oracle words a refusal or retry of the group
+  by accident (README.md, "Control events"): the comparison then drops their
+  `reason` and `class` on both sides, as compare.py does.
+
+  The canonical event is the event without `seq`, `note` and the `drop`
+  fields of the file (`stage.field.key`, key a glob), serialised as
+  json.dumps(sort_keys=True, separators=(",", ":"), ensure_ascii=True). The
+  drop list is volatile.toml's [probe] list plus the fields that describe the
+  exported document rather than the engine (`input.sha256`, `input.bytes` and
+  the row digests of volatile.toml's [row] paths), so an exporter change does
+  not move a frozen digest; the documents' digests are recorded beside the
+  request and named when a group differs.
+"""
+
+import argparse
+import hashlib
+import json
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+import compare
+from compare import HERE, REPO, Harness
+
+FIXTURES = REPO / "crates/dive-symbolic/tests/fixtures/probes"
+FORMAT = "dive-probe-digests-v1"
+VECTORS_FORMAT = "dive-probe-digest-vectors-v1"
+CONTROL = ("retry", "grow", "refusal", "unported")
+SEGMENT = ("kind", "revision", "attempt", "trial")
+LIMIT = 100 * 1024
+
+
+def drop_list():
+    """The `stage.field.key` patterns a digest leaves out."""
+    table = tomllib.loads((HERE / "volatile.toml").read_text())
+    document = ["input.sha256", "input.bytes"]
+    document += [f"{stage}.row.{key}" for stage in ("result", "refusal") for key in table["row"]["paths"]]
+    return [*table["probe"]["drop"], *(item for item in document if item not in table["probe"]["drop"])]
+
+
+def scrub(event, drop, accidental):
+    """The canonical event: compare.scrub with the file's drop list, and an accidental text left out."""
+    patterns = [(stage, names, pattern) for stage, *names, pattern in (item.split(".") for item in drop)]
+    event = compare.scrub(event, patterns)
+    if accidental and event["stage"] in ("refusal", "retry"):
+        event.pop("reason", None)
+        event.pop("class", None)
+    return event
+
+
+def canonical(event, drop, accidental):
+    return json.dumps(scrub(event, drop, accidental), sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=True).encode()
+
+
+def boundaries(events):
+    """The groups of a stream as (first, last + 1) positions."""
+    spans, start = [], 0
+    for position in range(1, len(events) + 1):
+        here = events[position - 1]
+        if position == len(events) or here["stage"] in (*CONTROL, "end") \
+                or events[position]["stage"] in (*CONTROL, "end") \
+                or any(here.get(key) != events[position].get(key) for key in ("stage", *SEGMENT)):
+            spans.append((start, position))
+            start = position
+    return spans
+
+
+def digests(events, drop, flags=None):
+    """The group records of a stream. `flags[i]` says whether group i drops accidental texts;
+    by default the stream is the oracle's and decides it from its own events."""
+    state, records = b"", []
+    for number, (start, stop) in enumerate(boundaries(events)):
+        group = events[start:stop]
+        accidental = flags[number] if flags is not None and number < len(flags) else (
+            flags is None and any(event.get("class") == "accidental" for event in group))
+        for event in group:
+            state = hashlib.sha256(state + canonical(event, drop, accidental)).digest()
+        first = group[0]
+        record = [first["stage"], *(first.get(key) for key in SEGMENT), len(group), state.hex()[:16]]
+        records.append(record + (["accidental"] if accidental else []))
+    return records
+
+
+def label(record):
+    stage, kind, revision, attempt, trial, count = record[:6]
+    return f"{stage} ({kind}, revision {revision}, attempt {attempt}, trial {trial}, {count} events)"
+
+
+def cut_at_unported(events):
+    for position, event in enumerate(events):
+        if event["stage"] == "unported":
+            return events[:position]
+    return events
+
+
+# Building entries.
+
+
+def roots_of(args):
+    return dict(repo=REPO, examples=Path(args.examples) if args.examples else compare.examples_root(),
+                recomp=Path(args.recomp) if args.recomp else compare.recomp_root())
+
+
+def export(entry, folder, roots, exporter):
+    """Materialise an entry in `folder` and export its revisions; the request as probe.py reads it."""
+    folder.mkdir(parents=True, exist_ok=True)
+    compare.materialize(entry, folder, roots)
+    revisions = []
+    for number, (module, config) in enumerate(entry["revisions"]):
+        document = f"revision-{number}.json"
+        exported = subprocess.run([exporter, module, config], cwd=folder, capture_output=True, text=True)
+        if exported.returncode:
+            raise Harness(f"{entry['id']}: the exporter refused {module} {config}: {exported.stderr.strip()}")
+        (folder / document).write_text(exported.stdout)
+        revisions.append(dict(module=module, config=config, document=document))
+    request = dict(entry=entry["id"], kind=entry["kind"], options=entry.get("options", {}), revisions=revisions)
+    (folder / "request.json").write_text(json.dumps(request, indent=1) + "\n")
+    return request
+
+
+def stream(command, folder, side):
+    words, env = compare.command_of(command)
+    done = subprocess.run([*words, "request.json"], cwd=folder, env=env, capture_output=True, text=True)
+    if done.returncode:
+        raise Harness(f"{folder.name}: {words[-1]} exited {done.returncode}: {done.stderr.strip()[-2000:]}")
+    (folder / f"{side}.jsonl").write_text(done.stdout)
+    return compare.read_stream(folder / f"{side}.jsonl")
+
+
+def freeze(entry, gates, ranks, drop, args, roots, work):
+    """The record of one entry: the oracle's groups through the slice's own gate, which the port reproduces."""
+    folder = Path(work) / entry["id"]
+    request = export(entry, folder, roots, args.exporter)
+    python = f"{shlex.quote(sys.executable)} {shlex.quote(str(HERE / 'probe.py'))}"
+    oracle, port = stream(python, folder, "python"), stream(shlex.quote(args.probe), folder, "rust")
+    compare.well_formed("oracle", oracle)
+    position, gate = compare.port_requirement(entry, gates, oracle, ranks)
+    frozen = [record for record, (_, stop) in zip(digests(oracle, drop), boundaries(oracle)) if stop <= position]
+    if not frozen:
+        raise Harness(f"{entry['id']}: {compare.gate_text(gate)} covers no whole group of the oracle's stream")
+    flags = [len(record) > 7 for record in frozen]
+    reproduced = digests(cut_at_unported(port), drop, flags)
+    for record, theirs in zip(frozen, reproduced + [None] * len(frozen)):
+        if theirs is None or theirs[:7] != record[:7]:
+            raise Harness(f"{entry['id']}: the Rust probe does not reproduce {label(record)} of the gate "
+                          f"{compare.gate_text(gate)}: {theirs and label(theirs)} {theirs and theirs[6]} "
+                          f"against {record[6]}; run compare.py run --entry {entry['id']}")
+    events = sum(record[5] for record in frozen)
+    documents = {}
+    for event in oracle:
+        if event["stage"] == "input":
+            documents.setdefault(event["revision"], event["sha256"])
+    documents = [documents.get(number) for number in range(len(request["revisions"]))]
+    rows = [scrub(event, drop, False)["row"] for event in oracle[:events] if event["stage"] == "result"]
+    record = dict(entry=entry["id"], kind=entry["kind"], options=request["options"],
+                  revisions=[dict(module=item["module"], config=item["config"]) for item in request["revisions"]],
+                  documents=documents, gate=compare.gate_text(gate), events=events, groups=frozen)
+    if rows:
+        record["rows"] = rows
+    return record
+
+
+def write_file(path, header, records):
+    """Compact JSON, one record per line, so a regenerated file diffs by entry."""
+    lines = [json.dumps(header, separators=(",", ":"))[:-1] + ',"entries":[']
+    lines += [json.dumps(record, separators=(",", ":"), sort_keys=True) + ("," if n < len(records) - 1 else "")
+              for n, record in enumerate(records)]
+    text = "\n".join(lines) + "\n]}\n"
+    if len(text.encode()) > LIMIT:
+        raise Harness(f"{path.name} would be {len(text.encode())} bytes; the evidence policy allows {LIMIT}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return len(text.encode())
+
+
+def command_write(args):
+    ranks, gates, _ = compare.load_gates()
+    corpus = compare.load_corpus()
+    own = [gate for gate in gates if gate["slice"] == args.slice and gate.get("mode", "port") == "port"]
+    if not own:
+        raise Harness(f"gates/{args.slice}.toml has no port gate")
+    chosen = [entry for entry in corpus.values() if any(compare.gates_of(entry, own, "port"))]
+    drop = drop_list()
+    roots = roots_of(args)
+    with tempfile.TemporaryDirectory(prefix="dive-digest-") as work, ThreadPoolExecutor(args.jobs) as pool:
+        jobs = [pool.submit(freeze, entry, own, ranks, drop, args, roots, work) for entry in chosen]
+        records = [job.result() for job in jobs]
+    header = dict(format=FORMAT, slice=args.slice,
+                  generator=f"scripts/symbolic/differential/digest.py write --slice {args.slice}", drop=drop)
+    size = write_file(FIXTURES / f"{args.slice}.json", header, records)
+    print(f"{args.slice}.json: {len(records)} entries, {size} bytes")
+    return 0
+
+
+def vector_streams():
+    """Synthetic streams that reach every rule of the digest."""
+    envelope = dict(entry="vectors", kind="source", revision=0, attempt=0, trial=0)
+    first = [
+        dict(seq=0, stage="input", **envelope, sha256="ab" * 32, bytes=12, options={"type_invariant": "Inv"}),
+        dict(seq=1, stage="constants", **envelope, note="ignored",
+             constants=[{"members": [["'pé'", "T"], ["('int', 2)", {"hash": "00", "nodes": 2,
+                                                                          "support": ["b10", "b2"]}]],
+                         "enumeration": "UNIQUE"}], overrides=[[0, {"atom": [["\"q'\"", "F"]]}]]),
+        *(dict(seq=2 + n, stage="assume", index=n, **envelope, name=f"A{n}", value={"bdd": "T"}) for n in range(3)),
+        dict(seq=5, stage="layer", index=0, **envelope, frontier=2 ** 80, reached={"z": 1, "a": [True, None, 1.5]}),
+        dict(seq=6, stage="result", **envelope, row={"verdict": "success", "distinct": 3 ** 60, "seconds": 0.25,
+                                                     "solve_seconds": 1.0, "input_sha256": "cd" * 32,
+                                                     "module": "M.tla", "text": "tab\there ☃ \U0001f600"}),
+        dict(seq=7, stage="trace", index=0, **envelope, values={"x": "('int', -1)"}),
+        dict(seq=8, stage="end", **envelope, exit=0),
+    ]
+    refused = [
+        dict(seq=0, stage="input", **envelope, sha256="ef" * 32, bytes=3, options={}),
+        dict(seq=1, stage="retry", **{**envelope, "kind": "whole"}, cause="whole-values", at="constants",
+             reason="KeyError: 'x'", **{"class": "accidental"}),
+        dict(seq=2, stage="refusal", **{**envelope, "kind": "whole"}, at="init", verdict="unsupported",
+             reason="the constant x has no value", row={"seconds": 2.0, "verdict": "unsupported"},
+             **{"class": "named"}),
+        dict(seq=3, stage="end", **{**envelope, "kind": "whole"}, exit=2),
+    ]
+    return [first, refused]
+
+
+def command_vectors(_args):
+    drop = drop_list()
+    streams = [dict(events=[json.dumps(event) for event in events], groups=digests(events, drop))
+               for events in vector_streams()]
+    path = FIXTURES / "vectors.json"
+    text = json.dumps(dict(format=VECTORS_FORMAT, generator="scripts/symbolic/differential/digest.py vectors",
+                           drop=drop, streams=streams), indent=1) + "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    print(f"vectors.json: {len(streams)} streams, {len(text.encode())} bytes")
+    return 0
+
+
+def command_documents(args):
+    corpus = compare.load_corpus()
+    names = sorted({record["entry"] for path in sorted(FIXTURES.glob("*.json")) if path.name != "vectors.json"
+                    for record in json.loads(path.read_text())["entries"]})
+    missing = [name for name in names if name not in corpus]
+    if missing:
+        raise Harness(f"the digest files name entries the corpus does not have: {', '.join(missing)}")
+    out = Path(args.out).resolve()
+    roots = roots_of(args)
+    with ThreadPoolExecutor(args.jobs) as pool:
+        for job in [pool.submit(export, corpus[name], out / name, roots, args.exporter) for name in names]:
+            job.result()
+    print(f"{len(names)} entries exported to {out}")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    exporter = str(REPO / "target/release/examples/symbolic_input")
+    write = commands.add_parser("write", help="freeze the digests of one slice's entries")
+    write.add_argument("--slice", required=True)
+    write.add_argument("--probe", default=str(REPO / "target/release/examples/probe"))
+    write.set_defaults(function=command_write)
+    documents = commands.add_parser("documents", help="export the documents tests/probes.rs runs on")
+    documents.add_argument("--out", required=True)
+    documents.set_defaults(function=command_documents)
+    for sub in (write, documents):
+        sub.add_argument("--exporter", default=exporter)
+        sub.add_argument("--examples", help="specifications directory of the pinned Examples corpus")
+        sub.add_argument("--recomp", help="directory printed by fetch-recomp-inputs.sh")
+        sub.add_argument("--jobs", type=int, default=4)
+    commands.add_parser("vectors", help="write the digest vectors").set_defaults(function=command_vectors)
+    args = parser.parse_args()
+    try:
+        return args.function(args)
+    except Harness as error:
+        print(f"digest: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
