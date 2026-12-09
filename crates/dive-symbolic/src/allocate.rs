@@ -505,7 +505,10 @@ pub fn allocate(
     }
     cx.model.roles = Vec::new();
     if let Some(first) = role_fields.first() {
-        // Keep the common slot order independent of the bit order.
+        // Keep the common slot order independent of the bit order. Every
+        // index domain holds all permuted values or none and a function's
+        // codomain is shared, so the base dialect always passes this check;
+        // it stays as Python has it.
         let slots: Vec<Relative> = first.keys().cloned().collect();
         for fields in &role_fields {
             require(
