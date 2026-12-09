@@ -1023,63 +1023,74 @@ fn a_drawing_helper_shared_by_two_actions_draws_in_each() {
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
 
-/// A draw behind a replaced standard operator (`Cardinality <- Rc`, the
-/// module-scoped form, an infix operator), behind a chain of replacements
-/// and behind a definition of an instantiated module is a draw. A `LET`
-/// around two disjuncts is then one draw for both, and no record gives it a
-/// value in each; the honest deadlocks, steps and initial states validate.
-#[test]
-fn a_draw_behind_a_replaced_standard_operator_is_replayed() {
-    use dive_api::trace::Validation;
-    use serde_json::json;
-    let dir = std::env::temp_dir().join(format!("dive-core-random-std-{}", std::process::id()));
+/// Definitions and configuration lines for a draw behind a replaced
+/// standard operator, and a module whose `Real` an instance imports.
+const STD_DEFS: &str =
+    "Rc(T) == RandomElement(T)\nH(T) == RandomElement(T)\nW(T) == Cardinality(T)\n";
+const STD_PLAIN: &str = "CONSTANT Cardinality <- Rc\n";
+const STD_SCOPED: &str = "CONSTANT Cardinality <- [FiniteSets] Rc\n";
+const INSTANCE_DEFS: &str = "CONSTANT Pick(_)\nINSTANCE Ext\n";
+
+/// A private directory holding `Ext`, and a writer of one-variable modules
+/// in it from definitions, `Init`, `Next` and configuration lines.
+fn substituted_modules(tag: &str) -> (PathBuf, impl Fn(&str, &str, &str, &str, &str) -> PathBuf) {
+    let dir = std::env::temp_dir().join(format!("dive-core-random-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("private directory");
     std::fs::write(
         dir.join("Ext.tla"),
         "---- MODULE Ext ----\nEXTENDS TLC\nReal(T) == RandomElement(T)\n====\n",
     )
     .expect("module");
-    let rc = "Rc(T) == RandomElement(T)\nH(T) == RandomElement(T)\nW(T) == Cardinality(T)\n";
-    let plain = "CONSTANT Cardinality <- Rc\n";
-    let scoped = "CONSTANT Cardinality <- [FiniteSets] Rc\n";
-    let instance = "CONSTANT Pick(_)\nINSTANCE Ext\n";
-    let module = |name: &str, defs: &str, init: &str, next: &str, cfg: &str| {
+    let at = dir.clone();
+    let module = move |name: &str, defs: &str, init: &str, next: &str, cfg: &str| {
         let body = format!("{defs}Init == {init}\nNext ==\n  {next}");
-        drawing_module(&dir, name, &body, cfg)
+        drawing_module(&at, name, &body, cfg)
     };
-    // One draw `s` used by two disjuncts: a successor for either result.
+    (dir, module)
+}
+
+/// One draw `s`, bound by a `LET` around two disjuncts, gives a successor
+/// for either result. Hidden behind a replaced standard operator
+/// (`Cardinality <- Rc`, also module-scoped) or a definition of an
+/// instantiated module it is still one draw: no record gives it a value in
+/// each action, so a claimed deadlock never validates.
+#[test]
+fn a_shared_draw_behind_a_replaced_standard_operator_is_one_draw() {
+    use serde_json::json;
+    let (dir, module) = substituted_modules("std-shared");
+    let helper = "(s = 1 /\\ H({0}) = 0 /\\ x' = 1) \\/ (s = 2 /\\ H({0}) = 0 /\\ x' = 2)";
     let shared = [
         module(
             "StdThird",
-            rc,
+            STD_DEFS,
             "x = 0",
             "\\/ LET s == Cardinality({x + 1, x + 2}) IN (s = 1 /\\ x' = 1) \\/ (s = 2 /\\ x' = 2)\n  \\/ RandomElement({0}) = 1 /\\ x' = 9",
-            plain,
+            STD_PLAIN,
         ),
         module(
             "StdHelper",
-            rc,
+            STD_DEFS,
             "x = 0",
-            "LET s == Cardinality({x + 1, x + 2}) IN (s = 1 /\\ H({0}) = 0 /\\ x' = 1) \\/ (s = 2 /\\ H({0}) = 0 /\\ x' = 2)",
-            plain,
+            &format!("LET s == Cardinality({{x + 1, x + 2}}) IN {helper}"),
+            STD_PLAIN,
         ),
         module(
             "StdConstant",
-            rc,
+            STD_DEFS,
             "x = 0",
-            "LET s == Cardinality({1, 2}) IN (s = 1 /\\ H({0}) = 0 /\\ x' = 1) \\/ (s = 2 /\\ H({0}) = 0 /\\ x' = 2)",
-            plain,
+            &format!("LET s == Cardinality({{1, 2}}) IN {helper}"),
+            STD_PLAIN,
         ),
         module(
             "StdScoped",
-            rc,
+            STD_DEFS,
             "x = 0",
-            "LET s == W({x + 1, x + 2}) IN (s = 1 /\\ H({0}) = 0 /\\ x' = 1) \\/ (s = 2 /\\ H({0}) = 0 /\\ x' = 2)",
-            scoped,
+            &format!("LET s == W({{x + 1, x + 2}}) IN {helper}"),
+            STD_SCOPED,
         ),
         module(
             "InstanceShared",
-            instance,
+            INSTANCE_DEFS,
             "x = 0",
             "LET s == Pick({1, 2}) IN (s = 1 /\\ x' = 1) \\/ (s = 2 /\\ x' = 2)",
             "CONSTANT Pick <- Real\n",
@@ -1104,21 +1115,45 @@ fn a_draw_behind_a_replaced_standard_operator_is_replayed() {
         json!([]),
         Value::Null,
     ];
+    for compat in [false, true] {
+        for spec in &shared {
+            for &seed in SEEDS {
+                let report = run(spec, compat, seed, 1);
+                assert_ne!(report["verdict"], "deadlock", "{spec:?}: {report:#}");
+            }
+            for record in &records {
+                let outcome = validation(spec, compat, &claimed_deadlock(record));
+                assert!(!outcome.is_valid(), "{spec:?} with {record}: {outcome:?}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// The honest deadlocks, steps and initial states of a specification whose
+/// draw sits behind a replaced standard operator (plain, module-scoped,
+/// infix), a chain of replacements or a definition of an instantiated
+/// module validate, and a forged record or a changed state does not.
+#[test]
+fn a_draw_behind_a_replaced_standard_operator_is_replayed() {
+    use dive_api::trace::Validation;
+    use serde_json::json;
+    let (dir, module) = substituted_modules("std-honest");
     // No result of the draw gives a step.
     let dead = [
         module(
             "StdDead",
-            rc,
+            STD_DEFS,
             "x = 0",
             "Cardinality({1, 2}) = 0 /\\ x' = 1",
-            plain,
+            STD_PLAIN,
         ),
         module(
             "StdScopedDead",
-            rc,
+            STD_DEFS,
             "x = 0",
             "W({1, 2}) = 0 /\\ x' = 1",
-            scoped,
+            STD_SCOPED,
         ),
         module(
             "StdInfix",
@@ -1136,7 +1171,7 @@ fn a_draw_behind_a_replaced_standard_operator_is_replayed() {
         ),
         module(
             "InstanceDead",
-            instance,
+            INSTANCE_DEFS,
             "x = 0",
             "Pick({1, 2}) = 0 /\\ x' = 1",
             "CONSTANT Pick <- Real\n",
@@ -1144,29 +1179,19 @@ fn a_draw_behind_a_replaced_standard_operator_is_replayed() {
     ];
     let step = module(
         "StdStep",
-        rc,
+        STD_DEFS,
         "x = 0",
         "x < 2 /\\ x' = x + Cardinality({1})",
-        plain,
+        STD_PLAIN,
     );
     let init = module(
         "StdInit",
-        rc,
+        STD_DEFS,
         "x = Cardinality({0, 1})",
         "x < 2 /\\ x' = x + 1",
-        plain,
+        STD_PLAIN,
     );
     for compat in [false, true] {
-        for spec in &shared {
-            for &seed in SEEDS {
-                let report = run(spec, compat, seed, 1);
-                assert_ne!(report["verdict"], "deadlock", "{spec:?}: {report:#}");
-            }
-            for record in &records {
-                let outcome = validation(spec, compat, &claimed_deadlock(record));
-                assert!(!outcome.is_valid(), "{spec:?} with {record}: {outcome:?}");
-            }
-        }
         for spec in &dead {
             let report = run(spec, compat, 0, 1);
             assert_eq!(report["verdict"], "deadlock", "{spec:?}: {report:#}");
