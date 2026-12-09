@@ -65,6 +65,16 @@ wider conformance populations qualify integrated milestones and releases.
 Every job runs on GitHub-hosted `ubuntu-latest` runners
 ([ADR 0001](../decisions/0001-workspace-toolchain-and-ci.md)).
 
+## Review node
+
+Heavy review work runs on an AWS review node, never on a workstation: review
+lenses, probe ladders, Python-oracle differentials, release builds and anything
+memory-hungry or meant to crash. `scripts/aws/review-node.sh` launches one
+(c7i.16xlarge, terminates itself after `DIVE_REVIEW_HOURS`, default 8), and
+`scripts/aws/remote-run.sh <node> <ref> <name> -- <command>` runs a command in a
+worktree of a pushed ref with a target kept per name; different names run at
+once. Its header covers `--fetch`, `--wait` and `--clean`.
+
 ## The `ci` nextest profile
 
 `.config/nextest.toml` gives the `ci` profile a `default-filter` that leaves out
