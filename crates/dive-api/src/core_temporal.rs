@@ -340,27 +340,16 @@ fn check_configured_inner(
         Ok(control) => control,
         Err(error) => return internal(&error.to_string(), options, ir),
     };
-    let source_setup = match graph_check.source_rows_possible() {
-        Ok(true) => Some(crate::core_native_graph::SourceRowSetup {
-            ir: ir.clone(),
-            config: config.clone(),
-            options: analysis.clone(),
-            limits: configuration.limits,
-            graph_labels: configuration.graph_labels,
-        }),
-        Ok(false) => None,
-        Err(error) => {
-            let verdict = crate::core_native_graph::source_error(error);
-            let safety = crate::core_engine::result(verdict.clone(), options, ir);
-            return CoreOutcome::TemporalFailure(Box::new(crate::temporal::core_capture_stop(
-                verdict,
-                &safety,
-                false,
-                started,
-                graph_check.periodic_checks(),
-            )));
-        }
-    };
+    // Whether a source-row program exists is decided when the first source
+    // turns out to have only itself as successor: the inspection reads every
+    // producer of the model and most searches never need it.
+    let source_setup = Some(crate::core_native_graph::SourceRowSetup {
+        ir: ir.clone(),
+        config: config.clone(),
+        options: analysis.clone(),
+        limits: configuration.limits,
+        graph_labels: configuration.graph_labels,
+    });
     let mut atoms = match crate::core_native_atoms::NativeAtoms::prepare(
         &model,
         &store,
@@ -619,6 +608,7 @@ fn check_configured_inner(
         stopped.phase = Phase::Capture;
     }
     dive_runtime::capture::refuse_unproved_temporal_next_error(&model, &mut safety);
+    dive_runtime::capture::refuse_next_error_behind_initial_tableau_error(&model, &mut safety);
     if safety.verdict != Verdict::Success {
         record_metrics(run, &graph, &values, &atoms);
         safety.symmetry_liveness = Some(model.symmetry_liveness().clone());

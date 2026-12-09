@@ -47,9 +47,6 @@ fn row_config(extra_config: &str) -> String {
     format!("INIT Init\nNEXT Next\nPROPERTY P\n{extra_config}")
 }
 
-/// A temporal source row whose first error is in `Next`.
-const UNCERTIFIED_SOURCE_ROW: &str =
-    "singleton temporal source-row primary constructor is not certified";
 /// An effect inside a lazily evaluated constructor.
 const LAZY_EFFECT: &str = "Print, PrintT, RandomElement, TLCSet or TLCGet inside a function constructor, set filter, set map or operator argument";
 
@@ -189,10 +186,12 @@ fn initial_invariant_and_next_errors_keep_priority_before_any_row_decision() -> 
         let config = row_config(if invariant { "INVARIANT Inv\n" } else { "" });
         for options in [CheckOptions::dive(0), CheckOptions::tlc(0, 0)] {
             if !invariant {
-                // TLC reports the Next evaluation error (2179). Core refuses
-                // this uncertified source row by name, never a verdict.
-                let report = core_final::run(&source, &config, &options);
-                assert_core_refused(&report, UNCERTIFIED_SOURCE_ROW);
+                // TLC reports the Next evaluation error (2179), and so does
+                // Core: the source-row lane does not own that primary.
+                let json = core_final::run(&source, &config, &options).to_json();
+                assert_eq!(json["verdict"], "evaluation-error", "{json}");
+                assert_eq!(json["tlc"]["code"], 2179);
+                assert_eq!(json["error_site"], "next-state");
                 continue;
             }
             let run =

@@ -47,12 +47,15 @@ fn proved_source_rows_publish_only_freshly_validated_v5_words() {
         let golden: Value = serde_json::from_str(&std::fs::read_to_string(
             directory().join(format!("../../../../../conformance/golden/tlc-2026.10.06.014338/fairness-primary/specifications/{name}/{name}.cfg.json"))
         ).expect("official oracle golden")).expect("golden JSON");
-        for tlc in [false, true] {
+        for (tlc, workers) in [(false, 1), (true, 1), (false, 8), (true, 8)] {
             {
-                let req = request(name, tlc, 1);
+                let req = request(name, tlc, workers);
                 let report = check_file(&req).expect("owned source run");
                 let json = report.to_json();
-                assert_eq!(json["verdict"], "evaluation-error", "{name}/{tlc}: {json}");
+                assert_eq!(
+                    json["verdict"], "evaluation-error",
+                    "{name}/{tlc}/{workers}: {json}"
+                );
                 assert_eq!(report.exit_code_for(dive_api::ExitConvention::Tlc), 255);
                 assert_eq!(json["tlc"]["exit_status"], 255);
                 assert_eq!(json["tlc"]["code"], 1000);
@@ -111,25 +114,78 @@ fn proved_source_rows_publish_only_freshly_validated_v5_words() {
 }
 
 #[test]
-fn different_primary_and_candidate_error_lifecycles_do_not_borrow_source_row_authority() {
-    for name in ["RowDifferentPrimary", "RowCandidateBeforeTemporal"] {
-        same_corpus_input(name);
-        for tlc in [false, true] {
-            {
-                let report = check_file(&request(name, tlc, 1)).expect("actual boundary");
-                let json = report.to_json();
-                assert_eq!(json["verdict"], "unsupported", "{name}/{tlc}: {json}");
-                assert!(
-                    json["tlc"].is_null(),
-                    "unproved first-primary/ending contract cannot verify a class"
+fn a_different_next_primary_is_reported_as_tlc_does_and_never_as_a_source_row() {
+    let name = "RowDifferentPrimary";
+    same_corpus_input(name);
+    let golden: Value = serde_json::from_str(&std::fs::read_to_string(
+        directory().join(format!("../../../../../conformance/golden/tlc-2026.10.06.014338/fairness-primary/specifications/{name}/{name}.cfg.json"))
+    ).expect("official oracle golden")).expect("golden JSON");
+    assert_eq!(golden["result"]["verdict_code"], 2179);
+    assert_eq!(golden["result"]["exit_code"], 255);
+    for tlc in [false, true] {
+        for workers in [1, 2, 4, 8] {
+            let req = request(name, tlc, workers);
+            let report = check_file(&req).expect("actual boundary");
+            let json = report.to_json();
+            assert_eq!(
+                json["verdict"], "evaluation-error",
+                "{tlc}/{workers}: {json}"
+            );
+            assert_eq!(report.exit_code_for(dive_api::ExitConvention::Tlc), 255);
+            assert_eq!(json["tlc"]["code"], 2179);
+            assert_eq!(json["tlc"]["name"], "TLC_MODULE_DIVISION_BY_ZERO");
+            assert_eq!(json["error_site"], "next-state");
+            for (actual, expected) in [
+                ("generated", "states_generated"),
+                ("distinct", "distinct_states"),
+                ("depth", "depth"),
+                ("left_on_queue", "states_left_on_queue"),
+            ] {
+                assert_eq!(
+                    json["statistics"][actual],
+                    golden["result"]["counts"][expected]
                 );
-                assert_ne!(
-                    json["counterexample"]["trace"]["ending"]["endpoint"]["stage"],
-                    "temporal-source-row",
-                    "a diagnostic prefix is not the new endpoint"
-                );
-                assert_eq!(json["statistics"]["distinct"], 1);
             }
+            let word = &json["counterexample"]["trace"];
+            assert_eq!(word["ending"]["endpoint"]["stage"], "next-ordered-terminal");
+            let model = dive_api::trace::SpecModel::load(
+                &req.file,
+                req.config.as_deref().expect("config"),
+                &dive_api::trace::TraceOptions {
+                    compat_tlc: tlc,
+                    run: Some((0, 0)),
+                    ..Default::default()
+                },
+            )
+            .expect("fresh source model");
+            let word = dive_trace::TraceDoc::from_json(word).expect("actual document");
+            assert_eq!(
+                model.try_validate(&word).expect("fresh replay").validation,
+                dive_trace::Validation::Valid
+            );
+        }
+    }
+}
+
+#[test]
+fn a_candidate_error_lifecycle_does_not_borrow_source_row_authority() {
+    let name = "RowCandidateBeforeTemporal";
+    same_corpus_input(name);
+    for tlc in [false, true] {
+        for workers in [1, 2, 8] {
+            let report = check_file(&request(name, tlc, workers)).expect("actual boundary");
+            let json = report.to_json();
+            assert_eq!(json["verdict"], "unsupported", "{tlc}/{workers}: {json}");
+            assert!(
+                json["tlc"].is_null(),
+                "unproved first-primary/ending contract cannot verify a class"
+            );
+            assert_ne!(
+                json["counterexample"]["trace"]["ending"]["endpoint"]["stage"],
+                "temporal-source-row",
+                "a diagnostic prefix is not the new endpoint"
+            );
+            assert_eq!(json["statistics"]["distinct"], 1);
         }
     }
 }
@@ -154,19 +210,26 @@ fn an_unproved_first_row_or_multiple_init_emissions_cannot_publish_v5() {
             ),
         )
         .expect("actual source");
-        for tlc in [false, true] {
+        for (tlc, workers) in [
+            (false, 1),
+            (true, 1),
+            (false, 2),
+            (true, 2),
+            (false, 8),
+            (true, 8),
+        ] {
             {
                 let req = CheckRequest {
                     file: file.clone(),
                     config: Some(config.clone()),
                     compat_tlc: tlc,
-                    workers: Some(1),
+                    workers: Some(workers),
                     seed: Some(0),
                     fp: Some(0),
                     ..CheckRequest::default()
                 };
                 let json = check_file(&req).expect("bounded source run").to_json();
-                assert_eq!(json["verdict"], "unsupported", "{json}");
+                assert_eq!(json["verdict"], "unsupported", "{workers}: {json}");
                 assert!(json["tlc"].is_null(), "unproved first source: {json}");
                 assert_ne!(json["counterexample"]["trace"]["version"], 5);
             }
@@ -179,13 +242,13 @@ fn an_unproved_first_row_or_multiple_init_emissions_cannot_publish_v5() {
 fn unproved_temporal_next_primaries_are_refusals_not_verified_75_or_general() {
     let oracle: Value =
         serde_json::from_str(include_str!("fixtures/fairness-primary/oracle.json")).expect("pin");
-    for name in ["MinChooseFair", "MinChoosePlain", "MinChooseOtherFair"] {
+    // MinChooseFair's reached-row capability is proved at every worker count
+    // and asserted separately.
+    same_corpus_input("MinChooseFair");
+    for name in ["MinChoosePlain", "MinChooseOtherFair"] {
         same_corpus_input(name);
         for tlc in [false, true] {
             for workers in [1, 8] {
-                if name == "MinChooseFair" && workers == 1 {
-                    continue; // The separately asserted reached-row capability is now proved.
-                }
                 let report = check_file(&request(name, tlc, workers)).expect("check");
                 let json = report.to_json();
                 assert_eq!(
@@ -217,7 +280,6 @@ fn unproved_temporal_next_primaries_are_refusals_not_verified_75_or_general() {
             }
         }
     }
-    // Uncovered worker/order scopes cannot borrow the qualified W1 path.
     assert_eq!(
         oracle["positive_goldens"]["MinChooseFair"]["error_class"],
         "GENERAL"
@@ -226,22 +288,6 @@ fn unproved_temporal_next_primaries_are_refusals_not_verified_75_or_general() {
         oracle["positive_goldens"]["MinChooseFair"]["exit_code"],
         255
     );
-}
-
-#[test]
-fn unproved_parallel_fairness_errors_keep_the_existing_explicit_refusal() {
-    for tlc in [false, true] {
-        for workers in std::iter::once(8) {
-            {
-                let report =
-                    check_file(&request("MinChooseFairSafeNext", tlc, workers)).expect("check");
-                let json = report.to_json();
-                assert_eq!(json["verdict"], "unsupported", "{json:#}");
-                assert!(json["tlc"].is_null());
-                assert_eq!(report.exit_code(), 3);
-            }
-        }
-    }
 }
 
 #[test]

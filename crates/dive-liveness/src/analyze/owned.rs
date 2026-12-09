@@ -107,7 +107,6 @@ impl OwnedTemporal {
         let program = super::row_demand::prepare_source(
             &self.model,
             &plans,
-            &self.options,
             self.model.temporals.len(),
             limits.formula,
             graph_labels,

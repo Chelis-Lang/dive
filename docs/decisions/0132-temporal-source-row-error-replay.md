@@ -60,8 +60,10 @@ residuals containing actions refuse.
 
 The private terminal runtime executes both the row and its diagnostic again.
 Only the bounded actual ToolRuntime/GENERAL lifecycle establishes the retained
-GENERAL1000/physical255 contract. Other primary/row lifecycles remain named
-refusals. Serialized source and underlying code must match the first actual
+GENERAL1000/physical255 contract. A `Next` error of another class is not a row
+lifecycle: the lane stands down and the producer reports that error, as TLC
+does (2179 for a division by zero, 2132 for an `Assert`), whatever the row
+would do. A row error of another class remains a named refusal. Serialized source and underlying code must match the first actual
 row error; neither report metadata nor a producer certificate supplies replay
 truth. The producer publishes the finite word and verified class only after
 fresh independent validation succeeds.
@@ -71,8 +73,9 @@ fresh independent validation succeeds.
 The first boundary covers pure closed scalar source values and a separately
 proved finite integer-domain CHOOSE. It adds no backend, dependency, truth
 cache, general set-history proof or new lasso rule. VIEW, symmetry, effects,
-runtime names, unknown construction history and unproved parallel source
-ordering retain explicit refusal. Direct2179/2182 state-row errors and all
+runtime names and unknown construction history retain explicit refusal. The
+lane runs at every worker count: its only row is the first source of the only
+initial state, so no other source can precede it (#1456). Direct2179/2182 state-row errors and all
 earlier endpoints keep their existing meanings.
 
 This first slice requires exactly one complete initial emission and a one-state
@@ -81,6 +84,45 @@ checks that actual sole emission before executing Next. An unproved or quiet
 first source event disables the producer's optional lane. Later rows or multiple
 initial emissions cannot borrow a skipped predecessor's temporal-row authority;
 they require a future extension that reconstructs every earlier row.
+
+A `Next` error the producer reports on the first initial state is validated by
+the ordinary Next replay under the temporal configuration, once the validator
+has shown that the source is the first initial state in Init's enumeration
+order and that every state-level part of every temporal formula evaluates to a
+Boolean on every initial state. TLC evaluates the tableau's state predicates
+on the initial states before `Next`, so a word whose predicate fails on one of
+them is refused, not valid. With one worker TLC also finishes an earlier
+initial state, every temporal check on its row included, before it evaluates
+`Next` on a later one. dive does not model those rows, so a `Next` error on a
+later initial state is refused as well (the `LaterInitSuccessorError`,
+`LaterInitFairnessError` and `LaterInitFiftyStates` goldens). The
+`RowDifferentPrimary`, `DivRow` and `AssertNext` goldens of the
+`fairness-primary` corpus pin TLC's result.
+
+The checker applies the same test
+(`Model::first_initial_next_error_precedes_temporal_errors`) before it reports
+a `Next` error on an initial state, at every worker count, and answers with a
+named refusal when it fails. The test has these parts:
+
+- Initial states outside a `CONSTRAINT` are skipped, as TLC neither queues nor
+  checks them (the `ConstraintFirstInitNext` golden). Init is enumerated again
+  for the test, up to 65,536 states.
+- A state-level part that does not evaluate to a Boolean on some initial state
+  fails it: TLC reports that error (GENERAL 1000, or 2102 for a value that is
+  not a Boolean; the `RowBehindTableauError`, `TableauInitNextError`,
+  `TwoInitTableauError` and `TableauNonBooleanNext` goldens).
+- Where only definitions and Boolean connectives enclose them, `p` in `[]<>p`
+  and `<>[]p`, and `WF`/`SF` with their subscripts, alone or under a quantifier
+  bounded by constant sets, are skipped: TLC splits those off the tableau and
+  evaluates them after `Next` (the `QuantifiedFairNext` and `FairSubscriptNext`
+  goldens). `[][]F` counts as `[]F`, `[]WF_v(A)` as `WF_v(A)`, `TRUE ~> p` as
+  `[]<>p`, and `FALSE ~> p` holds.
+- Shapes TLC rejects before it computes a state fail it: a constant-level
+  operand of a temporal operator or Boolean connective that fails or is not a
+  Boolean, and, under `--compat=tlc`, `<=>` between temporal formulas and an
+  action outside `[]<>A`, `<>[]A` and fairness. The checker reports TLC's 2213
+  or 2214 for those before it gets here; the default profile checks them with
+  their TLA+ meaning (D-048).
 
 Interruption, resource and internal failures carry typed progress and no Valid
 certificate, holding result or fabricated completion. Validation proves the

@@ -311,6 +311,13 @@ Init with GENERAL (1000) and exit 75, wrapping the size overflow. The default pr
 4,294,967,296 and completes with one distinct state, two generated states and
 depth one. The TLC profile keeps the overflow and exit.
 
+The same holds for a state predicate of a temporal property. With
+`Live == <>(2147483647 + 1 + x > 0)` and a `Next` that divides by zero on the
+initial state, TLC stops on the initial state with GENERAL (1000), wrapping
+the overflow, before it evaluates `Next`. The default profile evaluates the
+predicate and reports the `Next` error (2179). The TLC profile refuses by
+name.
+
 **What dive does.** dive computes with unbounded integers, as the language intends; small numbers use an inline 64-bit fast path. Under `--compat=tlc` every report above is reproduced word for word. When a run would have stopped with TLC's overflow error, dive's output says so, so the difference is never silent.
 
 **Why it matters.** Four of the five other Rust or Go TLA+ checkers we measured widen integers silently, with no TLC mode and no sign of it in their output.

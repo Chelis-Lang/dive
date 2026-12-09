@@ -81,6 +81,7 @@ mod reach;
 mod spec;
 pub mod symmetry;
 mod tables;
+mod temporal_parts;
 mod tlc_names;
 mod walk;
 
@@ -96,6 +97,7 @@ pub use model::{Init, Model, Named, Pred, Settings, Unsupported, UnsupportedKind
 pub use randomness::transformed_randomness;
 pub use reach::TLC_CDOT;
 pub use symmetry::{SymmetryLiveness, SymmetryLivenessResolution};
+pub use temporal_parts::INITIAL_STATE_LIMIT;
 
 /// Immutable inputs for reconstructing a model's startup runtime.
 ///
