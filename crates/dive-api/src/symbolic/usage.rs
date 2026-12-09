@@ -57,7 +57,8 @@ pub struct Flags {
     pub strategy: StrategyKind,
     /// `--property-proof NAME`.
     pub property_proof: Option<String>,
-    /// Whether `--type-invariant` was given.
+    /// Whether `--type-invariant` named an invariant. Python tests the name
+    /// for truth, so an empty one does not count as given.
     pub type_invariant: bool,
     /// Whether `--recheck` was given.
     pub recheck: bool,
@@ -96,7 +97,10 @@ impl From<&CheckRequest> for Flags {
                 Mode::PropertyProof { property } => Some(property.clone()),
                 _ => None,
             },
-            type_invariant: request.type_invariant.is_some(),
+            type_invariant: request
+                .type_invariant
+                .as_deref()
+                .is_some_and(|name| !name.is_empty()),
             recheck: request.revisions.len() > 1,
             refine_domains: request.refine_domains,
             prove_inductive: request.mode == Mode::ProveInductive,
@@ -137,6 +141,49 @@ impl From<&CheckRequest> for Flags {
         }
         flags
     }
+}
+
+/// An integer option's value as Python's `int(str)` reads it: surrounding
+/// whitespace, an optional sign, and ASCII digits with single underscores
+/// between them.
+///
+/// ```
+/// use dive_api::symbolic::parse_int;
+///
+/// assert_eq!(parse_int("--path-bound", " +1_0 "), Ok(10));
+/// let refused = parse_int("--path-bound", "_1").map_err(|error| error.to_string());
+/// assert_eq!(refused, Err("argument --path-bound: invalid int value: '_1'".to_owned()));
+/// ```
+///
+/// # Errors
+///
+/// argparse's message for a value that is not an integer, and a named
+/// refusal for one outside 64 bits, which Python would accept.
+pub fn parse_int(option: &str, value: &str) -> Result<i64, UsageError> {
+    if !int_like(value) {
+        return Err(UsageError::new(format!(
+            "argument {option}: invalid int value: '{value}'"
+        )));
+    }
+    value.trim().replace('_', "").parse().map_err(|_| {
+        UsageError::new(format!(
+            "argument {option}: {value} is outside the 64-bit integers dive accepts"
+        ))
+    })
+}
+
+/// Whether `value` is an integer of any size by Python's `int(str)`.
+#[must_use]
+pub fn int_like(value: &str) -> bool {
+    let text = value.trim();
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    !digits.is_empty()
+        && digits
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'_')
+        && !digits.starts_with('_')
+        && !digits.ends_with('_')
+        && !digits.contains("__")
 }
 
 fn refuse(message: &str) -> Result<(), UsageError> {
@@ -268,7 +315,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::super::request::{CheckRequest, Mode, PathReceipt, Revision, Strategy};
-    use super::{Flags, StrategyKind, usage};
+    use super::{Flags, StrategyKind, parse_int, usage};
 
     fn request(strategy: Strategy) -> CheckRequest {
         CheckRequest::new(PathBuf::from("M.tla"), PathBuf::from("M.cfg"), strategy)
@@ -399,6 +446,48 @@ mod tests {
         assert_eq!(
             refusal(&both).as_deref(),
             Some("--property-proof cannot be combined with another strategy")
+        );
+    }
+
+    #[test]
+    fn an_empty_type_invariant_is_not_given() {
+        let mut finite = request(Strategy::FiniteInduction);
+        finite.type_invariant = Some(String::new());
+        assert_eq!(refusal(&finite), None);
+        let flags = Flags {
+            strategy: StrategyKind::FiniteInduction,
+            type_invariant: true,
+            ..Flags::default()
+        };
+        assert_eq!(
+            broken(&flags).as_deref(),
+            Some(
+                "finite induction accepts only a fresh finite safety question or a portable predicate"
+            )
+        );
+    }
+
+    #[test]
+    fn integers_follow_pythons_int() {
+        let read = |text: &str| parse_int("--k", text).map_err(|error| error.to_string());
+        for (text, value) in [("1_0", 10), (" -3\t", -3), ("+007", 7), ("0", 0)] {
+            assert_eq!(read(text), Ok(value), "{text}");
+        }
+        for text in [
+            "_1", "1_", "1__0", "", "-", "1.0", "0x1", "1 0", "+-1", "-_1",
+        ] {
+            assert_eq!(
+                read(text),
+                Err(format!("argument --k: invalid int value: '{text}'")),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            read("99999999999999999999"),
+            Err(
+                "argument --k: 99999999999999999999 is outside the 64-bit integers dive accepts"
+                    .to_owned()
+            )
         );
     }
 

@@ -143,9 +143,11 @@ For these requests, workers (1–8) cap parallel packed search. Population and
 decision-diagram searches use one worker. A finite result has
 `format: "dive-symbolic-report-v1"`, the selected `strategy`, and the
 [finite strategy exit codes](#admission-and-reports). Core handles sources
-outside the finite fragment and binary-only installations. It returns its
-ordinary JSON report and exit code, with exact state identity for this
-request. The companion independently replays a concrete Core counterexample
+outside the finite fragment and returns its ordinary JSON report and exit
+code, with exact state identity for this request. Without the companion, or
+off Linux, `--strategy auto` runs exactly the Core check the same command
+without `--strategy auto` runs: same store, output format and exit code. The
+companion independently replays a concrete Core counterexample
 before forwarding it. The wall budget covers selection, search and replay.
 The finite path uses half of physical RAM as its default per-process address
 space limit. Explicit time and memory flags also apply.
@@ -940,7 +942,11 @@ branch left `origin/main`). With `--allow-ahead`, which CI passes on a push to
 `main`, an entry ahead of its gate is reported without failing. `checker_rows` compares the rows both checkers
 print for the invocations of `rows/*.toml`, with
 `target/release/examples/symbolic_worker` as the Rust checker when it is
-built.
+built. That example takes `check.py`'s command line; `dive check --strategy
+...` reaches the same Rust engine in process when `DIVE_SYMBOLIC_ENGINE=rust`
+is set (`python`, the default, keeps the companion worker). Parts of the
+engine not yet ported answer `unsupported` with
+`not ported to the Rust engine: <area>`.
 
 CI's `Conformance gate` runs the fast tier with `--impl both` on every ready
 PR. The nightly `symbolic` job of `conformance.yml` runs both tiers of the

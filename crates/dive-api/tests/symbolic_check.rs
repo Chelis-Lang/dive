@@ -1,0 +1,487 @@
+//! The plumbing of a symbolic check: `check.py`'s command line and rule
+//! table through the worker example, and the three replay profiles on Core
+//! counterexamples.
+
+#[allow(dead_code, reason = "the example's `main` is not called here")]
+#[path = "../examples/symbolic_worker.rs"]
+mod worker;
+
+use std::path::{Path, PathBuf};
+
+use dive_api::symbolic::{self, Json, Replay, Revision};
+
+type Checked = Result<(), Box<dyn std::error::Error>>;
+
+struct Directory(PathBuf);
+
+impl Drop for Directory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch(name: &str) -> std::io::Result<Directory> {
+    let folder =
+        std::env::temp_dir().join(format!("dive-symbolic-check-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder)?;
+    Ok(Directory(folder))
+}
+
+/// Runs the worker on `args` in `folder`: exit status, rows, refusal.
+fn worker(folder: &Path, args: &[&str]) -> (u8, String, String) {
+    let args: Vec<String> = args
+        .iter()
+        .map(|arg| {
+            if Path::new(arg).extension().is_some_and(|ext| {
+                ["tla", "cfg", "json"]
+                    .iter()
+                    .any(|known| ext.eq_ignore_ascii_case(known))
+            }) {
+                folder.join(arg).display().to_string()
+            } else {
+                (*arg).to_owned()
+            }
+        })
+        .collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let status = worker::run(&args, &mut out, &mut err);
+    (
+        status,
+        String::from_utf8_lossy(&out).into_owned(),
+        String::from_utf8_lossy(&err).into_owned(),
+    )
+}
+
+/// Command lines `check.py` refuses, each with the message `python3.11
+/// scripts/symbolic/check.py M.tla M.cfg ARGS` gives (exit status 2). Several
+/// break more than one rule; the first broken rule in `check.py`'s order
+/// wins. Parser errors come before every rule.
+const REFUSED: &[(&[&str], &str)] = &[
+    (
+        &["--workers", "9"],
+        "argument --workers: invalid choice: 9 (choose from 1, 2, 3, 4, 5, 6, 7, 8)",
+    ),
+    (
+        &["--workers", "x"],
+        "argument --workers: invalid int value: 'x'",
+    ),
+    (
+        &["--path-bound", "x"],
+        "argument --path-bound: invalid int value: 'x'",
+    ),
+    (
+        &["--symbolic-path", "--path-bound", "_1"],
+        "argument --path-bound: invalid int value: '_1'",
+    ),
+    (
+        &["--k-induction", "1_"],
+        "argument --k-induction: invalid int value: '1_'",
+    ),
+    (
+        &["--finite-induction", "--type-invariant", "T"],
+        "finite induction accepts only a fresh finite safety question or a portable predicate",
+    ),
+    (
+        &["--time-limit", "abc"],
+        "argument --time-limit: invalid positive_seconds value: 'abc'",
+    ),
+    (
+        &["--time-limit", "-1"],
+        "argument --time-limit: expected positive finite seconds",
+    ),
+    (
+        &["--max-memory", "99999999999999999999"],
+        "argument --max-memory: expected a positive number of MiB",
+    ),
+    (
+        &["--max-memory", "0"],
+        "argument --max-memory: expected a positive number of MiB",
+    ),
+    (
+        &["--max-memory", "x"],
+        "argument --max-memory: invalid positive_mib value: 'x'",
+    ),
+    (
+        &["--recheck", "N.tla"],
+        "argument --recheck: expected 2 arguments",
+    ),
+    (&["--trace"], "argument --trace: expected one argument"),
+    (
+        &["--auto-core-args", "{"],
+        "argument --auto-core-args: invalid loads value: '{'",
+    ),
+    (&["--foo"], "unrecognized arguments: --foo"),
+    (
+        &["--compiled", "--occupancy"],
+        "argument --occupancy: not allowed with argument --compiled",
+    ),
+    (
+        &["--property-proof", "", "--occupancy"],
+        "argument --occupancy: not allowed with argument --property-proof",
+    ),
+    (
+        &["--finite-induction", "--workers", "2", "--path-bound", "1"],
+        "finite induction accepts only a fresh finite safety question or a portable predicate",
+    ),
+    (
+        &["--finite-induction", "--max-orbits", "3"],
+        "finite induction accepts only a fresh finite safety question or a portable predicate",
+    ),
+    (
+        &["--symbolic-path"],
+        "symbolic-path requires a nonnegative --path-bound",
+    ),
+    (
+        &[
+            "--symbolic-path",
+            "--path-bound",
+            "2",
+            "--path-bound",
+            "-1",
+            "--k-induction",
+            "0",
+        ],
+        "symbolic-path requires a nonnegative --path-bound",
+    ),
+    (
+        &[
+            "--symbolic-path",
+            "--path-bound",
+            "2",
+            "--k-induction",
+            "0",
+            "--refine-domains",
+        ],
+        "--k-induction must be positive",
+    ),
+    (
+        &[
+            "--symbolic-path",
+            "--path-bound",
+            "2",
+            "--recheck",
+            "N.tla",
+            "N.cfg",
+        ],
+        "symbolic-path uses one source relation and its configured invariants",
+    ),
+    (
+        &["--write-path-receipt", "r.json", "--max-orbits", "5"],
+        "path bounds, k-induction and path receipts require symbolic-path",
+    ),
+    (
+        &[
+            "--auto-core-args",
+            "[]",
+            "--trace",
+            "t.json",
+            "--prove-inductive",
+            "--write-predicate",
+            "w.json",
+        ],
+        "auto selects an exhaustive check of a single original configuration",
+    ),
+    (
+        &["--auto-core-args", "[]", "--max-orbits", "0"],
+        "--max-orbits requires occupancy and a positive integer",
+    ),
+    (
+        &[
+            "--prove-inductive",
+            "--verify-predicate",
+            "v.json",
+            "--max-orbits",
+            "1",
+        ],
+        "direct induction and portable predicate checking require separate runs",
+    ),
+    (
+        &[
+            "--write-predicate",
+            "w.json",
+            "--verify-predicate",
+            "v.json",
+        ],
+        "checking and repairing a portable predicate requires --property-proof",
+    ),
+    (
+        &[
+            "--property-proof",
+            "",
+            "--write-predicate",
+            "w.json",
+            "--verify-predicate",
+            "v.json",
+        ],
+        "checking and repairing a portable predicate requires --property-proof",
+    ),
+    (
+        &["--property-proof", "", "--refine-domains"],
+        "--property-proof requires a nonempty invariant name",
+    ),
+    (
+        &[
+            "--property-proof",
+            "P",
+            "--single-partition",
+            "--recheck",
+            "N.tla",
+            "N.cfg",
+            "--trace",
+            "t.json",
+        ],
+        "property proof chooses its own finite closure and induction checks",
+    ),
+    (
+        &[
+            "--property-proof",
+            "P",
+            "--recheck",
+            "N.tla",
+            "N.cfg",
+            "--verify-predicate",
+            "v.json",
+            "--workers",
+            "2",
+        ],
+        "a portable property predicate belongs to a single revision",
+    ),
+    (
+        &[
+            "--compiled",
+            "--max-orbits",
+            "5",
+            "--recheck",
+            "N.tla",
+            "N.cfg",
+        ],
+        "--max-orbits requires occupancy and a positive integer",
+    ),
+    (
+        &["--occupancy", "--max-orbits", "0"],
+        "--max-orbits requires occupancy and a positive integer",
+    ),
+    (
+        &["--occupancy", "--order-by-path", "--workers", "3"],
+        "occupancy does not accept BDD layout or --recheck options",
+    ),
+    (
+        &["--workers", "2", "--refine-domains"],
+        "--workers requires compiled checking",
+    ),
+    (
+        &["--compiled", "--prove-inductive", "--trace", "M.tla"],
+        "compiled checking accepts one fresh finite safety check",
+    ),
+    (
+        &["--trace", "M.cfg"],
+        "trace, predicate output and checked inputs need separate paths",
+    ),
+    (
+        &["--trace", "t.json", "--write-predicate", "t.json"],
+        "trace, predicate output and checked inputs need separate paths",
+    ),
+    (
+        &["--write-predicate", "N.tla", "--recheck", "N.tla", "N.cfg"],
+        "trace, predicate output and checked inputs need separate paths",
+    ),
+    (
+        &[
+            "--symbolic-path",
+            "--path-bound",
+            "1",
+            "--write-path-receipt",
+            "r.json",
+            "--verify-path-receipt",
+            "r.json",
+        ],
+        "trace, predicate output and checked inputs need separate paths",
+    ),
+];
+
+#[test]
+fn the_usage_table_is_check_pys() -> Checked {
+    let folder = scratch("usage")?;
+    for name in ["M.tla", "M.cfg", "N.tla", "N.cfg"] {
+        std::fs::write(folder.0.join(name), "")?;
+    }
+    for (extra, message) in REFUSED {
+        let args: Vec<&str> = ["M.tla", "M.cfg"].iter().chain(*extra).copied().collect();
+        let (status, rows, refusal) = worker(&folder.0, &args);
+        assert_eq!(
+            (status, rows.as_str(), refusal.as_str()),
+            (
+                2,
+                "",
+                format!("symbolic_worker: error: {message}\n").as_str()
+            ),
+            "{extra:?}"
+        );
+    }
+    let (status, _, refusal) = worker(&folder.0, &[]);
+    assert_eq!(
+        (status, refusal.as_str()),
+        (
+            2,
+            "symbolic_worker: error: the following arguments are required: module, config\n"
+        )
+    );
+    Ok(())
+}
+
+#[test]
+fn an_accepted_command_reaches_the_engine() -> Checked {
+    let folder = scratch("accepted")?;
+    for name in ["M.tla", "M.cfg"] {
+        std::fs::write(folder.0.join(name), "")?;
+    }
+    // Until K7b, the symbolic strategy is a named stub.
+    for extra in [
+        &["--trace", "t.json"][..],
+        &["--exporter", "x", "--dive", "y", "--order-by-path"][..],
+    ] {
+        let args: Vec<&str> = ["M.tla", "M.cfg"].iter().chain(extra).copied().collect();
+        assert_eq!(
+            worker(&folder.0, &args),
+            (
+                2,
+                "{\"verdict\": \"unsupported\", \"reason\": \"not ported to the Rust engine: \
+                 symbolic strategy\"}\n"
+                    .to_owned(),
+                String::new()
+            ),
+            "{extra:?}"
+        );
+    }
+    // Every other strategy gets past the command line to its own driver.
+    for extra in [
+        &["--property-proof", "P"][..],
+        &["--occupancy", "--max-orbits", "5"][..],
+        &["--compiled", "--workers", "8"][..],
+        &["--finite-induction"][..],
+        &["--finite-induction", "--type-invariant", ""][..],
+        &[
+            "--symbolic-path",
+            "--path-bound",
+            " 1_0 ",
+            "--k-induction",
+            "+2",
+        ][..],
+        &["--time-limit", "1e20"][..],
+        &["--time-limit", "18446744073709551615"][..],
+        &["--symbolic-path", "--path-bound", "0", "--k-induction", "2"][..],
+        &["--auto-core-args", "[\"M.tla\"]"][..],
+    ] {
+        let args: Vec<&str> = ["M.tla", "M.cfg"].iter().chain(extra).copied().collect();
+        let (_, rows, refusal) = worker(&folder.0, &args);
+        assert_eq!(refusal, "", "{extra:?}");
+        assert!(rows.starts_with("{\"verdict\": "), "{extra:?}: {rows}");
+    }
+    Ok(())
+}
+
+/// `value` as the engine's JSON.
+fn json(value: &serde_json::Value) -> Json {
+    match value {
+        serde_json::Value::Null => Json::Null,
+        serde_json::Value::Bool(flag) => Json::Bool(*flag),
+        serde_json::Value::Number(number) => number
+            .as_i64()
+            .map_or_else(|| Json::Float(number.as_f64().unwrap_or(0.0)), Json::from),
+        serde_json::Value::String(text) => Json::Str(text.clone()),
+        serde_json::Value::Array(items) => Json::Array(items.iter().map(json).collect()),
+        serde_json::Value::Object(members) => Json::object(
+            members
+                .iter()
+                .map(|(key, value)| (key.clone(), json(value))),
+        ),
+    }
+}
+
+/// The counterexample Core reports for `revision`.
+fn core_trace(
+    revision: &Revision,
+    compat_tlc: bool,
+    seed: i64,
+) -> Result<Json, Box<dyn std::error::Error>> {
+    let request = dive_api::CheckRequest {
+        file: revision.module.clone(),
+        config: Some(revision.config.clone()),
+        compat_tlc,
+        seed: Some(seed),
+        fp: Some(0),
+        workers: Some(1),
+        ..dive_api::CheckRequest::default()
+    };
+    let report = dive_api::check_file(&request)?.to_json();
+    let trace = &report["counterexample"]["trace"];
+    if trace.is_null() {
+        return Err(format!("no counterexample: {}", report["verdict"]).into());
+    }
+    Ok(json(trace))
+}
+
+/// A model that draws its initial value at start-up.
+const DRAWN: &str = "---- MODULE Drawn ----
+EXTENDS Naturals, TLC
+VARIABLE x
+Init == x = RandomElement(1..50)
+Next == x' = x
+Small == x < 1
+====
+";
+
+/// A model whose counterexample reaches 2^31: a behaviour with unbounded
+/// integers, an overflow under TLC's 32-bit ones.
+const WIDE: &str = "---- MODULE Wide ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 1073741824
+Next == x' = x + 1073741824
+Small == x < 2147483648
+====
+";
+
+/// `module` and its configuration in `folder`.
+fn model(folder: &Path, name: &str, text: &str) -> std::io::Result<Revision> {
+    let module = folder.join(format!("{name}.tla"));
+    let config = folder.join(format!("{name}.cfg"));
+    std::fs::write(&module, text)?;
+    std::fs::write(&config, "INIT Init\nNEXT Next\nINVARIANT Small\n")?;
+    Ok(Revision::new(module, config))
+}
+
+#[test]
+fn each_route_replays_core_counterexamples_in_its_profile() -> Checked {
+    let folder = scratch("profiles")?;
+    let drawn = model(&folder.0, "Drawn", DRAWN)?;
+    let wide = model(&folder.0, "Wide", WIDE)?;
+
+    // The engine, compiled, occupancy and symbolic-path routes: the TLC
+    // profile, seed 0, fingerprint 0.
+    let tlc = core_trace(&drawn, true, 0)?;
+    assert_eq!(symbolic::validate_trace(&drawn, &tlc, Replay::Tlc), Ok(()));
+
+    // Auto's Core counterexample: the default profile and Core's seed.
+    let seeded = core_trace(&drawn, false, 7)?;
+    assert_eq!(
+        symbolic::validate_trace(&drawn, &seeded, Replay::default_seeded(7)),
+        Ok(())
+    );
+
+    // Property proof and finite induction: the default profile, no seed.
+    let unbounded = core_trace(&wide, false, 0)?;
+    assert_eq!(
+        symbolic::validate_trace(&wide, &unbounded, Replay::Default),
+        Ok(())
+    );
+
+    // The profile is the route's: TLC's integers cannot replay that word.
+    let rejected = symbolic::validate_trace(&wide, &unbounded, Replay::Tlc);
+    assert!(rejected.is_err(), "{rejected:?}");
+
+    // Not a trace at all.
+    assert!(symbolic::validate_trace(&wide, &Json::Null, Replay::Default).is_err());
+    Ok(())
+}
