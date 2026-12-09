@@ -1,0 +1,553 @@
+# Slice R1: the property-proof dialect through the bind.
+#
+# Each entry is a property proof (kind `property`) whose model exercises one
+# group of PropertyModel's overrides; each refusing entry names one of its
+# refusals. The proof itself (support, certify, sweeps) is R2's.
+
+# Tuples, Cartesian products, tuple patterns, subset binders, BOOLEAN,
+# integer membership, a family of sets, a closed state predicate and the
+# state-level guards a property model reads as one Boolean.
+[[entry]]
+id = "property-fragment"
+kind = "property"
+revisions = [["Fragment.tla", "Fragment.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "TypeOK"
+[entry.files."Fragment.tla"]
+text = '''
+---- MODULE Fragment ----
+EXTENDS Integers
+VARIABLES p, s, b, c, f
+Pairs == {1, 2} \X {"a", "b"}
+TypeOK == /\ p \in Pairs
+          /\ s \in SUBSET {1, 2, 3}
+          /\ b \in BOOLEAN
+          /\ c \in 0..3
+          /\ f \in [{1, 2} -> BOOLEAN]
+Ready == b /\ c \in Nat
+Init == /\ p = <<1, "a">>
+        /\ s = {}
+        /\ b = FALSE
+        /\ c = 0
+        /\ f = [i \in {1, 2} |-> FALSE]
+Flip == /\ \E <<i, j>> \in Pairs : p' = <<i, j>>
+        /\ UNCHANGED <<s, b, c, f>>
+Pick == /\ s \in {t \in SUBSET {1, 2, 3} : 3 \notin t}
+        /\ \E t \in SUBSET {1, 2, 3} : s' = t
+        /\ UNCHANGED <<p, b, c, f>>
+Step == /\ (c < 2 \/ c < 3)
+        /\ c' = IF c = 3 THEN 0 ELSE c + 1
+        /\ UNCHANGED <<p, s, b, f>>
+Set(i) == /\ ~f[i]
+          /\ \A k \in {1, 2} : f[k] => b
+          /\ f' = [f EXCEPT ![i] = TRUE]
+          /\ UNCHANGED <<p, s, b, c>>
+Toggle == /\ \E k \in {1, 2} : f[k]
+          /\ b' = ~b
+          /\ UNCHANGED <<p, s, c, f>>
+Settle == /\ Ready
+          /\ f[1]
+          /\ b' = FALSE
+          /\ UNCHANGED <<p, s, c, f>>
+Next == Flip \/ Pick \/ Step \/ (\E i \in {1, 2} : Set(i)) \/ Toggle \/ Settle
+Safe == /\ c \in Int
+        /\ c \notin {7}
+        /\ <<{1}>> # <<{2}>>
+        /\ p \in Pairs
+        /\ (Ready \/ ~Ready)
+====
+'''
+[entry.files."Fragment.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe
+'''
+
+# Init chooses whole functions from the layout's own function spaces (the
+# symbolic Init), under the default TypeInvariant layout.
+[[entry]]
+id = "property-symbolic-init"
+kind = "property"
+revisions = [["SymbolicInit.tla", "SymbolicInit.cfg"]]
+[entry.options]
+property = "Safe"
+[entry.files."SymbolicInit.tla"]
+text = '''
+---- MODULE SymbolicInit ----
+VARIABLES f, g
+TypeInvariant == /\ f \in [{1, 2, 3} -> BOOLEAN]
+                 /\ g \in [{"x", "y"} -> {0, 1}]
+Init == /\ f \in [{1, 2, 3} -> BOOLEAN]
+        /\ g \in [{"x", "y"} -> {0, 1}]
+Next == \E i \in {1, 2, 3} : /\ f[i]
+                             /\ f' = [f EXCEPT ![i] = FALSE]
+                             /\ UNCHANGED g
+Safe == g["x"] \in {0, 1}
+====
+'''
+[entry.files."SymbolicInit.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe
+'''
+
+# Init functions enumerated one by one (a counter keeps the symbolic Init
+# off), with a codomain of subsets, and the counter recipes: a constant, an
+# increment and a reset.
+[[entry]]
+id = "property-init-choices"
+kind = "property"
+revisions = [["InitChoices.tla", "InitChoices.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "Layout"
+[entry.files."InitChoices.tla"]
+text = '''
+---- MODULE InitChoices ----
+EXTENDS Integers
+VARIABLES f, g, n
+Layout == /\ f \in [{1, 2} -> {0, 1, 2}]
+          /\ g \in [{"k"} -> SUBSET {1, 2}]
+Init == /\ f \in [{1, 2} -> {0, 1}]
+        /\ g \in [{"k"} -> SUBSET {1, 2}]
+        /\ n = 5
+Bump == /\ f[1] = 0
+        /\ f' = [f EXCEPT ![1] = 2]
+        /\ n' = n + 2
+        /\ UNCHANGED g
+Reset == /\ f[1] = 2
+         /\ f' = [f EXCEPT ![1] = 0]
+         /\ n' = 0
+         /\ UNCHANGED g
+Swap == /\ UNCHANGED <<f, n>>
+        /\ \E t \in SUBSET {1, 2} : g' = [g EXCEPT !["k"] = t]
+Next == Bump \/ Reset \/ Swap
+Safe == f[2] # 2
+====
+'''
+[entry.files."InitChoices.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe
+'''
+
+# The refusals of the dialect, one model each.
+[[entry]]
+id = "property-refuse-name"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Missing"
+type_invariant = "TypeOK"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+VARIABLE x
+TypeOK == x \in {0, 1}
+Init == x = 0
+Next == x' = x
+Safe == x \in {0, 1}
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe
+'''
+
+[[entry]]
+id = "property-refuse-layout"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "Nope"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+VARIABLE x
+TypeOK == x \in {0, 1}
+Init == x = 0
+Next == x' = x
+Safe == x \in {0, 1}
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe
+'''
+
+[[entry]]
+id = "property-refuse-counter-read"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "TypeOK"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+EXTENDS Naturals
+VARIABLES x, n
+TypeOK == x \in {0, 1}
+Init == x = 0 /\ n = 0
+Next == x' = x /\ n' = n + 1
+Safe == n >= 0
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe
+'''
+
+[[entry]]
+id = "property-refuse-counter-assignment"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "TypeOK"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+EXTENDS Naturals
+VARIABLES x, n
+TypeOK == x \in {0, 1}
+Init == x = 0 /\ n = 0
+Next == x' = x /\ n' = 2 * 3
+Safe == x \in {0, 1}
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe
+'''
+
+[[entry]]
+id = "property-refuse-counter-increment"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "TypeOK"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+EXTENDS Naturals
+VARIABLES x, n
+TypeOK == x \in {0, 1}
+Init == x = 0 /\ n = 0
+Next == x' = x /\ n' = 1 + n
+Safe == x \in {0, 1}
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe
+'''
+
+[[entry]]
+id = "property-refuse-counter-duplicate"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "TypeOK"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+EXTENDS Naturals
+VARIABLES x, n
+TypeOK == x \in {0, 1}
+Init == x = 0 /\ n = 0
+Next == x' = x /\ n' = 1 /\ n' = 2
+Safe == x \in {0, 1}
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe
+'''
+
+[[entry]]
+id = "property-refuse-integer-membership"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "TypeOK"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+EXTENDS Naturals
+VARIABLE x
+TypeOK == x \in {"a", "b"}
+Init == x = "a"
+Next == x' = x
+Safe == x \in Nat
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe
+'''
+
+[[entry]]
+id = "property-refuse-tuple-component"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "TypeOK"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+VARIABLE x
+TypeOK == x \in {0, 1}
+Init == x = 0
+Next == x' = x
+Safe == <<x = 0>> = <<TRUE>>
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe
+'''
+
+[[entry]]
+id = "property-refuse-tuple-domain"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "TypeOK"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+EXTENDS Naturals
+VARIABLE x
+TypeOK == x \in {0, 1}
+Init == x = 0
+Next == x' = x
+Safe == <<x, x>> \in (0..200) \X (0..200)
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe
+'''
+
+[[entry]]
+id = "property-refuse-family"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "TypeOK"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+VARIABLE s
+TypeOK == s \subseteq {1, 2}
+Init == s = {}
+Next == s' = s
+Safe == s \in {1, 2}
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe
+'''
+
+[[entry]]
+id = "property-refuse-powerset-alphabet"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "TypeOK"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+VARIABLE x
+TypeOK == x \in {0, 1}
+Init == x = 0
+Next == \E t \in SUBSET (SUBSET {1}) : x' = x
+Safe == x \in {0, 1}
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe
+'''
+
+[[entry]]
+id = "property-refuse-powerset-size"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "TypeOK"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+EXTENDS Naturals
+VARIABLE x
+TypeOK == x \in {0, 1}
+Init == x = 0
+Next == \E t \in SUBSET (1..13) : x' = x
+Safe == x \in {0, 1}
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe
+'''
+
+[[entry]]
+id = "property-refuse-init-codomain"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "TypeOK"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+VARIABLE f
+TypeOK == f \in [{1, 2} -> [{1} -> {0, 1}]]
+Init == f \in [{1, 2} -> [{1} -> {0, 1}]]
+Next == f' = f
+Safe == f[1][1] \in {0, 1}
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe
+'''
+
+[[entry]]
+id = "property-refuse-init-budget"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "TypeOK"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+EXTENDS Naturals
+VARIABLE f
+TypeOK == f \in [1..17 -> {0, 1, 2}]
+Init == f \in [1..17 -> {0, 1}]
+Next == f' = f
+Safe == f[1] \in {0, 1, 2}
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe
+'''
+
+[[entry]]
+id = "property-refuse-tuple-mixed"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "TypeOK"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+VARIABLE x
+TypeOK == x \in {0, 1}
+Init == x = 0
+Next == \E <<i, j>> \in {0, 1} \X {0, 1}, k \in {0, 1} : x' = k
+Safe == x \in {0, 1}
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe
+'''
+
+[[entry]]
+id = "property-refuse-tuple-binder"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "TypeOK"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+VARIABLE x
+TypeOK == x \in {0, 1}
+Init == x = 0
+Next == \E <<i, j>> \in [{0} -> {0, 1}] : x' = x
+Safe == x \in {0, 1}
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe
+'''
+
+[[entry]]
+id = "property-refuse-tuple-arity"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "TypeOK"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+VARIABLE x
+TypeOK == x \in {0, 1}
+Init == x = 0
+Next == \E <<i, j>> \in {0, 1} : x' = i
+Safe == x \in {0, 1}
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe
+'''
