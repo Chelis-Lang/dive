@@ -1,0 +1,28 @@
+# Slice K7b: `--strategy symbolic` end to end.
+#
+# A two-state counter whose files carry a VIEW configuration beside the one
+# the probe checks. rows/K7.toml runs the checker on view.cfg, which the
+# exporter refuses before any engine work.
+[[entry]]
+id = "frontend-view"
+kind = "source"
+revisions = [["Flag.tla", "Flag.cfg"]]
+[entry.files."Flag.tla"]
+text = """---- MODULE Flag ----
+VARIABLE x
+TypeInvariant == x \\in {0, 1}
+Init == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE 0
+====
+"""
+[entry.files."Flag.cfg"]
+text = """INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+"""
+[entry.files."view.cfg"]
+text = """INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+VIEW x
+"""

@@ -20,19 +20,19 @@ const IN_MEMORY: &str = "in-memory check";
 /// prints each as one line of JSON ([`Row::dumps`]). An engine refusal,
 /// stop or failure is a row too, and the outcome carries its status.
 ///
-/// Until the port of the engine lands (ADR 0168), every strategy ends as
-/// [`Status::Unsupported`] with a row that names the part not ported.
+/// Until the port of the engine lands (ADR 0168), a strategy not ported yet
+/// ends as [`Status::Unsupported`] with a row that names the part not ported.
 ///
 /// ```
 /// use dive_api::symbolic::{self, CheckRequest, Outcome, Status, Strategy};
 ///
-/// let request = CheckRequest::new("Spec.tla".into(), "Spec.cfg".into(), Strategy::Symbolic);
+/// let request = CheckRequest::new("Spec.tla".into(), "Spec.cfg".into(), Strategy::occupancy(None));
 /// let mut printed = Vec::new();
 /// let outcome = symbolic::check(&request, &mut |row| printed.extend(row.dumps()))?;
 /// assert_eq!(outcome, Outcome::Done(Status::Unsupported));
 /// assert_eq!(
 ///     printed,
-///     [r#"{"verdict": "unsupported", "reason": "not ported to the Rust engine: symbolic strategy"}"#]
+///     [r#"{"verdict": "unsupported", "reason": "not ported to the Rust engine: occupancy"}"#]
 /// );
 /// # Ok::<(), symbolic::UsageError>(())
 /// ```

@@ -18,46 +18,18 @@ use dive_symbolic::{Error, Limits, StopReason};
 use super::request::Budget;
 
 /// The area the refusal names until the memory budget is ported.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the strategy files call this from K7 on (ADR 0168)"
-    )
-)]
 const AREA: &str = "memory budget";
 
 /// The stop reason of a deadline, as the Python worker words it.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the strategy files call this from K7 on (ADR 0168)"
-    )
-)]
 pub(super) const TIME_LIMIT: &str = "time limit";
 
 /// The limits of one check and why it stopped.
 #[derive(Debug)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the strategy files call this from K7 on (ADR 0168)"
-    )
-)]
 pub(super) struct Watch {
     limits: Limits,
     timed_out: Arc<AtomicBool>,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the strategy files call this from K7 on (ADR 0168)"
-    )
-)]
 impl Watch {
     /// The limits to run the engine under.
     pub(super) fn limits(&self) -> &Limits {
@@ -88,13 +60,6 @@ impl Watch {
 ///
 /// A refusal naming the memory budget when `max_memory` is set, until slice
 /// X1 lands.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the strategy files call this from K7 on (ADR 0168)"
-    )
-)]
 pub(super) fn limits(budget: &Budget) -> Result<Watch, Error> {
     if budget.max_memory.is_some() {
         return Err(Error::not_ported(AREA));
