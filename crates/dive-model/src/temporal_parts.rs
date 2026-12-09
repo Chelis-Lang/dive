@@ -36,20 +36,31 @@ impl Model {
         Ok(true)
     }
 
-    /// Whether `reported` is an initial state and
-    /// [`Self::temporal_state_parts_total`] holds on every initial state.
+    /// Whether a Next error on the initial state `reported` is what TLC
+    /// reports under this model's temporal properties.
     ///
     /// TLC evaluates the tableau's state predicates on all initial states
-    /// before it evaluates Next on any of them. The initial predicate is
-    /// enumerated again here, so `false` is also the answer when it has
-    /// effects, leaves a variable unassigned or fails.
+    /// before it evaluates Next on any of them, and it finishes each earlier
+    /// initial state, temporal checks on its row included, before it reaches a
+    /// later one. So `reported` must be the first initial state the
+    /// constraints admit, in the order Init enumerates them, and
+    /// [`Self::temporal_state_parts_total`] must hold on every admitted
+    /// initial state. The properties must also have no shape TLC rejects
+    /// before it computes a state.
+    ///
+    /// The initial predicate is enumerated again here, so `false` is also the
+    /// answer when it has effects, leaves a variable unassigned, fails, or
+    /// yields more than [`INITIAL_STATE_LIMIT`] states. `poll` runs once per
+    /// state and may interrupt.
     ///
     /// # Errors
-    /// As [`Self::temporal_state_parts_total`].
-    pub fn temporal_state_parts_total_on_initial_states(
+    /// As [`Self::temporal_state_parts_total`], or `poll`'s error.
+    pub fn first_initial_next_error_precedes_temporal_errors(
         &self,
         reported: &Arc<[Option<Value>]>,
+        poll: &mut dyn FnMut() -> Result<(), EvalError>,
     ) -> Result<bool, EvalError> {
+        use dive_eval::next::Flow;
         for action in &self.init_actions {
             if self
                 .ir
@@ -62,27 +73,51 @@ impl Model {
                 return Ok(false);
             }
         }
+        for property in self.temporals.iter().chain(&self.implied_temporals) {
+            let pred = &property.pred;
+            if !startup_admits(self, &pred.scope, pred.expr, 64)? {
+                return Ok(false);
+            }
+        }
         let mut total = true;
-        let mut found = false;
+        let mut admitted = 0_usize;
+        let mut generated = 0_usize;
         let mut failure = None;
+        let mut visit = |state: &Arc<[Option<Value>]>| -> Result<bool, EvalError> {
+            poll()?;
+            let st = dive_eval::St::state(state.clone());
+            for constraint in &self.constraints {
+                let pred = &constraint.pred;
+                match evaluated(self.evaluator.eval_scoped(&pred.scope, pred.expr, &st))? {
+                    Some(Value::Bool(true)) => {}
+                    // TLC neither queues nor checks a state outside the model.
+                    Some(Value::Bool(false)) => return Ok(true),
+                    _ => return Ok(false),
+                }
+            }
+            admitted += 1;
+            if admitted == 1 && state != reported {
+                return Ok(false);
+            }
+            self.temporal_state_parts_total(state)
+        };
         let outcome = self
             .evaluator
             .init_states(&self.init_actions, &mut |candidate| {
-                if !candidate.complete() {
+                generated += 1;
+                if generated > INITIAL_STATE_LIMIT || !candidate.complete() {
                     total = false;
-                    return dive_eval::next::Flow::Stop;
+                    return Flow::Stop;
                 }
-                let state: Arc<[Option<Value>]> = candidate.state.into();
-                found |= state == *reported;
-                match self.temporal_state_parts_total(&state) {
-                    Ok(true) => dive_eval::next::Flow::Continue,
+                match visit(&candidate.state.into()) {
+                    Ok(true) => Flow::Continue,
                     Ok(false) => {
                         total = false;
-                        dive_eval::next::Flow::Stop
+                        Flow::Stop
                     }
                     Err(error) => {
                         failure = Some(error);
-                        dive_eval::next::Flow::Stop
+                        Flow::Stop
                     }
                 }
             });
@@ -90,7 +125,7 @@ impl Model {
             return Err(error);
         }
         match outcome {
-            Ok(_) => Ok(total && found),
+            Ok(_) => Ok(total && admitted > 0),
             Err(failure)
                 if matches!(
                     failure.error.class(),
@@ -104,16 +139,114 @@ impl Model {
     }
 }
 
+/// The most initial states
+/// [`Model::first_initial_next_error_precedes_temporal_errors`] enumerates.
+pub const INITIAL_STATE_LIMIT: usize = 65_536;
+
+/// An evaluation result with ordinary evaluation failures as `None`.
+fn evaluated(result: Result<Value, EvalError>) -> Result<Option<Value>, EvalError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if matches!(error.class(), ErrorClass::Eval | ErrorClass::Unsupported) => {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether `expression` has none of the shapes TLC rejects while it builds
+/// the liveness checker, before any state exists: a constant-level operand of
+/// a temporal operator or Boolean connective that fails or is not a Boolean,
+/// and `<=>` between temporal formulas. Fairness is not entered. This is not
+/// the whole of TLC's start-up check.
+fn startup_admits(
+    model: &Model,
+    scope: &dive_eval::Scope,
+    expression: dive_ir::ExprId,
+    fuel: u32,
+) -> Result<bool, EvalError> {
+    let Some(fuel) = fuel.checked_sub(1) else {
+        return Ok(false);
+    };
+    if model.ir.node(expression).level == dive_ir::Level::Constant {
+        let constant = model
+            .evaluator
+            .eval_scoped(scope, expression, &dive_eval::St::constant());
+        return Ok(matches!(evaluated(constant)?, Some(Value::Bool(_))));
+    }
+    let expr = model.ir.expr(expression);
+    let children: Vec<dive_ir::ExprId> = match expr {
+        dive_ir::Expr::Def(definition)
+        | dive_ir::Expr::Apply {
+            callee: dive_ir::OpRef::Def(definition),
+            ..
+        } => {
+            let Some(body) = plain_body(model, *definition, expr) else {
+                // An operator with arguments is a state predicate to TLC.
+                return Ok(true);
+            };
+            vec![body]
+        }
+        dive_ir::Expr::Equiv(left, right) => {
+            if [left, right]
+                .iter()
+                .any(|side| model.ir.node(**side).level == dive_ir::Level::Temporal)
+            {
+                return Ok(false);
+            }
+            vec![*left, *right]
+        }
+        dive_ir::Expr::If { cond, then, other } => vec![*cond, *then, *other],
+        dive_ir::Expr::Junction { .. }
+        | dive_ir::Expr::Not(_)
+        | dive_ir::Expr::Implies(..)
+        | dive_ir::Expr::Always(_)
+        | dive_ir::Expr::Eventually(_)
+        | dive_ir::Expr::LeadsTo(..) => expr.children(),
+        _ => return Ok(true),
+    };
+    for child in children {
+        if !startup_admits(model, scope, child, fuel)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The body of a definition referenced without arguments, unless it is
+/// redirected, overridden, recursive or a standard operator.
+fn plain_body(
+    model: &Model,
+    definition: dive_ir::DefId,
+    reference: &dive_ir::Expr,
+) -> Option<dive_ir::ExprId> {
+    if let dive_ir::Expr::Apply { args, .. } = reference
+        && !args.is_empty()
+    {
+        return None;
+    }
+    if model.evaluator.redirected(definition) != definition
+        || model.evaluator.is_value_override(definition)
+    {
+        return None;
+    }
+    let definition = model.ir.def(definition);
+    (definition.params.is_empty() && !definition.recursive && definition.std.is_none())
+        .then_some(definition.body)
+}
+
 /// Whether every state-level part of the temporal formula `expression`
 /// evaluates to a Boolean on `state`; TLC stops on any other value too.
-/// Action-level parts are evaluated by TLC only after Next and are skipped.
-/// An unrecognised temporal shape is not total.
+/// An unrecognised temporal shape is not total, and neither is an action
+/// outside the forms below: TLC rejects it.
 ///
 /// `outer` holds while only definitions and Boolean connectives enclose
 /// `expression`. There TLC splits `[]<>p` and `<>[]p` with a non-temporal `p`
 /// off the tableau and evaluates `p` only when it checks a component, after
-/// Next, so such a `p` is skipped as well. The same holds for `WF` and `SF`,
-/// subscript included, alone or under a quantifier bounded by constant sets.
+/// Next, so such a `p`, state predicate or action, is skipped as well. The
+/// same holds for `WF` and `SF`, subscript included, alone or under a
+/// quantifier bounded by constant sets. `[][]F` is `[]F`, and `F ~> G` with a
+/// constant `FALSE` for `F` is `TRUE` to TLC.
 fn state_parts_total(
     model: &Model,
     scope: &dive_eval::Scope,
@@ -140,7 +273,7 @@ fn state_parts_total(
                 Err(error) => Err(error),
             };
         }
-        dive_ir::Level::Action => return Ok(true),
+        dive_ir::Level::Action => return Ok(false),
         dive_ir::Level::Temporal => {}
     }
     let expr = model.ir.expr(expression);
@@ -153,8 +286,24 @@ fn state_parts_total(
     {
         return Ok(true);
     }
-    if outer && fairness(model, expression) {
+    if outer && fairness(model, expression, fuel) {
         return Ok(true);
+    }
+    if outer
+        && let dive_ir::Expr::Always(inner) = expr
+        && matches!(model.ir.expr(*inner), dive_ir::Expr::Always(_))
+    {
+        return state_parts_total(model, scope, *inner, state, outer, fuel);
+    }
+    if let dive_ir::Expr::LeadsTo(from, _) = expr
+        && model.ir.node(*from).level == dive_ir::Level::Constant
+    {
+        let from = model
+            .evaluator
+            .eval_scoped(scope, *from, &dive_eval::St::constant());
+        if evaluated(from)? == Some(Value::Bool(false)) {
+            return Ok(true);
+        }
     }
     let outer = outer
         && !matches!(
@@ -183,16 +332,10 @@ fn state_parts_total(
         _ => return Ok(false),
     };
     if let Some(definition) = definition {
-        if model.evaluator.redirected(definition) != definition
-            || model.evaluator.is_value_override(definition)
-        {
+        let Some(body) = plain_body(model, definition, expr) else {
             return Ok(false);
-        }
-        let definition = model.ir.def(definition);
-        if !definition.params.is_empty() || definition.recursive || definition.std.is_some() {
-            return Ok(false);
-        }
-        return state_parts_total(model, scope, definition.body, state, outer, fuel);
+        };
+        return state_parts_total(model, scope, body, state, outer, fuel);
     }
     for child in expr.children() {
         if !state_parts_total(model, scope, child, state, outer, fuel)? {
@@ -202,8 +345,12 @@ fn state_parts_total(
     Ok(true)
 }
 
-/// `WF`/`SF`, or one under quantifiers whose bounds are constant sets.
-fn fairness(model: &Model, expression: dive_ir::ExprId) -> bool {
+/// `WF`/`SF`, or one under quantifiers whose bounds are constant sets,
+/// directly or through a definition.
+fn fairness(model: &Model, expression: dive_ir::ExprId, fuel: u32) -> bool {
+    let Some(fuel) = fuel.checked_sub(1) else {
+        return false;
+    };
     match model.ir.expr(expression) {
         dive_ir::Expr::Wf { .. } | dive_ir::Expr::Sf { .. } => true,
         dive_ir::Expr::Quant {
@@ -215,7 +362,22 @@ fn fairness(model: &Model, expression: dive_ir::ExprId) -> bool {
                 bound
                     .domain
                     .is_some_and(|domain| model.ir.node(domain).level == dive_ir::Level::Constant)
-            }) && fairness(model, *body)
+            }) && fairness(model, *body, fuel)
+        }
+        dive_ir::Expr::Def(definition)
+        | dive_ir::Expr::Apply {
+            callee: dive_ir::OpRef::Def(definition),
+            ..
+        } => {
+            if model.evaluator.redirected(*definition) != *definition
+                || model.evaluator.is_value_override(*definition)
+            {
+                return false;
+            }
+            let definition = model.ir.def(*definition);
+            !definition.recursive
+                && definition.std.is_none()
+                && fairness(model, definition.body, fuel)
         }
         _ => false,
     }

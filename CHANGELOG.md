@@ -19,6 +19,7 @@ are in git history.
   - With one worker, dive refused a model whose `Next` divides by zero or fails an `Assert` while its fairness condition would also fail. Every worker count now reports the `Next` error (2179, exit 255; 2132, exit 14).
   - `dive validate-trace` confirms such a first-state `Next` error under the temporal configuration, where it refused before.
   - When a state predicate of a property fails, or is not a Boolean, on an initial state, TLC reports that first. dive reported the `Next` error; it now refuses by name at every worker count.
+  - With several initial states, a `Next` error under a temporal property is reported only on the first one. On a later one dive refuses by name: TLC finishes the earlier states first and may report a temporal error from their rows.
 
 ### Performance
 

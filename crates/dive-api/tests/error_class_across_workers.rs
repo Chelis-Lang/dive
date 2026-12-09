@@ -225,6 +225,8 @@ fn a_next_error_is_neither_reported_nor_valid_when_a_property_predicate_fails_on
             "[]<>((1 \\div x) = 1)",
             "<>[]((1 \\div x) = 1)",
             "[]<>((1 \\div x) = 1) => <>(x = 1)",
+            "[]([]<>((1 \\div x) = 1))",
+            "FALSE ~> (x + 1)",
         ] {
             write(live);
             let one = same_at(&file, tlc, &WIDTHS);
@@ -239,7 +241,15 @@ fn a_next_error_is_neither_reported_nor_valid_when_a_property_predicate_fails_on
         for live in [
             "<>((1 \\div x) = 1)",
             "((1 \\div x) = 1) ~> (x = 1)",
-            "[]([]<>((1 \\div x) = 1))",
+            "<>([]<>((1 \\div x) = 1))",
+            // Shapes TLC rejects before it computes a state.
+            "<>(x = 5 /\\ 1 \\div 0 = 1)",
+            "[]<>(1 \\div 0 = 1)",
+            "[]<>(7)",
+            "<>((x = 5) => (1 \\div 0 = 1))",
+            "<>(IF x = 5 THEN 1 \\div 0 = 1 ELSE FALSE)",
+            "([]<>(x + 1)) <=> <>(x = 5)",
+            "<><<Next>>_x",
         ] {
             write(live);
             let one = same_at(&file, tlc, &WIDTHS);
@@ -274,9 +284,19 @@ fn a_next_error_behind_a_failing_initial_tableau_predicate_is_refused_at_every_w
         ("TableauInitNextError", 1000),
         ("TwoInitTableauError", 1000),
         ("TableauNonBooleanNext", 2102),
+        // TLC's error here is a temporal one on an earlier initial state.
+        ("LaterInitSuccessorError", 2179),
+        ("LaterInitFairnessError", 2179),
+        ("LaterInitFiftyStates", 2179),
     ] {
         let file = corpus(name);
-        assert_eq!(golden(name)["result"]["error_codes"][0], code, "{name}");
+        let codes = &golden(name)["result"]["error_codes"];
+        assert!(
+            codes
+                .as_array()
+                .is_some_and(|codes| codes.iter().any(|found| *found == code)),
+            "{name}: {codes}"
+        );
         for tlc in [false, true] {
             let one = same_at(&file, tlc, &WIDTHS);
             assert_refusal(&one, &file);
@@ -301,6 +321,7 @@ fn a_next_error_on_an_initial_state_keeps_tlcs_result_when_no_tableau_predicate_
         "FairSubscriptNext",
         "TwoInitNext",
         "RepeatedInitNext",
+        "ConstraintFirstInitNext",
     ] {
         let file = corpus(name);
         let golden = golden(name);
@@ -324,7 +345,182 @@ fn a_next_error_on_an_initial_state_keeps_tlcs_result_when_no_tableau_predicate_
                 "{name}"
             );
             assert_eq!(statistics["depth"], counts["depth"], "{name}");
-            assert_eq!(validation(&file, tlc, &one["trace"]), "valid", "{name}");
+            let result = validation(&file, tlc, &one["trace"]);
+            if name == "ConstraintFirstInitNext" {
+                // The validator does not replay a constrained temporal model.
+                assert!(result.starts_with("unsupported"), "{name}: {result}");
+            } else {
+                assert_eq!(result, "valid", "{name}");
+            }
         }
     }
+}
+
+/// With one worker TLC finishes an earlier initial state, every temporal
+/// check on its row included, before it evaluates Next on a later one. dive
+/// does not model those rows: a Next error on a later initial state is refused
+/// at every worker count, and a word claiming it is never valid.
+#[test]
+fn a_next_error_on_a_later_initial_state_is_refused_and_never_valid() {
+    const NEXT: &str = "x' = IF x = 1 THEN 3 ELSE 1 \\div 0";
+    // (Init, Next, fairness conjunct of Spec, Live)
+    let shapes: [(&str, &str, &str, &str); 23] = [
+        ("x \\in {1, 2}", NEXT, "", "<>(1 \\div (x - 3) = 1)"),
+        ("x \\in {1, 2}", NEXT, "", "<>(IF x = 3 THEN 7 ELSE FALSE)"),
+        ("x \\in {1, 2}", NEXT, "", "[]<><<x' = 1 \\div (x - 1)>>_x"),
+        (
+            "x \\in {1, 2}",
+            NEXT,
+            " /\\ SF_x(x' = 1 \\div (x - 1) /\\ Next)",
+            "<>(x = 5)",
+        ),
+        (
+            "x \\in {1, 2}",
+            NEXT,
+            " /\\ WF_x(x' = 1 \\div (x - 1) /\\ Next)",
+            "<>(x = 5)",
+        ),
+        ("x \\in {1, 2}", NEXT, "", "WF_<<1 \\div (x - 1)>>(Next)"),
+        (
+            "x \\in {1, 2}",
+            NEXT,
+            " /\\ WF_<<1 \\div (x - 1)>>(Next)",
+            "<>(x = 5)",
+        ),
+        ("x \\in {1, 2}", NEXT, "", "[]<>(1 \\div (x - 1) = 1)"),
+        ("x \\in {1, 2}", NEXT, "", "<>[](1 \\div (x - 1) = 1)"),
+        (
+            "x \\in {1, 2}",
+            NEXT,
+            "",
+            "[]<>(IF x = 1 THEN 7 ELSE FALSE)",
+        ),
+        ("x \\in {1, 2}", NEXT, "", "[]<>(1 \\div (x - 3) = 1)"),
+        (
+            "x \\in {1, 2}",
+            NEXT,
+            " /\\ \\A i \\in {1, 2} : WF_x(x' = i \\div (x - 1) /\\ Next)",
+            "<>(x = 5)",
+        ),
+        ("x \\in {1, 2}", NEXT, " /\\ WF_x(Next)", "<>(x = 5)"),
+        ("x \\in {1, 2}", NEXT, "", "[]<><<Next>>_x"),
+        (
+            "x \\in {1, 2}",
+            NEXT,
+            "",
+            "(x = 1) ~> (1 \\div (x - 3) = 1)",
+        ),
+        (
+            "x \\in {1, 2}",
+            "x' = IF x = 2 THEN 1 \\div 0 ELSE IF x = 1 THEN 3 ELSE 4",
+            "",
+            "<>(1 \\div (x - 4) = 1)",
+        ),
+        (
+            "x \\in {1, 2}",
+            NEXT,
+            " /\\ WF_x(x' = 1 \\div (x - 1))",
+            "<>(x = 5)",
+        ),
+        (
+            "x \\in {1, 2}",
+            "x' = IF x = 1 THEN 1 ELSE 1 \\div 0",
+            "",
+            "<>(1 \\div (x - 3) = 1)",
+        ),
+        ("x \\in {1, 2}", NEXT, "", "<><<x' = 1 \\div (x - 1)>>_x"),
+        (
+            "x \\in {1, 2}",
+            NEXT,
+            "",
+            "[]<>(ENABLED (x' = 1 \\div (x - 1)))",
+        ),
+        ("x \\in {1, 2}", NEXT, "", "<>(x = 5)"),
+        (
+            "x \\in {0, 1}",
+            "x' = IF x = 0 THEN 7 ELSE 1 \\div (x - 1)",
+            "",
+            "<>([i \\in 0..1 |-> FALSE][x])",
+        ),
+        (
+            "x \\in 0..49",
+            "x' = IF x = 49 THEN 1 \\div 0 ELSE x + 100",
+            "",
+            "<>(1 \\div (x - 120) = 1)",
+        ),
+    ];
+    let scratch = std::env::temp_dir().join(format!("dive-later-init-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).expect("temporary source directory");
+    let file = scratch.join("LaterInit.tla");
+    std::fs::write(
+        file.with_extension("cfg"),
+        "SPECIFICATION Spec\nPROPERTY Live\nCHECK_DEADLOCK FALSE\n",
+    )
+    .expect("configuration");
+    let write = |init: &str, next: &str, fair: &str, live: &str| {
+        std::fs::write(
+            &file,
+            format!(
+                "---- MODULE LaterInit ----\nEXTENDS Naturals\nVARIABLE x\nNext == {next}\nInit == {init}\nSpec == Init /\\ [][Next]_x{fair}\nLive == {live}\n====\n"
+            ),
+        )
+        .expect("source");
+    };
+    for (init, next, fair, live) in shapes {
+        // The state on which Next fails, as the only initial state: an honest
+        // word for the same Next expression at the same source position.
+        let failing = match init {
+            "x \\in {0, 1}" => "x = 1",
+            "x \\in 0..49" => "x = 49",
+            _ => "x = 2",
+        };
+        for tlc in [false, true] {
+            write(failing, next, "", "<>(x = 5)");
+            let honest = observed(&file, tlc, 1);
+            assert_eq!(honest["tlc"]["code"], 2179, "{next}: {honest}");
+            assert_eq!(validation(&file, tlc, &honest["trace"]), "valid");
+            write(init, next, fair, live);
+            let one = same_at(&file, tlc, &WIDTHS);
+            assert_refusal(&one, &file);
+            let result = validation(&file, tlc, &honest["trace"]);
+            assert!(result.starts_with("unsupported"), "{live}: {result}");
+        }
+    }
+    std::fs::remove_dir_all(scratch).expect("remove temporary source inputs");
+}
+
+/// The validator enumerates Init again to find the first initial state. It
+/// stops at a fixed number of states and answers `unsupported` beyond it.
+#[test]
+fn the_validator_bounds_its_initial_state_enumeration() {
+    let scratch = std::env::temp_dir().join(format!("dive-init-bound-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).expect("temporary source directory");
+    let file = scratch.join("InitBound.tla");
+    std::fs::write(
+        file.with_extension("cfg"),
+        "SPECIFICATION Spec\nPROPERTY Live\nCHECK_DEADLOCK FALSE\n",
+    )
+    .expect("configuration");
+    let write = |init: &str| {
+        std::fs::write(
+            &file,
+            format!(
+                "---- MODULE InitBound ----\nEXTENDS Naturals\nVARIABLE x\nNext == x' = 1 \\div x\nInit == {init}\nSpec == Init /\\ [][Next]_x\nLive == <>(x = 5)\n====\n"
+            ),
+        )
+        .expect("source");
+    };
+    write("x = 0");
+    let honest = observed(&file, false, 1);
+    assert_eq!(validation(&file, false, &honest["trace"]), "valid");
+    write("x \\in 0..10000000");
+    let started = std::time::Instant::now();
+    let result = validation(&file, false, &honest["trace"]);
+    assert!(result.starts_with("unsupported"), "{result}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(30),
+        "{:?}",
+        started.elapsed()
+    );
+    std::fs::remove_dir_all(scratch).expect("remove temporary source inputs");
 }

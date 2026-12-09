@@ -154,15 +154,18 @@ pub(crate) fn replay(
     })
 }
 
-/// Admits a Next error on an initial state of a temporal model to the
+/// Admits a Next error on the first initial state of a temporal model to the
 /// ordinary Next replay, or says why not (`Some`).
 ///
-/// TLC reports an `EvalException` raised by Next on the first source itself:
-/// the fairness row it still processes afterwards cannot replace that primary
-/// (the `RowDifferentPrimary`, `DivRow` and `AssertNext` goldens of the
-/// `fairness-primary` corpus). Only temporal work before Next could: the
-/// tableau's state predicates on the initial states. Every state-level part of
-/// every temporal formula must therefore evaluate on each of them.
+/// TLC reports an `EvalException` raised by Next on the first initial state
+/// itself: the fairness row it still processes afterwards cannot replace that
+/// primary (the `RowDifferentPrimary`, `DivRow` and `AssertNext` goldens of
+/// the `fairness-primary` corpus). Temporal work TLC does earlier could: the
+/// tableau's state predicates on every initial state, and every temporal check
+/// on the row of an initial state it processes before the claimed one. So the
+/// claimed state must be the first initial state and each state-level part of
+/// each temporal formula must evaluate to a Boolean on every initial state
+/// (`Model::first_initial_next_error_precedes_temporal_errors`).
 pub(crate) fn first_source(
     model: &Model,
     claimed: &State,
@@ -199,12 +202,10 @@ pub(crate) fn first_source(
             return refuse("temporal Next prefix has effects or dynamic scopes");
         }
     }
-    if let Some(control) = control {
-        control.check().map_err(EvalError::interrupted)?;
-    }
-    if !model.temporal_state_parts_total_on_initial_states(claimed)? {
+    let mut poll = || control.map_or(Ok(()), |c| c.check().map_err(EvalError::interrupted));
+    if !model.first_initial_next_error_precedes_temporal_errors(claimed, &mut poll)? {
         return refuse(
-            "temporal first-source Next error: a state predicate of a temporal formula is not proved total on every initial state",
+            "temporal first-source Next error: the claimed state is not the first initial state, or a state predicate of a temporal formula is not proved total on every initial state",
         );
     }
     Ok(None)

@@ -20,8 +20,13 @@ In `RowBehindTableauError`, `TableauInitNextError`, `TwoInitTableauError` and
 `TableauNonBooleanNext` a state predicate of the property fails, or is not a
 Boolean, on an initial state; TLC reports that first (GENERAL 1000 or 2102) and
 dive refuses by name at every worker count. `QuantifiedFairNext`,
-`FairSubscriptNext`, `TwoInitNext` and `RepeatedInitNext` hold the parts TLC
-does not evaluate before Next: there the Next error (2179) is the result.
+`FairSubscriptNext`, `TwoInitNext`, `RepeatedInitNext` and
+`ConstraintFirstInitNext` hold the parts TLC does not evaluate before Next on
+the first initial state: there the Next error (2179) is the result. In
+`LaterInitSuccessorError`, `LaterInitFairnessError` and `LaterInitFiftyStates`
+Next fails on a later initial state and TLC reports a temporal error from an
+earlier one's row; dive refuses a Next error on any initial state but the
+first.
 `RowCandidateBeforeTemporal` stays a named refusal.
 
 `MinChooseOtherFair` contains harmless unrelated fairness, while `MinChoosePlain`

@@ -76,14 +76,16 @@ pub fn refuse_unproved_temporal_next_error(model: &Model, result: &mut CheckResu
     true
 }
 
-/// Refuses a Next error on an initial state unless every state predicate of
-/// the temporal properties is proved to evaluate on every initial state.
+/// Refuses a Next error on an initial state unless it is the first initial
+/// state and every state predicate of the temporal properties is proved to
+/// evaluate on every initial state.
 ///
 /// TLC evaluates the tableau's state predicates on an initial state before it
 /// evaluates Next on any of them, so a failing predicate is its primary error
 /// (GENERAL 1000, or 2102 for a non-Boolean value) and the Next error is never
-/// reached. The refusal holds at every
-/// worker count; a total property leaves the result unchanged.
+/// reached. TLC also finishes an earlier initial state, temporal checks on its
+/// row included, before a later one, so only the first is admitted. The
+/// refusal holds at every worker count.
 ///
 /// ```no_run
 /// # fn stopped(model: &dive_model::Model, result: &mut dive_runtime::CheckResult) {
@@ -122,7 +124,7 @@ pub fn refuse_next_error_behind_initial_tableau_error(
     let complete = first.partial.is_none() && state.len() == result.var_names.len();
     if complete
         && matches!(
-            model.temporal_state_parts_total_on_initial_states(&state),
+            model.first_initial_next_error_precedes_temporal_errors(&state, &mut || Ok(())),
             Ok(true)
         )
     {
@@ -130,7 +132,7 @@ pub fn refuse_next_error_behind_initial_tableau_error(
     }
     let observed = format!("Observed {site:?} evaluation error: {}", cause.tool_text());
     result.verdict = Verdict::Unsupported {
-        feature: "a Next error on an initial state where the state predicates of the temporal properties are not proved to evaluate on every initial state (TLC reports a predicate's error first)".into(),
+        feature: "a Next error on an initial state that is not the first one, or where the state predicates of the temporal properties are not proved to evaluate on every initial state (TLC reports a temporal error first)".into(),
     };
     result.tlc_prints_stats = false;
     result.counterexample = None;

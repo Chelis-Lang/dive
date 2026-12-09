@@ -85,26 +85,41 @@ first source event disables the producer's optional lane. Later rows or multiple
 initial emissions cannot borrow a skipped predecessor's temporal-row authority;
 they require a future extension that reconstructs every earlier row.
 
-A `Next` error the producer reports on an initial state is validated by the
-ordinary Next replay under the temporal configuration, once the validator has
-shown that the source is an initial state and that every state-level part of
-every temporal formula evaluates to a Boolean on every initial state. TLC
-evaluates the tableau's state predicates on the initial states before `Next`,
-so a word whose predicate fails on one of them is refused, not valid. The `RowDifferentPrimary`, `DivRow` and
-`AssertNext` goldens of the `fairness-primary` corpus pin TLC's result.
+A `Next` error the producer reports on the first initial state is validated by
+the ordinary Next replay under the temporal configuration, once the validator
+has shown that the source is the first initial state in Init's enumeration
+order and that every state-level part of every temporal formula evaluates to a
+Boolean on every initial state. TLC evaluates the tableau's state predicates
+on the initial states before `Next`, so a word whose predicate fails on one of
+them is refused, not valid. With one worker TLC also finishes an earlier
+initial state, every temporal check on its row included, before it evaluates
+`Next` on a later one. dive does not model those rows, so a `Next` error on a
+later initial state is refused as well (the `LaterInitSuccessorError`,
+`LaterInitFairnessError` and `LaterInitFiftyStates` goldens). The
+`RowDifferentPrimary`, `DivRow` and `AssertNext` goldens of the
+`fairness-primary` corpus pin TLC's result.
 
 The checker applies the same test
-(`Model::temporal_state_parts_total_on_initial_states`) before it reports a
-`Next` error on an initial state, at every worker count: when a state-level
-part does not evaluate to a Boolean on some initial state, the result is a
-named refusal. TLC reports the predicate's error there (GENERAL 1000, or 2102
-for a value that is not a Boolean; the `RowBehindTableauError`,
-`TableauInitNextError`, `TwoInitTableauError` and `TableauNonBooleanNext`
-goldens). Where only definitions and Boolean connectives enclose them, the
-test skips `p` in `[]<>p` and `<>[]p`, and `WF`/`SF` with their subscripts,
-alone or under a quantifier bounded by constant sets: TLC splits those off the
-tableau and evaluates them after `Next` (the `QuantifiedFairNext` and
-`FairSubscriptNext` goldens).
+(`Model::first_initial_next_error_precedes_temporal_errors`) before it reports
+a `Next` error on an initial state, at every worker count, and answers with a
+named refusal when it fails. The test has these parts:
+
+- Initial states outside a `CONSTRAINT` are skipped, as TLC neither queues nor
+  checks them (the `ConstraintFirstInitNext` golden). Init is enumerated again
+  for the test, up to 65,536 states.
+- A state-level part that does not evaluate to a Boolean on some initial state
+  fails it: TLC reports that error (GENERAL 1000, or 2102 for a value that is
+  not a Boolean; the `RowBehindTableauError`, `TableauInitNextError`,
+  `TwoInitTableauError` and `TableauNonBooleanNext` goldens).
+- Where only definitions and Boolean connectives enclose them, `p` in `[]<>p`
+  and `<>[]p`, and `WF`/`SF` with their subscripts, alone or under a quantifier
+  bounded by constant sets, are skipped: TLC splits those off the tableau and
+  evaluates them after `Next` (the `QuantifiedFairNext` and `FairSubscriptNext`
+  goldens).
+- Shapes TLC rejects before it computes a state fail it: a constant-level
+  operand of a temporal operator or Boolean connective that fails or is not a
+  Boolean, `<=>` between temporal formulas, and an action outside `[]<>A`,
+  `<>[]A` and fairness.
 
 Interruption, resource and internal failures carry typed progress and no Valid
 certificate, holding result or fabricated completion. Validation proves the
