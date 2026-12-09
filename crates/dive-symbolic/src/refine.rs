@@ -13,7 +13,7 @@
 
 use crate::error::{Coord, Error};
 use crate::input::SymbolicInput;
-use crate::model::{Bound, Cx};
+use crate::model::{Bound, Cx, Types};
 use crate::probe::Probe;
 use crate::pyjson::Json;
 use crate::report::Row;
@@ -28,6 +28,18 @@ pub const AREA: &str = "set-domain refinement";
 pub struct State {
     /// The members the last successful revision kept: the next one's hints.
     pub hints: Vec<Coord>,
+}
+
+/// Narrows every set bound of more than 256 members to the members in
+/// `learned`, and records the full domain in the model's `whole_domains`:
+/// the refinement block of `SourceModel.__init__`.
+///
+/// # Errors
+///
+/// [`Error::NotPorted`] until slice E7 lands.
+pub fn narrow(cx: &mut Cx<'_>, types: &mut Types, learned: &[Coord]) -> Result<(), Error> {
+    let _ = (cx, types, learned);
+    Err(Error::not_ported(AREA))
 }
 
 /// Checks one revision under refinement: the growth passes around

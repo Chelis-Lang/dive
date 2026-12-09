@@ -81,6 +81,17 @@ impl Manager {
         self.native.constant(value)
     }
 
+    /// The function that is `bit`'s value in the current state: the Python
+    /// engine's `self.b.var(name)`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NotPorted`] until slice F3 lands.
+    pub fn current(&mut self, bit: Bit) -> Result<Bdd, Error> {
+        let _ = bit;
+        Err(Error::not_ported(AREA))
+    }
+
     /// The conjunction of `terms`, true when there are none.
     ///
     /// # Errors

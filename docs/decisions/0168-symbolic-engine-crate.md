@@ -62,8 +62,9 @@ no evaluator with the validator.
    - Rows are ordered maps written in the Python worker's JSON text.
 
 5. **Seams.** The scaffold fixes `lib.rs`, the evaluator's dispatch
-   (`eval/mod.rs`), the `Dialect` hooks, the session loop (`session.rs`), the
-   row type and the strategy dispatch in `dive-api`. Every other module is a
+   (`eval/mod.rs`), the `Dialect` hooks, the bind pipeline (`bind.rs`), the
+   session loop (`session.rs`), the row type, the probe trait and the
+   strategy dispatch in `dive-api`. Every other module is a
    stub that returns `Error::NotPorted(area)`, reported as
    `not ported to the Rust engine: <area>`. A slice fills the files it owns
    and edits no dispatcher. The cutover deletes the `NotPorted` variant, so a

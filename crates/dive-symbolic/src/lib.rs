@@ -20,7 +20,8 @@
 //! `not ported to the Rust engine: <area>` ([`Error::not_ported`]). The shared
 //! files are complete and fixed: this module list, [`error`], [`limits`],
 //! [`formats`], [`ordered`], [`model`], [`dialect`], the dispatcher in
-//! [`eval`], the revision loop in [`session`] and the row type in [`report`].
+//! [`eval`], the bind pipeline in [`bind`], the revision loop in [`session`],
+//! the row type in [`report`] and the [`Probe`] trait.
 //!
 //! ```
 //! use dive_symbolic::{Error, Limits, Session};

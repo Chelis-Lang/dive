@@ -1,7 +1,9 @@
 //! Probe events of set-domain refinement.
 //!
-//! Slice E7 adds the event types of this area here; the envelope and
-//! the writer are in [`crate::probe`].
+//! Slice E7 adds the emitters of this area here, one function per stage,
+//! as [`bind`](crate::probe::bind) has; the protocol is described in
+//! [`crate::probe`].
 
-/// The stages of this area, in pipeline order.
-pub const STAGES: &[&str] = &["grow"];
+/// The stages only this area emits, in rank order
+/// ([`ORDER`](crate::probe::ORDER)).
+pub const STAGES: &[&str] = &["closure"];

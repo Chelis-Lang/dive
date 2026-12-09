@@ -20,7 +20,11 @@ use crate::probe::Probe;
 pub const AREA: &str = "value-permutation symmetry";
 
 /// Binds `request` under value-permutation symmetry: the retry of
-/// [`bind::step`](crate::bind::step).
+/// [`bind::step`](crate::bind::step). As the outermost binder it frames the
+/// bind for the probe: [`Probe::begin`] with `permuted` first, the source
+/// pipeline through [`bind::source_model`](crate::bind::source_model) on
+/// the document without its symmetry, its own proof of each generator,
+/// [`bind::bound`](crate::bind::bound), then the `permutations` events.
 ///
 /// # Errors
 ///

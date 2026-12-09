@@ -7,19 +7,28 @@
 //! owned by the user, readable by nobody else, and exactly 32 bytes. Ported
 //! from `scripts/symbolic/obligation_receipt.py` (`local_key`).
 
-#![allow(
-    dead_code,
-    reason = "each strategy calls this from the slice that ports it (ADR 0168)"
-)]
-
 use dive_symbolic::Error;
 
 use super::request::ProofKey;
 
 /// The area the refusal names until the key file is ported.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the strategy files call this from K7 on (ADR 0168)"
+    )
+)]
 const AREA: &str = "proof key file";
 
 /// The environment variable that names the key file.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the strategy files call this from K7 on (ADR 0168)"
+    )
+)]
 pub(super) const VARIABLE: &str = "DIVE_SYMBOLIC_PROOF_KEY";
 
 /// The key `source` names, or `None` when there is none.
@@ -28,6 +37,13 @@ pub(super) const VARIABLE: &str = "DIVE_SYMBOLIC_PROOF_KEY";
 ///
 /// A refusal naming the key file when `DIVE_SYMBOLIC_PROOF_KEY` names one,
 /// until slice Z1 lands.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the strategy files call this from K7 on (ADR 0168)"
+    )
+)]
 pub(super) fn proof_key(source: &ProofKey) -> Result<Option<Vec<u8>>, Error> {
     match source {
         ProofKey::None => Ok(None),
@@ -37,6 +53,13 @@ pub(super) fn proof_key(source: &ProofKey) -> Result<Option<Vec<u8>>, Error> {
 }
 
 /// The key in the file at `path`; an unset or empty variable names none.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the strategy files call this from K7 on (ADR 0168)"
+    )
+)]
 fn from_file(path: Option<&std::ffi::OsStr>) -> Result<Option<Vec<u8>>, Error> {
     match path {
         Some(path) if !path.is_empty() => Err(Error::not_ported(AREA)),

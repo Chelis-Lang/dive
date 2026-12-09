@@ -301,7 +301,7 @@ impl Session {
         // exhaustive closure the bit-level layout refuses.
         let request = bind::Request {
             input,
-            type_invariant,
+            type_invariant: Some(type_invariant),
             order_by_path: options.order_by_path,
             single_partition: options.single_partition,
             learned,

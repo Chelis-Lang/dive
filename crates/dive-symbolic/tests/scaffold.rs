@@ -15,9 +15,9 @@ fn flag() -> Result<SymbolicInput, String> {
         "Flag.tla",
         "---- MODULE Flag ----\n\
          VARIABLE on\n\
-         Init == on = FALSE\n\
-         Next == on' = ~on\n\
-         TypeInvariant == on \\in BOOLEAN\n\
+         Init == on = \"no\"\n\
+         Next == on' = IF on = \"no\" THEN \"yes\" ELSE \"no\"\n\
+         TypeInvariant == on \\in {\"no\", \"yes\"}\n\
          ====\n",
         &dive_sema::Options::default(),
     );
@@ -47,7 +47,8 @@ fn flag() -> Result<SymbolicInput, String> {
 
 /// Until its slices land, a route ends in the refusal that names what is
 /// missing; afterwards it ends in a result. It never ends in a refusal of
-/// the model, a bug or a stop.
+/// the model, a bug or a stop: the Python engine admits this model on all
+/// four routes (2 distinct states, 3 generated, depth 2).
 #[test]
 fn every_route_of_a_session_ends_in_a_result_or_names_what_is_not_ported() -> Result<(), String> {
     let input = flag()?;
