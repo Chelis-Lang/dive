@@ -9,6 +9,7 @@
 # Checking
 
 - [Safety checking](checking.md)
+- [Symbolic checking](symbolic.md)
 - [Temporal checking](temporal.md)
 - [Simulation](simulation.md)
 - [Iterative deepening (DFID)](dfid.md)
