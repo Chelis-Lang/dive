@@ -1,0 +1,37 @@
+# Slice E1: arithmetic, comparison, intervals and Cardinality.
+#
+# The Rust bind evaluates the ASSUMEs, reports each, checks the
+# SPECIFICATION and reports it, then stops at the layout (K3).
+
+# Every ASSUME holds.
+[[gate]]
+entries = [
+    "numeric-naturals",
+    "numeric-integers",
+    "numeric-cardinality",
+    "numeric-guards",
+]
+through = "spec"
+
+# An ASSUME the bind refuses, or one that is a number or a set: the whole
+# stream, which ends in the refusal at `assume`.
+[[gate]]
+entries = [
+    "numeric-value-*",
+    "numeric-neg",
+    "numeric-int",
+    "numeric-nat",
+    "numeric-div",
+    "numeric-div-operand",
+    "numeric-expt",
+    "numeric-*-operand",
+    "numeric-modulus*",
+    "numeric-interval-size",
+    "numeric-overflow",
+    "numeric-underflow",
+    "numeric-product",
+    "numeric-cardinality-scalar",
+    "numeric-cardinality-bound-*",
+    "numeric-cardinality-function",
+]
+through = "end"

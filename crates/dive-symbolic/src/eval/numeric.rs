@@ -1,27 +1,75 @@
 //! Arithmetic, comparison, intervals and `Cardinality`.
 //!
 //! Every application of a standard-module operator comes here. An
-//! operator outside this list is refused as `IR standard operator <name>`.
+//! operator outside this list is refused as `IR standard operator <name>`,
+//! after its operands are evaluated. An `Integers` operator is renamed to
+//! its `Naturals` twin before anything else, so every refusal names the
+//! `Naturals` operator (`integer operands for NaturalsPlus`, also for
+//! `IntegersPlus`).
 //!
-//! Slice E1 fills this file. Ported from `scripts/symbolic/engine.py`
-//! (`numeric`, `cardinality_bound`, and the standard-operator arm of `eval`).
+//! Ported from `scripts/symbolic/engine.py` (`integer`, `cardinality_bound`,
+//! `numeric`, and the standard-operator arm of `eval`). Refusals carry the
+//! Python engine's text and come in its order. Two behaviours of the Python
+//! engine are kept on purpose:
+//!
+//! - `S..T` walks the operand pairs like every other operator and answers at
+//!   the first live pair; when there is none (an operand has no live
+//!   alternative, or only spare bit patterns), it returns the empty scalar,
+//!   not a set.
+//! - `Cardinality(S) <= n` evaluates `n` first. When `n` is not one integer
+//!   under every state, both operands are evaluated again in order by the
+//!   general path.
+//!
+//! Where the Python engine fails by accident (unpacking or indexing the
+//! argument list), the port refuses by name instead:
+//!
+//! | Python | Refusal |
+//! |---|---|
+//! | an operator passed as an argument (`arg["Expr"]`) | `operator argument` |
+//! | a standard operator with the wrong number of operands (`a, b = args`) | `standard operator arity: <name>` |
+//!
+//! No exporter writes either shape.
 
-use dive_ir::{Arg, StdOp};
+use dive_ir::{Arg, Expr, ExprId, OpRef, StdOp};
+use num_bigint::BigInt;
 
 use crate::bdd::Bdd;
-use crate::error::Error;
+use crate::error::{Error, require};
+use crate::eval;
 use crate::model::{Assigned, Cx, Env};
-use crate::value::Value;
+use crate::ops;
+use crate::pyrepr::Key;
+use crate::value::{Atom, Enumeration, Members, Value};
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "arithmetic";
+/// The widest interval `x..y` evaluates: `y - x` must stay below this.
+pub const INTERVAL_LIMIT: i128 = 16_384;
+
+/// The expression of an operand.
+fn operand(arg: &Arg) -> Result<ExprId, Error> {
+    match arg {
+        Arg::Expr { expr, .. } => Ok(*expr),
+        Arg::Op { .. } => Err(Error::refusal("operator argument")),
+    }
+}
+
+/// The operator's name as the Python engine spells it: the IR variant name,
+/// with an `Integers` prefix renamed to `Naturals`.
+#[must_use]
+pub fn python_name(op: StdOp) -> String {
+    let name = format!("{op:?}");
+    match name.strip_prefix("Integers") {
+        Some(rest) => format!("Naturals{rest}"),
+        None => name,
+    }
+}
 
 /// An application of a standard operator, with the `Cardinality(S) <= n`
-/// shortcut.
+/// shortcut. The operands are evaluated left to right before the operator
+/// is looked at.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice E1 lands.
+/// The operands' refusals, then [`numeric`]'s or [`cardinality_bound`]'s.
 pub fn apply_std(
     cx: &mut Cx<'_>,
     op: StdOp,
@@ -29,26 +77,243 @@ pub fn apply_std(
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Value, Error> {
-    let _ = (cx, op, args, env, assigned);
-    Err(Error::not_ported(AREA))
+    if matches!(op, StdOp::NaturalsLeq | StdOp::IntegersLeq) {
+        let [lhs, rhs] = args else {
+            return Err(arity(op));
+        };
+        let (lhs, rhs) = (operand(lhs)?, operand(rhs)?);
+        let ir = cx.ir;
+        if let Expr::Apply {
+            callee: OpRef::Std(StdOp::FiniteSetsCardinality),
+            args: inner,
+        } = &eval::node(ir, lhs)?.expr
+        {
+            let upper = eval::eval(cx, rhs, env, assigned)?;
+            if let Some(bound) = ground_int(cx, &upper) {
+                let Some(set) = inner.first() else {
+                    return Err(arity(StdOp::FiniteSetsCardinality));
+                };
+                let set = operand(set)?;
+                let members = eval::eval(cx, set, env, assigned)?;
+                let truth = cardinality_bound(cx, &members, bound)?;
+                return Ok(Value::Bool(truth));
+            }
+        }
+    }
+    let mut values = Vec::with_capacity(args.len());
+    for arg in args {
+        let expr = operand(arg)?;
+        values.push(eval::eval(cx, expr, env, assigned)?);
+    }
+    numeric(cx, op, &values)
 }
 
-/// `op` on evaluated operands.
+/// The integer a scalar is under every state, if it is one alternative
+/// that is an integer.
+fn ground_int(cx: &Cx<'_>, value: &Value) -> Option<i64> {
+    let Value::Atom(atom) = value else {
+        return None;
+    };
+    let mut entries = atom.0.iter();
+    match (entries.next(), entries.next()) {
+        (Some((Key::Int(bound), guard)), None) if cx.manager.is_true(guard) => Some(*bound),
+        _ => None,
+    }
+}
+
+fn arity(op: StdOp) -> Error {
+    Error::refusal(format!("standard operator arity: {}", python_name(op)))
+}
+
+/// How a binary operator combines one pair of integers.
+#[derive(Clone, Copy)]
+enum Binary {
+    Arithmetic(fn(i128, i128) -> i128),
+    Compare(fn(&i128, &i128) -> bool),
+    Interval,
+}
+
+fn binary(op: StdOp) -> Option<Binary> {
+    use StdOp::{
+        IntegersDotDot, IntegersGeq, IntegersGt, IntegersLeq, IntegersLt, IntegersMinus,
+        IntegersMod, IntegersPlus, IntegersTimes, NaturalsDotDot, NaturalsGeq, NaturalsGt,
+        NaturalsLeq, NaturalsLt, NaturalsMinus, NaturalsMod, NaturalsPlus, NaturalsTimes,
+    };
+    Some(match op {
+        NaturalsPlus | IntegersPlus => Binary::Arithmetic(|x, y| x + y),
+        NaturalsMinus | IntegersMinus => Binary::Arithmetic(|x, y| x - y),
+        NaturalsTimes | IntegersTimes => Binary::Arithmetic(|x, y| x * y),
+        // Python's `%`, floor modulo; the divisor is positive here.
+        NaturalsMod | IntegersMod => Binary::Arithmetic(i128::rem_euclid),
+        NaturalsLeq | IntegersLeq => Binary::Compare(i128::le),
+        NaturalsGeq | IntegersGeq => Binary::Compare(i128::ge),
+        NaturalsLt | IntegersLt => Binary::Compare(i128::lt),
+        NaturalsGt | IntegersGt => Binary::Compare(i128::gt),
+        NaturalsDotDot | IntegersDotDot => Binary::Interval,
+        _ => return None,
+    })
+}
+
+/// `op` on evaluated operands: the Python engine's `numeric`.
+///
+/// `Cardinality(S)` is the scalar of each possible member count with the
+/// condition under which it is the count. A binary operator combines every
+/// pair of alternatives whose conditions meet, skipping spare bit patterns:
+/// arithmetic yields a scalar, a comparison the condition under which it
+/// holds, and an interval the set of its integers when the operands are
+/// constant.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice E1 lands.
+/// A refusal of `Cardinality` of a value that is not a finite set, of an
+/// operator outside the fragment, of operands that are not integers, of a
+/// modulus that is not positive, of an interval that is not constant or has
+/// 16384 or more members beyond its first, and of a result outside the
+/// nominal TLC range.
 pub fn numeric(cx: &mut Cx<'_>, op: StdOp, args: &[Value]) -> Result<Value, Error> {
-    let _ = (cx, op, args);
-    Err(Error::not_ported(AREA))
+    if op == StdOp::FiniteSetsCardinality {
+        let [members] = args else {
+            return Err(arity(op));
+        };
+        return cardinality(cx, members);
+    }
+    let name = python_name(op);
+    let Some(kind) = binary(op) else {
+        return Err(Error::refusal(format!("IR standard operator {name}")));
+    };
+    let [a, b] = args else {
+        return Err(arity(op));
+    };
+    let operands = format!("integer operands for {name}");
+    let (Value::Atom(a), Value::Atom(b)) = (a, b) else {
+        return Err(Error::Refusal(operands));
+    };
+    let mut result = Atom::default();
+    let mut truth = cx.manager.constant(false);
+    for (left, lg) in a.0.iter() {
+        for (right, rg) in b.0.iter() {
+            let guard = cx.manager.and(lg, rg)?;
+            if cx.manager.is_false(&guard) {
+                continue;
+            }
+            // Spare bit patterns cannot be produced from a ground Init or a
+            // valid assignment. Their arithmetic value is immaterial.
+            if left.is_padding() || right.is_padding() {
+                continue;
+            }
+            let (Key::Int(x), Key::Int(y)) = (left, right) else {
+                return Err(Error::Refusal(operands));
+            };
+            let (x, y) = (i128::from(*x), i128::from(*y));
+            if matches!(op, StdOp::NaturalsMod | StdOp::IntegersMod) {
+                require(y > 0, "modulus must be a positive integer")?;
+            }
+            match kind {
+                Binary::Interval => {
+                    require(
+                        cx.manager.is_true(&guard) && y - x < INTERVAL_LIMIT,
+                        "nonconstant or oversized integer interval",
+                    )?;
+                    return interval(cx, x, y);
+                }
+                Binary::Compare(holds) => {
+                    if holds(&x, &y) {
+                        truth = cx.manager.or(&truth, &guard)?;
+                    }
+                }
+                Binary::Arithmetic(apply) => {
+                    let key = ops::integer(&BigInt::from(apply(x, y)))?;
+                    let before = match result.0.get(&key) {
+                        Some(before) => before.clone(),
+                        None => cx.manager.constant(false),
+                    };
+                    let after = cx.manager.or(&before, &guard)?;
+                    result.0.insert(key, after);
+                }
+            }
+        }
+    }
+    Ok(match kind {
+        Binary::Compare(_) => Value::Bool(truth),
+        Binary::Arithmetic(_) | Binary::Interval => result.into(),
+    })
 }
 
-/// Whether at most `bound` members of `members` are present.
+/// `x..y` with constant ends: the reducible set of its integers.
+fn interval(cx: &mut Cx<'_>, x: i128, y: i128) -> Result<Value, Error> {
+    let truth = cx.manager.constant(true);
+    let mut items = Vec::new();
+    let mut n = x;
+    while n <= y {
+        items.push((ops::integer(&BigInt::from(n))?, truth.clone()));
+        n += 1;
+    }
+    Ok(Members::new(items, Enumeration::Reducible).into())
+}
+
+/// `Cardinality(S)`: each possible count with its condition, counts that
+/// cannot occur left out.
+fn cardinality(cx: &mut Cx<'_>, members: &Value) -> Result<Value, Error> {
+    let Value::Members(members) = members else {
+        return Err(Error::refusal("Cardinality requires a finite set"));
+    };
+    let falsity = cx.manager.constant(false);
+    // counts[n] is the condition under which exactly n of the processed
+    // members are present.
+    let mut counts = vec![cx.manager.constant(true)];
+    for present in members.items.values() {
+        let mut next = Vec::with_capacity(counts.len() + 1);
+        for n in 0..=counts.len() {
+            let more = match n.checked_sub(1) {
+                Some(fewer) => counts.get(fewer).unwrap_or(&falsity),
+                None => &falsity,
+            };
+            let same = counts.get(n).unwrap_or(&falsity);
+            next.push(cx.manager.ite(present, more, same)?);
+        }
+        counts = next;
+    }
+    let mut atom = Atom::default();
+    for (n, possible) in counts.into_iter().enumerate() {
+        if !cx.manager.is_false(&possible) {
+            atom.0.insert(ops::integer(&BigInt::from(n))?, possible);
+        }
+    }
+    Ok(atom.into())
+}
+
+/// Whether at most `bound` members of `members` are present. Partial sums
+/// above `bound` are never built.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice E1 lands.
+/// A refusal of a value that is not a finite set.
 pub fn cardinality_bound(cx: &mut Cx<'_>, members: &Value, bound: i64) -> Result<Bdd, Error> {
-    let _ = (cx, members, bound);
-    Err(Error::not_ported(AREA))
+    let Value::Members(members) = members else {
+        return Err(Error::refusal("Cardinality requires a finite set"));
+    };
+    let Ok(bound) = usize::try_from(bound) else {
+        return Ok(cx.manager.constant(false));
+    };
+    if bound >= members.items.len() {
+        return Ok(cx.manager.constant(true));
+    }
+    let truth = cx.manager.constant(true);
+    // more[i] means at least i+1 of the processed members are present.
+    let mut more = vec![cx.manager.constant(false); bound + 1];
+    for present in members.items.values().rev() {
+        let mut next = Vec::with_capacity(more.len());
+        for (i, old) in more.iter().enumerate() {
+            let fewer = match i.checked_sub(1) {
+                Some(below) => more.get(below).unwrap_or(&truth),
+                None => &truth,
+            };
+            next.push(cx.manager.ite(present, fewer, old)?);
+        }
+        more = next;
+    }
+    match more.last() {
+        Some(at_least) => cx.manager.not(at_least),
+        None => Err(Error::Bug("an empty cardinality bound".to_owned())),
+    }
 }
