@@ -1678,26 +1678,53 @@ both tools: `=>` and `~` of temporal formulas, `[][A]_v`, `[]<><<A>>_v` and
 `<>[][A]_v` are checked, and `<>A` or `[]A` of a bare action, `[]<<A>>_v`,
 `<>[A]_v` and `<<A>>_v ~> P` are rejected when the module is analysed.
 
+## D-0XX: Inductive-safety proofs
+
+```sh
+dive check Receipts.tla --strategy symbolic --prove-inductive --output json
+```
+
+TLC establishes safety by visiting every reachable state, and its success
+report gives the number it visited. dive's symbolic strategies can also prove
+safety by induction: the candidate holds in every initial state, every action
+preserves it, and it implies every configured invariant. The report then says
+`proof: "inductive-safety"`, exits 0 and gives no state counts, because no
+states were enumerated. A `symbolic-path` row with `--k-induction` says
+`verdict: "inductive-safety"` and `model_proved: true`.
+
+The cost of such a proof depends on the size of the invariant and the actions
+as decision diagrams, not on the number of reachable states, so it can prove
+models whose reachable set no search could enumerate. The result holds for
+the configured constants.
+
+If an obligation fails, the report says `proof: "inconclusive"` and names it,
+with exit 2. The state that breaks the obligation may be unreachable, so this
+is not a violation; run a search with the same strategy, or `dive check`, for
+a concrete counterexample.
+
+Only an explicit `--strategy` gives this verdict: `--prove-inductive`,
+`--verify-predicate`, `--property-proof`, `--strategy finite-induction` and
+`--strategy symbolic-path --k-induction`. TLC has no counterpart, so
+`--compat=tlc` does not change it, and `--strategy finite-induction` refuses
+`--compat=tlc`. See [symbolic checking](user/symbolic.md#prove-safety-by-induction).
+
 ## D-030: Finite symbolic safety evidence
 
-The strategies below are a source-tree preview of dive 0.3. They are not part
-of the 0.2 release archive or `cargo install`.
+`dive check --strategy symbolic`, `compiled` and `occupancy`, and `auto` when
+it selects one of them, search the complete reachable set with a finite
+representation instead of Core's explicit breadth-first search. When `auto`
+selects Core, the report is Core's.
 
-[Automatic selection](developer/symbolic-preview.md#choose-a-strategy-automatically) returns this evidence when it selects a finite strategy. Core retains its normal report when selected.
-
-The opt-in Linux occupancy strategy uses the same complete-search and independently validated refutation evidence. On its admitted labeled source fragment, it also reports the number of reachable population vectors and decimal strings for exact counts. It supports fresh search. [Occupancy checking](developer/symbolic-preview.md#checking-interchangeable-status-tables).
-
-The [finite symbolic checker](developer/symbolic-preview.md) has its own opt-in proof
-and search entry point. For example, with `--prove-inductive` it can prove
-the receipt-set bound by checking Init and each action. Its report then
-contains the proof outcome. TLC and Core ordinarily enumerate reachable
-states and report exploration counts.
-
-An exhaustive symbolic search reports generated and distinct counts at its
-fixed point. When an invariant fails, it reports an independently validated
-shortest counterexample. The failing state can differ from TLC's first state
-in the same breadth-first layer. The report omits explicit prefix counts.
-Use `dive check` for Core's usual report and checking order.
+An exhaustive symbolic search reports the generated and distinct counts and
+the depth at its fixed point, the same numbers TLC reports. When an invariant
+fails, it reports an independently validated shortest counterexample. The
+failing state can differ from TLC's first state in the same breadth-first
+layer, and the report omits explicit prefix counts. The occupancy strategy
+also reports the number of reachable population vectors and exact counts as
+decimal strings. Proofs are described under
+[inductive-safety proofs](#d-0xx-inductive-safety-proofs). Use `dive check`
+without `--strategy` for Core's usual report and checking order. See
+[symbolic checking](user/symbolic.md).
 
 <a id="d-030-bag-fold-order"></a>
 

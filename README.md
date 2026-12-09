@@ -73,8 +73,9 @@ faster by geometric mean. The methods and per-model timings are in the
 [release performance results](docs/developer/release-performance-results.md).
 
 The large-model measurements include timings, memory, independent checks and
-explicit scaling results. Symbolic proofs follow in dive 0.3; a
-[source-tree preview](docs/developer/symbolic-preview.md) runs from a checkout.
+explicit scaling results. `dive check --strategy auto` and the other
+[symbolic strategies](docs/user/symbolic.md) search and prove finite safety
+models with exact counts.
 [Large-model comparisons](docs/developer/large-models.md)
 
 ## Documentation
