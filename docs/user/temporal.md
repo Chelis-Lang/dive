@@ -337,6 +337,23 @@ action predicates work in both profiles. Unknown `ENABLED` or fairness covers,
 runtime effects, dynamic or exported scopes and other constructs dive cannot
 prove pure refuse by name.
 
+Two shapes that TLC rejects at start-up are checked with their TLA+ meaning:
+an equivalence with a temporal side, such as `[]<>P <=> []<>Q`, and an
+eventual action, `<><<A>>_v`. A violation is reported with a validated
+counterexample like any other. Under `--compat=tlc` dive instead stops as TLC
+does, before any ASSUME, with exit 255:
+
+```sh
+dive check conformance/corpus/temporal-startup-shapes/specifications/TemporalShapes/TemporalShapes.tla --config conformance/corpus/temporal-startup-shapes/specifications/TemporalShapes/IffTemporalFails.cfg --workers 1 --seed 0 --fp 0
+dive check conformance/corpus/temporal-startup-shapes/specifications/TemporalShapes/TemporalShapes.tla --config conformance/corpus/temporal-startup-shapes/specifications/TemporalShapes/IffTemporalFails.cfg --workers 1 --seed 0 --fp 0 --compat=tlc
+```
+
+The first reports `Temporal property IffTemporalFails was violated.` and the
+second `TLC cannot handle the temporal formula line 16, col 21 to line 16, col
+31 of module TemporalShapes` (2213). For `<><<A>>_v` the compat message is
+`Temporal formulas containing actions must be of forms <>[]A or []<>A.`
+(2214). See [D-048](../tlc-differences.md#d-048-temporal-formulas-tlc-refuses-at-start-up).
+
 Predicate domains are inspected without being enumerated, so there is no limit
 on binding count: `[]<>(\A i \in 1..5000 : i >= 1 /\ x)` is accepted. Each
 state still evaluates its domains and bodies. Temporal quantifiers such as

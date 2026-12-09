@@ -111,6 +111,13 @@ pub struct Ir {
     pub(crate) sema_nodes: Vec<u32>,
     /// The operand origin of a primed variable, before prime folding.
     pub(crate) prime_origins: Vec<(ExprId, Origin)>,
+    /// The definitions a configuration substitutes for constants
+    /// ([`Ir::bind_effects`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) bound_consts: std::collections::BTreeMap<ConstId, DefId>,
+    /// The definitions a configuration substitutes for definitions.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) bound_defs: std::collections::BTreeMap<DefId, DefId>,
 }
 
 /// An expression node with its annotations.
@@ -442,6 +449,55 @@ impl Ir {
             }
         }
         false
+    }
+
+    /// Whether [`Self::bind_effects`] with these substitutions would change
+    /// an effect: some replacement has an effect its target lacks.
+    ///
+    /// ```
+    /// # fn example(ir: &dive_ir::Ir) {
+    /// assert!(!ir.binding_adds_effects(&Default::default(), &Default::default()));
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn binding_adds_effects(
+        &self,
+        consts: &std::collections::BTreeMap<ConstId, DefId>,
+        defs: &std::collections::BTreeMap<DefId, DefId>,
+    ) -> bool {
+        let of = |d: &DefId| {
+            self.defs
+                .get(d.index())
+                .map_or(Effects::NONE, |d| d.effects.host())
+        };
+        if *consts == self.bound_consts && *defs == self.bound_defs {
+            return false;
+        }
+        consts.values().any(|by| of(by) != Effects::NONE)
+            || defs.iter().any(|(d, by)| !of(d).contains(of(by)))
+    }
+
+    /// Records the definitions a configuration substitutes for constants
+    /// (`C <- D`) and for definitions (`Op <- Other`), and recomputes every
+    /// effect with them: a use of the replaced name is impure where its
+    /// replacement is ([`Effects::IMPURE`], [`Effects::LIVE_TLCGET`]), so a
+    /// `RandomElement` reached only through a substitution marks the
+    /// expressions that reach it. The other effects stay those of the
+    /// source text.
+    ///
+    /// ```
+    /// # fn example(ir: &mut dive_ir::Ir, c: dive_ir::ConstId, d: dive_ir::DefId) {
+    /// ir.bind_effects([(c, d)].into(), Default::default());
+    /// # }
+    /// ```
+    pub fn bind_effects(
+        &mut self,
+        consts: std::collections::BTreeMap<ConstId, DefId>,
+        defs: std::collections::BTreeMap<DefId, DefId>,
+    ) {
+        self.bound_consts = consts;
+        self.bound_defs = defs;
+        analysis::compute_effects(self);
     }
 
     /// Recompute expression effects for a binding with known scalar definitions.

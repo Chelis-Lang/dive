@@ -6,9 +6,21 @@
 #
 #   --tier fast|slow|all   fast (default) is what CI's Conformance gate runs;
 #                          slow is the nightly remainder
-#   --impl python          checker implementation under test (only `python` today)
+#   --impl python|rust|both
+#                          python (default) runs the tests of the Python checker;
+#                          rust runs the port's tests (entry `port`), which compare
+#                          the Rust engine with the Python one; both runs all
 #   --dive PATH            dive executable (default target/release/dive)
 #   --exporter PATH        symbolic_input (default target/release/examples/symbolic_input)
+#   --probe PATH           the Rust probe (default target/release/examples/probe)
+#   --rust-checker 'CMD ARGS'
+#                          the Rust checker `checker_rows` compares with check.py
+#                          (default target/release/examples/symbolic_worker when
+#                          it is built); without one a compared row fails
+#   --base REF             the commit whose port gates and compared rows may not be
+#                          lowered (default: where the branch left origin/main)
+#   --allow-ahead          report a probe entry that is ahead of its gate without
+#                          failing; for the merged result of two changes (CI on push)
 #   --install DIR          a ready installation (DIR/dive, DIR/libexec/dive-symbolic)
 #                          for the `cli` tests, instead of one staged from the checkout
 #   --checker 'CMD ARGS'   command the `worker` tests run in place of
@@ -22,6 +34,8 @@
 #   cli     drives `dive check --strategy ...` of an installation; follows --install
 #   worker  spawns the checker command directly; follows --checker
 #   python  imports the Python worker's modules in-process; has no alternative
+#   port    runs both engines and compares them; RESULT is `unported` when the
+#           comparison holds only because the Rust side is not there yet
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -30,6 +44,7 @@ target=${CARGO_TARGET_DIR:-$repo/target}
 [[ $target == /* ]] || target=$repo/$target
 
 tier=fast impl=python dive=$target/release/dive exporter=$target/release/examples/symbolic_input
+probe=$target/release/examples/probe rust_checker='' base='' allow_ahead=''
 install='' checker='' python=${DIVE_SYMBOLIC_PYTHON:-} logs=$target/symbolic-differential list=''
 selected=()
 while (($#)); do
@@ -38,21 +53,27 @@ while (($#)); do
         --impl) impl=$2; shift 2 ;;
         --dive) dive=$(realpath "$2"); shift 2 ;;
         --exporter) exporter=$(realpath "$2"); shift 2 ;;
+        --probe) probe=$(realpath "$2"); shift 2 ;;
+        --rust-checker) rust_checker=$2; shift 2 ;;
+        --base) base=$2; shift 2 ;;
+        --allow-ahead) allow_ahead=1; shift ;;
         --install) install=$(realpath "$2"); shift 2 ;;
         --checker) checker=$2; shift 2 ;;
         --python) python=$(realpath -s "$2"); shift 2 ;;
         --logs) logs=$(realpath -m "$2"); shift 2 ;;
         --list) list=1; shift ;;
-        -h|--help) sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '3,38p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "unknown option: $1" >&2; exit 2 ;;
         *) selected+=("$1"); shift ;;
     esac
 done
 case $tier in fast|slow|all) ;; *) echo "unknown tier: $tier" >&2; exit 2 ;; esac
-[[ $impl == python ]] || { echo "unknown implementation: $impl (only python exists)" >&2; exit 2; }
+case $impl in python|rust|both) ;; *) echo "unknown implementation: $impl" >&2; exit 2 ;; esac
 
 # name | tier | entry | command. The command is evaluated with the variables
-# set up below: $py, $dive, $exporter, $installed, $examples, $recomp.
+# set up below: $py, $dive, $exporter, $installed, $examples, $recomp, $probe,
+# $rust_checker, $base, $allow_ahead. Entry `port` tests belong to --impl rust,
+# the others to python.
 tests=(
     'check_source|fast|worker|"$py" "$here/check_source.py" "$examples/KeyValueStore" --dive "$dive" --exporter "$exporter"'
     'check_occupancy|fast|worker|"$py" "$here/check_occupancy.py" "$examples/transaction_commit" --dive "$dive" --exporter "$exporter"'
@@ -73,15 +94,20 @@ tests=(
     'test_verified_obligations|fast|python|"$py" "$here/test_verified_obligations.py"'
     'test_whole_value_predicate|fast|cli|"$py" "$here/test_whole_value_predicate.py" "$installed"'
     'test_installed|fast|cli|"$here/test-installed.sh" "$installed"'
+    'probe_selftest|fast|python|"$py" "$here/differential/compare.py" selftest --exporter "$exporter" --examples "$examples" --recomp "$recomp"'
+    'probe_ladder|fast|port|"$py" "$here/differential/compare.py" run --mode port --right "$probe" --exporter "$exporter" --examples "$examples" --recomp "$recomp" ${base:+--base "$base"} ${allow_ahead:+--allow-ahead}'
+    'checker_rows|fast|port|"$py" "$here/differential/rowdiff.py" --dive "$dive" --exporter "$exporter" --examples "$examples" --recomp "$recomp" ${rust_checker:+--rust "$rust_checker"} ${base:+--base "$base"}'
     'check_source_large|slow|worker|"$py" "$here/check_source.py" "$examples/KeyValueStore" --large --growth --dive "$dive" --exporter "$exporter"'
 )
 
 chosen=()
 for row in "${tests[@]}"; do
-    IFS='|' read -r name row_tier _ _ <<<"$row"
+    IFS='|' read -r name row_tier entry _ <<<"$row"
+    row_impl=python
+    [[ $entry != port ]] || row_impl=rust
     if ((${#selected[@]})); then
         [[ " ${selected[*]} " == *" $name "* ]] || continue
-    elif [[ $tier != all && $tier != "$row_tier" ]]; then
+    elif [[ $tier != all && $tier != "$row_tier" ]] || [[ $impl != both && $impl != "$row_impl" ]]; then
         continue
     fi
     chosen+=("$row")
@@ -99,6 +125,8 @@ fi
 fail() { echo "run-differential: $*" >&2; exit 2; }
 [[ -x $dive ]] || fail "missing $dive (cargo build --release --locked -p dive-cli --bin dive)"
 [[ -x $exporter ]] || fail "missing $exporter (cargo build --release --locked -p dive-api --example symbolic_input)"
+[[ " ${chosen[*]} " != *'|port|'* || -x $probe ]] ||
+    fail "missing $probe (cargo build --release --locked -p dive-symbolic --example probe)"
 
 # Python 3.11 with the dd wheel, which bundles CUDD.
 if [[ -z $python ]]; then
@@ -146,6 +174,10 @@ else
     for module in ${modules//,/ }; do ln -s "$here/$module.py" "$pack/"; done
 fi
 [[ -z $checker ]] || export DIVE_SYMBOLIC_CHECKER=$checker
+# The Rust checker is the worker example once the port has one.
+if [[ -z $rust_checker && -x $target/release/examples/symbolic_worker ]]; then
+    rust_checker=$target/release/examples/symbolic_worker
+fi
 
 # Run one command; record its wall seconds and the largest resident set, in
 # MiB, of any process it waited for.
@@ -160,7 +192,7 @@ sys.exit(1 if status else 0)
 mkdir -p "$logs"
 failed=0
 summary=$work/summary
-printf '%-28s %-6s %-7s %8s %9s\n' TEST ENTRY RESULT SECONDS PEAK_MIB | tee "$summary"
+printf '%-28s %-6s %-8s %8s %9s\n' TEST ENTRY RESULT SECONDS PEAK_MIB | tee "$summary"
 for row in "${chosen[@]}"; do
     IFS='|' read -r name _ entry command <<<"$row"
     log=$logs/$name.log
@@ -171,8 +203,10 @@ for row in "${chosen[@]}"; do
     if ((status)); then
         result=FAIL
         failed=1
+    elif [[ $entry == port ]] && grep -q 'not ported' "$log"; then
+        result=unported
     fi
-    printf '%-28s %-6s %-7s %8s %9s\n' "$name" "$entry" "$result" "$seconds" "$mib" | tee -a "$summary"
+    printf '%-28s %-6s %-8s %8s %9s\n' "$name" "$entry" "$result" "$seconds" "$mib" | tee -a "$summary"
     if ((status)); then
         echo "--- $name failed; last lines of $log" >&2
         tail -n 30 "$log" >&2

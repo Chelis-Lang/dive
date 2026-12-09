@@ -253,6 +253,9 @@ struct Lower<'a> {
     atoms: Vec<PredicateAtom>,
     steps: usize,
     root_expr: ExprId,
+    /// The first temporal-level `<=>` met, in conversion order. TLC's
+    /// `astToLive` has no case for it (error 2213); dive expands it.
+    equivalence: Option<ExprId>,
 }
 
 /// The atoms of one actual, fully bound behavior prefix, lowered once and
@@ -1901,6 +1904,9 @@ impl Lower<'_> {
                 }
             }
             Expr::Implies(a, b) | Expr::Equiv(a, b) | Expr::LeadsTo(a, b) => {
+                if matches!(node.expr, Expr::Equiv(..)) && level > Level::Action {
+                    self.equivalence.get_or_insert(expr);
+                }
                 let a = self.expr(*a, scope, depth)?;
                 let b = self.expr(*b, scope, depth)?;
                 let not_a = self.push(Node::Not(a))?;
@@ -1919,10 +1925,18 @@ impl Lower<'_> {
             }
             Expr::Quant { kind, body, .. } if *kind != QuantKind::Choose => {
                 let scopes = self.finite_scopes(expr, scope, depth)?;
+                let outer = self.equivalence.is_none();
                 let children = scopes
                     .iter()
                     .map(|s| self.expr(*body, s, depth))
-                    .collect::<Result<Vec<_>, _>>()?;
+                    .collect::<Result<Vec<_>, _>>();
+                // TLC's bounded `\E` conversion catches the 2213 of its body
+                // and raises it again on the whole `\E`, so the outermost
+                // enclosing `\E` is the location TLC names. `\A` does not.
+                if outer && *kind == QuantKind::Exists && self.equivalence.is_some() {
+                    self.equivalence = Some(expr);
+                }
+                let children = children?;
                 if *kind == QuantKind::Forall {
                     Node::And(children)
                 } else {
@@ -2041,6 +2055,17 @@ impl Lower<'_> {
 /// Effects, nested opaque ENABLED, dynamic/opaque scopes, unsupported temporal
 /// constructors, constant evaluation failures and explicit construction bounds.
 pub fn lower(model: &Model, pred: &Pred, limits: Limits) -> Result<Plan, PlanningError> {
+    lower_role(model, pred, limits, &mut None)
+}
+
+/// [`lower`], recording in `equivalence` the first temporal-level `<=>` met
+/// before the conversion finished or failed.
+fn lower_role(
+    model: &Model,
+    pred: &Pred,
+    limits: Limits,
+    equivalence: &mut Option<ExprId>,
+) -> Result<Plan, PlanningError> {
     let mut cx = Lower {
         memo: memo::Memo::new(&model.evaluator),
         model,
@@ -2049,6 +2074,7 @@ pub fn lower(model: &Model, pred: &Pred, limits: Limits) -> Result<Plan, Plannin
         atoms: Vec::new(),
         steps: 0,
         root_expr: pred.expr,
+        equivalence: None,
     };
     model
         .evaluator
@@ -2058,13 +2084,41 @@ pub fn lower(model: &Model, pred: &Pred, limits: Limits) -> Result<Plan, Plannin
         .evaluator
         .validate_predicate(&pred.scope, pred.expr)
         .map_err(|e| cx.refused(pred.expr, e.to_string()))?;
-    let root = cx.expr(pred.expr, &pred.scope, 0)?;
+    let root = cx.expr(pred.expr, &pred.scope, 0);
+    *equivalence = cx.equivalence;
     let formula =
-        Formula::new(cx.nodes, root).map_err(|e| PlanningError::formula(model, pred.expr, e))?;
+        Formula::new(cx.nodes, root?).map_err(|e| PlanningError::formula(model, pred.expr, e))?;
     Ok(Plan {
         formula,
         atoms: cx.atoms,
     })
+}
+
+/// TLC's start-up view of a model's temporal formulas: each fairness
+/// conjunct and then each temporal property converted on its own, in TLC's
+/// conversion order.
+pub(crate) enum Roles {
+    /// Every role converted.
+    Plans(Vec<Plan>),
+    /// The first temporal-level `<=>` in conversion order, where TLC stops
+    /// with 2213. Conversion stops there, so a role dive cannot plan later
+    /// does not hide it.
+    Equivalence(Source),
+}
+
+/// Converts the roles in TLC's order, stopping at the first temporal-level
+/// `<=>`.
+pub(crate) fn lower_roles(model: &Model, limits: Limits) -> Result<Roles, PlanningError> {
+    let mut plans = Vec::new();
+    for role in model.temporals.iter().chain(&model.implied_temporals) {
+        let mut equivalence = None;
+        let plan = lower_role(model, &role.pred, limits, &mut equivalence);
+        if let Some(expr) = equivalence {
+            return Ok(Roles::Equivalence(Source::new(model, expr)));
+        }
+        plans.push(plan?);
+    }
+    Ok(Roles::Plans(plans))
 }
 
 /// Plans the behavior temporal conjuncts AND the negation of one property.
@@ -2088,6 +2142,7 @@ pub fn lower_violation(
         atoms: Vec::new(),
         steps: 0,
         root_expr: property.expr,
+        equivalence: None,
     };
     let mut conjuncts = Vec::new();
     for behavior in &model.temporals {
@@ -2143,6 +2198,7 @@ fn lower_frozen_claims(
         atoms: Vec::new(),
         steps: 0,
         root_expr: properties.first().map_or(ExprId(0), |p| p.expr),
+        equivalence: None,
     };
     let mut fairness = Vec::new();
     for behavior in &model.temporals {
@@ -2177,6 +2233,7 @@ fn lower_frozen_claims(
                 atoms: cx.atoms.clone(),
                 steps: cx.steps,
                 root_expr: property.expr,
+                equivalence: None,
             };
             let property = claim.expr(property.expr, &property.scope, 0)?;
             let mut conjuncts = fairness.clone();

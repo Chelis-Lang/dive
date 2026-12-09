@@ -192,6 +192,7 @@ const CLASSES: &[CheckClass] = &[
         255,
         &["model-error"],
     ),
+    (2214, "TLC_LIVE_WRONG_FORMULA_FORMAT", 255, &["model-error"]),
     (
         2215,
         "TLC_EXPECTED_VALUE",

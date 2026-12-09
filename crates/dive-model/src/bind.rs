@@ -584,8 +584,35 @@ impl<'a> Binder<'a> {
         }
     }
 
+    /// Makes the IR's effects those of the bound model: a name the
+    /// configuration replaces by a definition has that definition's effects,
+    /// so a draw or a print reached only through `C <- D` is seen by every
+    /// purity test. The IR is copied only when a replacement adds an effect.
+    fn bind_effects(&mut self) {
+        let mut consts = std::collections::BTreeMap::new();
+        for (i, slot) in self.t.consts.iter().enumerate() {
+            if let Some(Look::Def(d) | Look::Java(_, d)) = slot
+                && let Ok(i) = u32::try_from(i)
+            {
+                consts.insert(dive_ir::ConstId(i), *d);
+            }
+        }
+        let mut defs = std::collections::BTreeMap::new();
+        for map in [&self.t.tool_obj, &self.t.body_obj] {
+            for (d, l) in map {
+                if let Look::Def(r) | Look::Java(_, r) = l {
+                    defs.entry(*d).or_insert(*r);
+                }
+            }
+        }
+        if self.t.ir.binding_adds_effects(&consts, &defs) {
+            Arc::make_mut(&mut self.t.ir).bind_effects(consts, defs);
+        }
+    }
+
     /// Builds the evaluator once the constants and overrides are bound.
     pub(crate) fn build_evaluator(&mut self) -> R<()> {
+        self.bind_effects();
         let ir = self.t.ir.clone();
         let mut model = dive_eval::Model::new(ir.clone());
         model.names = self.names.clone();

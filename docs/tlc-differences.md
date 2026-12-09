@@ -54,6 +54,10 @@ reproduce TLC:
 - A formal parameter forced by an earlier conjunct is still expanded when it
   is used as an action ([D-047](#d-047-forced-boolean-formals)).
   `ForcedFormal` generates 3 states instead of TLC's 2.
+- Temporal `CASE` and an action-guarded temporal `IF`, which TLC rejects with
+  2213 and 2214, refuse by name instead of reporting TLC's error. The `<=>`
+  and `<><<A>>_v` shapes of
+  [D-048](#d-048-temporal-formulas-tlc-refuses-at-start-up) do report it.
 
 None of these gaps can produce a false verdict or weaken counterexample
 validation. Where an entry below says dive matches TLC exactly, this list
@@ -163,7 +167,7 @@ The operators choose with TLC's algorithms (which element, which subset); only t
 
 Under `--compat=tlc`, ordinary checking reproduces TLC's choices for a fixed `-seed` and `-fp`: Java's `java.util.Random`, TLC's per-state seeding and each operator's algorithm. Next-state draws follow TLC's variable order, and `LET` expressions are evaluated where TLC evaluates them. This covers the draws, not TLC's trace printing at every random stopping point. Randomness during checking runs inline, and the report gives the worker count used.
 
-`RandomSubset` and `RandomSetOfSubsets` in `Init` and `Next` use the same streams as `RandomElement`. Under `--compat=tlc` the thirteen models of `conformance/corpus/random-subset` give TLC's verdicts, counts and depth at `-seed 0 -fp 0`. They draw from intervals, powersets, filtered and mapped sets, unions, and function, record and product sets, in one action, in two, and under `\E`. In the default profile the counts of the eight successful draw-dependent models differ, a registered difference. A counterexample lists what each step drew under `draws`, as a simulation trace does. `dive validate-trace` evaluates each operator's arguments itself and uses a recorded value only when the operator can return it, so a draw bound by `LET` or passed to another operator validates, and a changed state fails whatever the record says. Without a usable record it tries every result of a `RandomSubset` with at most 4,096 of them and otherwise answers `unsupported`. A deadlock also lists what `Next` drew on its last state, under `ending_draws`, one list per action, and `dive validate-trace` confirms it by generating that state's successors once with those results, each place that draws keeping one result on every branch; see [counterexample traces](user/traces.md). The deadlock stays `unsupported` when one place draws two different results on the last state, as under `\E` or in a recursive definition. When `Next` calls `RandomSubset` with a negative count or `RandomElement` on an empty set, TLC exits with 75 and dive with 255; the message is TLC's. A draw in an invariant, a constraint or an implied action refuses by name, as does a draw while a temporal property's graph is captured.
+`RandomSubset` and `RandomSetOfSubsets` in `Init` and `Next` use the same streams as `RandomElement`. Under `--compat=tlc` the thirteen models of `conformance/corpus/random-subset` give TLC's verdicts, counts and depth at `-seed 0 -fp 0`. They draw from intervals, powersets, filtered and mapped sets, unions, and function, record and product sets, in one action, in two, and under `\E`. In the default profile the counts of the eight successful draw-dependent models differ, a registered difference. A counterexample lists what each step drew under `draws`, as a simulation trace does. `dive validate-trace` evaluates each operator's arguments itself and uses a recorded value only when the operator can return it, so a draw bound by `LET` or passed to another operator validates, and a changed state fails whatever the record says. Without a usable record it tries every result of a `RandomSubset` with at most 4,096 of them and otherwise answers `unsupported`. A deadlock also lists what `Next` drew on its last state, under `ending_draws`, one list per action, and `dive validate-trace` confirms it by generating that state's successors once with those results, each place that draws keeping one result on every branch and in every action; see [counterexample traces](user/traces.md). The deadlock stays `unsupported` when one place draws two different results on the last state, as under `\E`, in a recursive definition, or when two disjuncts of `Next` draw different results through one helper operator. A draw that reaches `Init` or `Next` only through a configuration substitution (`CONSTANT Pick <- Real`, or a replaced standard operator such as `Cardinality <- Rc`) is validated as one written in the module. When `Next` calls `RandomSubset` with a negative count or `RandomElement` on an empty set, TLC exits with 75 and dive with 255; the message is TLC's. A draw in an invariant, a constraint or an implied action refuses by name, as does a draw while a temporal property's graph is captured.
 
 **Randomness with VIEW or SYMMETRY** refuses before binding, output or search, including unused source calls and configured native aliases. Pure VIEW without randomness and per-state randomness without VIEW work. Randomness during graph capture, temporal checking and checkpoint recovery also refuses.
 
@@ -1649,6 +1653,30 @@ the same 1 distinct state, depth 1 and successful verdict. Nothing else
 changes. `--compat=tlc` behaves the same way; see [compat gaps](#compat-gaps).
 If a later disjunct of such an argument would raise an error, dive refuses by
 name where TLC succeeds.
+
+## D-048: Temporal formulas TLC refuses at start-up
+
+```tla
+Both == []<>(x = 0) <=> []<>(x = 1)
+Moves == <><<Next>>_x
+```
+
+TLC stops on either property before it computes a state. For `Both` it prints
+"TLC cannot handle the temporal formula" (2213): it has no conversion for
+`<=>` when a side is temporal. For `Moves` it prints "Temporal formulas
+containing actions must be of forms <>[]A or []<>A." (2214). Both exit 255.
+
+dive checks them. `F <=> G` means both hold or neither does, and `<><<A>>_v`
+means some step of the behavior is an `A` step that changes `v`. A violation
+comes with a validated counterexample like any other temporal property. To
+get TLC to check `Both`, write it as `(F => G) /\ (G => F)`, which both tools
+accept and dive treats the same way.
+
+`--compat=tlc` reports TLC's error, with its code, message and exit 255,
+before any ASSUME is evaluated. The shapes next to these behave the same in
+both tools: `=>` and `~` of temporal formulas, `[][A]_v`, `[]<><<A>>_v` and
+`<>[][A]_v` are checked, and `<>A` or `[]A` of a bare action, `[]<<A>>_v`,
+`<>[A]_v` and `<<A>>_v ~> P` are rejected when the module is analysed.
 
 ## D-030: Finite symbolic safety evidence
 

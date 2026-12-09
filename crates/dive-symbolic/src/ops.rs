@@ -6,41 +6,112 @@
 //! selection and the bridges between a Boolean expression and a
 //! Boolean-valued scalar.
 //!
-//! Slice K1 fills this file. Ported from `scripts/symbolic/engine.py` (`atom`,
-//! `literal`, `key`, `static_set`, `boolean`, `boolean_atom`, `comparable`,
-//! `same`, `subset`, `contains`, `select`, `bound_value`, `integer`).
+//! Ported from `scripts/symbolic/engine.py` (`atom`, `literal`, `key`,
+//! `static_set`, `boolean`, `boolean_atom`, `comparable`, `same`, `subset`,
+//! `contains`, `select`, `bound_value`, `integer`). Refusals carry the Python
+//! engine's text and come in its order. Where the Python method calls one a
+//! subclass overrides (`same`, `contains`, `atom`, `boolean`), the port calls
+//! the [`dialect`] function, so a dialect's hook also sees the members of a
+//! compound value.
+//!
+//! A configured value arrives as JSON, and two malformed shapes that the
+//! Python engine meets by accident are refused by name instead: a model
+//! value whose name is not a string and a set whose members are not a list
+//! are both an `unsupported configuration value`.
+
+use std::collections::HashMap;
 
 use num_bigint::BigInt;
+use num_traits::ToPrimitive;
 
 use crate::bdd::Bdd;
-use crate::error::Error;
+use crate::dialect;
+use crate::error::{Error, require};
 use crate::model::Cx;
-use crate::pyrepr::Key;
-use crate::value::Value;
-
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "value operations";
+use crate::ordered::OrderedMap;
+use crate::pyrepr::{self, Key};
+use crate::value::{Atom, Enumeration, Function, Members, Value};
 
 /// The value of a configured constant or override, from its trace value
 /// form. The bind reads the document's constants through
-/// [`dialect::constant`](crate::dialect::constant).
+/// [`dialect::constant`].
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K1 lands.
+/// A refusal of a value outside Booleans, integers in the nominal TLC
+/// range, strings, untyped model values and finite sets of those.
 pub fn literal(cx: &mut Cx<'_>, value: &serde_json::Value) -> Result<Value, Error> {
-    let _ = (cx, value);
-    Err(Error::not_ported(AREA))
+    use serde_json::Value as J;
+    match value {
+        J::Bool(truth) => Ok(Value::Bool(cx.manager.constant(*truth))),
+        J::Number(number) => {
+            // A JSON integer; a number written as a float is not a value.
+            let key = if let Some(small) = number.as_i64() {
+                integer(&BigInt::from(small))?
+            } else if let Some(large) = number.as_u64() {
+                integer(&BigInt::from(large))?
+            } else {
+                return Err(Error::refusal("unsupported configuration value"));
+            };
+            dialect::atom(cx, &key)
+        }
+        J::String(text) => dialect::atom(cx, &Key::Str(text.clone())),
+        J::Object(fields) => {
+            let mut entries = fields.iter();
+            match (entries.next(), entries.next()) {
+                (Some((tag, J::String(name))), None) if tag == "model" => {
+                    // TLC types a model value by its second character:
+                    // `a_1` is of type `a`.
+                    let mut units = name.encode_utf16().skip(1);
+                    let typed = units.next() == Some(u16::from(b'_')) && units.next().is_some();
+                    require(!typed, "typed model values")?;
+                    dialect::atom(cx, &Key::Model(name.clone()))
+                }
+                (Some((tag, J::Array(members))), None) if tag == "set" => {
+                    let truth = cx.manager.constant(true);
+                    let mut items = OrderedMap::new();
+                    for member in members {
+                        let member = cx.nested(|cx| literal(cx, member))?;
+                        items.insert(key(cx, &member)?, truth.clone());
+                    }
+                    Ok(Members {
+                        items,
+                        enumeration: Enumeration::Reducible,
+                    }
+                    .into())
+                }
+                (Some((tag, _)), None) if tag == "model" || tag == "set" => {
+                    Err(Error::refusal("unsupported configuration value"))
+                }
+                _ => Err(Error::refusal(
+                    "configured value outside model-value or finite set fragment",
+                )),
+            }
+        }
+        J::Null | J::Array(_) => Err(Error::refusal("unsupported configuration value")),
+    }
 }
 
 /// The key of an integer in the nominal TLC range.
 ///
+/// ```
+/// use dive_symbolic::ops;
+/// use dive_symbolic::pyrepr::Key;
+/// use num_bigint::BigInt;
+///
+/// assert_eq!(ops::integer(&BigInt::from(-7))?, Key::Int(-7));
+/// assert!(ops::integer(&BigInt::from(1_u64 << 31)).is_err());
+/// # Ok::<(), dive_symbolic::Error>(())
+/// ```
+///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K1 lands.
+/// A refusal of an integer outside `-2^31 .. 2^31 - 1`.
 pub fn integer(value: &BigInt) -> Result<Key, Error> {
-    let _ = value;
-    Err(Error::not_ported(AREA))
+    match value.to_i32() {
+        Some(small) => Ok(Key::Int(i64::from(small))),
+        None => Err(Error::refusal("integer outside the nominal TLC range")),
+    }
 }
 
 /// The value that is exactly `key`. Base body of the
@@ -48,30 +119,39 @@ pub fn integer(value: &BigInt) -> Result<Key, Error> {
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K1 lands.
+/// None; the hook's signature.
 pub fn atom(cx: &mut Cx<'_>, key: &Key) -> Result<Value, Error> {
-    let _ = (cx, key);
-    Err(Error::not_ported(AREA))
+    let truth = cx.manager.constant(true);
+    Ok(Atom::from_iter([(key.clone(), truth)]).into())
 }
 
 /// The single key of a ground scalar.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K1 lands.
+/// A refusal of a value that is not a scalar, and of a scalar that is not
+/// one alternative under every state.
 pub fn key(cx: &mut Cx<'_>, value: &Value) -> Result<Key, Error> {
-    let _ = (cx, value);
-    Err(Error::not_ported(AREA))
+    let Value::Atom(atom) = value else {
+        return Err(Error::refusal("expected a ground model value"));
+    };
+    let mut live = atom.0.iter().filter(|(_, when)| !cx.manager.is_false(when));
+    match (live.next(), live.next()) {
+        (Some((key, when)), None) if cx.manager.is_true(when) => Ok(key.clone()),
+        _ => Err(Error::refusal("symbolic function index or binder element")),
+    }
 }
 
 /// The value a bound variable takes for `key`.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K1 lands.
+/// The [`atom`](crate::dialect::atom) hook's refusal.
 pub fn bound_value(cx: &mut Cx<'_>, key: &Key) -> Result<Value, Error> {
-    let _ = (cx, key);
-    Err(Error::not_ported(AREA))
+    match key {
+        Key::Bool(truth) => Ok(Value::Bool(cx.manager.constant(*truth))),
+        _ => dialect::atom(cx, key),
+    }
 }
 
 /// The members of a constant set in `repr` order. Base body of the
@@ -79,10 +159,15 @@ pub fn bound_value(cx: &mut Cx<'_>, key: &Key) -> Result<Value, Error> {
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K1 lands.
+/// A refusal of a value that is not a set, of a member that is not there
+/// under every state, and of members of different kinds.
 pub fn static_set(cx: &mut Cx<'_>, value: &Value) -> Result<Vec<Key>, Error> {
-    let _ = (cx, value);
-    Err(Error::not_ported(AREA))
+    let constant = match value {
+        Value::Members(set) if set.items.values().all(|when| cx.manager.is_true(when)) => set,
+        _ => return Err(Error::refusal("nonconstant domain")),
+    };
+    comparable([constant.items.keys()])?;
+    pyrepr::sorted(constant.items.keys().cloned())
 }
 
 /// `value` as a Boolean expression. Base body of the
@@ -90,53 +175,290 @@ pub fn static_set(cx: &mut Cx<'_>, value: &Value) -> Result<Vec<Key>, Error> {
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K1 lands.
+/// A refusal of any other kind of value.
 pub fn boolean(cx: &mut Cx<'_>, value: &Value) -> Result<Bdd, Error> {
-    let _ = (cx, value);
-    Err(Error::not_ported(AREA))
+    let _ = cx;
+    match value {
+        Value::Bool(function) => Ok(function.clone()),
+        _ => Err(Error::refusal("expected a Boolean expression")),
+    }
 }
 
 /// A Boolean expression as a Boolean-valued scalar.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K1 lands.
+/// A stop.
 pub fn boolean_atom(cx: &mut Cx<'_>, value: &Bdd) -> Result<Value, Error> {
-    let _ = (cx, value);
-    Err(Error::not_ported(AREA))
+    let negation = cx.manager.not(value)?;
+    Ok(Atom::from_iter([
+        (Key::Bool(false), negation),
+        (Key::Bool(true), value.clone()),
+    ])
+    .into())
+}
+
+/// One step into a compound key: a record field, a tuple position, or the
+/// members of a set, which the Python engine files under the name `element`
+/// and so together with a record field of that name.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Step {
+    Name(String),
+    Position(usize),
+}
+
+/// The typed kinds of a key.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Str,
+    Int,
+    Bool,
+    Record,
+    Tuple,
+    Subset,
+}
+
+/// The scalar kinds seen so far at each position of a group of keys.
+///
+/// [`comparable`] takes groups of one type; a caller that compares the keys
+/// of maps of different types admits them one by one.
+///
+/// ```
+/// use dive_symbolic::ops::Comparison;
+/// use dive_symbolic::pyrepr::Key;
+///
+/// let mut seen = Comparison::default();
+/// seen.admit([&Key::Int(1), &Key::Model("a".to_owned())])?;
+/// let mixed = seen.admit([&Key::Str("one".to_owned())]);
+/// assert!(mixed.is_err_and(|error| error.to_string() == "incomparable finite values"));
+/// # Ok::<(), dive_symbolic::Error>(())
+/// ```
+#[derive(Default)]
+pub struct Comparison {
+    /// The kind of the keys themselves: the empty path.
+    top: Option<Kind>,
+    /// The kinds inside compound keys.
+    nested: HashMap<Vec<Step>, Kind>,
+}
+
+impl Comparison {
+    /// Admits `keys` beside the ones seen so far.
+    ///
+    /// # Errors
+    ///
+    /// A refusal when two typed scalars of different kinds meet at one
+    /// position. Untyped model values and spare bit patterns compare with
+    /// every kind.
+    pub fn admit<'a>(&mut self, keys: impl IntoIterator<Item = &'a Key>) -> Result<(), Error> {
+        let mut path = Vec::new();
+        for key in keys {
+            self.visit(key, &mut path)?;
+        }
+        Ok(())
+    }
+
+    fn visit(&mut self, key: &Key, path: &mut Vec<Step>) -> Result<(), Error> {
+        let kind = match key {
+            Key::Model(_) | Key::Padding(_) => return Ok(()),
+            Key::Str(_) => Kind::Str,
+            Key::Int(_) => Kind::Int,
+            Key::Bool(_) => Kind::Bool,
+            Key::Record(_) => Kind::Record,
+            Key::Tuple(_) => Kind::Tuple,
+            Key::Subset(_) => Kind::Subset,
+        };
+        let seen = if path.is_empty() {
+            *self.top.get_or_insert(kind)
+        } else if let Some(seen) = self.nested.get(path.as_slice()) {
+            *seen
+        } else {
+            self.nested.insert(path.clone(), kind);
+            kind
+        };
+        require(seen == kind, "incomparable finite values")?;
+        match key {
+            Key::Record(fields) => {
+                for (field, member) in fields {
+                    path.push(Step::Name(field.clone()));
+                    let visited = self.visit(member, path);
+                    path.pop();
+                    visited?;
+                }
+            }
+            Key::Tuple(members) => {
+                for (position, member) in members.iter().enumerate() {
+                    path.push(Step::Position(position));
+                    let visited = self.visit(member, path);
+                    path.pop();
+                    visited?;
+                }
+            }
+            Key::Subset(members) => {
+                for member in members {
+                    path.push(Step::Name("element".to_owned()));
+                    let visited = self.visit(member, path);
+                    path.pop();
+                    visited?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
 }
 
 /// Refuses a mixed scalar comparison that the nominal TLC profile can
-/// reject.
+/// reject: the keys of every group together.
+///
+/// ```
+/// use dive_symbolic::ops;
+/// use dive_symbolic::pyrepr::Key;
+///
+/// let left = [Key::Int(1), Key::Int(2)];
+/// let right = [Key::Model("a".to_owned())];
+/// assert!(ops::comparable([&left[..], &right[..]]).is_ok());
+/// assert!(ops::comparable([&left[..], &[Key::Bool(true)][..]]).is_err());
+/// ```
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K1 lands.
-pub fn comparable(groups: &[&[Key]]) -> Result<(), Error> {
-    let _ = groups;
-    Err(Error::not_ported(AREA))
+/// As [`Comparison::admit`].
+pub fn comparable<'a, G>(groups: impl IntoIterator<Item = G>) -> Result<(), Error>
+where
+    G: IntoIterator<Item = &'a Key>,
+{
+    let mut seen = Comparison::default();
+    for group in groups {
+        seen.admit(group)?;
+    }
+    Ok(())
+}
+
+/// The keys of `left`, then the new ones of `right`: the Python engine's
+/// `merged_keys`.
+///
+/// ```
+/// use dive_symbolic::OrderedMap;
+/// use dive_symbolic::ops::merged_keys;
+/// use dive_symbolic::pyrepr::Key;
+///
+/// let left: OrderedMap<Key, ()> = [(Key::Int(2), ()), (Key::Int(1), ())].into_iter().collect();
+/// let right: OrderedMap<Key, ()> = [(Key::Int(3), ()), (Key::Int(2), ())].into_iter().collect();
+/// assert_eq!(
+///     merged_keys(&left, &right).collect::<Vec<_>>(),
+///     [&Key::Int(2), &Key::Int(1), &Key::Int(3)]
+/// );
+/// ```
+pub fn merged_keys<'a, L, R>(
+    left: &'a OrderedMap<Key, L>,
+    right: &'a OrderedMap<Key, R>,
+) -> impl Iterator<Item = &'a Key> {
+    left.keys()
+        .chain(right.keys().filter(|key| !left.contains_key(key)))
+}
+
+fn same_keys<L, R>(left: &OrderedMap<Key, L>, right: &OrderedMap<Key, R>) -> bool {
+    left.len() == right.len() && left.keys().all(|key| right.contains_key(key))
+}
+
+/// Whether two maps of conditions agree on every key, a missing key being
+/// false.
+fn pointwise(
+    cx: &mut Cx<'_>,
+    left: &OrderedMap<Key, Bdd>,
+    right: &OrderedMap<Key, Bdd>,
+) -> Result<Bdd, Error> {
+    let absent = cx.manager.constant(false);
+    let mut equal = cx.manager.constant(true);
+    for key in merged_keys(left, right) {
+        let term = cx.manager.equiv(
+            left.get(key).unwrap_or(&absent),
+            right.get(key).unwrap_or(&absent),
+        )?;
+        equal = cx.manager.and(&equal, &term)?;
+    }
+    Ok(equal)
 }
 
 /// Whether `left` equals `right`. Base body of the
 /// [`same`](crate::dialect::Dialect::same) hook; it compares members through
-/// [`dialect::same`](crate::dialect::same).
+/// [`dialect::same`].
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K1 lands.
+/// A refusal of values of different kinds (a Boolean expression compares
+/// with a Boolean-valued scalar), of keys of different kinds, and of
+/// function spaces and powersets.
 pub fn same(cx: &mut Cx<'_>, left: &Value, right: &Value) -> Result<Bdd, Error> {
-    let _ = (cx, left, right);
-    Err(Error::not_ported(AREA))
+    // Boolean expressions and Boolean-valued function cells have different
+    // representations. Preserve the full alternatives when comparing them.
+    let (left, right) = match (left, right) {
+        (Value::Bool(_), Value::Atom(_)) => (right, left),
+        _ => (left, right),
+    };
+    let bridged;
+    let right = match (left, right) {
+        (Value::Atom(atom), Value::Bool(function))
+            if !atom.0.is_empty() && atom.0.keys().all(|key| matches!(key, Key::Bool(_))) =>
+        {
+            bridged = boolean_atom(cx, function)?;
+            &bridged
+        }
+        _ => right,
+    };
+    require(left.same_kind(right), "mixed-type equality")?;
+    match (left, right) {
+        (Value::Atom(a), Value::Atom(b)) => {
+            comparable([a.0.keys(), b.0.keys()])?;
+            pointwise(cx, &a.0, &b.0)
+        }
+        (Value::Members(a), Value::Members(b)) => {
+            comparable([a.items.keys(), b.items.keys()])?;
+            pointwise(cx, &a.items, &b.items)
+        }
+        (Value::Function(a), Value::Function(b)) => {
+            comparable([a.0.keys(), b.0.keys()])?;
+            if !same_keys(&a.0, &b.0) {
+                return Ok(cx.manager.constant(false));
+            }
+            let mut equal = cx.manager.constant(true);
+            for (key, member) in a.0.iter() {
+                let Some(other) = b.0.get(key) else {
+                    return Err(Error::Bug("equal domains differ".to_owned()));
+                };
+                let term = cx.nested(|cx| dialect::same(cx, member, other))?;
+                equal = cx.manager.and(&equal, &term)?;
+            }
+            Ok(equal)
+        }
+        _ => {
+            let a = dialect::boolean(cx, left)?;
+            let b = dialect::boolean(cx, right)?;
+            cx.manager.equiv(&a, &b)
+        }
+    }
 }
 
 /// Whether `left` is a subset of `right`.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K1 lands.
+/// A refusal unless both are sets with members of one kind.
 pub fn subset(cx: &mut Cx<'_>, left: &Value, right: &Value) -> Result<Bdd, Error> {
-    let _ = (cx, left, right);
-    Err(Error::not_ported(AREA))
+    let (Value::Members(a), Value::Members(b)) = (left, right) else {
+        return Err(Error::refusal("subset of non-set"));
+    };
+    comparable([a.items.keys(), b.items.keys()])?;
+    let absent = cx.manager.constant(false);
+    let mut inside = cx.manager.constant(true);
+    for (key, when) in a.items.iter() {
+        let outside = cx.manager.not(when)?;
+        let term = cx
+            .manager
+            .or(&outside, b.items.get(key).unwrap_or(&absent))?;
+        inside = cx.manager.and(&inside, &term)?;
+    }
+    Ok(inside)
 }
 
 /// Whether `value` is in `space`. Base body of the
@@ -144,18 +466,103 @@ pub fn subset(cx: &mut Cx<'_>, left: &Value, right: &Value) -> Result<Bdd, Error
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K1 lands.
+/// A refusal unless `value` is a function and `space` a function space,
+/// `space` a powerset, or `value` a scalar and `space` a set; then the
+/// refusals of [`same`] and [`subset`].
 pub fn contains(cx: &mut Cx<'_>, value: &Value, space: &Value) -> Result<Bdd, Error> {
-    let _ = (cx, value, space);
-    Err(Error::not_ported(AREA))
+    match space {
+        Value::FunctionSpace(functions) => {
+            let Value::Function(function) = value else {
+                return Err(Error::refusal("function-space element kind"));
+            };
+            let truth = cx.manager.constant(true);
+            let domain: Members = function
+                .0
+                .keys()
+                .map(|key| (key.clone(), truth.clone()))
+                .collect();
+            let domain = dialect::same(cx, &Value::from(domain), &functions.domain)?;
+            let mut inside = truth;
+            for member in function.0.values() {
+                let term = cx.nested(|cx| dialect::contains(cx, member, &functions.codomain))?;
+                inside = cx.manager.and(&inside, &term)?;
+            }
+            cx.manager.and(&domain, &inside)
+        }
+        Value::PowerSet(subsets) => subset(cx, value, &subsets.domain),
+        _ => {
+            let (Value::Members(set), Value::Atom(atom)) = (space, value) else {
+                return Err(Error::refusal("membership kind"));
+            };
+            comparable([atom.0.keys(), set.items.keys()])?;
+            // The Python engine reads each term through `boolean`, which
+            // every dialect leaves alone on a Boolean expression.
+            let absent = cx.manager.constant(false);
+            let mut found = cx.manager.constant(false);
+            for (key, when) in atom.0.iter() {
+                let term = cx
+                    .manager
+                    .and(when, set.items.get(key).unwrap_or(&absent))?;
+                found = cx.manager.or(&found, &term)?;
+            }
+            Ok(found)
+        }
+    }
 }
 
-/// `IF cond THEN then ELSE other` on values of one kind.
+/// `IF cond THEN .. ELSE ..` on two maps of conditions, a missing key being
+/// false: the keys of `then` first, then the new ones of `other`.
+fn choose(
+    cx: &mut Cx<'_>,
+    cond: &Bdd,
+    then: &OrderedMap<Key, Bdd>,
+    other: &OrderedMap<Key, Bdd>,
+) -> Result<OrderedMap<Key, Bdd>, Error> {
+    let absent = cx.manager.constant(false);
+    let mut chosen = OrderedMap::new();
+    for key in merged_keys(then, other) {
+        let when = cx.manager.ite(
+            cond,
+            then.get(key).unwrap_or(&absent),
+            other.get(key).unwrap_or(&absent),
+        )?;
+        chosen.insert(key.clone(), when);
+    }
+    Ok(chosen)
+}
+
+/// `IF cond THEN then ELSE other` on values of one kind. A chosen set is a
+/// new set: its enumeration is unproved.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K1 lands.
+/// A refusal of values of different kinds, of functions with different
+/// domains, and of function spaces and powersets.
 pub fn select(cx: &mut Cx<'_>, cond: &Bdd, then: &Value, other: &Value) -> Result<Value, Error> {
-    let _ = (cx, cond, then, other);
-    Err(Error::not_ported(AREA))
+    require(then.same_kind(other), "mixed-type IF")?;
+    match (then, other) {
+        (Value::Atom(a), Value::Atom(b)) => Ok(Atom(choose(cx, cond, &a.0, &b.0)?).into()),
+        (Value::Members(a), Value::Members(b)) => Ok(Members {
+            items: choose(cx, cond, &a.items, &b.items)?,
+            enumeration: Enumeration::Unproved,
+        }
+        .into()),
+        (Value::Function(a), Value::Function(b)) => {
+            require(same_keys(&a.0, &b.0), "varying function domain")?;
+            let mut chosen = OrderedMap::new();
+            for (key, member) in a.0.iter() {
+                let Some(alternative) = b.0.get(key) else {
+                    return Err(Error::Bug("equal domains differ".to_owned()));
+                };
+                let member = cx.nested(|cx| select(cx, cond, member, alternative))?;
+                chosen.insert(key.clone(), member);
+            }
+            Ok(Function(chosen).into())
+        }
+        _ => {
+            let a = dialect::boolean(cx, then)?;
+            let b = dialect::boolean(cx, other)?;
+            Ok(Value::Bool(cx.manager.ite(cond, &a, &b)?))
+        }
+    }
 }

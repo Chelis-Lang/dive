@@ -9,8 +9,10 @@
 //! The data types are fixed here because the [`Dialect`](crate::dialect)
 //! hooks and the evaluator dispatch name them. Compound values are shared by
 //! reference: the Python engine skips an assignment when the assigned value
-//! *is* the current-state value, and `Rc::ptr_eq` keeps that test. Slice K1
-//! adds the operations (`scripts/symbolic/engine.py` lines 48-82).
+//! *is* the current-state value, and `Rc::ptr_eq` keeps that test. The
+//! operations on values are in [`ops`](crate::ops). Ported from
+//! `scripts/symbolic/engine.py` (`Atom`, `Enumeration`, `Members`,
+//! `Function`, `FunctionSpace`, `PowerSet`).
 
 use std::rc::Rc;
 
@@ -47,6 +49,48 @@ pub struct Members {
     pub items: OrderedMap<Key, Bdd>,
     /// What is known about the set's raw enumeration.
     pub enumeration: Enumeration,
+}
+
+impl Members {
+    /// A set with a certified enumeration.
+    ///
+    /// A set built from another one starts over as
+    /// [`Enumeration::Unproved`] (use `collect` or [`Members::default`]): the
+    /// Python constructor does not copy the attribute, and only the
+    /// evaluator arms that prove an enumeration set it again.
+    ///
+    /// ```
+    /// use dive_symbolic::value::{Enumeration, Members};
+    ///
+    /// let literal = Members::new([], Enumeration::Reducible);
+    /// let rebuilt: Members = literal.items.clone().into_iter().collect();
+    /// assert_eq!(literal, rebuilt);
+    /// assert_eq!(rebuilt.enumeration, Enumeration::Unproved);
+    /// ```
+    pub fn new(items: impl IntoIterator<Item = (Key, Bdd)>, enumeration: Enumeration) -> Self {
+        Self {
+            items: items.into_iter().collect(),
+            enumeration,
+        }
+    }
+}
+
+impl FromIterator<(Key, Bdd)> for Members {
+    fn from_iter<I: IntoIterator<Item = (Key, Bdd)>>(items: I) -> Self {
+        Self::new(items, Enumeration::Unproved)
+    }
+}
+
+impl FromIterator<(Key, Bdd)> for Atom {
+    fn from_iter<I: IntoIterator<Item = (Key, Bdd)>>(items: I) -> Self {
+        Self(items.into_iter().collect())
+    }
+}
+
+impl FromIterator<(Key, Value)> for Function {
+    fn from_iter<I: IntoIterator<Item = (Key, Value)>>(items: I) -> Self {
+        Self(items.into_iter().collect())
+    }
 }
 
 impl PartialEq for Members {
@@ -106,7 +150,57 @@ pub enum Value {
     IntegerUpdate(IntegerUpdate),
 }
 
+impl From<Atom> for Value {
+    fn from(atom: Atom) -> Self {
+        Self::Atom(Rc::new(atom))
+    }
+}
+
+impl From<Members> for Value {
+    fn from(members: Members) -> Self {
+        Self::Members(Rc::new(members))
+    }
+}
+
+impl From<Function> for Value {
+    fn from(function: Function) -> Self {
+        Self::Function(Rc::new(function))
+    }
+}
+
+impl From<Bdd> for Value {
+    fn from(function: Bdd) -> Self {
+        Self::Bool(function)
+    }
+}
+
 impl Value {
+    /// `[domain -> codomain]`.
+    #[must_use]
+    pub fn function_space(domain: Self, codomain: Self) -> Self {
+        Self::FunctionSpace(Rc::new(FunctionSpace { domain, codomain }))
+    }
+
+    /// `SUBSET domain`.
+    #[must_use]
+    pub fn powerset(domain: Self) -> Self {
+        Self::PowerSet(Rc::new(PowerSet { domain }))
+    }
+
+    /// Whether both are values of one kind: Python's `type(a) is type(b)`.
+    ///
+    /// ```
+    /// use dive_symbolic::value::{Atom, Members, Value};
+    ///
+    /// let atom = Value::from(Atom::default());
+    /// assert!(atom.same_kind(&Value::from(Atom::default())));
+    /// assert!(!atom.same_kind(&Value::from(Members::default())));
+    /// ```
+    #[must_use]
+    pub fn same_kind(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+
     /// Whether both are the same object: Python's `is`. Booleans compare by
     /// function, because a diagram handle is its identity.
     ///

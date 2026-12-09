@@ -58,6 +58,11 @@ impl Effects {
         Effects(self.0 | other.0)
     }
 
+    /// The flags that say evaluation acts on the host or reads its state.
+    pub(crate) fn host(self) -> Effects {
+        Effects(self.0 & (Effects::IMPURE.0 | Effects::LIVE_TLCGET.0))
+    }
+
     /// Without the flags of `other`.
     #[must_use]
     pub fn without(self, other: Effects) -> Effects {
