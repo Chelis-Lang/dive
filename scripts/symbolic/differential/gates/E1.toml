@@ -1,0 +1,40 @@
+# Slice E1: arithmetic, comparison, intervals and Cardinality.
+#
+# With arithmetic in place these binds complete: the entries agree through
+# the partitions and stop at the layered search (K6b).
+
+# Every ASSUME holds; replay-tiny's constraint and layer-edits' actions use
+# arithmetic and Cardinality.
+[[gate]]
+entries = [
+    "numeric-naturals",
+    "numeric-integers",
+    "numeric-cardinality",
+    "numeric-guards",
+    "replay-tiny",
+    "layer-edits",
+]
+through = "partitions"
+
+# An ASSUME the bind refuses, or one that is a number or a set: the whole
+# stream, which ends in the refusal at `assume`.
+[[gate]]
+entries = [
+    "numeric-value-*",
+    "numeric-neg",
+    "numeric-int",
+    "numeric-nat",
+    "numeric-div",
+    "numeric-div-operand",
+    "numeric-expt",
+    "numeric-*-operand",
+    "numeric-modulus*",
+    "numeric-interval-size",
+    "numeric-overflow",
+    "numeric-underflow",
+    "numeric-product",
+    "numeric-cardinality-scalar",
+    "numeric-cardinality-bound-*",
+    "numeric-cardinality-function",
+]
+through = "end"
