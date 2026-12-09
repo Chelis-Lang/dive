@@ -142,6 +142,49 @@
      "668431aa0fb3a050"
     ]
    ]
+  },
+  {
+   "events": [
+    "{\"seq\": 0, \"stage\": \"input\", \"entry\": \"vectors\", \"kind\": \"source\", \"revision\": 0, \"attempt\": 0, \"trial\": 0, \"sha256\": \"abababababababababababababababababababababababababababababababab\", \"bytes\": 12, \"options\": {\"type_invariant\": \"Inv\"}}",
+    "{\"seq\": 1, \"stage\": \"constants\", \"entry\": \"vectors\", \"kind\": \"source\", \"revision\": 0, \"attempt\": 0, \"trial\": 0, \"note\": \"ignored\", \"constants\": [{\"members\": [[\"'p\\u00e9'\", \"T\"], [\"('int', 2)\", {\"hash\": \"00\", \"nodes\": 2, \"support\": [\"b10\", \"b2\"]}]], \"enumeration\": \"UNIQUE\"}], \"overrides\": [[0, {\"atom\": [[\"\\\"q'\\\"\", \"F\"]]}]]}",
+    "{\"seq\": 2, \"stage\": \"assume\", \"index\": 0, \"entry\": \"vectors\", \"kind\": \"source\", \"revision\": 0, \"attempt\": 0, \"trial\": 0, \"name\": \"A0\", \"value\": {\"bdd\": \"T\"}}",
+    "{\"seq\": 3, \"stage\": \"assume\", \"index\": 1, \"entry\": \"vectors\", \"kind\": \"source\", \"revision\": 0, \"attempt\": 0, \"trial\": 0, \"name\": \"A1\", \"value\": {\"bdd\": \"T\"}}",
+    "{\"seq\": 4, \"stage\": \"assume\", \"index\": 2, \"entry\": \"vectors\", \"kind\": \"source\", \"revision\": 0, \"attempt\": 0, \"trial\": 0, \"name\": \"A2\", \"value\": {\"bdd\": \"T\"}}",
+    "{\"seq\": 5, \"stage\": \"layer\", \"index\": 0, \"entry\": \"vectors\", \"kind\": \"source\", \"revision\": 0, \"attempt\": 0, \"trial\": 0, \"frontier\": 1208925819614629174706176, \"reached\": {\"z\": 1, \"a\": [true, null, 1.5]}}",
+    "{\"seq\": 6, \"stage\": \"result\", \"entry\": \"vectors\", \"kind\": \"source\", \"revision\": 0, \"attempt\": 0, \"trial\": 0, \"row\": {\"verdict\": \"success\", \"distinct\": 42391158275216203514294433201, \"seconds\": 0.25, \"solve_seconds\": 1.0, \"input_sha256\": \"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\", \"module\": \"M.tla\", \"text\": \"tab\\there \\u2603 \\ud83d\\ude00\"}}",
+    "{\"seq\": 7, \"stage\": \"trace\", \"index\": 0, \"entry\": \"vectors\", \"kind\": \"source\", \"revision\": 0, \"attempt\": 0, \"trial\": 0, \"values\": {\"x\": \"('int', -1)\"}}",
+    "{\"seq\": 8, \"stage\": \"end\", \"entry\": \"vectors\", \"kind\": \"source\", \"revision\": 0, \"attempt\": 0, \"trial\": 0, \"exit\": 0}"
+   ],
+   "groups": [
+    [
+     "input",
+     "source",
+     0,
+     0,
+     0,
+     1,
+     "c1250c0d2db9433f"
+    ],
+    [
+     "constants",
+     "source",
+     0,
+     0,
+     0,
+     1,
+     "13a844ed325d6beb"
+    ],
+    [
+     "assume",
+     "source",
+     0,
+     0,
+     0,
+     1,
+     "843e618019ac5a26"
+    ]
+   ],
+   "limit": 3
   }
  ]
 }
