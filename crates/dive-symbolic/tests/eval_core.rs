@@ -1,0 +1,972 @@
+//! The evaluator core and the specification check.
+//!
+//! Each test lowers a small module and evaluates one of its definitions with
+//! the base evaluator. The differential ladder compares the same code with
+//! the Python engine through `assume[i]` and `spec`
+//! (`scripts/symbolic/differential/corpus/K2.toml`); these tests pin what
+//! the ladder cannot see: the order in which subexpressions are evaluated,
+//! every refusal of the ported range, the refusals Python only meets by
+//! accident, and shapes no exporter writes.
+
+use std::any::Any;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use dive_ir::{Arg, DefId, Expr, ExprId, Ir, Pass, VarId};
+use dive_symbolic::bdd::{Bit, Manager};
+use dive_symbolic::bind::{self, Request};
+use dive_symbolic::dialect::{Base, Dialect};
+use dive_symbolic::eval::{self, core};
+use dive_symbolic::input::{InputFormat, NamedExpr, SymbolicInput};
+use dive_symbolic::model::{Assigned, Cx, Env, Model};
+use dive_symbolic::probe::{self, Silent, Stream};
+use dive_symbolic::pyrepr::Key;
+use dive_symbolic::value::{Atom, Enumeration, Function, Members, Value};
+use dive_symbolic::{Error, Limits, pyjson, spec};
+
+type Outcome<T> = Result<T, String>;
+
+#[allow(clippy::needless_pass_by_value, reason = "the argument of map_err")]
+fn text(error: Error) -> String {
+    format!("{error:?}")
+}
+
+/// A module with one state variable `x`, a constant `C`, the standard
+/// `Init` and `Next`, and `defs`.
+fn module(defs: &str) -> String {
+    format!(
+        "---- MODULE Core ----\n\
+         EXTENDS Naturals\n\
+         CONSTANT C\n\
+         VARIABLE x\n\
+         {defs}\n\
+         Init == x = 0\n\
+         Next == x' = x\n\
+         ====\n"
+    )
+}
+
+fn lower(source: &str) -> Outcome<Arc<Ir>> {
+    let analysis =
+        dive_sema::analyze_source("Core.tla", source, &dive_sema::Options::default());
+    Ok(Arc::new(
+        dive_ir::lower(&analysis).map_err(|error| format!("{error:?}"))?,
+    ))
+}
+
+fn body(ir: &Ir, name: &str) -> Outcome<ExprId> {
+    ir.root_def(name)
+        .map(|def| ir.def(def).body)
+        .ok_or_else(|| format!("no {name}"))
+}
+
+fn document(ir: Arc<Ir>) -> Outcome<SymbolicInput> {
+    Ok(SymbolicInput {
+        assumptions: Vec::new(),
+        check_deadlock: true,
+        constants: Vec::new(),
+        constraints: Vec::new(),
+        explicit_deadlock: false,
+        format: InputFormat::Safety,
+        init: body(&ir, "Init")?,
+        invariants: Vec::new(),
+        next: body(&ir, "Next")?,
+        overrides: BTreeMap::new(),
+        specification: None,
+        step_properties: None,
+        symmetry: None,
+        ir,
+    })
+}
+
+/// Runs `test` with a context over `doc` and two state bits under `dialect`.
+fn with_doc<T>(
+    doc: &SymbolicInput,
+    dialect: &dyn Dialect,
+    limits: &Limits,
+    test: impl FnOnce(&mut Cx<'_>) -> Outcome<T>,
+) -> Outcome<T> {
+    let mut manager = Manager::with_bits(["b0", "b1"], limits).map_err(text)?;
+    let mut model = Model::new(doc.clone(), &manager);
+    let mut probe = Silent;
+    let mut cx = Cx::new(
+        &doc.ir,
+        &mut manager,
+        &mut model,
+        dialect,
+        limits,
+        &mut probe,
+    );
+    test(&mut cx)
+}
+
+/// Runs `test` over the module with `defs`.
+fn with_defs<T>(defs: &str, test: impl FnOnce(&mut Cx<'_>) -> Outcome<T>) -> Outcome<T> {
+    let doc = document(lower(&module(defs))?)?;
+    with_doc(&doc, &Base, &Limits::default(), test)
+}
+
+/// The value of the definition `name`, read as `ASSUME`s are: in an empty
+/// environment, with nothing assigned.
+fn value(cx: &mut Cx<'_>, name: &str) -> Result<Value, Error> {
+    let expr = cx
+        .ir
+        .root_def(name)
+        .map(|def| cx.ir.def(def).body)
+        .ok_or_else(|| Error::Bug(format!("no {name}")))?;
+    eval::eval(cx, expr, &Env::default(), &Assigned::new())
+}
+
+fn refusal<T: std::fmt::Debug>(result: Result<T, Error>) -> Outcome<String> {
+    match result {
+        Err(Error::Refusal(reason)) => Ok(reason),
+        other => Err(format!("expected a refusal: {other:?}")),
+    }
+}
+
+/// The refusal of each definition, evaluated in turn.
+fn refusals(defs: &str, expected: &[(&str, &str)]) -> Outcome<()> {
+    with_defs(defs, |cx| {
+        for (name, reason) in expected {
+            assert_eq!(refusal(value(cx, name))?, *reason, "{name}");
+        }
+        Ok(())
+    })
+}
+
+fn truth(cx: &mut Cx<'_>, name: &str) -> Outcome<bool> {
+    match value(cx, name).map_err(text)? {
+        Value::Bool(f) if cx.manager.is_true(&f) => Ok(true),
+        Value::Bool(f) if cx.manager.is_false(&f) => Ok(false),
+        other => Err(format!("{name} is not a constant Boolean: {other:?}")),
+    }
+}
+
+fn atom(cx: &Cx<'_>, keys: &[Key]) -> Value {
+    let truth = cx.manager.constant(true);
+    Atom::from_iter(keys.iter().map(|key| (key.clone(), truth.clone()))).into()
+}
+
+fn string(text: &str) -> Key {
+    Key::Str(text.to_owned())
+}
+
+#[test]
+fn literals_are_ground_scalars() -> Outcome<()> {
+    with_defs(
+        "Seven == 7\nZeros == 007\nName == \"on\"\nYes == TRUE\nLargest == 2147483647",
+        |cx| {
+            assert_eq!(value(cx, "Seven").map_err(text)?, atom(cx, &[Key::Int(7)]));
+            assert_eq!(value(cx, "Zeros").map_err(text)?, atom(cx, &[Key::Int(7)]));
+            assert_eq!(value(cx, "Name").map_err(text)?, atom(cx, &[string("on")]));
+            assert_eq!(
+                value(cx, "Largest").map_err(text)?,
+                atom(cx, &[Key::Int(2_147_483_647)])
+            );
+            assert!(truth(cx, "Yes")?);
+            Ok(())
+        },
+    )
+}
+
+/// The lowering keeps `\h`, `\o` and `\b` numerals as written; Python's
+/// `int` fails on them with a `ValueError`.
+#[test]
+fn a_numeral_outside_the_fragment_is_refused() -> Outcome<()> {
+    refusals(
+        "Hex == \\h1F\nOctal == \\o17\nBinary == \\b101\nLarge == 2147483648",
+        &[
+            ("Hex", "number literal outside decimal digits: \\h1F"),
+            ("Octal", "number literal outside decimal digits: \\o17"),
+            ("Binary", "number literal outside decimal digits: \\b101"),
+            ("Large", "integer outside the nominal TLC range"),
+        ],
+    )
+}
+
+#[test]
+fn the_core_tags_evaluate_as_in_tla() -> Outcome<()> {
+    let defs = r#"
+Pair(a, b) == {a, b}
+Same(a, b) == a = b
+Table == [p \in {"p1", "p2"} |-> p = "p1"]
+Flip(f) == [f EXCEPT !["p1"] = ~@]
+Status == [p \in {"p1", "p2"} |-> "idle"]
+Nested == [p \in {"p1", "p2"} |-> [q \in {"p1", "p2"} |-> {q}]]
+T1 == \A p \in {"p1", "p2"} : \E q \in {"p1", "p2"} : Same(p, q)
+T2 == Table["p1"] /\ ~Table["p2"]
+T3 == Flip(Table)["p1"] = FALSE
+T4 == Status \in [{"p1", "p2"} -> {"idle", "busy"}]
+T5 == Pair(1, 2) \cup {3} = {3, 2, 1}
+T6 == ({1, 2} \cap {2, 3}) \ {2} = {}
+T7 == {"p1"} \in SUBSET {"p1", "p2"} /\ {"p1"} \subseteq {"p1", "p2"}
+T8 == IF Same(1, 1) THEN TRUE ELSE FALSE
+T9 == (1 = 2) => FALSE
+T10 == \A p, q \in {1, 2} : p = q \/ p /= q
+T11 == ~\E p \in {1}, q \in {} : TRUE
+T12 == [Nested EXCEPT !["p1"]["p2"] = @ \cup {"p1"}]["p1"]["p2"] = {"p1", "p2"}
+T13 == 3 \notin {1, 2}
+T14 == {TRUE, FALSE} = {FALSE, TRUE}
+T15 == [Status EXCEPT !["p2"] = "busy"] /= Status
+F1 == \E p \in {1, 2} : p = 3
+F2 == \A p \in {1, 2} : p = 1
+F3 == {1} \subseteq {}
+"#;
+    with_defs(defs, |cx| {
+        for index in 1..=15 {
+            assert!(truth(cx, &format!("T{index}"))?, "T{index}");
+        }
+        for index in 1..=3 {
+            assert!(!truth(cx, &format!("F{index}"))?, "F{index}");
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn functions_sets_and_spaces_keep_python_order() -> Outcome<()> {
+    let defs = r#"
+Fcn == [p \in {"b", "a"} |-> p = "a"]
+Set == {3, 1, 3, 2}
+Space == [{1} -> {2}]
+Powerset == SUBSET {1}
+"#;
+    with_defs(defs, |cx| {
+        let truth = cx.manager.constant(true);
+        let falsity = cx.manager.constant(false);
+        let Value::Function(fcn) = value(cx, "Fcn").map_err(text)? else {
+            return Err("Fcn is not a function".to_owned());
+        };
+        assert_eq!(
+            fcn.0.keys().collect::<Vec<_>>(),
+            [&string("b"), &string("a")]
+        );
+        assert_eq!(fcn.0.get(&string("a")), Some(&Value::Bool(truth.clone())));
+        assert_eq!(fcn.0.get(&string("b")), Some(&Value::Bool(falsity)));
+        let Value::Members(set) = value(cx, "Set").map_err(text)? else {
+            return Err("Set is not a set".to_owned());
+        };
+        assert_eq!(
+            set.items.keys().collect::<Vec<_>>(),
+            [&Key::Int(3), &Key::Int(1), &Key::Int(2)]
+        );
+        assert_eq!(set.enumeration, Enumeration::Reducible);
+        assert!(matches!(
+            value(cx, "Space").map_err(text)?,
+            Value::FunctionSpace(_)
+        ));
+        assert!(matches!(
+            value(cx, "Powerset").map_err(text)?,
+            Value::PowerSet(_)
+        ));
+        Ok(())
+    })
+}
+
+/// A dialect that records the literal of every expression it is asked to
+/// evaluate, then leaves the evaluation to the base.
+#[derive(Default)]
+struct Recorder {
+    seen: RefCell<Vec<String>>,
+}
+
+impl Dialect for Recorder {
+    fn kind(&self) -> &'static str {
+        "source"
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn eval(
+        &self,
+        cx: &mut Cx<'_>,
+        expr: ExprId,
+        _env: &Env,
+        _assigned: &Assigned,
+    ) -> Result<Option<Value>, Error> {
+        if let Expr::Num(text) | Expr::Str(text) = &eval::node(cx.ir, expr)?.expr {
+            self.seen.borrow_mut().push(text.to_string());
+        }
+        Ok(None)
+    }
+}
+
+/// The literals evaluated for `name`, in order, and its refusal if any.
+fn order(defs: &str, name: &str) -> Outcome<(Vec<String>, Option<String>)> {
+    let doc = document(lower(&module(defs))?)?;
+    let recorder = Recorder::default();
+    let outcome = with_doc(&doc, &recorder, &Limits::default(), |cx| {
+        Ok(match value(cx, name) {
+            Ok(_) => None,
+            Err(Error::Refusal(reason)) => Some(reason),
+            Err(other) => return Err(text(other)),
+        })
+    })?;
+    Ok((recorder.seen.take(), outcome))
+}
+
+fn seen(texts: &[&str]) -> Vec<String> {
+    texts.iter().map(|&text| text.to_owned()).collect()
+}
+
+#[test]
+fn arguments_are_evaluated_left_to_right_before_the_body() -> Outcome<()> {
+    let defs = r#"
+Three(a, b, c) == {c, "body"}
+Call == Three("a", "b", "c")
+Refused == Three("a", {{"b"}}, "c")
+Choose == Three((CHOOSE k \in {"a"} : TRUE), {{"b"}}, "c")
+"#;
+    assert_eq!(order(defs, "Call")?, (seen(&["a", "b", "c", "body"]), None));
+    // The first argument to refuse decides; the ones after it are not read.
+    assert_eq!(
+        order(defs, "Refused")?,
+        (seen(&["a", "b"]), Some("set of nonscalars".to_owned()))
+    );
+    // CHOOSE is refused before its domain is read.
+    assert_eq!(
+        order(defs, "Choose")?,
+        (Vec::new(), Some("quantifier Choose".to_owned()))
+    );
+    Ok(())
+}
+
+#[test]
+fn operands_are_evaluated_in_python_order() -> Outcome<()> {
+    let defs = r#"
+Equal == "l" = "r"
+Member == "m" \in {"s"}
+Apply == [k \in {"d"} |-> "v"]["i"]
+Except == [[k \in {"d"} |-> "v"] EXCEPT !["d"] = "n"]
+Both == FALSE /\ ("a" = "b") /\ ("c" = "d")
+Either == TRUE \/ ("a" = "b")
+Implies == ("a" = "b") => ("c" = "d")
+Constant == IF TRUE THEN "then" ELSE "else"
+Quant == \A k \in {"a", "b"} : "x" = "y"
+Exists == \E k \in {"a"}, j \in {"b", "c"} : "x" = "y"
+Space == [{"d"} -> {"r"}]
+SetOp == {"l"} \cup {"r"}
+"#;
+    let cases: &[(&str, &[&str], Option<&str>)] = &[
+        ("Equal", &["l", "r"], None),
+        ("Member", &["m", "s"], None),
+        // The function is read before the argument, and the argument before
+        // the domain is checked.
+        (
+            "Apply",
+            &["d", "v", "i"],
+            Some("index outside finite function domain"),
+        ),
+        ("Except", &["d", "v", "d", "n"], None),
+        // Every item of a junction is read, whatever the ones before it are.
+        ("Both", &["a", "b", "c", "d"], None),
+        ("Either", &["a", "b"], None),
+        ("Implies", &["a", "b", "c", "d"], None),
+        // A constant condition reads one branch.
+        ("Constant", &["then"], None),
+        // Domains first, then the body under every binding.
+        ("Quant", &["a", "b", "x", "y", "x", "y"], None),
+        ("Exists", &["a", "b", "c", "x", "y", "x", "y"], None),
+        ("Space", &["d", "r"], None),
+        ("SetOp", &["l", "r"], None),
+    ];
+    for (name, expected, refused) in cases {
+        assert_eq!(
+            order(defs, name)?,
+            (seen(expected), refused.map(str::to_owned)),
+            "{name}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_binder_enumerates_with_the_last_variable_fastest() -> Outcome<()> {
+    let defs = r#"
+Cells == [p \in {"a", "b"} |-> [q \in {1, 2} |-> <<p, q>>]]
+Order == \A p \in {"a", "b"}, q \in {1, 2} : {p} = {q}
+"#;
+    let doc = document(lower(&module(defs))?)?;
+    let recorder = Recorder::default();
+    with_doc(&doc, &recorder, &Limits::default(), |cx| {
+        let expr = body(cx.ir, "Order")?;
+        let quant = eval::node(cx.ir, expr).map_err(text)?.expr.clone();
+        let Expr::Quant { bounds, .. } = quant else {
+            return Err("Order is not a quantifier".to_owned());
+        };
+        let binder = dive_symbolic::dialect::Binder {
+            bounds: &bounds,
+            multiple: true,
+            known_domains: None,
+        };
+        let mut keys = Vec::new();
+        core::bindings(
+            cx,
+            &binder,
+            &Env::default(),
+            &Assigned::new(),
+            &mut |cx, bound, guard, scope| {
+                assert!(cx.manager.is_true(&guard));
+                assert_eq!(scope.locals.len(), 2);
+                keys.push(bound.to_vec());
+                Ok(())
+            },
+        )
+        .map_err(text)?;
+        assert_eq!(
+            keys,
+            [
+                vec![string("a"), Key::Int(1)],
+                vec![string("a"), Key::Int(2)],
+                vec![string("b"), Key::Int(1)],
+                vec![string("b"), Key::Int(2)],
+            ]
+        );
+        Ok(())
+    })
+}
+
+#[test]
+fn calls_are_refused_outside_top_level_definitions() -> Outcome<()> {
+    let defs = r#"
+RECURSIVE R(_)
+R(n) == TRUE
+Id(v) == v
+Twice(F(_), v) == F(F(v))
+Recursive == R(1)
+Argument == Twice(Id, TRUE)
+Dynamic == Twice(Id, TRUE)
+"#;
+    with_defs(defs, |cx| {
+        assert_eq!(
+            refusal(value(cx, "Recursive"))?,
+            "local, instantiated, recursive or standard operator: R"
+        );
+        // Python reads `a["Expr"]` of an operator argument: a KeyError.
+        assert_eq!(refusal(value(cx, "Argument"))?, "operator argument");
+        // The body of Twice applies its parameter.
+        let twice = body(cx.ir, "Twice")?;
+        let mut env = Env::default();
+        let truth = cx.manager.constant(true);
+        env.locals.insert(dive_ir::Slot(1), Value::Bool(truth));
+        assert_eq!(
+            refusal(eval::eval(cx, twice, &env, &Assigned::new()))?,
+            "unsupported operator argument or dynamic callee"
+        );
+        // A standard operator's definition, called directly.
+        let plus = cx
+            .ir
+            .defs()
+            .iter()
+            .position(|def| def.std.is_some())
+            .ok_or("no standard operator")?;
+        let plus = DefId(u32::try_from(plus).map_err(|error| error.to_string())?);
+        let name = cx.ir.def(plus).name.clone();
+        assert_eq!(
+            refusal(core::call(cx, plus, &[], &Env::default(), &Assigned::new()))?,
+            format!("local, instantiated, recursive or standard operator: {name}")
+        );
+        // Arity, which SANY already checks.
+        let id = cx.ir.root_def("Id").ok_or("no Id")?;
+        assert_eq!(
+            refusal(core::call(cx, id, &[], &Env::default(), &Assigned::new()))?,
+            "operator arity"
+        );
+        // A definition the configuration replaces, applied with arguments.
+        let replaced = atom(cx, &[Key::Int(1)]);
+        cx.model.overrides.insert(id, replaced);
+        let one = body(cx.ir, "Recursive")?;
+        let args = [Arg::Expr {
+            expr: one,
+            pass: Pass::Direct,
+        }];
+        assert_eq!(
+            refusal(core::call(cx, id, &args, &Env::default(), &Assigned::new()))?,
+            "operator or layout body replaced by a value"
+        );
+        Ok(())
+    })
+}
+
+#[test]
+fn an_overridden_definition_is_its_configured_value() -> Outcome<()> {
+    with_defs("Replaced == {7}\nUse == Replaced", |cx| {
+        let def = cx.ir.root_def("Replaced").ok_or("no Replaced")?;
+        let configured = atom(cx, &[string("v")]);
+        cx.model.overrides.insert(def, configured.clone());
+        let read = value(cx, "Use").map_err(text)?;
+        assert!(read.is(&configured));
+        Ok(())
+    })
+}
+
+#[test]
+fn binders_are_refused_as_in_python() -> Outcome<()> {
+    refusals(
+        r#"
+Unbounded == \A k : TRUE
+Tuple == \A <<a, b>> \in {1} \X {1} : TRUE
+Powerset == \A s \in SUBSET {1} : TRUE
+Pairs == [p, q \in {1} |-> 1]
+Many == \A a, b, c, d, e \in {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10} : TRUE
+Empty == \A a, b, c, d, e, f \in {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10} \cap {} : FALSE
+Choose == CHOOSE k \in {1} : TRUE
+"#,
+        &[
+            ("Unbounded", "unbounded or tuple binder"),
+            ("Tuple", "unbounded or tuple binder"),
+            ("Powerset", "binder over a non-atomic set"),
+            ("Pairs", "expected a single bound variable"),
+            ("Many", "quantifier exceeds 100000 bindings"),
+            ("Choose", "quantifier Choose"),
+        ],
+    )?;
+    // Python's product is exact: an empty domain admits any other.
+    with_defs(
+        r"Empty == \A a, b, c, d, e, f \in {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, z \in {} : FALSE",
+        |cx| {
+            assert!(!truth(cx, "Empty").is_err_and(|error| error.contains("exceeds")));
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn values_outside_the_fragment_are_refused() -> Outcome<()> {
+    refusals(
+        r#"
+Application == {1}[1]
+Index == [p \in {1} |-> TRUE][2]
+Symbolic == [p \in {1} |-> TRUE][{1}]
+Nonscalars == {{1}}
+Clauses == [[p \in {1, 2} |-> 0] EXCEPT ![1] = 1, ![2] = 1]
+Through == [[p \in {1} |-> 1] EXCEPT ![1][2] = 2]
+Outside == [[p \in {1} |-> 1] EXCEPT ![2] = 2]
+Nullary == BOOLEAN
+Unary == DOMAIN [p \in {1} |-> 1]
+SetKind == {1} \cup [p \in {1} |-> 1]
+Mixed == {1, "one"}
+Case == CASE TRUE -> TRUE
+Equiv == TRUE <=> TRUE
+"#,
+        &[
+            ("Application", "function application"),
+            ("Index", "index outside finite function domain"),
+            ("Symbolic", "expected a ground model value"),
+            ("Nonscalars", "set of nonscalars"),
+            ("Clauses", "multiple EXCEPT clauses"),
+            ("Through", "EXCEPT through a nonfunction"),
+            ("Outside", "EXCEPT index outside finite function domain"),
+            ("Nullary", "unsupported nullary builtin Boolean"),
+            ("Unary", "unsupported builtin Domain"),
+            ("SetKind", "set operation kind"),
+            ("Mixed", "incomparable finite values"),
+            ("Case", "IR expression Case"),
+            ("Equiv", "IR expression Equiv"),
+        ],
+    )
+}
+
+/// No exporter writes a binary builtin outside `=` .. `\`; the IR can.
+#[test]
+fn a_builtin_outside_the_fragment_is_refused() -> Outcome<()> {
+    let ir = lower(&module("Equal == {1} = {1}"))?;
+    let equal = body(&ir, "Equal")?;
+    let mut json = serde_json::to_value(&*ir).map_err(|error| error.to_string())?;
+    let op = json
+        .pointer_mut(&format!("/exprs/{}/expr/Builtin/op", equal.0))
+        .ok_or("no builtin node")?;
+    *op = serde_json::json!("Times");
+    let ir: Ir = serde_json::from_value(json).map_err(|error| error.to_string())?;
+    let doc = document(Arc::new(ir))?;
+    with_doc(&doc, &Base, &Limits::default(), |cx| {
+        assert_eq!(refusal(value(cx, "Equal"))?, "IR builtin Times");
+        Ok(())
+    })
+}
+
+#[test]
+fn state_reads_follow_the_phase() -> Outcome<()> {
+    with_defs("Now == x\nAfter == x'", |cx| {
+        let unbound = "unbound state read in Init or layout: x";
+        assert_eq!(refusal(value(cx, "Now"))?, unbound);
+        // While Init is read, an assigned variable reads only unprimed.
+        let mut assigned = Assigned::new();
+        let one = atom(cx, &[Key::Int(1)]);
+        assigned.insert(VarId(0), one.clone());
+        let now = body(cx.ir, "Now")?;
+        let after = body(cx.ir, "After")?;
+        let read = eval::eval(cx, now, &Env::default(), &assigned).map_err(text)?;
+        assert!(read.is(&one));
+        assert_eq!(
+            refusal(eval::eval(cx, after, &Env::default(), &assigned))?,
+            unbound
+        );
+        // Afterwards, primed reads come from the branch and unprimed ones from
+        // the layout.
+        cx.model.reading_init = false;
+        let read = eval::eval(cx, after, &Env::default(), &assigned).map_err(text)?;
+        assert!(read.is(&one));
+        assert_eq!(
+            refusal(value(cx, "After"))?,
+            "primed state read before assignment: x"
+        );
+        assert_eq!(
+            refusal(value(cx, "Now"))?,
+            "state read outside the layout: x"
+        );
+        let two = atom(cx, &[Key::Int(2)]);
+        cx.model.state.insert(VarId(0), two.clone());
+        assert!(value(cx, "Now").map_err(text)?.is(&two));
+        Ok(())
+    })
+}
+
+#[test]
+fn a_function_domain_must_be_ground() -> Outcome<()> {
+    with_defs("Table == [p \\in x |-> 1]", |cx| {
+        cx.model.reading_init = false;
+        let bit = cx.manager.current(Bit(0)).map_err(text)?;
+        let truth = cx.manager.constant(true);
+        let domain = Members::new(
+            [(Key::Int(1), truth), (Key::Int(2), bit)],
+            Enumeration::Unproved,
+        );
+        cx.model.state.insert(VarId(0), domain.into());
+        assert_eq!(refusal(value(cx, "Table"))?, "symbolic function domain");
+        Ok(())
+    })
+}
+
+#[test]
+fn locals_constants_and_at_are_read_from_their_scope() -> Outcome<()> {
+    let defs = r#"
+Id(v) == v
+Outer == \A z \in {1} : LET g(y) == z IN g(1)
+At == [[p \in {1} |-> 1] EXCEPT ![1] = @]
+Read == C
+"#;
+    with_defs(defs, |cx| {
+        // `v` without its frame: Python's KeyError.
+        let id = body(cx.ir, "Id")?;
+        assert_eq!(
+            refusal(eval::eval(cx, id, &Env::default(), &Assigned::new()))?,
+            "unbound local"
+        );
+        // `z` inside `g` is a slot of the enclosing frame.
+        let g = cx
+            .ir
+            .defs()
+            .iter()
+            .find(|def| def.name == "g")
+            .map(|def| def.body)
+            .ok_or("no g")?;
+        assert_eq!(
+            refusal(eval::eval(cx, g, &Env::default(), &Assigned::new()))?,
+            "captured local"
+        );
+        // `@` outside its update: Python's KeyError.
+        let at = cx
+            .ir
+            .nodes()
+            .iter()
+            .position(|node| matches!(node.expr, Expr::ExceptAt))
+            .ok_or("no @")?;
+        let at = ExprId(u32::try_from(at).map_err(|error| error.to_string())?);
+        assert_eq!(
+            refusal(eval::eval(cx, at, &Env::default(), &Assigned::new()))?,
+            "@ outside an EXCEPT update"
+        );
+        let mut env = Env::default();
+        let one = atom(cx, &[Key::Int(1)]);
+        env.at = Some(one.clone());
+        assert!(
+            eval::eval(cx, at, &env, &Assigned::new())
+                .map_err(text)?
+                .is(&one)
+        );
+        // A constant an orbit proof leaves unassigned, read by the base.
+        cx.model.constants = vec![None];
+        assert_eq!(refusal(value(cx, "Read"))?, "unbound constant");
+        cx.model.constants = vec![Some(one.clone())];
+        assert!(value(cx, "Read").map_err(text)?.is(&one));
+        Ok(())
+    })
+}
+
+#[test]
+fn an_except_replaces_one_member_and_keeps_the_order() -> Outcome<()> {
+    with_defs(
+        r#"Table == [[p \in {"b", "a"} |-> 1] EXCEPT !["b"] = 2]"#,
+        |cx| {
+            let one = atom(cx, &[Key::Int(1)]);
+            let two = atom(cx, &[Key::Int(2)]);
+            let expected: Value = Function::from_iter([(string("b"), two), (string("a"), one)]).into();
+            assert_eq!(value(cx, "Table").map_err(text)?, expected);
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn set_operations_certify_their_enumeration_while_init_is_read() -> Outcome<()> {
+    let defs = r#"
+Cup == {1} \cup {2}
+Cap == {1} \cap {2}
+Minus == {1} \ {2}
+"#;
+    with_defs(defs, |cx| {
+        let enumeration = |cx: &mut Cx<'_>, name: &str| match value(cx, name) {
+            Ok(Value::Members(set)) => Ok(set.enumeration),
+            other => Err(format!("{name}: {other:?}")),
+        };
+        for name in ["Cup", "Cap", "Minus"] {
+            assert_eq!(enumeration(cx, name)?, Enumeration::Reducible, "{name}");
+        }
+        cx.model.reading_init = false;
+        for name in ["Cup", "Cap", "Minus"] {
+            assert_eq!(enumeration(cx, name)?, Enumeration::Unproved, "{name}");
+        }
+        // The table of `set_enumeration` beyond two literals.
+        let truth = cx.manager.constant(true);
+        let bit = cx.manager.current(Bit(0)).map_err(text)?;
+        let not_bit = cx.manager.not(&bit).map_err(text)?;
+        let set = |items: Vec<(Key, dive_symbolic::bdd::Bdd)>, enumeration| {
+            Members::new(items, enumeration)
+        };
+        let unique = set(vec![(Key::Int(1), truth.clone())], Enumeration::Unique);
+        let other = set(vec![(Key::Int(2), truth.clone())], Enumeration::Unique);
+        let overlap = set(vec![(Key::Int(1), truth.clone())], Enumeration::Unique);
+        let disjoint_then = set(vec![(Key::Int(1), bit)], Enumeration::Unique);
+        let disjoint_else = set(vec![(Key::Int(1), not_bit)], Enumeration::Unique);
+        let unproved = set(vec![(Key::Int(3), truth.clone())], Enumeration::Unproved);
+        let reducible = set(vec![(Key::Int(4), truth)], Enumeration::Reducible);
+        use dive_ir::BuiltinOp::{Cap, Cup, SetMinus};
+        let cases = [
+            (Cup, &unique, &other, Enumeration::Unique),
+            (Cup, &unique, &overlap, Enumeration::Unproved),
+            (Cup, &disjoint_then, &disjoint_else, Enumeration::Unique),
+            (Cup, &unique, &unproved, Enumeration::Unproved),
+            (Cup, &reducible, &unique, Enumeration::Unique),
+            (Cup, &reducible, &reducible, Enumeration::Reducible),
+            (Cap, &unproved, &reducible, Enumeration::Reducible),
+            (Cap, &unproved, &unique, Enumeration::Unproved),
+            (SetMinus, &unique, &reducible, Enumeration::Unique),
+            (SetMinus, &reducible, &unproved, Enumeration::Reducible),
+        ];
+        for (op, left, right, expected) in cases {
+            assert_eq!(
+                core::set_enumeration(cx, op, left, right).map_err(text)?,
+                expected,
+                "{op:?}"
+            );
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn nesting_past_the_depth_limit_is_refused() -> Outcome<()> {
+    let doc = document(lower(&module("Deep == ~~~~~~~~TRUE"))?)?;
+    with_doc(&doc, &Base, &Limits::default().with_depth_limit(4), |cx| {
+        assert_eq!(
+            refusal(value(cx, "Deep"))?,
+            "expression nesting exceeds the depth limit"
+        );
+        Ok(())
+    })
+}
+
+/// A module with two variables and a specification `Spec == <spec>`; the
+/// document's `Next` is the action of `[][Next]_v` as the exporter reads it.
+fn spec_document(spec: &str, extra: &str) -> Outcome<SymbolicInput> {
+    let source = format!(
+        "---- MODULE S ----\n\
+         VARIABLES x, y\n\
+         vars == <<x, y>>\n\
+         Init == x = 0 /\\ y = 0\n\
+         Next == x' = y /\\ y' = x\n\
+         {extra}\n\
+         Spec == {spec}\n\
+         ====\n"
+    );
+    let ir = lower(&source)?;
+    let mut doc = document(Arc::clone(&ir))?;
+    let next = ir.root_def("Next").ok_or("no Next")?;
+    if let Some(position) = ir
+        .nodes()
+        .iter()
+        .position(|node| node.expr == Expr::Def(next))
+    {
+        doc.next = ExprId(u32::try_from(position).map_err(|error| error.to_string())?);
+    }
+    doc.specification = Some("Spec".to_owned());
+    Ok(doc)
+}
+
+fn check(spec: &str, extra: &str) -> Outcome<Result<(), String>> {
+    let doc = spec_document(spec, extra)?;
+    with_doc(&doc, &Base, &Limits::default(), |cx| {
+        Ok(match spec::check_specification(cx, "Spec") {
+            Ok(()) => Ok(()),
+            Err(Error::Refusal(reason)) => Err(reason),
+            Err(other) => return Err(text(other)),
+        })
+    })
+}
+
+#[test]
+fn a_specification_is_init_and_a_stuttering_next() -> Outcome<()> {
+    assert_eq!(check(r"Init /\ [][Next]_vars", "")?, Ok(()));
+    assert_eq!(check(r"Init /\ [][Next]_<<y, x>>", "")?, Ok(()));
+    assert_eq!(check(r"Init /\ [][Next]_<<Xs, <<y>>>>", "Xs == <<x>>")?, Ok(()));
+    let refused = [
+        (r"Init /\ [][Next]_x", "", "stuttering subscript omits variables"),
+        (
+            r"Init /\ [][Next]_vars /\ WF_vars(Next)",
+            "",
+            "expected Init and a stuttering Next action",
+        ),
+        (r"Init", "", "expected Init and a stuttering Next action"),
+        (r"Init /\ Next", "", "expected always-action specification"),
+        (r"Init /\ []Init", "", "unsupported stuttering action"),
+        (
+            r"Init /\ [][Other]_vars",
+            "Other == x' = x /\\ y' = y",
+            "unsupported stuttering action",
+        ),
+        (
+            r"Init /\ [][Next]_<<x, {y}>>",
+            "",
+            "unsupported stuttering subscript",
+        ),
+        (
+            r"Init /\ [][Next]_<<x, y'>>",
+            "",
+            "unsupported stuttering subscript",
+        ),
+        (
+            r"Init /\ [][Next]_Rec",
+            "RECURSIVE Rec\nRec == <<x, y>>",
+            "local, instantiated, recursive or standard operator: Rec",
+        ),
+    ];
+    for (spec, extra, reason) in refused {
+        assert_eq!(check(spec, extra)?, Err(reason.to_owned()), "{spec}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_specification_name_must_be_one_top_level_definition() -> Outcome<()> {
+    let doc = spec_document(r"Init /\ [][Next]_vars", "")?;
+    with_doc(&doc, &Base, &Limits::default(), |cx| {
+        assert_eq!(
+            refusal(spec::check_specification(cx, "Missing"))?,
+            "ambiguous specification definition"
+        );
+        // An overridden subscript definition is not looked through.
+        let vars = cx.ir.root_def("vars").ok_or("no vars")?;
+        let replaced = atom(cx, &[Key::Int(1)]);
+        cx.model.overrides.insert(vars, replaced);
+        assert_eq!(
+            refusal(spec::check_specification(cx, "Spec"))?,
+            "unsupported stuttering subscript"
+        );
+        Ok(())
+    })
+}
+
+/// The probe's `assume[i]` and `spec` events.
+#[test]
+fn the_probe_reports_assumptions_and_the_specification() -> Outcome<()> {
+    let limits = Limits::default();
+    let mut manager = Manager::new(&limits).map_err(text)?;
+    let doc = document(lower(&module(""))?)?;
+    let mut model = Model::new(doc.clone(), &manager);
+    let mut stream = Stream::new(Vec::new(), "e", "source");
+    stream.revision(0, b"{}", &pyjson::Json::Null);
+    {
+        let mut cx = Cx::new(
+            &doc.ir,
+            &mut manager,
+            &mut model,
+            &Base,
+            &limits,
+            &mut stream,
+        );
+        let truth = Value::Bool(cx.manager.constant(true));
+        let name = atom(&cx, &[string("on")]);
+        probe::bind::assume(&mut cx, "Named", &truth).map_err(text)?;
+        probe::bind::assume(&mut cx, "", &name).map_err(text)?;
+        probe::bind::spec(&mut cx, Some("Spec")).map_err(text)?;
+        probe::bind::spec(&mut cx, None).map_err(text)?;
+    }
+    let written = String::from_utf8(stream.end(0)?).map_err(|error| error.to_string())?;
+    let fields: Vec<&str> = written
+        .lines()
+        .skip(1)
+        .take(4)
+        .map(|event| {
+            event
+                .split_once(r#""trial": 0, "#)
+                .map_or(event, |(_, fields)| fields)
+        })
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            r#""name": "Named", "value": {"bdd": "T"}}"#,
+            r#""name": "", "value": {"atom": [["('string', 'on')", "T"]]}}"#,
+            r#""name": "Spec"}"#,
+            r#""name": null}"#,
+        ]
+    );
+    assert!(written.contains(r#""stage": "assume", "index": 1"#), "{written}");
+    Ok(())
+}
+
+/// The bind evaluates each `ASSUME` in order and words a false one by its
+/// name, or by its position from 1.
+#[test]
+fn a_false_assumption_is_refused_by_name_or_position() -> Outcome<()> {
+    let source = module(
+        "ASSUME TRUE\nASSUME Named == {1} = {1}\nASSUME {1} = {2}\nASSUME Bad == FALSE",
+    );
+    let ir = lower(&source)?;
+    let assumptions: Vec<NamedExpr> = ir
+        .defs()
+        .iter()
+        .filter(|def| matches!(def.kind, dive_ir::DefKind::Assumption))
+        .map(|def| NamedExpr {
+            name: def.name.clone(),
+            expr: def.body,
+        })
+        .collect();
+    assert_eq!(assumptions.len(), 4);
+    let reason = |assumptions: Vec<NamedExpr>| -> Outcome<String> {
+        let mut doc = document(Arc::clone(&ir))?;
+        doc.assumptions = assumptions;
+        let limits = Limits::default();
+        let mut manager = Manager::new(&limits).map_err(text)?;
+        let request = Request {
+            input: &doc,
+            type_invariant: Some("TypeInvariant"),
+            order_by_path: true,
+            single_partition: false,
+            learned: None,
+            direct_induction: false,
+        };
+        refusal(bind::step(&mut manager, &request, &limits, &mut Silent).map(|_| ()))
+    };
+    assert_eq!(
+        reason(assumptions.clone())?,
+        "ASSUME 3 did not evaluate to TRUE"
+    );
+    let named: Vec<NamedExpr> = assumptions.into_iter().skip(3).collect();
+    assert_eq!(reason(named)?, "ASSUME Bad did not evaluate to TRUE");
+    Ok(())
+}
