@@ -1,0 +1,320 @@
+# Slice E6: multi-revision recheck. The sessions of test_fragment's
+# check_layer_edits, check_deleted_shortcut and check_constraints that do not
+# refine domains, and an edit that changes only how many witnesses share an
+# effect. Each later revision is checked in the manager of the one before.
+
+# check_deleted_shortcut: deleting the shortcut 2 -> 6 of mode 1 keeps the
+# layers of mode 0 outside the deletion region.
+[[entry]]
+id = "deleted-shortcut"
+kind = "source"
+revisions = [["DeletedShortcut.tla", "before.cfg"], ["DeletedShortcut.tla", "after.cfg"]]
+[entry.files."DeletedShortcut.tla"]
+text = '''
+---- MODULE DeletedShortcut ----
+EXTENDS Naturals
+VARIABLES x, mode
+TypeInvariant == /\ x \in 0..6 /\ mode \in 0..1
+Init == /\ x = 0 /\ mode \in 0..1
+Walk == /\ x < 6 /\ x' = (IF x < 6 THEN x + 1 ELSE 6) /\ UNCHANGED mode
+After == Walk \/ UNCHANGED <<x, mode>>
+Before == After \/ (mode = 1 /\ x = 2 /\ x' = 6 /\ UNCHANGED mode)
+Safe == ~(mode = 1 /\ x = 6)
+====
+'''
+[entry.files."before.cfg"]
+text = '''
+INIT Init
+NEXT Before
+INVARIANT TypeInvariant
+'''
+[entry.files."after.cfg"]
+text = '''
+INIT Init
+NEXT After
+INVARIANT TypeInvariant
+'''
+[entry.files."bad.cfg"]
+text = '''
+INIT Init
+NEXT After
+INVARIANT TypeInvariant
+INVARIANT Safe
+'''
+
+# The same deletion with an invariant that the shortcut's target violates,
+# now first reached at depth 7.
+[[entry]]
+id = "deleted-shortcut-bad"
+kind = "source"
+revisions = [["DeletedShortcut.tla", "before.cfg"], ["DeletedShortcut.tla", "bad.cfg"]]
+[entry.files."DeletedShortcut.tla"]
+text = '''
+---- MODULE DeletedShortcut ----
+EXTENDS Naturals
+VARIABLES x, mode
+TypeInvariant == /\ x \in 0..6 /\ mode \in 0..1
+Init == /\ x = 0 /\ mode \in 0..1
+Walk == /\ x < 6 /\ x' = (IF x < 6 THEN x + 1 ELSE 6) /\ UNCHANGED mode
+After == Walk \/ UNCHANGED <<x, mode>>
+Before == After \/ (mode = 1 /\ x = 2 /\ x' = 6 /\ UNCHANGED mode)
+Safe == ~(mode = 1 /\ x = 6)
+====
+'''
+[entry.files."before.cfg"]
+text = '''
+INIT Init
+NEXT Before
+INVARIANT TypeInvariant
+'''
+[entry.files."bad.cfg"]
+text = '''
+INIT Init
+NEXT After
+INVARIANT TypeInvariant
+INVARIANT Safe
+'''
+
+# check_layer_edits: a filtered walk, then an added edge into the excluded
+# state 6 that the invariant Safe sees at depth 5.
+[[entry]]
+id = "layer-edits-filtered"
+kind = "source"
+revisions = [["LayerEdits.tla", "FilteredWalk.cfg"], ["LayerEdits.tla", "FilteredGrow.cfg"]]
+[entry.files."LayerEdits.tla"]
+text = '''
+---- MODULE LayerEdits ----
+EXTENDS Integers
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..6 /\ mail \subseteq 0..1
+Init == /\ x = 0 /\ mail = {0}
+Step == /\ x # 5 /\ x' = IF x=0 THEN 1 ELSE IF x=1 THEN 2 ELSE IF x=2 THEN 3 ELSE IF x=3 THEN 4 ELSE 5
+Reset == x' = 0
+Late == /\ x=3 /\ x'=6
+Shortcut == /\ x=1 /\ x'=4
+Walk == (Step \/ UNCHANGED x) /\ UNCHANGED mail
+Back == Walk \/ (Reset /\ UNCHANGED mail)
+Jump == Back \/ (Shortcut /\ UNCHANGED mail)
+Grow == Jump \/ (Late /\ UNCHANGED mail)
+EmitSix == Walk \/ (x=0 /\ x'=6 /\ UNCHANGED mail)
+Keep == x # 6
+Safe == x # 6
+BeforeFive == x # 5
+====
+'''
+[entry.files."FilteredWalk.cfg"]
+text = '''
+INIT Init
+NEXT Walk
+INVARIANT TypeInvariant Safe
+CONSTRAINT Keep
+'''
+[entry.files."FilteredGrow.cfg"]
+text = '''
+INIT Init
+NEXT Grow
+INVARIANT TypeInvariant Safe
+CONSTRAINT Keep
+'''
+
+# check_layer_edits: state 6 is an excluded emission; expanding its old Step
+# edge would invent a three-state path to 5. The shortest path has six.
+[[entry]]
+id = "layer-edits-excluded"
+kind = "source"
+revisions = [["LayerEdits.tla", "CleanWalk.cfg"], ["LayerEdits.tla", "ExcludedShortcut.cfg"]]
+[entry.files."LayerEdits.tla"]
+text = '''
+---- MODULE LayerEdits ----
+EXTENDS Integers
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..6 /\ mail \subseteq 0..1
+Init == /\ x = 0 /\ mail = {0}
+Step == /\ x # 5 /\ x' = IF x=0 THEN 1 ELSE IF x=1 THEN 2 ELSE IF x=2 THEN 3 ELSE IF x=3 THEN 4 ELSE 5
+Reset == x' = 0
+Late == /\ x=3 /\ x'=6
+Shortcut == /\ x=1 /\ x'=4
+Walk == (Step \/ UNCHANGED x) /\ UNCHANGED mail
+Back == Walk \/ (Reset /\ UNCHANGED mail)
+Jump == Back \/ (Shortcut /\ UNCHANGED mail)
+Grow == Jump \/ (Late /\ UNCHANGED mail)
+EmitSix == Walk \/ (x=0 /\ x'=6 /\ UNCHANGED mail)
+Keep == x # 6
+Safe == x # 6
+BeforeFive == x # 5
+====
+'''
+[entry.files."CleanWalk.cfg"]
+text = '''
+INIT Init
+NEXT Walk
+INVARIANT TypeInvariant
+CONSTRAINT Keep
+'''
+[entry.files."ExcludedShortcut.cfg"]
+text = '''
+INIT Init
+NEXT EmitSix
+INVARIANT TypeInvariant BeforeFive
+CONSTRAINT Keep
+'''
+
+# check_constraints: a constraint that admits no state after one that admits
+# x = 0. The admission changed, so nothing is reused.
+[[entry]]
+id = "limits-empty"
+kind = "source"
+revisions = [["Limits.tla", "Limits.cfg"], ["Limits.tla", "empty-limit.cfg"]]
+[entry.files."Limits.tla"]
+text = '''
+---- MODULE Limits ----
+EXTENDS Integers, FiniteSets
+CONSTANT Cap
+VARIABLE x
+ASSUME Cap <= 2
+TypeInvariant == x \in 0..2
+Init == x \in {0, 1}
+Single == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE IF x = 1 THEN 2 ELSE x
+Keep == x = Cap
+Bad == x = 0
+BelowTwo == x < 2
+Wider == x <= 1
+NoneKept == x > 1
+Mixed == x # "zero"
+====
+'''
+[entry.files."Limits.cfg"]
+text = '''
+CONSTANT Cap = 0
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+CONSTRAINT Keep
+'''
+[entry.files."empty-limit.cfg"]
+text = '''
+CONSTANT Cap = 0
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+CONSTRAINT NoneKept
+'''
+
+# check_constraints: an added invariant that the kept closure violates, in
+# the first layer from Init and in the second from Single.
+[[entry]]
+id = "limits-bad-init"
+kind = "source"
+revisions = [["Limits.tla", "Limits.cfg"], ["Limits.tla", "bad-limit.cfg"]]
+[entry.files."Limits.tla"]
+text = '''
+---- MODULE Limits ----
+EXTENDS Integers, FiniteSets
+CONSTANT Cap
+VARIABLE x
+ASSUME Cap <= 2
+TypeInvariant == x \in 0..2
+Init == x \in {0, 1}
+Single == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE IF x = 1 THEN 2 ELSE x
+Keep == x = Cap
+Bad == x = 0
+BelowTwo == x < 2
+Wider == x <= 1
+NoneKept == x > 1
+Mixed == x # "zero"
+====
+'''
+[entry.files."Limits.cfg"]
+text = '''
+CONSTANT Cap = 0
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+CONSTRAINT Keep
+'''
+[entry.files."bad-limit.cfg"]
+text = '''
+CONSTANT Cap = 0
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+CONSTRAINT Keep
+INVARIANT Bad
+'''
+
+[[entry]]
+id = "limits-bad-single"
+kind = "source"
+revisions = [["Limits.tla", "Limits.cfg"], ["Limits.tla", "bad-limit.cfg"]]
+[entry.files."Limits.tla"]
+text = '''
+---- MODULE Limits ----
+EXTENDS Integers, FiniteSets
+CONSTANT Cap
+VARIABLE x
+ASSUME Cap <= 2
+TypeInvariant == x \in 0..2
+Init == x \in {0, 1}
+Single == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE IF x = 1 THEN 2 ELSE x
+Keep == x = Cap
+Bad == x = 0
+BelowTwo == x < 2
+Wider == x <= 1
+NoneKept == x > 1
+Mixed == x # "zero"
+====
+'''
+[entry.files."Limits.cfg"]
+text = '''
+CONSTANT Cap = 0
+INIT Single
+NEXT Next
+INVARIANT TypeInvariant
+CONSTRAINT Keep
+'''
+[entry.files."bad-limit.cfg"]
+text = '''
+CONSTANT Cap = 0
+INIT Single
+NEXT Next
+INVARIANT TypeInvariant
+CONSTRAINT Keep
+INVARIANT Bad
+'''
+
+# An edit that changes only the multiplicity of a guarded effect: the
+# duplicated arm adds a second witness of every Step edge. The effect
+# multisets differ while every enabling set is the same, so each layer is
+# the old one and only the generated count changes. Then back to one
+# witness per edge.
+[[entry]]
+id = "multiplicity-edit"
+kind = "source"
+revisions = [["Twice.tla", "once.cfg"], ["Twice.tla", "twice.cfg"], ["Twice.tla", "once.cfg"]]
+[entry.files."Twice.tla"]
+text = '''
+---- MODULE Twice ----
+EXTENDS Naturals
+VARIABLE x
+TypeInvariant == x \in 0..3
+Init == x = 0
+Step == x < 3 /\ x' = (IF x < 3 THEN x + 1 ELSE 3)
+Once == Step \/ UNCHANGED x
+Twice == ((x = x \/ x = x) /\ Step) \/ UNCHANGED x
+====
+'''
+[entry.files."once.cfg"]
+text = '''
+INIT Init
+NEXT Once
+INVARIANT TypeInvariant
+'''
+[entry.files."twice.cfg"]
+text = '''
+INIT Init
+NEXT Twice
+INVARIANT TypeInvariant
+'''
