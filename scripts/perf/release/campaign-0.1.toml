@@ -1,0 +1,100 @@
+# The 0.1.0 release campaign (2026-11-18, source 08a14fba), taken from the
+# committed 2026-11-18 records, including the text added to them by hand after
+# the builders ran. DIVE_CAMPAIGN=0.1 rebuilds them from their raw archives.
+
+date = "2026-11-18"
+source = "08a14fbac83ff71a3247623fb10bf0584bc83be5"
+dive_binary_sha256 = "97675f9d446dbd188684f9f519e1313a86ae7e7faf57a7964d42d1115498e014"
+oracle = "tlc-2026.10.06.014338"
+corpus = "examples@6a7b26a31c1a6aeec789b455e9bbfa3b3ad2728f"
+
+[host]
+instance = "c7i.metal-24xl, us-east-1"
+cpu = "Intel Xeon Platinum 8488C"
+smt = "off"
+turbo = "off"
+frequency_khz = 2400000
+governor = "performance"
+numa_nodes = 1
+cpus = 48
+binding = "numactl --cpunodebind=0 --membind=0 (all 48 CPUs of the single NUMA node)"
+storage = "gp3, 16000 IOPS, 1000 MiB/s"
+thp = "madvise"
+kernel = "7.0.0-1017-aws"
+ami = "Ubuntu 24.04.5 LTS (Canonical, x86_64)"
+
+[raw]
+bucket = "dive evidence archive bucket (us-east-1)"
+prefix = "release-perf/2026-11-18/"
+
+[d2]
+benchmark_set = "dive-bench --dive-bin ~/bins/dive --dive-revision {source} --profile both --workers 1,8 --reps 5 --tlc --timeout 900 --xmx 3g (crates/dive-bench/benchmarks.toml)"
+liveness = "dive check <module.tla> --config <model.cfg> --workers 1 --seed 0 --fp 0 --time-limit <max(60s, 2.5 x D1 TLC time)> --max-memory 64g --output json under GNU /usr/bin/time -v; 3 repetitions"
+deviations = [
+    "Release binary built on one bench node and copied to the others (independent builds were not byte-identical); dive_binary_sha256 names the copied binary.",
+    "The second liveness batch was split to finish sooner: the small-class node ran the first 16 models and EWD998Chan repetitions 1-2; a D1 large-shard node of the same type and setup ran cf1s_folklore, the DijkstraMutex LSpec-model and EWD998Chan repetition 3, after its own D4 runs had stopped. One measured process at a time on each node.",
+]
+
+[d3]
+deviations = [
+    "Release binary built on one bench node and copied to the others (independent builds were not byte-identical); dive_binary_sha256 names the copied binary.",
+]
+
+[d4]
+dive_bench_sha256 = "24189573d2872c63f9aead869ea6c60f988fa534cd9f9ef2199446a358ee7dfe"
+d1_slush_large_ms = 6544780
+host_binding = "numactl --cpunodebind=0 --membind=0 (all 48 CPUs of the single NUMA node), so 8 workers have 48 CPUs"
+command = "dive-bench --set <shard-set.toml> --dive-bin ~/bins/dive --dive-revision {source} --profile default --workers 1,4,8 --reps 3 --timeout 3600 --xmx 24g on od-1..od-4; the parallel repetitions ran the same command with --reps 1 (and, for SlushLarge, one worker count per call) on a set file holding the same entries; each row records its repetition and node"
+selection = "The 48-model large class of the D1 record, less specifications/CheckpointCoordination/MCCheckpointCoordinationFailure.cfg: dive-bench needs a success golden, and that model's golden is a violation."
+deviations = [
+    "Repetitions were spread across nodes of one type to finish sooner: an on-demand shard node ran repetition 1 (and 2 on od-1, od-3 and od-4, and 3 on od-4), spot nodes ran the rest. A shard node's dive-bench was stopped once its last kept repetition was recorded; the run in progress at that moment was discarded, never recorded. Each row's runs_rep_node_wall_ms names the node of every repetition.",
+    "dive-bench's golden check compares raw TLC counts and does not read conformance/expected-divergences.toml. At one worker MCCRDT, VoteProof, MCKVsnap and SpanTreeRandom differ from the golden exactly as registered there; the record names the entry (registered_divergence). Generated counts at more than one worker are diagnostics only (ADR 0086).",
+    "Release binary built on one bench node and copied to the others (independent builds were not byte-identical); dive_binary_sha256 names the copied binary.",
+]
+
+[d4.nodes]
+"od-1..od-4" = "the four on-demand D1 large-shard nodes, each on its own shard's models after its D1 pass"
+"spot-1..spot-5" = "five spot instances of the same type, AMI and bootstrap (scripts/aws/bench-node.sh), volume provisioned at 16000 IOPS and 1000 MiB/s, launched to run later repetitions in parallel; dive and dive-bench copied from the first node and checked by SHA-256 before timing"
+
+[d4.unsupported]
+"specifications/KeyValueStore/MCKVsnap.cfg" = "refused at more than one worker: temporal properties: concrete pool capture with effects or runtime names (core); #1020"
+"specifications/SpanningTree/SpanTreeRandom.cfg" = "refused at more than one worker: temporal properties: concrete pool capture with effects or runtime names (core); #1020"
+
+[d5]
+deviations = [
+    "The 100 --sample traces come from bosco's simulation, not MCLamportMutex's: MCLamportMutex simulation stops at its first trace with a reported deadlock, so it yields one trace.",
+    "Release binary built on one bench node and copied to the others, because independent builds of the same source were not byte-identical; dive_binary_sha256 names the copied binary.",
+]
+
+[d5.bosco]
+rates = "stopped_elapsed"
+result = "stopped at the 16 GiB memory budget in every repetition"
+traces_started = 9901
+generated = 2049127
+note = "Rates use stopped.elapsed_ms (the budget clock). Peak RSS from time -v is about 1.8x the --max-memory limit: the budget samples process memory during simulation; publication of the retained traces happens after the stop. Tracked in the D5 perf issue."
+
+[d6]
+deviations = [
+    "Release binary built on one bench node and copied to the others (independent builds were not byte-identical); dive_binary_sha256 names the copied binary.",
+]
+
+[d7]
+date = "2026-11-18"
+source = "08a14fbac83ff71a3247623fb10bf0584bc83be5"
+raw_archive = "mac-local-raw.tar.gz"
+benchmark_set = "dive-bench --dive-bin target/release/dive --dive-revision {source} --profile default --workers 1,4 --reps 3 --tlc --xmx 3g --timeout 300 --filter MCDisruptor_MPMC --filter SimpleRegular --filter MCbtree --filter MCBakery --filter MCLamportMutex --filter CoffeeCan1000BeansSafety (crates/dive-bench/benchmarks.toml), under env -i"
+startup = "50 fresh runs each of dive --version, dive parse docs/user/examples/Counter.tla and dive check docs/user/examples/Counter.tla --config docs/user/examples/Counter.cfg --workers 1 --seed 0 --fp 0 --output json, timed with perf_counter around subprocess.run"
+build = "cargo build --release --locked -p dive-cli --bins and -p dive-bench, CARGO_BUILD_JOBS=4, no RUSTFLAGS"
+deviations = [
+    "AWS mac capacity was unavailable, so D7 ran on the owner's laptop instead of the Sail mac-m4.metal host; the laptop was in use by other work (see load averages), so timings are indicative only.",
+    "A reduced selection by owner direction: six of the ten benchmark-set models at 1 and 4 workers (the laptop has 4 performance cores), default profile only, three repetitions.",
+    "Peak RSS from /usr/bin/time -l (macOS).",
+]
+
+[d7.host]
+machine = "MacBook Air (Mac15,13), owner's shared laptop"
+chip = "Apple M3, 8 cores (4 performance, 4 efficiency)"
+memory = "24 GB"
+os = "macOS 26.5 (25F71), arm64"
+quiet = false
+binding = "none (macOS has no NUMA binding); one measured process at a time"

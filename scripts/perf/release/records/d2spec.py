@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """D2 spec for mkrecord.py.
 
-d2spec.py <bench-agg.json> <bench-set-sha256> <raw-sha256> <out-spec.json> <live-rows.json>...
+DIVE_CAMPAIGN=<version|file> d2spec.py <bench-agg.json> <bench-set-sha256> <raw-sha256> <out-spec.json> <live-rows.json>...
 """
 import json
 import sys
+
+import campaign
+
+c = campaign.load()
 
 agg_p, set_sha, raw, out = sys.argv[1:5]
 agg = json.load(open(agg_p))
@@ -31,20 +35,14 @@ for p in sys.argv[5:]:
     live.update(json.load(open(p)))
 spec = {
     "measurement": "D2", "anchor": "d2-memory",
-    "command": {
-        "benchmark_set": "dive-bench --dive-bin ~/bins/dive --dive-revision 08a14fbac83ff71a3247623fb10bf0584bc83be5 "
-                         "--profile both --workers 1,8 --reps 5 --tlc --timeout 900 --xmx 3g (crates/dive-bench/benchmarks.toml)",
-        "liveness": "dive check <module.tla> --config <model.cfg> --workers 1 --seed 0 --fp 0 --time-limit <max(60s, 2.5 x D1 TLC "
-                    "time)> --max-memory 64g --output json under GNU /usr/bin/time -v; 3 repetitions"},
+    "command": {"benchmark_set": c.text("d2.benchmark_set"), "liveness": c.text("d2.liveness")},
     "benchmark_set_sha256": set_sha,
     "tlc_memory_note": "TLC peak RSS depends on -Xmx3g (dive-bench --xmx 3g); it is the JVM's footprint, not TLC's minimum.",
     "liveness_selection": "Every R1 agreeing model whose config has PROPERTY or PROPERTIES was run once (the probe, at the same "
                           "budget); those whose report says check_kind temporal were kept. Refinement-only and safety-reducible "
                           "properties report safety and drop out.",
-    "raw": {"location": "dive evidence archive bucket (us-east-1), prefix release-perf/2026-11-18/small-node-raw.tar.gz",
-            "sha256": raw},
-    "deviations": ["Release binary built on one bench node and copied to the others (independent builds were not "
-                   "byte-identical); dive_binary_sha256 names the copied binary."],
+    "raw": {"location": c.raw_location("small-node-raw.tar.gz"), "sha256": raw},
+    "deviations": c.text("d2.deviations"),
     "summary": {
         "benchmark_set_cells": len(bench), "benchmark_set_all_correct": all(r["all_correct"] for r in bench),
         "liveness_models": len(live), "liveness_all_agree": all(r["agrees_with_golden"] for r in live.values()),

@@ -1,0 +1,331 @@
+#!/usr/bin/env python3
+"""Tests for the release campaign scripts under scripts/perf/release/.
+
+  python3 scripts/test-perf-release.py
+
+Standard library only; nothing is measured. Checks that the campaign files
+reproduce the fields of the committed 0.1 and 0.2 records, that every Y2
+manifest row's expected values equal its cited record and the independent
+formulas, that a count mismatch fails the runner and the record builder, and
+that gains.py reproduces the ledger's replay table.
+"""
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REL = os.path.join(ROOT, "scripts", "perf", "release")
+RECORDS = os.path.join(REL, "records")
+PERF = os.path.join(ROOT, "conformance", "reports", "perf")
+sys.path.insert(0, RECORDS)
+sys.path.insert(0, os.path.join(ROOT, "scripts", "symbolic"))
+import campaign  # noqa: E402
+import y2lib  # noqa: E402
+from kvs_history import transaction_history_counts  # noqa: E402
+
+
+def read(path, mode="r"):
+    with open(path, mode) as f:
+        return f.read()
+
+
+def record(name):
+    with open(os.path.join(PERF, name)) as f:
+        return json.load(f)
+
+
+def run(script, *args, campaign_name=None, cwd=None):
+    env = dict(os.environ)
+    env.pop("DIVE_CAMPAIGN", None)
+    if campaign_name:
+        env["DIVE_CAMPAIGN"] = campaign_name
+    return subprocess.run([sys.executable, script, *args], env=env, cwd=cwd or ROOT, capture_output=True, text=True)
+
+
+CAMPAIGNS = {
+    "0.1": ("08a14fba", "2026-11-18"),
+    "0.2": ("5bb88063", "2026-11-27"),
+}
+MEASURES = {"d2": "memory", "d3": "store", "d4": "scaling", "d5": "throughput", "d6": "stop-latency"}
+
+
+class Campaigns(unittest.TestCase):
+    def test_common_fields_match_the_records(self):
+        for version, (s8, date) in CAMPAIGNS.items():
+            c = campaign.load(os.path.join(REL, f"campaign-{version}.toml"))
+            for m, name in MEASURES.items():
+                rec = record(f"{date}-release-{m}-{name}-{s8}.json")
+                with self.subTest(version=version, measurement=m):
+                    for key in ("date", "source", "dive_binary_sha256", "oracle", "corpus"):
+                        self.assertEqual(c.get(key), rec[key])
+                    host = dict(c.get("host"))
+                    if m == "d4":
+                        host["binding"] = c.get("d4.host_binding")
+                    self.assertEqual(host, rec["host"])
+                    self.assertEqual(c.text(f"{m}.deviations"), rec["deviations"])
+                    self.assertTrue(rec["raw"]["location"].startswith(c.raw_location("")))
+            d2 = record(f"{date}-release-d2-memory-{s8}.json")
+            self.assertEqual(c.text("d2.benchmark_set"), d2["command"]["benchmark_set"])
+            self.assertEqual(c.text("d2.liveness"), d2["command"]["liveness"])
+            d4 = record(f"{date}-release-d4-scaling-{s8}.json")
+            for key in ("dive_bench_sha256", "selection", "nodes"):
+                self.assertEqual(c.get(f"d4.{key}"), d4[key])
+            self.assertEqual(c.text("d4.command"), d4["command"])
+            d5 = record(f"{date}-release-d5-throughput-{s8}.json")
+            bosco = d5["rows"]["simulation"]["specifications/bosco/bosco.cfg"]
+            for key in ("result", "traces_started", "generated", "note"):
+                self.assertEqual(c.get(f"d5.bosco.{key}"), bosco[key])
+
+    def test_d7_of_0_1(self):
+        c = campaign.load(os.path.join(REL, "campaign-0.1.toml"))
+        rec = record("2026-11-18-release-d7-macos-08a14fba.json")
+        self.assertEqual(c.text("d7.benchmark_set", source=c.get("d7.source")), rec["command"]["benchmark_set"])
+        self.assertEqual(c.text("d7.deviations"), rec["deviations"])
+        self.assertEqual(c.raw_location(c.get("d7.raw_archive")), rec["raw"]["location"])
+        for k, v in c.get("d7.host").items():
+            self.assertEqual(v, rec["host"][k])
+
+    def test_mkrecord_rebuilds_the_0_2_header(self):
+        rec = record("2026-11-27-release-d3-store-5bb88063.json")
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = {k: rec[k] for k in ("measurement", "command", "raw", "deviations", "rows")}
+            spec["anchor"] = rec["plan"].split("#")[1]
+            with open(os.path.join(tmp, "spec.json"), "w") as f:
+                json.dump(spec, f)
+            out = os.path.join(tmp, "out.json")
+            r = run(os.path.join(RECORDS, "mkrecord.py"), "D3", os.path.join(tmp, "spec.json"), out, campaign_name="0.2")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(out) as f:
+                built = json.load(f)
+            for key in ("plan", "date", "source", "dive_binary_sha256", "oracle", "corpus", "host"):
+                self.assertEqual(built[key], rec[key])
+
+    def test_d4spec_rebuilds_the_0_2_text(self):
+        rec = record("2026-11-27-release-d4-scaling-5bb88063.json")
+        summary = {k: v for k, v in rec["summary"].items() if k != "SlushLarge_with_D1_one_worker_time"}
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "d4.json"), "w") as f:
+                json.dump({"rows": rec["rows"], "summary": summary, "raw": rec["raw"],
+                           "set_sha256": rec["benchmark_set_sha256"]}, f)
+            r = run(os.path.join(RECORDS, "d4spec.py"), os.path.join(tmp, "d4.json"), os.path.join(tmp, "spec.json"),
+                    campaign_name="0.2")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(os.path.join(tmp, "spec.json")) as f:
+                spec = json.load(f)
+        for key in ("command", "deviations", "nodes", "selection", "dive_bench_sha256", "summary"):
+            self.assertEqual(spec[key], rec[key], key)
+
+    def test_unset_values_stop_the_build(self):
+        c = campaign.load(os.path.join(REL, "campaign-0.3.toml"))
+        with self.assertRaises(SystemExit) as stop:
+            c.get("date")
+        self.assertIn("not set yet", str(stop.exception))
+        with self.assertRaises(SystemExit) as stop:
+            c.get("host")
+        self.assertIn("host.kernel", str(stop.exception))
+        self.assertEqual(c.get("oracle"), "tlc-2026.10.06.014338")
+
+    def test_campaign_is_required(self):
+        r = run(os.path.join(RECORDS, "mkrecord.py"), "D3", "spec.json", "out.json")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("DIVE_CAMPAIGN", r.stderr)
+
+
+KVS = {  # keys, values, transactions, symmetry
+    "kvs-small": (2, 2, 3, False), "kvs-medium": (3, 3, 2, True), "kvs-large": (3, 2, 3, True),
+    "kvs-medium-k4": (4, 3, 2, True), "kvs-medium-k5": (5, 3, 2, True), "kvs-large-v3": (3, 3, 3, True),
+    "kvs-2tx-7": (7, 3, 2, True), "kvs-2tx-7-raw": (7, 3, 2, False),
+    "kvs-3tx-4": (4, 2, 3, True), "kvs-3tx-5": (5, 2, 3, True), "kvs-3tx-6": (6, 2, 3, True),
+    "kvs-3tx-7": (7, 2, 3, True),
+}
+
+
+class Manifest(unittest.TestCase):
+    def setUp(self):
+        self.m = y2lib.load_manifest()
+
+    def test_expected_values_equal_their_records(self):
+        for row in self.m["rows"]:
+            with self.subTest(row=row["id"]):
+                src = row["counts_from"]
+                obj = y2lib.resolve(record(src["record"]), src["path"])
+                flat = y2lib.report_view({str(i): v for i, v in enumerate(obj)} if isinstance(obj, list) else obj)
+                for k, v in row["expect"].items():
+                    if k == "verdict" and k not in flat:
+                        continue
+                    self.assertTrue(y2lib.same(flat.get(k), v), (k, flat.get(k), v))
+                b = row.get("python_baseline")
+                if b:
+                    got = y2lib.resolve(record(b["record"]), b["path"])[b["wall_key"]]
+                    self.assertEqual(got, b["wall_s"])
+
+    def test_kvs_counts_equal_the_history_formula(self):
+        rows = {r["id"]: r for r in self.m["rows"]}
+        self.assertEqual(set(KVS), {i for i in rows if i.startswith("kvs-")})
+        for rid, args in KVS.items():
+            distinct, generated = transaction_history_counts(*args)
+            self.assertEqual((int(rows[rid]["expect"]["distinct"]), int(rows[rid]["expect"]["generated"])),
+                             (distinct, generated), rid)
+
+    def test_tcommit_counts_equal_the_closed_forms(self):
+        for row in self.m["rows"]:
+            if row["id"].startswith("tcommit-") and row["kind"] == "search":
+                n = int(row["id"].split("-")[1])
+                e = row["expect"]
+                self.assertEqual(int(e["distinct"]), 3 ** n + 2 ** n - 1)
+                self.assertEqual(int(e["generated"]), 1 + n * (3 ** n + 2 ** (n - 1)))
+                self.assertEqual(e["depth"], 2 * n + 1)
+
+    def test_rows_are_well_formed(self):
+        ids = [r["id"] for r in self.m["rows"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        for row in self.m["rows"]:
+            with self.subTest(row=row["id"]):
+                self.assertIn(row["tier"], ("short", "long"))
+                self.assertGreaterEqual(row["timeout_s"], 120)
+                self.assertTrue(("command" in row) != ("commands" in row))
+                if "commands" in row and row["commands"]["rust"] is None:
+                    self.assertIn("rust_pending", row)
+                for d in row.get("derive", []):
+                    self.assertRegex(d["sha256"], "^[0-9a-f]{64}$")
+                    if "write" in d:
+                        self.assertEqual(hashlib.sha256(d["write"].encode()).hexdigest(), d["sha256"])
+
+    def test_derived_configs_from_the_pinned_corpus(self):
+        examples = os.path.join(os.environ.get("DIVE_CACHE_DIR", os.path.expanduser("~/.cache/dive")), "git",
+                                "examples", self.m["sources"]["examples"]["commit"], "specifications")
+        if not os.path.isdir(examples):
+            self.skipTest("pinned Examples corpus not fetched")
+        for row in self.m["rows"]:
+            for d in row.get("derive", []):
+                if not d.get("from", "").startswith("{examples}"):
+                    continue
+                text = read(d["from"].replace("{examples}", examples))
+                for old, new in d["replace"]:
+                    self.assertEqual(text.count(old), 1)
+                    text = text.replace(old, new)
+                self.assertEqual(hashlib.sha256(text.encode()).hexdigest(), d["sha256"], row["id"])
+
+
+class Compare(unittest.TestCase):
+    def test_counts_compare_exactly_whatever_the_spelling(self):
+        expect = {"verdict": "success", "distinct": "21847450052839212624230656504451736779897953023116436713529106968318864898176",
+                  "depth": 321}
+        self.assertEqual(y2lib.compare(expect, {"verdict": "success", "distinct": int(expect["distinct"]), "depth": 321}), [])
+        self.assertEqual(y2lib.compare(expect, {"verdict": "success", "distinct_decimal": expect["distinct"], "depth": 321}), [])
+        off = y2lib.compare(expect, {"verdict": "success", "distinct": int(expect["distinct"]) + 1, "depth": 321})
+        self.assertEqual([k for k, _, _ in off], ["distinct"])
+        self.assertEqual([k for k, _, _ in y2lib.compare({"depth": 7}, {"depth": 7.0001})], ["depth"])
+        self.assertEqual([k for k, _, _ in y2lib.compare({"ok": True}, {"ok": 1})], ["ok"])
+
+    def test_report_parsing(self):
+        self.assertEqual(y2lib.parse_output('noise\n{"a": 1}\n{"b": 2}\n'), {"b": 2})
+        self.assertEqual(y2lib.parse_output('{"a": 1}\n{"b": 2}\n', "jsonl"), [{"a": 1}, {"b": 2}])
+        self.assertIsNone(y2lib.parse_output("no report\n"))
+
+    def test_paths(self):
+        doc = {"rows": [{"rung": "a", "engine": "x", "v": 1}, {"rung": "a", "engine": "y", "v": 2}],
+               "variants": {"local-1": {"full": {"v": 3}}}, "pairs": [["k", {"v": 4}]]}
+        self.assertEqual(y2lib.resolve(doc, "rows[rung=a,engine=y].v"), 2)
+        self.assertEqual(y2lib.resolve(doc, "variants.local-1.full.v"), 3)
+        self.assertEqual(y2lib.resolve(doc, "pairs[0=k][1].v"), 4)
+        with self.assertRaises(KeyError):
+            y2lib.resolve(doc, "rows[rung=a].v")
+
+
+class Runner(unittest.TestCase):
+    def test_rust_engine_refuses_a_python_worker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "bin", "libexec", "dive-symbolic"))
+            r = run(os.path.join(REL, "node", "y2run.py"), "--engine", "rust", "--dive", os.path.join(tmp, "bin", "dive"),
+                    "--out", os.path.join(tmp, "out"), "--only", "kvs-small")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("refuses to run", r.stderr)
+
+    def test_python_engine_needs_the_worker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = run(os.path.join(REL, "node", "y2run.py"), "--engine", "python", "--dive", os.path.join(tmp, "dive"),
+                    "--out", os.path.join(tmp, "out"))
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("needs the Python/CUDD worker", r.stderr)
+
+    def test_a_count_mismatch_fails_the_record(self):
+        m = y2lib.load_manifest()
+        with tempfile.TemporaryDirectory() as tmp:
+            d = os.path.join(tmp, "run")
+            os.makedirs(d)
+            info = {"engine": "python", "source": "0" * 40, "dirty": False, "tier": "short", "only": "kvs-small,tcommit-3",
+                    "threads": [1], "host": {"cpu": "test", "machine": "x86_64", "kernel": "test", "cpus": [0]},
+                    "timeout_factor": 1.0, "sha256": {"dive": "1" * 64}, "started": "2026-12-09T00:00:00Z",
+                    "manifest_sha256": hashlib.sha256(read(y2lib.MANIFEST, "rb")).hexdigest()}
+            with open(os.path.join(d, "hostinfo.json"), "w") as f:
+                json.dump(info, f)
+            rows = {r["id"]: r for r in m["rows"]}
+            good = {"id": "tcommit-3", "engine": "python", "threads": 1, "status": "ok", "exit": 0, "wall_s": 1.0,
+                    "peak_rss_kib": 1000, "observed": rows["tcommit-3"]["expect"]}
+            bad = {"id": "kvs-small", "engine": "python", "threads": 1, "status": "count-mismatch", "exit": 0,
+                   "wall_s": 5.0, "peak_rss_kib": 1000, "argv": ["/home/somebody/dive"],
+                   "mismatches": [{"key": "distinct", "expected": "3409605", "observed": "3409606"}]}
+            with open(os.path.join(d, "runs.jsonl"), "w") as f:
+                f.write(json.dumps(good) + "\n" + json.dumps(bad) + "\n")
+            out = os.path.join(tmp, "rec.json")
+            r = run(os.path.join(RECORDS, "y2record.py"), "--out", out, d, campaign_name="0.3")
+            self.assertEqual(r.returncode, 1, r.stderr)
+            with open(out) as f:
+                rec = json.load(f)
+            self.assertFalse(rec["summary"]["counts_match"])
+            self.assertEqual(rec["summary"]["count_mismatch"], ["kvs-small t1"])
+            self.assertNotIn("/home/", json.dumps(rec))
+            r = run(os.path.join(RECORDS, "gains.py"), "y2", out)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("mismatch", r.stderr)
+
+
+class Gains(unittest.TestCase):
+    def test_replay_table_matches_the_ledger(self):
+        r = run(os.path.join(RECORDS, "gains.py"), "replay", os.path.join(PERF, "2026-12-08-symbolic-replay-race.json"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(os.path.join(ROOT, "docs", "developer", "release-0.3-gains.md")) as f:
+            ledger = f.read()
+        self.assertIn(r.stdout.strip(), ledger)
+
+    def test_y2_table_uses_the_manifest_baseline(self):
+        rust = {"engine": "rust", "standing": "directional", "summary": {"counts_match": True},
+                "rows": [{"id": "kvs-large", "threads": 4, "status": "ok", "wall_s": 13.39, "peak_rss_kib": 307200},
+                         {"id": "tcommit-3", "threads": 1, "status": "timeout"}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "rust.json")
+            with open(path, "w") as f:
+                json.dump(rust, f)
+            r = run(os.path.join(RECORDS, "gains.py"), "y2", path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rows = r.stdout.strip().splitlines()[2:]
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0].startswith("| KVS Large: 3 keys, 2 values, 3 transactions (`kvs-large`) | 133.90 s | 13.39 s | 10x | 4 |"),
+                        rows[0])
+        self.assertIn("c7i.metal-24xl, `2026-11-20-kvs-large-reference.json`", rows[0])
+
+    def test_write_needs_markers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = os.path.join(tmp, "ledger.md")
+            with open(ledger, "w") as f:
+                f.write("# Ledger\n\nno markers\n")
+            replay = os.path.join(PERF, "2026-12-08-symbolic-replay-race.json")
+            r = run(os.path.join(RECORDS, "gains.py"), "replay", replay, "--write", ledger)
+            self.assertNotEqual(r.returncode, 0)
+            with open(ledger, "w") as f:
+                f.write("# Ledger\n\n<!-- gains:replay -->\nold\n<!-- /gains:replay -->\n\nafter\n")
+            r = run(os.path.join(RECORDS, "gains.py"), "replay", replay, "--write", ledger)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = read(ledger)
+            self.assertNotIn("old", text)
+            self.assertIn("| KVS Small (`kvs-small`) |", text)
+            self.assertTrue(text.endswith("<!-- /gains:replay -->\n\nafter\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()

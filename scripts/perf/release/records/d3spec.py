@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""D3 spec for mkrecord.py.  d3spec.py <rows.json from drecords d3> <raw-sha256> <out-spec.json>"""
+"""D3 spec for mkrecord.py.  DIVE_CAMPAIGN=<version|file> d3spec.py <rows.json from drecords d3> <raw-sha256> <out-spec.json>"""
 import json
 import sys
+
+import campaign
+
+c = campaign.load()
 
 rows, raw, out = sys.argv[1:4]
 d = json.load(open(rows))
@@ -16,10 +20,8 @@ spec = {
                  "config); liveness: CoffeeCan1000Beans, ElevatorLivenessMedium, MCLiveInternalMemory, "
                  "MCFlashWithMutexLive, aba_asyn_byz",
     "previous_record": None,
-    "raw": {"location": "dive evidence archive bucket (us-east-1), prefix release-perf/2026-11-18/small-node-raw.tar.gz",
-            "sha256": raw},
-    "deviations": ["Release binary built on one bench node and copied to the others (independent builds were not "
-                   "byte-identical); dive_binary_sha256 names the copied binary."],
+    "raw": {"location": c.raw_location("small-node-raw.tar.gz"), "sha256": raw},
+    "deviations": c.text("d3.deviations"),
     "summary": {
         "models": len(d), "all_agree_under_both_stores": all(v["fp"]["agrees_with_golden"] and v["exact"]["agrees_with_golden"] for v in d.values()),
         "wall_exact_over_fp_range": [min(v["exact_over_fp"]["wall"] for v in d.values()), max(v["exact_over_fp"]["wall"] for v in d.values())],
