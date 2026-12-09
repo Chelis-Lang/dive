@@ -148,10 +148,8 @@ fn fields_of(
     let mut sorted: Vec<&Field> = fields.iter().collect();
     sorted.sort_by(|left, right| left.name.cmp(&right.name));
     let names: Vec<String> = sorted.iter().map(|field| field.name.to_string()).collect();
-    let distinct = names
-        .iter()
-        .enumerate()
-        .all(|(i, name)| !names[..i].contains(name));
+    // `names` is sorted, so a duplicate sits next to its twin.
+    let distinct = names.windows(2).all(|pair| pair[0] != pair[1]);
     require(distinct, "duplicate record field")?;
     let mut values = Vec::with_capacity(sorted.len());
     for field in sorted {
