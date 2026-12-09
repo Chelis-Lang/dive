@@ -36,6 +36,33 @@ native lane refuses them without E7 provenance. Default D-009 controls are
 kept separate from TLC facts. These controls do not enlarge the historical
 156-model baseline or establish a full comparison/performance milestone.
 
+## Temporal formula shapes classified at start-up
+
+`temporal-startup-shapes` pins how `tlc-2026.10.06.014338` classifies small
+temporal properties before it computes a state (#1484, D-048): 28 models and 8
+SANY inputs, generated through the harness at one worker.
+In `TemporalShapes`, `x` alternates between 0 and 1 under weak fairness, and
+each model configures one property whose name says whether it holds.
+
+- 2213 `TLC_LIVE_CANNOT_HANDLE_FORMULA`, exit 255, no counts: `<=>` with a
+  temporal operand on both sides or on one (four models).
+- 2214 `TLC_LIVE_WRONG_FORMULA_FORMAT`, exit 255, no counts: `<><<A>>_x`
+  (two models).
+- Checked, 2 distinct and 3 generated states, depth 2: `=>` and `~` with
+  temporal operands in each position, `[][A]_x`, `[]<><<A>>_x` and
+  `<>[][A]_x`, each with a holding and a violated instance where both exist.
+- SANY semantic errors, one module each: `<>A` and `[]A` on a bare action,
+  `[]<<A>>_x`, `<>[A]_x`, and an action on the left or right of `~>`.
+- Order: with `<><<A>>_x` listed before a temporal `<=>`, TLC reports 2213
+  (`ActionThenEquivalence`). With `ASSUME 1 = 2`, it still reports 2213 or 2214
+  (`FalseAssume`). The same held for `Next == x' = 1 \div 0`; that control is
+  a `dive-api` test, because the default profile's division-by-zero prefix on
+  the first state is not yet independently replayable.
+
+Under `--compat=tlc` all 28 models agree at 1 and 4 workers. In the default
+profile 19 agree and 9 are registered `d048-*` expected divergences. Run it
+with `--corpus temporal-startup-shapes --tier all` in both profiles.
+
 ## Next errors before temporal row completion
 
 `next-error-temporal` pins four GenError models (record, tuple, general function

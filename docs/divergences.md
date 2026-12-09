@@ -14,6 +14,7 @@ Ids are never reused. D-032 to D-035 were never assigned: the ADR 0162 design dr
 
 | Name (dive option) | TLC behaviour (the handcuff) | dive default | dive option | Kind | Status | Evidence / tests |
 |---|---|---|---|---|---|---|
+| Temporal formulas TLC refuses at start-up (D-048) | TLC stops before computing a state on a temporal-level `<=>` (2213) and on an action in a temporal formula outside `[]<>A` and `<>[]A` (2214), such as `<><<A>>_v` | Check the formula with its TLA+ meaning | `--compat=tlc` reports TLC's error, code and exit 255 | changing | default on Core | `temporal-startup-shapes` corpus; `crates/dive-api/tests/temporal_startup_shapes.rs` |
 | Finite predecessor function equation (D-046) | TLC reports an unbounded CHOOSE on the published LuPastry+ routing table | Construct the unique solution over the finite integer domain in predecessor order | The TLC comparison profile reports the named unbounded CHOOSE refusal | changing | default on Core | ADR 0165 and `crates/dive-api/tests/core_prefix_function.rs` |
 | Finite symbolic, compiled and occupancy safety (explicit or automatic opt-in, D-030) | Explicit state counts at termination | Core BFS | A completed symbolic search reports exact counts. Refutations report validated shortest witnesses and induction reports proof obligations. | changing evidence | opt-in | `scripts/symbolic/check_source.py` compares TLC goldens and concrete Core results |
 | Forced Boolean formals (Core; D-047) | A formal already forced by an earlier conjunct is read as a cached Boolean in action position; otherwise its argument is expanded | Expand the argument in action position independent of demand order | Nominal compat keeps the same expansion and documents the count gap | changing | default on Core | Exact ForcedFormal count pair; UnforcedFormal agrees; unrelated observables remain required |
@@ -1348,6 +1349,47 @@ raises an evaluation error, TLC succeeds with the cached value while Core's
 expansion reaches the error; independent validation does not reproduce that
 error, so Core refuses by name instead of reporting it.
 See [the user explanation](tlc-differences.md#d-047-forced-boolean-formals).
+
+## D-048: Temporal formulas TLC refuses at start-up
+
+TLC converts each fairness conjunct and temporal property to its own liveness
+form before it evaluates an ASSUME or computes a state. Two shapes with a
+plain TLA+ meaning stop it there (`temporal-startup-shapes` corpus, pinned
+oracle, exit 255 in every case):
+
+| Shape | TLC | Corpus models |
+|---|---|---|
+| `F <=> G` with a temporal `F` or `G` (the other side may be a state predicate) | 2213 `TLC_LIVE_CANNOT_HANDLE_FORMULA`: the conversion has no case for `<=>` | `IffTemporalHolds`, `IffTemporalFails`, `IffStateLeftHolds`, `IffStateRightFails` |
+| `<><<A>>_v` | 2214 `TLC_LIVE_WRONG_FORMULA_FORMAT`: an action is accepted only as `[]<>A` or `<>[]A` | `EventuallyActionHolds`, `EventuallyActionFails` |
+
+TLC checks the neighbouring shapes, and dive agrees with it on each in both
+profiles: `=>` and `~` with temporal operands in any position, `[][A]_v`,
+`[]<><<A>>_v` and `<>[][A]_v`. SANY rejects `<>A` and `[]A` on a bare action,
+`[]<<A>>_v`, `<>[A]_v` and an action on either side of `~>`, and so does dive.
+When both refused shapes are configured, TLC reports 2213 whatever the order
+(`ActionThenEquivalence`), and both errors come before a false ASSUME
+(`FalseAssume`) and before a `Next` that fails on the first state.
+
+The default profile checks both shapes. `F <=> G` is lowered to
+`(F /\ G) \/ (~F /\ ~G)` from the same nodes as the `=>` and `~` forms that
+agree with TLC. An action atom is evaluated on each transition of the behavior
+graph, including the closing transition of a lasso and never on a stuttering
+step for `<<A>>_v`, by the product that already checks `[]<><<A>>_v` and
+fairness (`crates/dive-liveness/src/product/semantics_tests.rs` compares it
+with direct word truth). Each violation carries an independently validated
+counterexample. Six default-profile entries in
+`conformance/expected-divergences.toml` (`d048-*`) cover nine models: the six above,
+`ActionThenEquivalence`, and the two `FalseAssume` models, where dive accepts
+the formula and so reports the false ASSUME (2104, exit 10).
+
+Under `--compat=tlc`, Core reports TLC's error class, code, message and exit
+255 before any ASSUME and before the SYMMETRY refusal, at every worker count;
+all 28 corpus models agree at 1 and 4 workers. Conversion stops at the first
+temporal-level `<=>`, so a later formula dive cannot plan does not hide it.
+Under a bounded `\E` the 2213 location is the outermost enclosing `\E`, as
+TLC names it. Temporal `CASE` and action-guarded temporal `IF` are refused by
+name in both profiles, as before.
+See [the user explanation](tlc-differences.md#d-048-temporal-formulas-tlc-refuses-at-start-up).
 
 <a id="d-030-canonical-bag-fold-order"></a>
 

@@ -45,6 +45,7 @@ pub enum Ec {
     TlcInvariantConstantLevel,
     TlcSpecificationFeaturesTemporalQuantifier,
     TlcLiveCannotHandleFormula,
+    TlcLiveWrongFormulaFormat,
     TlcLiveFormulaTautology,
     TlcLiveFormulaStateLevel,
     TlcCouldNotDetermineSubscript,
@@ -90,6 +91,7 @@ impl Ec {
             Self::TlcInvariantConstantLevel => 2149,
             Self::TlcSpecificationFeaturesTemporalQuantifier => 2301,
             Self::TlcLiveCannotHandleFormula => 2213,
+            Self::TlcLiveWrongFormulaFormat => 2214,
             Self::TlcLiveFormulaTautology => 2253,
             Self::TlcLiveFormulaStateLevel => 2255,
             Self::TlcCouldNotDetermineSubscript => 2139,
@@ -147,6 +149,7 @@ impl Ec {
                 "TLC_SPECIFICATION_FEATURES_TEMPORAL_QUANTIFIER"
             }
             Self::TlcLiveCannotHandleFormula => "TLC_LIVE_CANNOT_HANDLE_FORMULA",
+            Self::TlcLiveWrongFormulaFormat => "TLC_LIVE_WRONG_FORMULA_FORMAT",
             Self::TlcLiveFormulaTautology => "TLC_LIVE_FORMULA_TAUTOLOGY",
             Self::TlcLiveFormulaStateLevel => "TLC_LIVE_FORMULA_STATE_LEVEL",
             Self::TlcCouldNotDetermineSubscript => "TLC_COULD_NOT_DETERMINE_SUBSCRIPT",
@@ -253,6 +256,9 @@ impl Ec {
                 } else {
                     "TLC cannot handle the temporal formula %1%"
                 }
+            }
+            Self::TlcLiveWrongFormulaFormat => {
+                "Temporal formulas containing actions must be of forms <>[]A or []<>A."
             }
             Self::TlcLiveFormulaTautology => {
                 "Temporal formula is a tautology (its negation is unsatisfiable)."

@@ -609,3 +609,64 @@ fields = ["verdict", "error_class", "trace.length", "trace.ending"]
 exit_code_pair = { expected = 255, actual = 0 }
 justification = "D-029: the pure recursive predicate is already true, so Boolean OR does not demand the later division by zero that TLC's action generator reaches. Core succeeds with the same 1 distinct/2 generated/depth1 and no error prefix instead of TLC_MODULE_DIVISION_BY_ZERO/255. Only this exact model/default profile and physical exit pair are authorized; counts, properties and independent word validity remain strict."
 link = "docs/divergences.md#d-029-predicate-witness-counts"
+
+# D-048: temporal formulas TLC refuses at start-up are checked with their TLA+ meaning.
+[[divergence]]
+id = "d048-temporal-equivalence-holds"
+pattern = "specifications/TemporalShapes/Iff*Holds.cfg"
+profile = "dive"
+expected_verdict = "success"
+fields = ["verdict", "error_class", "counts.*"]
+exit_code_pair = { expected = 255, actual = 0 }
+justification = "D-048: TLC has no conversion for a temporal-level <=> and stops with TLC_LIVE_CANNOT_HANDLE_FORMULA/255 before computing a state. Core checks the conjunction of both implications, which holds here, and completes the 2-state search. Under --compat=tlc Core reports TLC's error."
+link = "docs/divergences.md#d-048-temporal-formulas-tlc-refuses-at-start-up"
+
+[[divergence]]
+id = "d048-temporal-equivalence-fails"
+pattern = "specifications/TemporalShapes/Iff*Fails.cfg"
+profile = "dive"
+expected_verdict = "liveness-violation"
+fields = ["verdict", "error_class", "violated_property", "counts.*", "trace.length", "trace.ending"]
+exit_code_pair = { expected = 255, actual = 13 }
+justification = "D-048: TLC stops with TLC_LIVE_CANNOT_HANDLE_FORMULA/255; Core checks the equivalence and reports its violation with an independently validated counterexample. Under --compat=tlc Core reports TLC's error."
+link = "docs/divergences.md#d-048-temporal-formulas-tlc-refuses-at-start-up"
+
+[[divergence]]
+id = "d048-eventually-action-holds"
+pattern = "specifications/TemporalShapes/EventuallyActionHolds.cfg"
+profile = "dive"
+expected_verdict = "success"
+fields = ["verdict", "error_class", "counts.*"]
+exit_code_pair = { expected = 255, actual = 0 }
+justification = "D-048: TLC accepts an action in a temporal formula only as []<>A or <>[]A and stops with TLC_LIVE_WRONG_FORMULA_FORMAT/255 on <><<A>>_v. Core evaluates the action on each transition; the property holds here under weak fairness. Under --compat=tlc Core reports TLC's error."
+link = "docs/divergences.md#d-048-temporal-formulas-tlc-refuses-at-start-up"
+
+[[divergence]]
+id = "d048-eventually-action-fails"
+pattern = "specifications/TemporalShapes/EventuallyActionFails.cfg"
+profile = "dive"
+expected_verdict = "liveness-violation"
+fields = ["verdict", "error_class", "violated_property", "counts.*", "trace.length", "trace.ending"]
+exit_code_pair = { expected = 255, actual = 13 }
+justification = "D-048: TLC stops with TLC_LIVE_WRONG_FORMULA_FORMAT/255; Core checks <><<A>>_v and reports its violation with an independently validated counterexample. Under --compat=tlc Core reports TLC's error."
+link = "docs/divergences.md#d-048-temporal-formulas-tlc-refuses-at-start-up"
+
+[[divergence]]
+id = "d048-action-then-equivalence"
+pattern = "specifications/TemporalShapes/ActionThenEquivalence.cfg"
+profile = "dive"
+expected_verdict = "success"
+fields = ["verdict", "error_class", "counts.*"]
+exit_code_pair = { expected = 255, actual = 0 }
+justification = "D-048: with <><<A>>_v listed before a temporal <=>, TLC reports the equivalence (TLC_LIVE_CANNOT_HANDLE_FORMULA/255). Core checks both properties, which hold. Under --compat=tlc Core reports TLC's error."
+link = "docs/divergences.md#d-048-temporal-formulas-tlc-refuses-at-start-up"
+
+[[divergence]]
+id = "d048-false-assume"
+pattern = "specifications/FalseAssume/*.cfg"
+profile = "dive"
+expected_verdict = "assumption-failure"
+fields = ["verdict", "error_class", "violated_property"]
+exit_code_pair = { expected = 255, actual = 10 }
+justification = "D-048: TLC refuses the temporal formula (2213 or 2214, exit 255) before it evaluates the ASSUME. Core accepts the formula, so the false ASSUME is the first error (TLC_ASSUMPTION_FALSE/10). Under --compat=tlc Core reports TLC's error."
+link = "docs/divergences.md#d-048-temporal-formulas-tlc-refuses-at-start-up"

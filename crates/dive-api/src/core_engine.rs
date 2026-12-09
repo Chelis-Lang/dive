@@ -283,12 +283,16 @@ pub(crate) fn option_refusal(options: &CheckOptions, profile_tlc: bool) -> Optio
 }
 
 fn refusal(model: &dive_model::Model, temporal: bool) -> Option<String> {
-    // The liveness route checks the temporal properties the binder lists.
-    if let Some(u) = model
-        .unsupported
-        .iter()
-        .find(|u| !(temporal && matches!(u.kind, dive_model::UnsupportedKind::TemporalProperty)))
-    {
+    // The liveness route checks the temporal properties the binder lists,
+    // and refuses its SYMMETRY in `symmetry_refusal`.
+    if let Some(u) = model.unsupported.iter().find(|u| {
+        !(temporal
+            && matches!(
+                u.kind,
+                dive_model::UnsupportedKind::TemporalProperty
+                    | dive_model::UnsupportedKind::Symmetry
+            ))
+    }) {
         return Some(u.feature.clone());
     }
     // Implied initial predicates and actions run on the core; a genuine
@@ -302,6 +306,21 @@ fn refusal(model: &dive_model::Model, temporal: bool) -> Option<String> {
         .map_or(true, |p| !p.is_empty())
     {
         return Some("POSTCONDITION (M0 core engine)".into());
+    }
+    None
+}
+
+/// The SYMMETRY refusal of a temporal model. It comes after TLC's start-up
+/// formula errors (2213, 2214), which TLC reports before it builds any
+/// symmetry.
+fn symmetry_refusal(model: &dive_model::Model, temporal: bool) -> Option<String> {
+    if temporal
+        && let Some(u) = model
+            .unsupported
+            .iter()
+            .find(|u| matches!(u.kind, dive_model::UnsupportedKind::Symmetry))
+    {
+        return Some(u.feature.clone());
     }
     // With genuine temporal properties, the default policy (D-005) checks
     // the whole run unreduced: the start-up prepares no symmetry maps, and
@@ -730,6 +749,26 @@ fn prepare_observed(
         }
     }
     if let Some(feature) = refusal(&model, temporal) {
+        return Err(Box::new(result(unsupported(feature), options, ir)));
+    }
+    // TLC refuses a temporal-level `<=>` (2213) and an action outside the
+    // `[]<>A` and `<>[]A` forms (2214) while it converts the formulas, before
+    // any ASSUME. The default profile checks both with their TLA+ meaning
+    // (D-048); `--compat=tlc` reports TLC's error.
+    if temporal
+        && profile_tlc
+        && let Some(error) = dive_liveness::analyze::startup_formula_error(
+            &model,
+            options,
+            crate::temporal::core_file_configuration().limits,
+        )
+    {
+        let mut r = dive_runtime::bare(Verdict::from(&error), options, ir);
+        r.binding_model_error = true;
+        dive_runtime::messages(&model.output, &mut r);
+        return Err(Box::new(r));
+    }
+    if let Some(feature) = symmetry_refusal(&model, temporal) {
         return Err(Box::new(result(unsupported(feature), options, ir)));
     }
     // TLC normalizes the temporal properties before it evaluates any ASSUME,
