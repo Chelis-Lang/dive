@@ -1,0 +1,563 @@
+//! Records, record sets and field selection.
+//!
+//! The differential ladder compares the same code with the Python engine
+//! through `assume[i]` and `spec` (`scripts/symbolic/differential/corpus/E2.toml`);
+//! these tests pin what the ladder cannot see: every refusal of the ported
+//! arms and the order in which they are met, symbolic guards, padding, and
+//! the symmetry refusal that sends the bind to value permutation.
+
+use std::any::Any;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::sync::Arc;
+
+use dive_ir::{Expr, ExprId, Ir, Slot};
+use dive_symbolic::bdd::{Bdd, Bit, Manager};
+use dive_symbolic::dialect::{Base, Dialect};
+use dive_symbolic::eval;
+use dive_symbolic::eval::records::RECORD_LIMIT;
+use dive_symbolic::input::{InputFormat, SymbolicInput, Symmetry};
+use dive_symbolic::model::{Assigned, Cx, Env, Model};
+use dive_symbolic::probe::Silent;
+use dive_symbolic::pyrepr::Key;
+use dive_symbolic::value::{Atom, Enumeration, Members, Value};
+use dive_symbolic::{Error, Limits};
+
+type Outcome<T> = Result<T, String>;
+
+#[allow(clippy::needless_pass_by_value, reason = "the argument of map_err")]
+fn text(error: Error) -> String {
+    format!("{error:?}")
+}
+
+fn module(defs: &str) -> String {
+    format!(
+        "---- MODULE Records ----\n\
+         CONSTANT C\n\
+         VARIABLE x\n\
+         {defs}\n\
+         Init == x = 0\n\
+         Next == x' = x\n\
+         ====\n"
+    )
+}
+
+fn lower(source: &str) -> Outcome<Arc<Ir>> {
+    let analysis = dive_sema::analyze_source("Records.tla", source, &dive_sema::Options::default());
+    Ok(Arc::new(
+        dive_ir::lower(&analysis).map_err(|error| format!("{error:?}"))?,
+    ))
+}
+
+fn body(ir: &Ir, name: &str) -> Outcome<ExprId> {
+    ir.root_def(name)
+        .map(|def| ir.def(def).body)
+        .ok_or_else(|| format!("no {name}"))
+}
+
+fn document(defs: &str) -> Outcome<SymbolicInput> {
+    let ir = lower(&module(defs))?;
+    Ok(SymbolicInput {
+        assumptions: Vec::new(),
+        check_deadlock: true,
+        constants: Vec::new(),
+        constraints: Vec::new(),
+        explicit_deadlock: false,
+        format: InputFormat::Safety,
+        init: body(&ir, "Init")?,
+        invariants: Vec::new(),
+        next: body(&ir, "Next")?,
+        overrides: BTreeMap::new(),
+        specification: None,
+        step_properties: None,
+        symmetry: None,
+        ir,
+    })
+}
+
+fn with_doc<T>(
+    doc: &SymbolicInput,
+    dialect: &dyn Dialect,
+    test: impl FnOnce(&mut Cx<'_>) -> Outcome<T>,
+) -> Outcome<T> {
+    let limits = Limits::default();
+    let mut manager = Manager::with_bits(["b0", "b1"], &limits).map_err(text)?;
+    let mut model = Model::new(doc.clone(), &manager);
+    let mut probe = Silent;
+    let mut cx = Cx::new(
+        &doc.ir,
+        &mut manager,
+        &mut model,
+        dialect,
+        &limits,
+        &mut probe,
+    );
+    test(&mut cx)
+}
+
+fn with_defs<T>(defs: &str, test: impl FnOnce(&mut Cx<'_>) -> Outcome<T>) -> Outcome<T> {
+    with_doc(&document(defs)?, &Base, test)
+}
+
+fn value(cx: &mut Cx<'_>, name: &str) -> Result<Value, Error> {
+    let expr = cx
+        .ir
+        .root_def(name)
+        .map(|def| cx.ir.def(def).body)
+        .ok_or_else(|| Error::Bug(format!("no {name}")))?;
+    eval::eval(cx, expr, &Env::default(), &Assigned::new())
+}
+
+fn refusal<T: std::fmt::Debug>(result: Result<T, Error>) -> Outcome<String> {
+    match result {
+        Err(Error::Refusal(reason)) => Ok(reason),
+        other => Err(format!("expected a refusal: {other:?}")),
+    }
+}
+
+fn refusals(defs: &str, expected: &[(&str, &str)]) -> Outcome<()> {
+    with_defs(defs, |cx| {
+        for (name, reason) in expected {
+            assert_eq!(refusal(value(cx, name))?, *reason, "{name}");
+        }
+        Ok(())
+    })
+}
+
+fn int(value: i64) -> Key {
+    Key::Int(value)
+}
+
+fn string(text: &str) -> Key {
+    Key::Str(text.to_owned())
+}
+
+fn record(fields: &[(&str, Key)]) -> Key {
+    Key::Record(
+        fields
+            .iter()
+            .map(|(name, key)| ((*name).to_owned(), key.clone()))
+            .collect(),
+    )
+}
+
+fn ground(cx: &Cx<'_>, keys: &[Key]) -> Vec<(Key, Bdd)> {
+    let truth = cx.manager.constant(true);
+    keys.iter()
+        .map(|key| (key.clone(), truth.clone()))
+        .collect()
+}
+
+#[test]
+fn a_record_is_one_scalar_with_its_fields_sorted_by_name() -> Outcome<()> {
+    with_defs(
+        r#"Rec == [b |-> 1, a |-> "on", c |-> C]
+Get == [b |-> 1, a |-> "on"].a
+Equal == [b |-> 1, a |-> 2] = [a |-> 2, b |-> 1]"#,
+        |cx| {
+            // A model value; a Boolean is a diagram, which a field refuses.
+            cx.model.constants = vec![Some(
+                Atom::from_iter(ground(cx, &[Key::Model("p1".to_owned())])).into(),
+            )];
+            let key = record(&[
+                ("a", string("on")),
+                ("b", int(1)),
+                ("c", Key::Model("p1".to_owned())),
+            ]);
+            let expected: Value = Atom::from_iter(ground(cx, &[key])).into();
+            assert_eq!(value(cx, "Rec").map_err(text)?, expected);
+            let on: Value = Atom::from_iter(ground(cx, &[string("on")])).into();
+            assert_eq!(value(cx, "Get").map_err(text)?, on);
+            match value(cx, "Equal").map_err(text)? {
+                Value::Bool(truth) => assert!(cx.manager.is_true(&truth)),
+                other => return Err(format!("Equal: {other:?}")),
+            }
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn a_record_set_enumerates_with_the_last_field_fastest() -> Outcome<()> {
+    let defs = r#"
+Set == [b : {"x", "y"}, a : {1, 2}]
+Rebuilt == [a : {1} \cup {2}, b : {"x"}]
+Empty == [a : {1, 2}, b : {}]
+"#;
+    with_defs(defs, |cx| {
+        let keys = [
+            record(&[("a", int(1)), ("b", string("x"))]),
+            record(&[("a", int(1)), ("b", string("y"))]),
+            record(&[("a", int(2)), ("b", string("x"))]),
+            record(&[("a", int(2)), ("b", string("y"))]),
+        ];
+        let set = match value(cx, "Set").map_err(text)? {
+            Value::Members(set) => set,
+            other => return Err(format!("Set: {other:?}")),
+        };
+        assert_eq!(*set, Members::new(ground(cx, &keys), Enumeration::Unique));
+        assert_eq!(set.enumeration, Enumeration::Unique);
+        // A field set whose enumeration is unproved leaves the record set
+        // unproved.
+        cx.model.reading_init = false;
+        match value(cx, "Rebuilt").map_err(text)? {
+            Value::Members(set) => assert_eq!(set.enumeration, Enumeration::Unproved),
+            other => return Err(format!("Rebuilt: {other:?}")),
+        }
+        match value(cx, "Empty").map_err(text)? {
+            Value::Members(set) => {
+                assert!(set.items.is_empty());
+                assert_eq!(set.enumeration, Enumeration::Unique);
+            }
+            other => return Err(format!("Empty: {other:?}")),
+        }
+        Ok(())
+    })
+}
+
+/// `Sel(r) == r.a` and `Make(v, w) == [a |-> v, b |-> w]` evaluated with
+/// their parameters bound to values built here.
+#[test]
+fn guards_are_conjoined_and_selection_joins_them() -> Outcome<()> {
+    let defs = "Sel(r) == r.a\nMake(v, w) == [a |-> v, b |-> w]\nMakeSet(v, w) == [a : v, b : w]";
+    with_defs(defs, |cx| {
+        let bit = cx.manager.current(Bit(0)).map_err(text)?;
+        let other = cx.manager.current(Bit(1)).map_err(text)?;
+        let not_bit = cx.manager.not(&bit).map_err(text)?;
+        let not_other = cx.manager.not(&other).map_err(text)?;
+        let falsity = cx.manager.constant(false);
+        let truth = cx.manager.constant(true);
+        // [a |-> v, b |-> w] with v in {1 if bit, 2 otherwise} and
+        // w in {"x" if other, "y" otherwise, "z" never}.
+        let v: Value = Atom::from_iter([(int(1), bit.clone()), (int(2), not_bit.clone())]).into();
+        let w: Value = Atom::from_iter([
+            (string("x"), other.clone()),
+            (string("y"), not_other.clone()),
+            (string("z"), falsity.clone()),
+        ])
+        .into();
+        let mut env = Env::default();
+        env.locals.insert(Slot(0), v.clone());
+        env.locals.insert(Slot(1), w.clone());
+        let made = eval::eval(cx, body(cx.ir, "Make")?, &env, &Assigned::new()).map_err(text)?;
+        let mut expected = Vec::new();
+        for (a, ga) in [(1, &bit), (2, &not_bit)] {
+            for (b, gb) in [("x", &other), ("y", &not_other)] {
+                let guard = cx.manager.and(ga, gb).map_err(text)?;
+                expected.push((record(&[("a", int(a)), ("b", string(b))]), guard));
+            }
+        }
+        assert_eq!(made, Atom::from_iter(expected.clone()).into());
+        // Selection: each field value under the join of its records' guards.
+        let mut env = Env::default();
+        env.locals.insert(Slot(0), made);
+        let selected = eval::eval(cx, body(cx.ir, "Sel")?, &env, &Assigned::new()).map_err(text)?;
+        let one = cx
+            .manager
+            .or(&expected[0].1, &expected[1].1)
+            .map_err(text)?;
+        let two = cx
+            .manager
+            .or(&expected[2].1, &expected[3].1)
+            .map_err(text)?;
+        assert_eq!(cx.manager.equiv(&one, &bit).map_err(text)?, truth);
+        assert_eq!(
+            selected,
+            Atom::from_iter([(int(1), one), (int(2), two)]).into()
+        );
+        // A record set keeps a false member's candidates out the same way.
+        let v: Value = Members::new(
+            [(int(1), truth.clone()), (int(2), falsity.clone())],
+            Enumeration::Unique,
+        )
+        .into();
+        let w: Value = Members::new([(string("x"), bit.clone())], Enumeration::Unproved).into();
+        let mut env = Env::default();
+        env.locals.insert(Slot(0), v);
+        env.locals.insert(Slot(1), w);
+        let set = eval::eval(cx, body(cx.ir, "MakeSet")?, &env, &Assigned::new()).map_err(text)?;
+        let expected: Value = Members::new(
+            [(record(&[("a", int(1)), ("b", string("x"))]), bit.clone())],
+            Enumeration::Unproved,
+        )
+        .into();
+        assert_eq!(set, expected);
+        match set {
+            Value::Members(set) => assert_eq!(set.enumeration, Enumeration::Unproved),
+            other => return Err(format!("MakeSet: {other:?}")),
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn selection_skips_padding_and_refuses_other_alternatives() -> Outcome<()> {
+    with_defs("Sel(r) == r.a", |cx| {
+        let bit = cx.manager.current(Bit(0)).map_err(text)?;
+        let falsity = cx.manager.constant(false);
+        let sel = body(cx.ir, "Sel")?;
+        let run = |cx: &mut Cx<'_>, items: Vec<(Key, Bdd)>| {
+            let mut env = Env::default();
+            env.locals.insert(Slot(0), Atom::from_iter(items).into());
+            eval::eval(cx, sel, &env, &Assigned::new())
+        };
+        let padded = run(
+            cx,
+            vec![
+                (record(&[("a", int(1))]), bit.clone()),
+                (Key::Padding(1), falsity.clone()),
+            ],
+        )
+        .map_err(text)?;
+        assert_eq!(padded, Atom::from_iter([(int(1), bit.clone())]).into());
+        // An alternative that is not a record is refused even under a false
+        // condition, as Python does.
+        assert_eq!(
+            refusal(run(
+                cx,
+                vec![
+                    (record(&[("a", int(1))]), bit.clone()),
+                    (int(3), falsity.clone()),
+                ],
+            ))?,
+            "field selection outside a finite record domain"
+        );
+        assert_eq!(
+            refusal(run(
+                cx,
+                vec![
+                    (record(&[("a", int(1))]), bit.clone()),
+                    (record(&[("b", int(1))]), falsity),
+                ],
+            ))?,
+            "record lacks field a"
+        );
+        Ok(())
+    })
+}
+
+#[test]
+fn every_refusal_carries_the_python_text() -> Outcome<()> {
+    let defs = r#"
+Selected == {1}.a
+Bool == TRUE.a
+Scalar == (1).a
+Text == "on".a
+Lacks == [a |-> 1].c
+Other == [a |-> 1].b
+Setvalued == [a |-> {1}]
+Boolean == [a |-> TRUE = TRUE]
+Spaces == [a : 1]
+Function == [a |-> [p \in {1} |-> p]]
+"#;
+    refusals(
+        defs,
+        &[
+            ("Selected", "field selection on a non-record"),
+            ("Bool", "field selection on a non-record"),
+            ("Scalar", "field selection outside a finite record domain"),
+            ("Text", "field selection outside a finite record domain"),
+            ("Lacks", "record lacks field c"),
+            ("Other", "record lacks field b"),
+            ("Setvalued", "record fields must have finite scalar values"),
+            ("Boolean", "record fields must have finite scalar values"),
+            ("Spaces", "record fields must have finite scalar values"),
+            ("Function", "record fields must have finite scalar values"),
+        ],
+    )
+}
+
+/// A set literal of `n` distinct strings.
+fn strings(n: usize) -> String {
+    let mut out = String::from("{");
+    for i in 0..n {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        let _ = write!(out, "\"s{i}\"");
+    }
+    out.push('}');
+    out
+}
+
+#[test]
+fn the_alternative_limit_counts_false_alternatives_too() -> Outcome<()> {
+    assert_eq!(RECORD_LIMIT, 16_384);
+    let defs = format!(
+        "S128 == {}\nS129 == {}\nAtLimit == [a : S128, b : S128]\nOver == [a : S129, b : S128]\n\
+         Kinds == [a : S129, b : S128, c : 1]",
+        strings(128),
+        strings(129)
+    );
+    with_defs(&defs, |cx| {
+        match value(cx, "AtLimit").map_err(text)? {
+            Value::Members(set) => assert_eq!(set.items.len(), 16_384),
+            other => return Err(format!("AtLimit: {other:?}")),
+        }
+        assert_eq!(
+            refusal(value(cx, "Over"))?,
+            "record domain exceeds 16384 alternatives"
+        );
+        // The kinds are checked before the size.
+        assert_eq!(
+            refusal(value(cx, "Kinds"))?,
+            "record fields must have finite scalar values"
+        );
+        Ok(())
+    })?;
+    // `len` counts an alternative whose condition is false.
+    with_defs("Make(v, w) == [a |-> v, b |-> w]", |cx| {
+        let falsity = cx.manager.constant(false);
+        let truth = cx.manager.constant(true);
+        let wide: Value = Atom::from_iter((0..128).map(|i| {
+            let guard = if i == 0 {
+                truth.clone()
+            } else {
+                falsity.clone()
+            };
+            (int(i), guard)
+        }))
+        .into();
+        let wider: Value = Atom::from_iter((0..129).map(|i| {
+            let guard = if i == 0 {
+                truth.clone()
+            } else {
+                falsity.clone()
+            };
+            (int(i), guard)
+        }))
+        .into();
+        let mut env = Env::default();
+        env.locals.insert(Slot(0), wider);
+        env.locals.insert(Slot(1), wide);
+        assert_eq!(
+            refusal(eval::eval(cx, body(cx.ir, "Make")?, &env, &Assigned::new()))?,
+            "record domain exceeds 16384 alternatives"
+        );
+        Ok(())
+    })
+}
+
+/// Records the string literals the evaluator reaches.
+#[derive(Default)]
+struct Recorder {
+    seen: RefCell<Vec<String>>,
+}
+
+impl Dialect for Recorder {
+    fn kind(&self) -> &'static str {
+        "source"
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn eval(
+        &self,
+        cx: &mut Cx<'_>,
+        expr: ExprId,
+        _env: &Env,
+        _assigned: &Assigned,
+    ) -> Result<Option<Value>, Error> {
+        if let Expr::Str(text) = &eval::node(cx.ir, expr)?.expr {
+            self.seen.borrow_mut().push(text.to_string());
+        }
+        Ok(None)
+    }
+}
+
+fn order(defs: &str, name: &str) -> Outcome<(Vec<String>, Option<String>)> {
+    let doc = document(defs)?;
+    let recorder = Recorder::default();
+    let outcome = with_doc(&doc, &recorder, |cx| {
+        Ok(match value(cx, name) {
+            Ok(_) => None,
+            Err(Error::Refusal(reason)) => Some(reason),
+            Err(other) => return Err(text(other)),
+        })
+    })?;
+    Ok((recorder.seen.take(), outcome))
+}
+
+fn seen(texts: &[&str]) -> Vec<String> {
+    texts.iter().map(|&text| text.to_owned()).collect()
+}
+
+#[test]
+fn fields_are_evaluated_in_name_order_before_any_kind_check() -> Outcome<()> {
+    let defs = r#"
+Order == [c |-> "c", a |-> "a", b |-> "b"]
+First == [b |-> {"b"}.x, a |-> [k |-> "a"].z]
+Kinds == [a |-> {"a"}, b |-> [k |-> "b"].z]
+Selected == [k |-> "r"].k
+"#;
+    assert_eq!(order(defs, "Order")?, (seen(&["a", "b", "c"]), None));
+    // The first field in name order to refuse decides.
+    assert_eq!(
+        order(defs, "First")?,
+        (seen(&["a"]), Some("record lacks field z".to_owned()))
+    );
+    // Every field is evaluated before the kinds are checked.
+    assert_eq!(
+        order(defs, "Kinds")?,
+        (seen(&["a", "b"]), Some("record lacks field z".to_owned()))
+    );
+    assert_eq!(order(defs, "Selected")?, (seen(&["r"]), None));
+    Ok(())
+}
+
+#[test]
+fn duplicate_fields_are_refused_before_any_field_is_read() -> Outcome<()> {
+    // The frontend may reject a duplicate field itself; the engine's check
+    // is then reached only by a document written by hand, so write one.
+    let mut doc = document(r#"Rec == [a |-> "one", b |-> "two"]"#)?;
+    let rec = body(&doc.ir, "Rec")?;
+    let mut json = serde_json::to_value(&*doc.ir).map_err(|error| error.to_string())?;
+    let fields = json
+        .pointer_mut(&format!("/exprs/{}/expr/Record", rec.index()))
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or("no record node")?;
+    for field in fields.iter_mut() {
+        if let Some(name) = field.get_mut("name") {
+            *name = serde_json::Value::from("a");
+        }
+    }
+    let ir: Ir = serde_json::from_value(json).map_err(|error| error.to_string())?;
+    doc.ir = Arc::new(ir);
+    let recorder = Recorder::default();
+    let reason = with_doc(&doc, &recorder, |cx| refusal(value(cx, "Rec")))?;
+    assert_eq!(reason, "duplicate record field");
+    assert_eq!(recorder.seen.take(), Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn a_record_under_symmetry_asks_for_value_permutation() -> Outcome<()> {
+    let defs = r#"Rec == [a |-> "on"]
+Set == [a : {"on"}]
+Sel == (1).a"#;
+    let mut doc = document(defs)?;
+    doc.symmetry = Some(Symmetry {
+        atoms: vec!["p1".to_owned(), "p2".to_owned()],
+        maps: vec![vec![1, 0]],
+    });
+    with_doc(&doc, &Base, |cx| {
+        for name in ["Rec", "Set"] {
+            assert_eq!(
+                value(cx, name),
+                Err(Error::NeedsValuePermutation(
+                    "symmetry on record-valued finite domains".to_owned()
+                )),
+                "{name}"
+            );
+        }
+        // Selection has no symmetry check.
+        assert_eq!(
+            refusal(value(cx, "Sel"))?,
+            "field selection outside a finite record domain"
+        );
+        Ok(())
+    })
+}
