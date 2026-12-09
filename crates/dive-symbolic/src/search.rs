@@ -344,12 +344,18 @@ pub fn step_observed(
     cx: &mut Cx<'_>,
     observe: &mut dyn FnMut(&Manager, &Expansion<'_>) -> Result<(), Error>,
 ) -> Result<(Row, Option<Trace>), Error> {
+    // A probe sees the layers once the check returns, as the Python probe's
+    // `check` reports them.
     match layered(cx, observe)? {
         Outcome::Violation {
             layers,
             target,
             ending,
-        } => failure(cx, &layers, &target, &ending, false),
+        } => {
+            let result = failure(cx, &layers, &target, &ending, false)?;
+            crate::probe::search::layers(cx, &layers)?;
+            Ok(result)
+        }
         Outcome::Closed => {
             let Some(complete) = cx.model.complete.clone() else {
                 return Err(Error::Bug("a closed search without a result".to_owned()));
@@ -364,6 +370,7 @@ pub fn step_observed(
                 Count(complete.counts.generated),
                 false,
             )?;
+            crate::probe::search::layers(cx, &complete.layers)?;
             Ok((row, None))
         }
     }
