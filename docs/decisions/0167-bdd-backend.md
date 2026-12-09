@@ -268,7 +268,10 @@ unchanged. The first image on several threads moves the nodes, index for
 index, to an arena and unique table of atomics; the threads insert with a
 compare-and-swap on the bucket head and each keeps a private slice of the
 computed cache. The node budget and the memory plan are the manager's own
-again. The thread rows above were measured with the worker managers; the
+again. An image that fits the node budget on one thread fits it on any
+number, because an attempt that runs out on several threads is decided again
+on one; several threads may fit a budget that one thread does not, since
+they join their unions in another order. The thread rows above were measured with the worker managers; the
 evidence campaign measures the shared store on a quiet host and refreshes
 the record.
 

@@ -2052,13 +2052,13 @@ struct JobPart {
     target: Vec<(u32, u32)>,
 }
 
-/// Which image thread computes which action.
+/// Which image thread computes which action. A deal is only a guess at a
+/// good division of the work: it holds no handle, so the actions it was made
+/// for may be gone and their edges taken over by other functions, and then
+/// the same guess serves those.
 struct Deal {
     /// The actions that were dealt out.
     signature: Vec<u32>,
-    /// Handles to those actions' diagrams. While they live, no other
-    /// function can take over an edge named in `signature`.
-    _held: Vec<NativeBdd>,
     threads: usize,
     owner: Vec<usize>,
     /// Seconds each action's images have taken so far.
@@ -2421,6 +2421,9 @@ pub struct NativeManager {
     /// Quantification cubes by sorted level list. Holding them keeps the
     /// computed results that mention them across collections.
     cubes: HashMap<Vec<u32>, NativeBdd>,
+    /// While an image on several threads runs: the keys of the cubes it
+    /// has added to `cubes`.
+    new_cubes: Option<Vec<Vec<u32>>>,
     /// Cache tags of renamings by sorted pair list, so that a renaming
     /// repeated on every image reuses its earlier results.
     renames: HashMap<Vec<(u32, u32)>, u32>,
@@ -2668,14 +2671,6 @@ impl NativeManager {
             Some(deal) if deal.threads == threads && deal.signature == signature => deal,
             _ => Deal {
                 signature,
-                _held: actions
-                    .iter()
-                    .flat_map(|action| {
-                        std::iter::once(&action.guard)
-                            .chain(action.parts.iter().map(|part| &part.relation))
-                    })
-                    .cloned()
-                    .collect(),
                 threads,
                 owner: (0..actions.len())
                     .map(|action| action * threads / actions.len())
@@ -2769,6 +2764,9 @@ impl NativeManager {
         }
         let cube = operate!(self, |engine| positive_cube(engine, &levels))?;
         let edge = cube.edge;
+        if let Some(new) = &mut self.new_cubes {
+            new.push(levels.clone());
+        }
         self.cubes.insert(levels, cube);
         Ok(edge)
     }
@@ -2807,6 +2805,7 @@ impl BddManager for NativeManager {
             names,
             by_name,
             cubes: HashMap::new(),
+            new_cubes: None,
             renames: HashMap::new(),
             deal: None,
         })
@@ -2987,10 +2986,21 @@ impl BddManager for NativeManager {
     ) -> Result<NativeBdd, BddError> {
         let threads = threads.min(actions.len()).min(1 << MIN_CACHE_LOG2);
         if threads > 1 {
-            match self.image_shared(states, actions, threads) {
-                // Whether an image fits the budget is decided on one
-                // thread, so that it does not depend on the thread count.
+            self.new_cubes = Some(Vec::new());
+            let outcome = self.image_shared(states, actions, threads);
+            let new_cubes = self.new_cubes.take().unwrap_or_default();
+            match outcome {
+                // An image that fits the budget on one thread fits it on
+                // any number; several threads fitting where one does not
+                // is allowed. The threads hold their partial unions at
+                // once and every quantification cube from the start, which
+                // one thread does not, so when they run out of budget this
+                // thread starts again from what it would have had: without
+                // the cubes this image added, and after a collection.
                 Err(BddError::NodeBudgetExceeded { .. }) => {
+                    for levels in &new_cubes {
+                        self.cubes.remove(levels);
+                    }
                     self.engine.collect(&self.roots);
                     self.image_here(states, actions)
                 }
