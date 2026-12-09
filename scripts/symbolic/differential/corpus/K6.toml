@@ -1,0 +1,23 @@
+# Slice K6: the layered search, its counts and its counterexample.
+
+# Examples KeyValueStore Small with NoWrites added: a fresh search that fails
+# at depth 3, so the witness walks back through two layers. kvs-small-edits
+# reaches the same invariant only as a recheck.
+[[entry]]
+id = "kvs-small-nowrites"
+kind = "source"
+revisions = [["MCKVS.tla", "bad.cfg"]]
+[entry.files."MCKVS.tla"]
+from = "examples:KeyValueStore/MCKVS.tla"
+replace = [
+    ['''====''', '''NoWrites == \A t \in tx : written[t] = {}
+===='''],
+]
+[entry.files."KeyValueStore.tla"]
+from = "examples:KeyValueStore/KeyValueStore.tla"
+[entry.files."bad.cfg"]
+from = "examples:KeyValueStore/MCKVSSafetySmall.cfg"
+replace = [
+    ['''INVARIANT''', '''INVARIANT NoWrites
+INVARIANT'''],
+]
