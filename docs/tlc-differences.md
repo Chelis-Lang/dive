@@ -1716,10 +1716,32 @@ representation instead of Core's explicit breadth-first search. When `auto`
 selects Core, the report is Core's.
 
 An exhaustive symbolic search reports the generated and distinct counts and
-the depth at its fixed point, the same numbers TLC reports. When an invariant
-fails, it reports an independently validated shortest counterexample. The
-failing state can differ from TLC's first state in the same breadth-first
-layer, and the report omits explicit prefix counts. The occupancy strategy
+the depth at its fixed point, the same numbers TLC reports. When the model has a violation, it reports an
+independently validated counterexample of the shortest depth at which any
+violation exists, and omits explicit prefix counts.
+
+The symbolic strategies check a whole breadth-first layer, every invariant on
+each of its states and deadlock on each, before expanding it. TLC stops at the
+first violation it meets while expanding states one by one. So the symbolic
+report can name a different genuine violation: another state of the same
+layer, another invariant, or a deadlock instead of an invariant, possibly at a
+smaller depth than TLC's:
+
+```tla
+VARIABLE x
+TypeInvariant == x \in {"a", "b", "c", "d"}
+Init == x = "a"
+Next == \/ x = "a" /\ x' = "b"
+        \/ x = "a" /\ x' = "c"
+        \/ x = "b" /\ x' = "d"
+Safe == x # "d"
+```
+
+With `INVARIANT TypeInvariant` and `INVARIANT Safe`, TLC and `dive check`
+report `Safe` violated by `a`, `b`, `d` at depth 3. `--strategy symbolic`
+reports a deadlock at depth 2 on `a`, `c`, which is also a real execution of
+the model and validates independently. Both answers are correct: the model is
+unsafe. The occupancy strategy
 also reports the number of reachable population vectors and exact counts as
 decimal strings. Proofs are described under
 [inductive-safety proofs](#d-0xx-inductive-safety-proofs). Use `dive check`
