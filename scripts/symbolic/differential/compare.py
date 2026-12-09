@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare two probe streams and stop at the first unequal event. README.md defines the protocol.
 
-    compare.py run [--left CMD] [--right CMD] [--mode self|port] [--slice NAME]... [--entry ID]...
+    compare.py run [--left CMD] [--right CMD] [--mode self|port] [--base REF] [--slice NAME]... [--entry ID]...
     compare.py diff LEFT.jsonl RIGHT.jsonl [--through STAGE] [--optional]
     compare.py selftest [--entry ID]...
     compare.py list
@@ -9,7 +9,7 @@
 `run` builds every corpus entry of corpus/*.toml in a work directory, exports
 its revisions, runs both probe commands on the same request and compares the
 streams as far as gates/*.toml require. Exit status: 0 agreement, 1 a
-divergence, 2 a harness failure.
+divergence or a port that is not where its gate says, 2 a harness failure.
 """
 
 import argparse
@@ -72,21 +72,92 @@ def load_gates():
     return {name: rank for rank, name in enumerate(order)}, gates, mutations
 
 
-def required_through(entry, gates, ranks, mode, slices):
-    """The last stage this entry must agree through, or None when no gate requires it."""
-    best = None
+def gates_of(entry, gates, mode, slices=()):
+    """The gates of `mode` that name this entry, from the given slices or from all."""
     for gate in gates:
         if gate.get("mode", "port") != mode or (slices and gate["slice"] not in slices):
             continue
         if "kinds" in gate and entry["kind"] not in gate["kinds"]:
             continue
-        if not any(fnmatchcase(entry["id"], pattern) for pattern in gate["entries"]):
-            continue
+        if any(fnmatchcase(entry["id"], pattern) for pattern in gate["entries"]):
+            yield gate
+
+
+def required_through(entry, gates, ranks, mode):
+    """The last stage the oracle must agree with itself through, or None when no gate requires it."""
+    best = None
+    for gate in gates_of(entry, gates, mode):
         if gate["through"] not in ranks:
             raise Harness(f"gates/{gate['slice']}.toml: undeclared stage {gate['through']}")
         if best is None or ranks[gate["through"]] > ranks[best]:
             best = gate["through"]
     return best
+
+
+# A port gate names a position in the oracle's stream of an entry: the last
+# event of a stage in one segment, or a count of events.
+
+SEGMENT = ("revision", "attempt", "trial")
+
+
+def located(event):
+    return event.get("at") if event["stage"] in LOCATED else event["stage"]
+
+
+def gate_text(gate):
+    if "events" in gate:
+        return f"events = {gate['events']}"
+    words = [f"through = \"{gate['through']}\""]
+    words += [f"{key} = {json.dumps(gate[key])}" for key in (*SEGMENT, "kind", "index") if key in gate]
+    return ", ".join(words)
+
+
+def gate_position(gate, oracle, ranks):
+    """How many events of the oracle's stream a port gate requires the port to agree on."""
+    origin = f"gates/{gate.get('slice', '?')}.toml"
+    if "events" in gate:
+        if not 0 < gate["events"] <= len(oracle):
+            raise Harness(f"{origin}: {gate_text(gate)}, but the oracle's stream has {len(oracle)} events")
+        return gate["events"]
+    if gate.get("through") not in ranks:
+        raise Harness(f"{origin}: undeclared stage {gate.get('through')}")
+    if gate["through"] == "end":
+        return len(oracle)
+    where = {key: gate.get(key, 0) for key in SEGMENT}
+    where.update({key: gate[key] for key in ("kind", "index") if key in gate})
+    found = [number for number, event in enumerate(oracle) if located(event) == gate["through"]
+             and all(event.get(key) == value for key, value in where.items())]
+    if not found:
+        raise Harness(f"{origin}: the oracle's stream has no event for {gate_text(gate)} "
+                      f"(revision, attempt and trial are 0 unless given)")
+    return found[-1] + 1
+
+
+def port_requirement(entry, gates, oracle, ranks):
+    """The furthest position any port gate gives this entry, as (events, gate), or (None, None)."""
+    best = None, None
+    for gate in gates_of(entry, gates, "port"):
+        count = gate_position(gate, oracle, ranks)
+        if best[0] is None or count > best[0]:
+            best = count, gate
+    return best
+
+
+def suggest_gate(oracle, count, ranks):
+    """The shortest gate that names the first `count` events of the oracle's stream."""
+    event = oracle[count - 1]
+    if count == len(oracle):
+        return dict(through="end")
+    gate = dict(through=located(event), **{key: event[key] for key in SEGMENT if event.get(key)})
+    for extra in ((), ("index",), ("kind",), ("index", "kind")):
+        if all(key in event for key in extra):
+            trial = {**gate, **{key: event[key] for key in extra}}
+            try:
+                if gate_position(trial, oracle, ranks) == count:
+                    return trial
+            except Harness:
+                pass
+    return dict(events=count)
 
 
 def volatile():
@@ -211,17 +282,23 @@ def compare_streams(left, right, ranks, through=None, required=True, patterns=()
     for position in range(max(map(len, sides))):
         a, b = (side[position] if position < len(side) else None for side in sides)
         unported = next((event for event in (a, b) if event and event["stage"] == "unported"), None)
-        if unported is not None and not required:
-            return dict(status="partial", stage=unported.get("at"), feature=unported.get("feature"),
-                        compared=position, last=previous, reached=reached)
-        if a is None or b is None:
+        found = None
+        if unported is not None and not required and not (a and b and a["stage"] == b["stage"]):
+            side, other = (sides[1], a) if unported is b else (sides[0], b)
+            found = misplaced(unported, other, sides[0][position - 1] if position else None, side[position + 1:], ranks)
+            if found is None:
+                return dict(status="partial", stage=unported.get("at"), feature=unported.get("feature"),
+                            compared=position, last=previous, reached=reached)
+        elif a is None or b is None:
             found = ("stage", label(a), label(b))
         else:
             x, y = scrub(a, patterns), scrub(b, patterns)
-            if a["stage"] == b["stage"] == "refusal" and "accidental" in (a.get("class"), b.get("class")):
-                # An accidental Python exception text is compared by where it happened and its verdict.
-                x.pop("reason", None)
-                y.pop("reason", None)
+            if a["stage"] == b["stage"] and a["stage"] in ("refusal", "retry") and "accidental" in (
+                    a.get("class"), b.get("class")):
+                # A text one emitter did not word is compared by where it happened and what came of it.
+                for event in (x, y):
+                    event.pop("reason", None)
+                    event.pop("class", None)
             found = difference(x, y)
         if found:
             event = a or b
@@ -231,27 +308,99 @@ def compare_streams(left, right, ranks, through=None, required=True, patterns=()
                         envelope={key: event.get(key) for key in ENVELOPE[2:]}, compared=position, last=previous,
                         left_seq=a and a.get("seq"), right_seq=b and b.get("seq"),
                         left_note=a and a.get("note"), right_note=b and b.get("note"))
-        previous = label(a)
-        stage = a.get("at") if a["stage"] in LOCATED else a["stage"]
-        if reached is None or ranks[stage] > ranks[reached]:
-            reached = stage
+        previous = reached = label(a)
     return dict(status="agree", compared=len(sides[0]), last=previous, reached=reached)
 
 
-def ratchet(outcome, through, ranks, exact=True):
-    """Hold a port to its gate exactly: the furthest stage it emits and agrees on is the gate's stage.
+def misplaced(unported, other, before, after, ranks):
+    """What is wrong with where a stream says it stopped, as a difference, or None.
 
-    Behind the gate it has regressed. Ahead of it, a gate file must be raised
-    in the same change, so that what a slice ported cannot be lost later.
+    `other` is the event the other stream has there and `before` the last
+    agreeing event. The stop is located between them: not past the stage the
+    other stream reaches next, not before the stage both already agreed on.
+    Only `end` may follow it.
     """
-    if through is None or outcome["status"] == "diverged":
+    if other is None:
+        return "stage", label(None), label(unported)
+    at = unported.get("at")
+    if at not in ranks:
+        return "at", located(other), at
+    if unported.get("entry") != other.get("entry"):
+        return "entry", other.get("entry"), unported.get("entry")
+    segment = lambda event: tuple(event.get(key) for key in ("kind", *SEGMENT))  # noqa: E731
+    if segment(unported) == segment(other) and ranks[at] > rank(other, ranks):
+        return "at", located(other), at
+    if before is not None and segment(unported) == segment(before) and ranks[at] < rank(before, ranks):
+        return "at", located(other), at
+    if segment(unported) != segment(other) and (before is None or segment(unported) != segment(before)):
+        return "envelope", {key: other.get(key) for key in ("kind", *SEGMENT)}, {
+            key: unported.get(key) for key in ("kind", *SEGMENT)}
+    if [event["stage"] for event in after] != ["end"]:
+        return "after unported", "end", " ".join(label(event) for event in after) or "nothing"
+    return None
+
+
+def judge_port(entry, oracle, port, gates, base_gates, ranks, patterns=()):
+    """Hold a port to its gate exactly, and its gate to the base's.
+
+    Every event the port emits must agree. The number of agreeing events must
+    be the number the entry's furthest gate names: fewer and the port has
+    regressed, more and a gate file must record it in the same change. That
+    number may not be lower than the base's gates give.
+    """
+    outcome = compare_streams(oracle, port, ranks, None, False, patterns)
+    required, gate = port_requirement(entry, gates, oracle, ranks)
+    if required is None:
+        raise Harness(f"no port gate in gates/*.toml names entry {entry['id']}")
+    outcome.update(required=required, gate=gate_text(gate), measured=outcome["compared"])
+    if outcome["status"] == "diverged":
         return outcome
-    reached = outcome["reached"]
-    if reached is None or ranks[reached] < ranks[through]:
-        return {**outcome, "status": "behind"}
-    if exact and ranks[reached] > ranks[through]:
-        return {**outcome, "status": "ahead"}
+    base, base_gate = port_requirement(entry, base_gates, oracle, ranks) if base_gates is not None else (None, None)
+    if outcome["compared"] != required:
+        outcome["status"] = "behind" if outcome["compared"] < required else "ahead"
+        if outcome["compared"]:
+            outcome["suggest"] = gate_text(suggest_gate(oracle, outcome["compared"], ranks))
+    elif base is not None and required < base:
+        outcome.update(status="lowered", base=base, base_gate=f"gates/{base_gate['slice']}.toml: {gate_text(base_gate)}")
     return outcome
+
+
+def git(*words):
+    done = subprocess.run(["git", "-C", str(REPO), *words], capture_output=True, text=True)
+    if done.returncode:
+        raise Harness(f"git {' '.join(words)}: {done.stderr.strip() or 'failed'}")
+    return done.stdout
+
+
+def base_tables(base, folder):
+    """The TOML files of a differential directory as they are in commit `base`."""
+    where = f"{HERE.relative_to(REPO).as_posix()}/{folder}"
+    names = [name for name in git("ls-tree", "--name-only", f"{base}:{where}").split() if name.endswith(".toml")] \
+        if git("ls-tree", "--name-only", base, where).strip() else []
+    for name in sorted(names):
+        try:
+            yield Path(name), tomllib.loads(git("show", f"{base}:{where}/{name}"))
+        except tomllib.TOMLDecodeError as error:
+            raise Harness(f"{base}:{where}/{name}: {error}") from error
+
+
+def resolve_base(base):
+    """The commit whose gates may not be lowered: `base`, or where this branch left origin/main."""
+    try:
+        if base is None:
+            return git("merge-base", "HEAD", "origin/main").strip()
+        return git("rev-parse", "--verify", f"{base}^{{commit}}").strip()
+    except Harness as error:
+        raise Harness("cannot read the base commit the gates are held to "
+                      f"({error}); fetch origin/main or pass --base REF") from error
+
+
+def load_base(base):
+    """The port gates and the corpus entry ids of the base commit."""
+    commit = resolve_base(base)
+    gates = [{**gate, "slice": path.stem} for path, table in base_tables(commit, "gates") for gate in table.get("gate", [])]
+    entries = {entry["id"] for _, table in base_tables(commit, "corpus") for entry in table.get("entry", [])}
+    return commit, gates, entries
 
 
 def short(value, width=300):
@@ -262,15 +411,19 @@ def short(value, width=300):
 def report(entry, through, outcome):
     if outcome["status"] == "agree":
         return f"{entry}: agree ({outcome['compared']} events{', through ' + through if through else ''})"
-    if outcome["status"] in ("partial", "behind", "ahead"):
+    if outcome["status"] in ("partial", "behind", "ahead", "lowered") or "required" in outcome and \
+            outcome["status"] == "agree":
         missing = f"{outcome['stage']} ({outcome['feature']})" if outcome.get("feature") else outcome.get("stage")
         text = (f"{entry}: agree for {outcome['compared']} events through {outcome['reached'] or 'nothing'}"
                 + (f", then not ported at {missing}" if missing else ""))
         if outcome["status"] == "behind":
-            text += f"\n  BEHIND its gate, which requires agreement through {through}"
+            text += f"\n  BEHIND its gate ({outcome['gate']}), which requires {outcome['required']} agreeing events"
         if outcome["status"] == "ahead":
-            text += (f"\n  AHEAD of its gate ({through}): add a [[gate]] with through = \"{outcome['reached']}\" "
-                     "for this entry to the slice's file in gates/")
+            text += (f"\n  AHEAD of its gate ({outcome['gate']}, {outcome['required']} events): add a [[gate]] "
+                     f"with {outcome['suggest']} for this entry to the slice's file in gates/")
+        if outcome["status"] == "lowered":
+            text += (f"\n  LOWERED: its gate ({outcome['gate']}, {outcome['required']} events) is behind the "
+                     f"base's ({outcome['base_gate']}, {outcome['base']} events)")
         return text
     envelope = ", ".join(f"{key} {value}" for key, value in outcome["envelope"].items() if key != "entry")
     lines = [f"{entry}: DIVERGED at {outcome['event']} ({envelope})",
@@ -430,7 +583,7 @@ def command_of(text):
     return words, env
 
 
-def run_entry(entry, args, roots, ranks, gates, patterns):
+def run_entry(entry, args, roots, ranks, gates, patterns, base_gates=None):
     folder = Path(args.work) / entry["id"]
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
@@ -461,14 +614,12 @@ def run_entry(entry, args, roots, ranks, gates, patterns):
         _, errors = process.communicate()
         if process.returncode:
             raise Harness(f"{entry['id']}: the {side} probe exited {process.returncode}: {errors.strip()[-2000:]}")
-    through = required_through(entry, gates, ranks, args.mode, args.slice)
     left, right = (read_stream(folder / f"{side}.jsonl") for side in ("left", "right"))
     if args.mode == "port":
-        # Everything a port emits must agree; its gate says how far it must get.
-        # With --slice only that slice's gates are read, so later slices may have moved the entry on.
-        outcome = ratchet(compare_streams(left, right, ranks, None, False, patterns), through, ranks,
-                          exact=not args.slice)
+        outcome = judge_port(entry, left, right, gates, base_gates, ranks, patterns)
+        through = outcome["gate"]
     else:
+        through = required_through(entry, gates, ranks, args.mode)
         outcome = compare_streams(left, right, ranks, through, through is not None, patterns)
     if outcome["status"] == "diverged" and args.dump:
         for side in ("left", "right"):
@@ -497,17 +648,29 @@ def command_run(args):
     ranks, gates, _ = load_gates()
     corpus = load_corpus()
     chosen = [corpus[name] for name in args.entry] if args.entry else list(corpus.values())
+    if args.slice:
+        # A slice's entries are the ones its gates name. Every gate file still applies to them.
+        chosen = [entry for entry in chosen if any(gates_of(entry, gates, args.mode, args.slice))]
+        if not chosen:
+            raise Harness(f"no {args.mode} gate of {', '.join(args.slice)} names a chosen entry")
     roots = dict(repo=REPO, examples=Path(args.examples) if args.examples else examples_root(),
                  recomp=Path(args.recomp) if args.recomp else recomp_root())
     patterns = volatile()
+    status = 0
+    base_gates = None
+    if args.mode == "port":
+        commit, base_gates, base_entries = load_base(args.base)
+        for name in sorted(base_entries - set(corpus)):
+            print(f"{name}: FAILED: the corpus entry of {commit[:12]} is gone", flush=True)
+            status = 2
     cleanup = None
     if args.work is None:
         cleanup = tempfile.TemporaryDirectory(prefix="dive-probe-")
         args.work = cleanup.name
-    status = 0
     try:
         with ThreadPoolExecutor(args.jobs) as pool:
-            jobs = [(entry, pool.submit(run_entry, entry, args, roots, ranks, gates, patterns)) for entry in chosen]
+            jobs = [(entry, pool.submit(run_entry, entry, args, roots, ranks, gates, patterns, base_gates))
+                    for entry in chosen]
             for entry, job in jobs:
                 try:
                     through, outcome = job.result()
@@ -516,12 +679,12 @@ def command_run(args):
                     status = 2
                     continue
                 if args.json:
-                    keys = ("status", "stage", "index", "field", "compared", "reached")
+                    keys = ("status", "stage", "index", "field", "compared", "reached", "required")
                     print(json.dumps(dict(entry=entry["id"], through=through,
                                           **{key: outcome.get(key) for key in keys})), flush=True)
                 else:
                     print(report(entry["id"], through, outcome), flush=True)
-                if outcome["status"] in ("diverged", "behind", "ahead"):
+                if outcome["status"] in ("diverged", "behind", "ahead", "lowered"):
                     status = status or 1
     finally:
         if cleanup is not None:
@@ -540,7 +703,7 @@ def command_selftest(args):
     status = 0
     with tempfile.TemporaryDirectory(prefix="dive-probe-") as work, ThreadPoolExecutor(args.jobs) as pool:
         def submit(entry, folder, right):
-            options = argparse.Namespace(work=str(Path(work) / folder), exporter=args.exporter, mode="self", slice=[],
+            options = argparse.Namespace(work=str(Path(work) / folder), exporter=args.exporter, mode="self",
                                          dump=None, left="PYTHONHASHSEED=1 " + probe, right=right)
             return pool.submit(run_entry, entry, options, roots, ranks, gates, patterns)
 
@@ -595,6 +758,13 @@ def comparator_cases(streams, ranks, patterns):
             return True
         return False
 
+    def raises(action):
+        try:
+            action()
+        except Harness:
+            return True
+        return False
+
     def planted(events, through, change, **where):
         """Change the last event matching `where`; the comparison must diverge there."""
         position = max(n for n, event in enumerate(events)
@@ -619,30 +789,151 @@ def comparator_cases(streams, ranks, patterns):
         yield "layer of a later revision, gated through layer", planted(
             session, "layer", lambda event: event["reached"].update(nodes=event["reached"]["nodes"] + 1),
             stage="layer", revision=1, index=2)
+    def stops(oracle, count, at=None, **envelope):
+        """A port that agrees on the first `count` events, says where it stops and ends."""
+        following = oracle[count]
+        envelope = {**{key: following[key] for key in ENVELOPE[2:]}, **envelope}
+        return [*oracle[:count], dict(seq=count, stage="unported", at=at or located(following), **envelope),
+                dict(seq=count + 1, stage="end", exit=2, **envelope)]
+
+    def port(oracle, right, *gates, base=None):
+        entry = dict(id=oracle[0]["entry"], kind="source")
+        gates = [dict(entries=["*"], slice="test", **gate) for gate in gates]
+        base = base and [dict(entries=["*"], slice="base", **gate) for gate in base]
+        try:
+            return judge_port(entry, oracle, right, gates, base, ranks, patterns)["status"]
+        except Harness:
+            return "harness"
+
     if any_stream:
         # A port's stream against its gate: stopping where the gate says passes, and nothing else does.
-        def port(right, through):
-            return ratchet(compare_streams(any_stream, right, ranks, None, False, patterns), through, ranks)["status"]
-
-        def stops(count, at):
-            head = any_stream[:count]
-            envelope = {key: head[-1][key] for key in ENVELOPE[2:]}
-            return [*head, dict(seq=count, stage="unported", at=at, **envelope),
-                    dict(seq=count + 1, stage="end", exit=2, **envelope)]
-
-        yield "a port that stops where its gate says passes", port(stops(1, "constants"), "input") == "partial"
-        yield "a port behind its gate", port(stops(1, "constants"), "constants") == "behind"
-        yield "a port ahead of its gate", port(stops(2, any_stream[2]["stage"]), "input") == "ahead"
-        yield "a port that ends without saying where it stopped", port(stops(1, "constants")[::2], "input") == "diverged"
+        first, second = dict(through="input"), suggest_gate(any_stream, 2, ranks)
+        yield "a port that stops where its gate says passes", port(any_stream, stops(any_stream, 1), first) == "partial"
+        yield "a port behind its gate", port(any_stream, stops(any_stream, 1), first, second) == "behind"
+        yield "a port ahead of its gate", port(any_stream, stops(any_stream, 2), first) == "ahead"
+        yield "a port that ends without saying where it stopped", port(
+            any_stream, stops(any_stream, 1)[::2], first) == "diverged"
         yield "a port that stops with a wrong event before it", port(
-            [any_stream[0], {**any_stream[1], "planted": True}, *stops(2, "spec")[2:]], "input") == "diverged"
+            any_stream, [any_stream[0], {**any_stream[1], "planted": True}, *stops(any_stream, 2)[2:]],
+            first) == "diverged"
         yield "an empty port stream", refused(any_stream, [], required=False)
+        yield "a port entry that no gate names", port(any_stream, stops(any_stream, 1)) == "harness"
+        yield "a gate lowered below the base's", port(
+            any_stream, stops(any_stream, 1), first, base=[second]) == "lowered"
+        yield "a gate at the base's passes", port(any_stream, stops(any_stream, 2), second, base=[second]) == "partial"
+        yield "a gate for a stage the oracle never reaches", port(
+            any_stream, stops(any_stream, 1), dict(through="input", revision=99)) == "harness"
+        yield "a base commit that cannot be read", raises(lambda: load_base("no-such-commit"))
+        last = ranks[located(any_stream[1])]
+        later = next((stage for stage, value in ranks.items() if value > last), None)
+        yield "a port that says it stops past the next stage", port(
+            any_stream, stops(any_stream, 1, at=later), first) == "diverged"
+        yield "a port that stops in another entry's envelope", port(
+            any_stream, stops(any_stream, 1, entry="another"), first) == "diverged"
+        cut = stops(any_stream, 1)
+        yield "a result after the port said it stopped", port(
+            any_stream, [*cut[:2], {**cut[1], "stage": "result", "row": {"verdict": "success"}}, cut[2]],
+            first) == "diverged"
+    if session:
+        # Positions past the first revision: the gate names the segment, and the count of events decides.
+        results = [number + 1 for number, event in enumerate(session) if event["stage"] == "result"]
+        inputs = [number + 1 for number, event in enumerate(session) if event["stage"] == "input"]
+        gate = dict(through="result", revision=1)
+        yield "a port gated through a later revision's result", port(
+            session, stops(session, results[1]), gate) == "partial"
+        yield "a port that lost the later revision", port(session, stops(session, inputs[1]), gate) == "behind"
+        yield "a port that gained the next revision", port(session, stops(session, results[2]), gate) == "ahead"
+        yield "a later revision's gate against the first revision's", port(
+            session, stops(session, results[0]), dict(through="result"), base=[gate]) == "lowered"
+        layers = [number + 1 for number, event in enumerate(session)
+                  if event["stage"] == "layer" and event["revision"] == 0]
+        indexed = dict(through="layer", index=1)
+        yield "a port gated through layer[1]", port(session, stops(session, layers[1]), indexed) == "partial"
+        yield "a port that lost layer[1]", port(session, stops(session, layers[0]), indexed) == "behind"
+        yield "a port that gained layer[2]", port(session, stops(session, layers[2]), indexed) == "ahead"
+        yield "every position has a gate that names it", all(
+            gate_position(suggest_gate(session, count, ranks), session, ranks) == count
+            for count in range(1, len(session) + 1))
+    if any_stream:
+        # A refusal one emitter did not word agrees by place and verdict; two worded ones by their text too.
+        def refusals(stage, left, right, **fields):
+            envelope = {key: any_stream[0][key] for key in ENVELOPE[2:]}
+            ends = [dict(seq=2, stage="end", exit=3, **envelope)]
+            streams = [[any_stream[0], dict(seq=1, stage=stage, at="assume", **fields, **side, **envelope), *ends]
+                       for side in (left, right)]
+            return compare_streams(*streams, ranks, patterns=patterns)["status"]
+
+        accidental = {"reason": "KeyError: 'x'", "class": "accidental"}
+        named = {"reason": "the constant x has no value", "class": "named"}
+        yield "an accidental refusal against a named one agrees", refusals(
+            "refusal", accidental, named, verdict="error") == "agree"
+        yield "an accidental retry against a named one agrees", refusals(
+            "retry", accidental, named, cause="restart") == "agree"
+        yield "two named refusals with different reasons", refusals(
+            "refusal", named, {**named, "reason": "other"}, verdict="error") == "diverged"
+        yield "an accidental refusal with another verdict", refusals(
+            "refusal", {**accidental, "verdict": "error"}, {**named, "verdict": "unsupported"}) == "diverged"
+    yield from sample_cases(stream, ranks)
+    import rowdiff
+    yield from rowdiff.cases()
     named = stream("volatile-names")
     if named:
         yield "a state variable named seconds", planted(
             named, None, lambda event: event["values"].update(seconds=7), stage="trace")
         yield "a record field named delay_ms", planted(
             named, None, lambda event: event["values"]["r"]["record"].update(delay_ms=7), stage="trace")
+
+
+def readme_samples():
+    """Every ```toml block of README.md, parsed."""
+    for number, text in enumerate(re.findall(r"```toml\n(.*?)```", (HERE / "README.md").read_text(), re.S)):
+        try:
+            yield number, tomllib.loads(text)
+        except tomllib.TOMLDecodeError as error:
+            raise Harness(f"README.md: TOML sample {number} does not parse: {error}") from error
+
+
+def sample_cases(stream, ranks):
+    """README.md's samples are used as written: each must load like the file it stands for.
+
+    `stream(entry)` is the oracle's stream of a corpus entry, or None when it was not run.
+    """
+    import rowdiff
+    corpus = load_corpus()
+    tables = ("entry", "gate", "row", "rule")
+    try:
+        samples = list(readme_samples())
+    except Harness as error:
+        yield str(error), False
+        return
+    yield "README.md shows a sample of every file", {key for _, sample in samples for key in sample} >= set(tables)
+    for number, sample in samples:
+        good = bool(sample) and set(sample) <= set(tables)
+        for entry in sample.get("entry", []):
+            good = good and entry["kind"] in KINDS and all(len(pair) == 2 for pair in entry["revisions"])
+        for gate in sample.get("gate", []):
+            gate = {**gate, "slice": "README"}
+            named = [entry for entry in corpus.values() if any(gates_of(entry, [gate], gate.get("mode", "port")))]
+            good = good and bool(named)
+            for entry in named if gate.get("mode", "port") == "port" else ():
+                oracle = stream(entry["id"])
+                if oracle is None:
+                    continue
+                # The gate names a position of the entry's real stream and holds a port that stops there.
+                try:
+                    count = gate_position(gate, oracle, ranks)
+                    stopped = oracle if count == len(oracle) else [
+                        *oracle[:count], dict(oracle[count], stage="unported", at=located(oracle[count])),
+                        dict(oracle[count], stage="end", exit=2)]
+                    good = good and judge_port(entry, oracle, stopped, [gate], None, ranks)["status"] in (
+                        "partial", "agree")
+                except Harness:
+                    good = False
+        for row in sample.get("row", []):
+            good = good and not rowdiff.row_faults(row, corpus)
+        for rule in sample.get("rule", []):
+            good = good and not rowdiff.rule_faults(rule)
+        yield f"README.md TOML sample {number} loads and runs", good
 
 
 def command_diff(args):
@@ -657,9 +948,9 @@ def command_list(_args):
     ranks, gates, _ = load_gates()
     print("stages:", " ".join(ranks))
     for entry in load_corpus().values():
-        needs = {mode: required_through(entry, gates, ranks, mode, ()) for mode in ("self", "port")}
+        port = "; ".join(dict.fromkeys(gate_text(gate) for gate in gates_of(entry, gates, "port")))
         print(f"{entry['id']:28} {entry['kind']:10} {entry['slice']:4} "
-              f"self through {needs['self'] or '-':12} port through {needs['port'] or '-'}")
+              f"self through {required_through(entry, gates, ranks, 'self') or '-':12} port gates: {port or 'NONE'}")
     return 0
 
 
@@ -673,7 +964,9 @@ def main():
     run.add_argument("--mode", choices=("self", "port"),
                      help="which gates apply: the oracle against itself (the default without --right), "
                           "or the port against the oracle")
-    run.add_argument("--slice", action="append", default=[], help="apply only this slice's gates")
+    run.add_argument("--slice", action="append", default=[], help="run only the entries this slice's gates name")
+    run.add_argument("--base", help="port mode: the commit whose gates may not be lowered "
+                                    "(default: where this branch left origin/main)")
     run.add_argument("--entry", action="append", default=[])
     run.add_argument("--exporter", default=str(REPO / "target/release/examples/symbolic_input"))
     run.add_argument("--examples", help="specifications directory of the pinned Examples corpus")

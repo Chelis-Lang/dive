@@ -33,19 +33,29 @@
 //! and `end`. Every `index` counts from 0 within its segment, and `end` is
 //! always the last event, also after a refusal or `unported`. The emitters of
 //! each area live in a file of their own under `probe/`, so the slice that
-//! ports an area adds its events without touching this file.
+//! ports an area adds its events without touching this file. They build
+//! their fields with [`encode`], which holds the one encoding of a Boolean
+//! function, an engine value and a bit map.
+//!
+//! The Rust engine words every refusal itself, so the `class` of a `refusal`
+//! or `retry` is always `named`. The Python emitter may write `accidental`
+//! for the text of an exception nobody worded; the comparator then compares
+//! the two events without `reason` and `class`.
 
 use std::io::Write;
 
 use sha2::{Digest, Sha256};
 
+use crate::bdd::{Bdd, Manager};
+use crate::count::Identities;
 use crate::error::Error;
 use crate::pyjson::Json;
-use crate::pyrepr::{self, Key};
+use crate::pyrepr;
 use crate::report::{Row, Status};
 use crate::witness::Trace;
 
 pub mod bind;
+pub mod encode;
 pub mod induction;
 pub mod path;
 pub mod permuted;
@@ -152,7 +162,24 @@ pub trait Probe {
     fn attempt(&mut self, number: usize) {
         let _ = number;
     }
+
+    /// The protocol's encoding of the Boolean function `f` for the event
+    /// being built. Emitters call [`encode::function`]. A probe that keeps
+    /// the hashes of shared nodes between events, or the diagrams of an
+    /// event, does so here.
+    ///
+    /// # Errors
+    ///
+    /// A stop, or [`Error::Bug`] for a handle of another manager.
+    fn function(&mut self, manager: &mut Manager, f: &Bdd) -> Result<Json, Error> {
+        encode::identity(&mut Identities::receipt(), manager, f)
+    }
 }
+
+/// The text that follows the reason of an inconclusive named induction: the
+/// state the BDD package happened to pick. A `refusal` of kind `induction`
+/// keeps the reason before it and carries the whole text as its `note`.
+pub const VALUATION: &str = "; symbolic source valuation ";
 
 /// The probe that ignores every event.
 ///
@@ -249,6 +276,11 @@ pub struct Stream<W: Write> {
     pending: Option<(&'static str, Error)>,
     input: Row,
     broken: Option<String>,
+    /// The hashes of the nodes seen in this revision.
+    identities: Identities,
+    /// The event whose diagrams are kept, and those diagrams as node lists.
+    dump: Option<u64>,
+    dumped: Vec<Json>,
 }
 
 impl<W: Write> Stream<W> {
@@ -270,6 +302,27 @@ impl<W: Write> Stream<W> {
             pending: None,
             input: Row::new(),
             broken: None,
+            identities: Identities::receipt(),
+            dump: None,
+            dumped: Vec::new(),
+        }
+    }
+
+    /// Keeps every diagram of event `seq` as a node list, for
+    /// [`Stream::dumped`]: the `--dump-seq` of a probe.
+    pub fn dump_at(&mut self, seq: u64) {
+        self.dump = Some(seq);
+    }
+
+    /// The diagrams of the event [`Stream::dump_at`] named, in the order the
+    /// event's emitter encoded them: `{"hash", "nodes": [[var, low, high],
+    /// ...], "root"}` each. Empty until that event is written.
+    #[must_use]
+    pub fn dumped(&self) -> &[Json] {
+        if self.dump.is_some_and(|seq| seq < self.seq) {
+            &self.dumped
+        } else {
+            &[]
         }
     }
 
@@ -323,31 +376,21 @@ impl<W: Write> Stream<W> {
         let Some((at, error)) = self.pending.take() else {
             return;
         };
-        let mut fields = Row::new();
-        fields.insert("at", at);
         if let Error::Grow(coords) = &error {
             // The members are the Python reprs of `(path, member)` pairs.
             let members: Result<Vec<String>, Error> = coords
                 .iter()
-                .map(|coord| {
-                    pyrepr::repr(&Key::Tuple(vec![
-                        Key::Tuple(coord.path.clone()),
-                        coord.key.clone(),
-                    ]))
-                })
+                .map(|coord| pyrepr::coord_repr(&coord.path, &coord.key))
                 .collect();
             match members {
                 Ok(mut members) => {
                     members.sort();
-                    fields.insert("members", members);
+                    let mut fields = Row::new();
+                    fields.insert("at", at).insert("members", members);
                     self.write("grow", &fields);
                 }
-                Err(Error::NotPorted(area)) => {
-                    fields.insert("feature", area);
-                    self.write("unported", &fields);
-                }
-                Err(other) => {
-                    self.broken.get_or_insert(other.to_string());
+                Err(unwritable) => {
+                    self.broken.get_or_insert(unwritable.to_string());
                 }
             }
             return;
@@ -387,7 +430,37 @@ impl<W: Write> Stream<W> {
             .insert("bytes", document.len())
             .insert("options", options.clone());
         self.input = input;
+        // A revision may begin with a new manager; its nodes are not these.
+        self.identities.clear();
         self.open();
+    }
+
+    /// Writes `refusal`. The class is `named`: the Rust engine words every
+    /// reason itself.
+    fn refusal(&mut self, verdict: &str, reason: Json, extra: Option<Json>) {
+        let at = self.pending.take().map_or(self.stage, |(at, _)| at);
+        let mut note = None;
+        let mut reason = reason;
+        if self.kind == "induction"
+            && let Some((worded, _)) = reason.as_str().and_then(|text| text.split_once(VALUATION))
+        {
+            let worded = Json::from(worded);
+            note = Some(Json::object([("reason", reason)]));
+            reason = worded;
+        }
+        let mut fields = Row::new();
+        fields
+            .insert("at", at)
+            .insert("verdict", verdict)
+            .insert("reason", reason)
+            .insert("class", "named");
+        if let Some(extra) = extra {
+            fields.insert("row", extra);
+        }
+        if let Some(note) = note {
+            fields.insert("note", note);
+        }
+        self.write("refusal", &fields);
     }
 
     /// The driver has a row for the revision and, with a counterexample, its
@@ -397,20 +470,12 @@ impl<W: Write> Stream<W> {
     pub fn row(&mut self, row: &Row, trace: Option<&Trace>) {
         let verdict = row.get("verdict").and_then(Json::as_str);
         if let Some(verdict @ ("unsupported" | "stopped" | "error")) = verdict {
-            let at = self.pending.take().map_or(self.stage, |(at, _)| at);
+            let verdict = verdict.to_owned();
             let mut extra = row.clone();
             extra.remove("verdict");
             let reason = extra.remove("reason").unwrap_or_else(|| Json::from(""));
-            let mut fields = Row::new();
-            fields
-                .insert("at", at)
-                .insert("verdict", verdict)
-                .insert("reason", reason)
-                .insert("class", "named");
-            if extra.iter().next().is_some() {
-                fields.insert("row", extra.to_json());
-            }
-            self.write("refusal", &fields);
+            let extra = extra.iter().next().is_some().then(|| extra.to_json());
+            self.refusal(&verdict, reason, extra);
             return;
         }
         self.pending = None;
@@ -431,18 +496,13 @@ impl<W: Write> Stream<W> {
     /// the engine is missing, else `refusal` with `verdict`. Both are located
     /// at the stage that was in progress.
     pub fn refuse(&mut self, verdict: &str, error: &Error) {
-        let at = self.pending.take().map_or(self.stage, |(at, _)| at);
-        let mut fields = Row::new();
-        fields.insert("at", at);
         if let Error::NotPorted(area) = error {
-            fields.insert("feature", *area);
+            let at = self.pending.take().map_or(self.stage, |(at, _)| at);
+            let mut fields = Row::new();
+            fields.insert("at", at).insert("feature", *area);
             self.write("unported", &fields);
         } else {
-            fields
-                .insert("verdict", verdict)
-                .insert("reason", error.to_string())
-                .insert("class", "named");
-            self.write("refusal", &fields);
+            self.refusal(verdict, Json::from(error.to_string()), None);
         }
     }
 
@@ -519,14 +579,29 @@ impl<W: Write> Probe for Stream<W> {
         self.trial = 0;
         self.open();
     }
+
+    fn function(&mut self, manager: &mut Manager, f: &Bdd) -> Result<Json, Error> {
+        // The event being built is the next one written.
+        if self.dump == Some(self.seq) && !manager.is_true(f) && !manager.is_false(f) {
+            let nodes = encode::nodes(&mut self.identities, manager, f)?;
+            self.dumped.push(nodes);
+        }
+        encode::identity(&mut self.identities, manager, f)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTROL, INDEXED, ORDER, Probe, Stream, unported};
-    use crate::error::Error;
-    use crate::pyjson::Json;
+    use std::rc::Rc;
+
+    use super::{CONTROL, INDEXED, ORDER, Probe, Stream, encode, unported};
+    use crate::bdd::{Bit, Manager};
+    use crate::error::{Coord, Error};
+    use crate::limits::Limits;
+    use crate::pyjson::{self, Json};
+    use crate::pyrepr::Key;
     use crate::report::Row;
+    use crate::value::{Atom, Enumeration, Members, Value};
 
     struct Wanted;
 
@@ -665,6 +740,135 @@ mod tests {
             r#""at": "layer", "verdict": "unsupported", "reason": "outside finite layout", "class": "named", "row": {"refinement_rounds": 2}}"#
         );
         assert_eq!(fields(&lines[2]), r#""row": {"verdict": "success"}}"#);
+        Ok(())
+    }
+
+    #[test]
+    fn an_inconclusive_induction_keeps_the_picked_state_in_its_note() -> Result<(), String> {
+        let text = "undischarged initiation; symbolic source valuation {'x': 1}";
+        let mut stream = Stream::new(Vec::new(), "e", "induction");
+        stream.revision(0, b"x", &Json::Null);
+        stream.stage("result");
+        stream.refuse("inconclusive", &Error::refusal(text));
+        let induction = lines(stream, 2)?;
+        assert_eq!(
+            fields(&induction[1]),
+            r#""at": "result", "verdict": "inconclusive", "reason": "undischarged initiation", "class": "named", "note": {"reason": "undischarged initiation; symbolic source valuation {'x': 1}"}}"#
+        );
+        // Only a named induction words its reason that way.
+        let mut stream = Stream::new(Vec::new(), "e", "source");
+        stream.revision(0, b"x", &Json::Null);
+        stream.refuse("unsupported", &Error::refusal(text));
+        assert!(!lines(stream, 2)?[1].contains("note"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_grow_lists_its_members_by_repr() -> Result<(), String> {
+        let coord = |key| Coord {
+            path: vec![Key::Model("x".to_owned())],
+            key,
+        };
+        let mut stream = Stream::new(Vec::new(), "e", "source");
+        stream.revision(0, b"x", &Json::Null);
+        stream.begin("source");
+        stream.stage("layer");
+        stream.failed(&Error::Grow(vec![coord(Key::Int(2)), coord(Key::Int(10))]));
+        stream.attempt(1);
+        let lines = lines(stream, 0)?;
+        assert!(lines[1].contains(r#""stage": "grow""#), "{}", lines[1]);
+        assert!(
+            lines[1].ends_with(
+                r#""at": "layer", "members": ["(('x',), ('int', 10))", "(('x',), ('int', 2))"]}"#
+            ),
+            "{}",
+            lines[1]
+        );
+        Ok(())
+    }
+
+    /// The oracle's encodings of two functions, from `probe.py`'s `Stream.bdd`
+    /// and `Stream.nodes` on CUDD with the same variable order.
+    #[test]
+    fn functions_values_and_dumps_are_the_oracles() -> Result<(), Error> {
+        let mut m = Manager::new(&Limits::default())?;
+        let (b0, b1, b2) = (m.current(Bit(0))?, m.current(Bit(1))?, m.current(Bit(2))?);
+        let b0_next = m.next(Bit(0))?;
+        let not_b1 = m.not(&b1)?;
+        let left = m.and(&b0, &not_b1)?;
+        let f = m.or(&left, &b0_next)?;
+        let both = m.and(&b0, &b2)?;
+        let g = m.not(&both)?;
+
+        let mut stream = Stream::new(Vec::new(), "e", "source");
+        stream.revision(0, b"x", &Json::Null);
+        // Event 1 is the one whose diagrams are kept.
+        stream.dump_at(1);
+        let encoded = encode::function(&mut m, &mut stream, &f)?;
+        assert_eq!(
+            pyjson::dumps(&encoded)?,
+            r#"{"hash": "fea18ec7783a6cb71ea58ce79c77df000136c1f89b61ffdd59d1a4989c7060a6", "nodes": 5, "support": ["b0", "b0_next", "b1"]}"#
+        );
+        let truth = m.constant(true);
+        let value = Value::Members(Rc::new(Members {
+            items: [
+                (Key::Int(1), g.clone()),
+                (Key::Model("a".to_owned()), truth.clone()),
+            ]
+            .into_iter()
+            .collect(),
+            enumeration: Enumeration::Reducible,
+        }));
+        assert_eq!(
+            pyjson::dumps(&encode::value(&mut m, &mut stream, &value)?)?,
+            r#"{"members": [["('int', 1)", {"hash": "a79689841ca3e101ffead399af6c386ce09cea84ada28571eeb280ee674934e4", "nodes": 3, "support": ["b0", "b2"]}], ["'a'", "T"]], "enumeration": "REDUCIBLE"}"#
+        );
+        assert_eq!(stream.dumped().len(), 0);
+        stream.event("constants", &Row::new());
+        let dumped: Vec<String> = stream
+            .dumped()
+            .iter()
+            .map(pyjson::dumps)
+            .collect::<Result<_, _>>()?;
+        assert_eq!(
+            dumped,
+            [
+                r#"{"hash": "fea18ec7783a6cb71ea58ce79c77df000136c1f89b61ffdd59d1a4989c7060a6", "nodes": [["b0_next", -1, 1], ["b1", -1, 1], ["b0_next", -3, 1], ["b0", 2, 4]], "root": 5}"#,
+                r#"{"hash": "a79689841ca3e101ffead399af6c386ce09cea84ada28571eeb280ee674934e4", "nodes": [["b2", -1, 1], ["b0", -1, 2]], "root": -3}"#,
+            ]
+        );
+        // Diagrams of later events are not kept.
+        encode::function(&mut m, &mut stream, &f)?;
+        assert_eq!(stream.dumped().len(), 2);
+
+        let atom = Value::Atom(Rc::new(Atom(
+            [(Key::Bool(true), b0.clone())].into_iter().collect(),
+        )));
+        assert!(
+            pyjson::dumps(&encode::value(&mut m, &mut stream, &atom)?)?
+                .starts_with(r#"{"atom": [["('boolean', True)", {"hash": ""#)
+        );
+        // Bit names sort as strings: b10 before b2.
+        let b10 = m.current(Bit(10))?;
+        let map = encode::bits(
+            &mut m,
+            &mut stream,
+            [
+                (Bit(2).current(), &b2),
+                (Bit(10).current(), &b10),
+                (Bit(0).next(), &truth),
+            ],
+        )?;
+        let Json::Array(pairs) = map else {
+            return Err(Error::Bug("a bit map is a list".to_owned()));
+        };
+        let names: Vec<String> = pairs
+            .iter()
+            .map(|pair| {
+                pyjson::dumps(pair).map(|text| text[..text.find(',').unwrap_or(0)].to_owned())
+            })
+            .collect::<Result<_, _>>()?;
+        assert_eq!(names, [r#"["b0_next""#, r#"["b10""#, r#"["b2""#]);
         Ok(())
     }
 }

@@ -932,10 +932,14 @@ differ. Its `README.md` is the protocol, and `compare.py selftest` checks the
 Python engine against itself under two hash seeds and finds three planted
 mutations. `probe_ladder` runs the Rust engine's probe
 (`crates/dive-symbolic/examples/probe.rs`) against the Python one on every
-corpus entry. Each entry must agree exactly as far as the gate files say and
-then show where the port stops; an entry that falls behind its gate, or gets
-ahead of it without a gate file saying so, fails. `checker_rows` compares the
-rows both checkers print for the invocations of `rows/*.toml`.
+corpus entry. Each entry must agree on exactly as many events as the gate
+files say and then show where the port stops; an entry that falls behind its
+gate, or gets ahead of it without a gate file saying so, fails, and so does a
+gate that is lower than on the base commit (`--base`, by default where the
+branch left `origin/main`). `checker_rows` compares the rows both checkers
+print for the invocations of `rows/*.toml`, with
+`target/release/examples/symbolic_worker` as the Rust checker when it is
+built.
 
 CI's `Conformance gate` runs the fast tier with `--impl both` on every ready
 PR. The nightly `symbolic` job of `conformance.yml` runs both tiers of the
@@ -958,8 +962,8 @@ aimed at a different implementation:
   `occupancy_predicate.successors`); those controls stay on the Python code.
 - **port** tests run the Rust engine beside the Python one. `--probe PATH`
   and `--rust-checker 'CMD ARGS'` name the Rust side; a comparison that holds
-  only because the Rust side stops at a part that is not ported shows
-  `unported` in the result column and does not fail.
+  only because the Rust side stops where its gate says it is not ported shows
+  `unported` in the result column.
 - **python** tests are tied to the Python implementation.
   `test_verified_obligations` imports `verified_obligations`,
   `test_named_induction` runs `check_named_induction.py`, `test_replay`

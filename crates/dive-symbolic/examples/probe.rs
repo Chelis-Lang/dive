@@ -12,7 +12,9 @@
 //! Python engine: it reads each revision's document, runs the engine with a
 //! [`Stream`] as its probe and reports what the engine returned. A part of
 //! the engine that is not ported ends the stream with `unported` at the
-//! stage in progress, then `end`.
+//! stage in progress, then `end`. With `--dump-seq N --dump-dir DIR` every
+//! diagram of event `N` is also written to `DIR` as a node list, `0.json`,
+//! `1.json` and so on in the order the event names them.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -252,12 +254,18 @@ fn induction<W: Write>(
 
 fn run(arguments: &[String]) -> Result<(), String> {
     let mut request = None;
+    let mut dump_seq = None;
+    let mut dump_dir = None;
     let mut arguments = arguments.iter();
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
-            // Diagram dumps come with the stages that carry diagrams.
-            "--dump-seq" | "--dump-dir" | "--dive" => {
-                arguments.next();
+            "--dump-seq" => {
+                let seq = arguments.next().and_then(|seq| seq.parse::<u64>().ok());
+                dump_seq = Some(seq.ok_or("--dump-seq takes an event number")?);
+            }
+            "--dump-dir" => {
+                let folder = arguments.next().ok_or("--dump-dir takes a directory")?;
+                dump_dir = Some(PathBuf::from(folder));
             }
             option if option.starts_with('-') => return Err(format!("unknown option {option}")),
             path => request = Some(PathBuf::from(path)),
@@ -284,12 +292,28 @@ fn run(arguments: &[String]) -> Result<(), String> {
         "induction" => "induction",
         other => return Err(format!("unknown kind {other}")),
     };
+    let dump = match (dump_seq, dump_dir) {
+        (Some(seq), Some(folder)) => Some((seq, folder)),
+        (None, None) => None,
+        _ => return Err("--dump-seq and --dump-dir go together".to_owned()),
+    };
     let mut stream = Stream::new(std::io::stdout().lock(), entry, first_kind);
+    if let Some((seq, _)) = &dump {
+        stream.dump_at(*seq);
+    }
     let exit = match kind {
         "path" => path(&mut stream, first, options, &shown)?,
         "induction" => induction(&mut stream, first, options, &shown)?,
         _ => session(&mut stream, &revisions, options, &shown)?,
     };
+    if let Some((_, folder)) = &dump {
+        let failed = |error: std::io::Error| format!("{}: {error}", folder.display());
+        std::fs::create_dir_all(folder).map_err(failed)?;
+        for (number, diagram) in stream.dumped().iter().enumerate() {
+            let text = dive_symbolic::pyjson::dumps(diagram).map_err(|error| error.to_string())?;
+            std::fs::write(folder.join(format!("{number}.json")), text + "\n").map_err(failed)?;
+        }
+    }
     stream.end(exit).map(|_| ())
 }
 

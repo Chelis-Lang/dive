@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """Run declared checks through both engines and compare what they report.
 
-    rowdiff.py --dive PATH --exporter PATH [--rust 'CMD ARGS'] [--row ID]... [--work DIR]
+    rowdiff.py --dive PATH --exporter PATH [--rust 'CMD ARGS'] [--base REF] [--row ID]... [--work DIR]
 
 Each `[[row]]` of rows/*.toml is one checker invocation on the files of a
 corpus entry. The Python checker (`check.py`) and the Rust one (`--rust`) run
 it in separate copies of those files; their exit codes, the rows they print
 and the artifacts the row names must be equal once the fields of
 volatile.toml and the declared differences of normalize/*.toml are dropped.
-README.md describes the files. Exit status: 0 agreement, 1 a difference,
-2 a harness failure. Without `--rust`, or where the Rust checker answers
-`not ported to the Rust engine`, a row is reported as not ported and does
-not fail.
+README.md describes the files.
+
+A row is compared unless it says `compared = false`. A compared row fails
+when the Rust checker is missing or answers `not ported to the Rust engine`.
+A row that is not compared may be not ported, and fails once it agrees, until
+its `compared = false` is removed. A row that the base commit compares must
+still be there and compared. Exit status: 0 agreement, 1 a difference or a
+row that is not where it is declared, 2 a harness failure.
 """
 
 import argparse
@@ -28,12 +32,33 @@ import compare
 from compare import HERE, REPO, Harness
 
 NOT_PORTED = "not ported to the Rust engine: "
+FAILING = ("DIFFERENT", "NOT PORTED", "AHEAD", "LOWERED")
 
 
-def load_rows():
+def row_faults(row, corpus):
+    """What is wrong with a `[[row]]` table, as text; empty when it can run."""
+    faults = [f"no {key}" for key in ("id", "entry", "argv") if key not in row]
+    if not faults and row["entry"] not in corpus:
+        faults.append(f"no corpus entry {row['entry']}")
+    if not all(isinstance(word, str) for word in row.get("argv", [])):
+        faults.append("argv is a list of strings")
+    if not isinstance(row.get("compared", True), bool):
+        faults.append("compared is true or false")
+    return faults
+
+
+def rule_faults(rule):
+    faults = [f"no {key}" for key in ("id", "rows", "drop", "reason") if not rule.get(key)]
+    return faults
+
+
+def load_rows(corpus):
     rows = {}
     for path, table in compare.load_tables("rows"):
         for row in table.get("row", []):
+            faults = row_faults(row, corpus)
+            if faults:
+                raise Harness(f"{path.name}: row {row.get('id')}: {'; '.join(faults)}")
             if row["id"] in rows:
                 raise Harness(f"{path.name}: duplicate row {row['id']}")
             rows[row["id"]] = {**row, "slice": path.stem}
@@ -44,10 +69,18 @@ def load_rules():
     rules = []
     for path, table in compare.load_tables("normalize"):
         for rule in table.get("rule", []):
-            if not rule.get("reason"):
-                raise Harness(f"{path.name}: rule {rule.get('id')} gives no reason")
+            faults = rule_faults(rule)
+            if faults:
+                raise Harness(f"{path.name}: rule {rule.get('id')}: {'; '.join(faults)}")
             rules.append(rule)
     return rules
+
+
+def base_compared(base):
+    """The ids of the rows the base commit compares."""
+    commit = compare.resolve_base(base)
+    return commit, {row["id"] for _, table in compare.base_tables(commit, "rows") for row in table.get("row", [])
+                    if row.get("compared", True)}
 
 
 def scrub(value, patterns):
@@ -88,10 +121,62 @@ def run(command, row, folder):
     return dict(exit=done.returncode, rows=lines, artifacts=artifacts)
 
 
+def judge(row, oracle, port, rules):
+    """One row's result and its detail. `port` is None when there is no Rust checker."""
+    compared = row.get("compared", True)
+    if "exit" in row and oracle["exit"] != row["exit"]:
+        raise Harness(f"{row['id']}: the Python checker exited {oracle['exit']}, the row declares {row['exit']}")
+    if port is None:
+        if compared:
+            raise Harness(f"{row['id']}: the row is compared and there is no Rust checker (--rust)")
+        return "not ported", "no Rust checker"
+    refusals = [item.get("reason", "") for item in port["rows"] if isinstance(item, dict)]
+    missing = next((reason for reason in refusals if isinstance(reason, str) and reason.startswith(NOT_PORTED)), None)
+    if missing is not None:
+        return ("NOT PORTED" if compared else "not ported"), missing.removeprefix(NOT_PORTED)
+    drop, applied = patterns_for(row, rules)
+    found = compare.difference(scrub(oracle, drop), scrub(port, drop))
+    if found:
+        detail = f"{found[0]}: python {compare.short(found[1])}, rust {compare.short(found[2])}"
+        return ("DIFFERENT", detail) if compared else ("not ported", f"differs at {found[0]}")
+    if not compared:
+        return "AHEAD", "the row agrees: remove its `compared = false`"
+    return "agree", ", ".join(applied)
+
+
+def lowered(rows, base_rows):
+    """The rows the base compares that are gone or no longer compared."""
+    return sorted(name for name in base_rows if name not in rows or not rows[name].get("compared", True))
+
+
+def cases():
+    """Self-test cases for `compare.py selftest`: what a row may and may not get away with."""
+    row = dict(id="r", entry="e", argv=[])
+    loose = {**row, "compared": False}
+    python = dict(exit=0, rows=[{"verdict": "success", "distinct": 7, "seconds": 1.5}], artifacts={})
+    same = dict(exit=0, rows=[{"verdict": "success", "distinct": 7, "seconds": 0.2}], artifacts={})
+    other = dict(exit=0, rows=[{"verdict": "success", "distinct": 8}], artifacts={})
+    refused = dict(exit=2, rows=[{"verdict": "unsupported", "reason": NOT_PORTED + "whole-values model"}],
+                   artifacts={})
+
+    def result(*arguments):
+        try:
+            return judge(*arguments, [])[0]
+        except Harness:
+            return "harness"
+
+    yield "a compared row that agrees passes", result(row, python, same) == "agree"
+    yield "a compared row with another count", result(row, python, other) == "DIFFERENT"
+    yield "a compared row that comes back not ported", result(row, python, refused) == "NOT PORTED"
+    yield "a compared row without a Rust checker", result(row, python, None) == "harness"
+    yield "a row not yet compared may be not ported", result(loose, python, refused) == "not ported"
+    yield "a row not yet compared that agrees", result(loose, python, same) == "AHEAD"
+    yield "a row the base compares that is no longer compared", lowered({"r": loose}, {"r"}) == ["r"]
+    yield "a row the base compares that is gone", lowered({}, {"r"}) == ["r"]
+    yield "a row without argv", bool(row_faults(dict(id="r", entry="e"), {"e": {}}))
+
+
 def diff_row(row, corpus, roots, python, rust, rules, work):
-    entry = corpus.get(row["entry"])
-    if entry is None:
-        raise Harness(f"{row['id']}: no corpus entry {row['entry']}")
     results = {}
     for side, command in (("python", python), ("rust", rust)):
         if command is None:
@@ -99,25 +184,11 @@ def diff_row(row, corpus, roots, python, rust, rules, work):
         folder = Path(work) / row["id"] / side
         folder.mkdir(parents=True, exist_ok=True)
         try:
-            compare.materialize(entry, folder, roots)
+            compare.materialize(corpus[row["entry"]], folder, roots)
         except OSError as error:
             raise Harness(f"{row['id']}: {error}") from error
         results[side] = run(command, row, folder)
-    oracle = results["python"]
-    if "exit" in row and oracle["exit"] != row["exit"]:
-        raise Harness(f"{row['id']}: the Python checker exited {oracle['exit']}, the row declares {row['exit']}")
-    port = results.get("rust")
-    if port is None:
-        return "not ported", "no Rust checker"
-    refusals = [item.get("reason", "") for item in port["rows"] if isinstance(item, dict)]
-    missing = next((reason for reason in refusals if reason.startswith(NOT_PORTED)), None)
-    if missing is not None:
-        return "not ported", missing.removeprefix(NOT_PORTED)
-    drop, applied = patterns_for(row, rules)
-    found = compare.difference(scrub(oracle, drop), scrub(port, drop))
-    if found:
-        return "DIFFERENT", f"{found[0]}: python {compare.short(found[1])}, rust {compare.short(found[2])}"
-    return "agree", ", ".join(applied)
+    return judge(row, results["python"], results.get("rust"), rules)
 
 
 def main():
@@ -125,13 +196,16 @@ def main():
     parser.add_argument("--dive", required=True)
     parser.add_argument("--exporter", required=True)
     parser.add_argument("--rust", help="the Rust checker command; the row's arguments are appended")
+    parser.add_argument("--base", help="the commit whose compared rows must stay compared "
+                                       "(default: where this branch left origin/main)")
     parser.add_argument("--row", action="append", default=[])
     parser.add_argument("--examples")
     parser.add_argument("--recomp")
     parser.add_argument("--work")
     args = parser.parse_args()
     try:
-        rows, rules, corpus = load_rows(), load_rules(), compare.load_corpus()
+        corpus = compare.load_corpus()
+        rows, rules = load_rows(corpus), load_rules()
         chosen = [rows[name] for name in args.row] if args.row else list(rows.values())
         roots = dict(repo=REPO, examples=Path(args.examples) if args.examples else compare.examples_root(),
                      recomp=Path(args.recomp) if args.recomp else compare.recomp_root())
@@ -139,6 +213,10 @@ def main():
         python = [sys.executable, str(HERE.parent / "check.py"), *tools]
         rust = [*shlex.split(args.rust), *tools] if args.rust else None
         status = compared = 0
+        commit, base_rows = base_compared(args.base)
+        for name in lowered(rows, base_rows):
+            print(f"{name}: LOWERED ({commit[:12]} compares this row)", flush=True)
+            status = 1
         with tempfile.TemporaryDirectory(prefix="dive-rows-") as scratch:
             for row in chosen:
                 try:
@@ -148,10 +226,10 @@ def main():
                     status = 2
                     continue
                 print(f"{row['id']}: {result}" + (f" ({detail})" if detail else ""), flush=True)
-                compared += result != "not ported"
-                if result == "DIFFERENT":
+                compared += result == "agree"
+                if result in FAILING:
                     status = status or 1
-        print(f"{len(chosen)} rows, {compared} compared" + ("" if compared else ": the checker is not ported"))
+        print(f"{len(chosen)} rows, {compared} agree" + ("" if compared else ": the checker is not ported"))
         return status
     except Harness as error:
         print(f"rowdiff: {error}", file=sys.stderr)

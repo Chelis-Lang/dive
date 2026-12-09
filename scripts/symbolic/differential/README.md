@@ -36,7 +36,8 @@ its `probe_selftest` and `probe_ladder` tests.
 py=target/symbolic-python/bin/python
 $py scripts/symbolic/differential/compare.py selftest
 $py scripts/symbolic/differential/compare.py run --right "$PWD/target/release/examples/probe"
-$py scripts/symbolic/differential/compare.py run --slice H3 --entry kvs-small --dump target/probe-dump
+$py scripts/symbolic/differential/compare.py run --right "$PWD/target/release/examples/probe" \
+    --entry kvs-small --dump target/probe-dump
 $py scripts/symbolic/differential/compare.py diff left.jsonl right.jsonl --through witness
 ```
 
@@ -55,8 +56,12 @@ gate files and requires it to be reported at its declared event, and then
 gives the comparator streams it must not pass: empty and truncated streams,
 differences behind a gate's stage in a later pass, differences in state
 variables whose names look like timing fields, and port streams that are
-empty, behind their gate, ahead of it, cut off without `unported` or wrong
-before it.
+empty, behind their gate, ahead of it (also in a later revision or at a later
+`layer[i]`), ungated, gated lower than the base, cut off without `unported`,
+wrong before it, or stopped at the wrong place. It also checks that a refusal
+one emitter did not word agrees by place and verdict, the rules for checker
+rows, and that every TOML sample in this file loads and runs as the file it
+stands for.
 
 ## Request
 
@@ -238,10 +243,23 @@ progress: the stage whose event would have come next.
 | `unported` | all | `at`, `feature?` | an emitter that does not implement the next stage stops here; `end` follows |
 
 `retry` and `grow` are emitted in the envelope of the attempt they begin, so a
-`retry` to another model class already has the new `kind`. `class` is `named`
-when the engine words the reason itself and `accidental` when the text is a
-Python exception's. An accidental refusal is compared by `at` and `verdict`
-only.
+`retry` to another model class already has the new `kind`.
+
+`class` says who worded the `reason` of a `refusal` or `retry`. It is `named`
+when the engine words the reason itself and `accidental` when the text is
+whatever a Python exception happened to say. `probe.py` decides it from the
+exception (`classify`): an `Unsupported`, a stop, or an exception raised by a
+`raise` line of the engine is named; any other exception, such as a
+`KeyError` from a lookup, is accidental. The Rust engine words every refusal,
+so its emitter always writes `named`. When either side's class is
+`accidental`, the two events are compared without `reason` and `class`: by
+`at`, `verdict` or `cause`, and their other fields. Two named events must have
+the same reason.
+
+The reason of an inconclusive named induction ends in the state the BDD
+package happened to pick: `...; symbolic source valuation {...}`. Both
+emitters cut a `refusal` reason of kind `induction` at that marker and put the
+whole text in `note`.
 
 ### Orders the port must reproduce
 
@@ -257,12 +275,14 @@ only.
 ## Comparison
 
 Both streams must be non-empty and finish with `end`; anything else is a
-harness failure. A gate's `through` stage covers every event whose stage (or
-`at`, for a control event) is not past it in the gate files' stage order, in
-every revision, attempt and trial. A control event located past that stage
-ends its revision for the comparison, since what follows depends on work the
-gate does not require; when it is a refusal or `unported` that ends the
-stream, later revisions of the other stream are not compared either.
+harness failure. In `port` mode every event of both streams is compared, up to
+the port's `unported` event ([the port's ratchet](#the-ports-ratchet)). In
+`self` mode a gate's `through` stage covers every event whose stage (or `at`,
+for a control event) is not past it in the gate files' stage order, in every
+revision, attempt and trial. A control event located past that stage ends its
+revision for the comparison, since what follows depends on work the gate does
+not require; when it is a refusal or `unported` that ends the stream, later
+revisions of the other stream are not compared either.
 
 The covered events are compared in step: same stage, index and envelope, then
 every other field, without `seq`, `note` and the fields `volatile.toml` names
@@ -271,9 +291,10 @@ specification, such as the keys of `values`, are always compared. The report
 names the event, the first differing field with both values, the last
 agreeing event and each side's note. With `--dump DIR` each probe is run again
 with `--dump-seq N --dump-dir DIR/<entry>/<side>` and writes every diagram of
-that event as `{"hash": HEX, "nodes": [[var, low, high], ...], "root": R}`,
-where reference 1 is TRUE, node `k` of the list is reference `k + 2`, and a
-negative reference is a complemented edge.
+that event, in the order the event names them, as `0.json`, `1.json` and so
+on: `{"hash": HEX, "nodes": [[var, low, high], ...], "root": R}`, where
+reference 1 is TRUE, node `k` of the list is reference `k + 2`, and a negative
+reference is a complemented edge.
 
 ## Corpus and gate files
 
@@ -302,40 +323,65 @@ given inline as `text`.
 
 - `order = [...]`: stage names in rank order (H1 declares the base list);
 - `[[stage]]` with `name` and `after`, to insert a new stage;
-- `[[gate]]` with `entries` (glob patterns over entry ids), optional `kinds`,
-  `through` (the last stage that must agree) and `mode` (`port` by default;
+- `[[gate]]` with `entries` (glob patterns over entry ids), optional `kinds`
+  (the entry kinds it applies to), a position and `mode` (`port` by default;
   `self` gates apply to the oracle against itself);
 - `[[mutation]]` with `name`, `entry`, `stage` and `index`, for `selftest`.
 
-An entry that no gate of the chosen mode requires is still compared: it must
-agree until one side emits `unported`, which ends it as partial agreement.
+A `self` gate's position is `through`, the last stage that must agree. An
+entry that no `self` gate requires is still compared: it must agree until one
+side emits `unported`, which ends it as partial agreement.
 
 ### The port's ratchet
 
-In `port` mode every event the Rust probe emits must agree with the oracle's,
-whatever the gates say, up to its `unported` event; a stream that is empty,
-stops without `end`, or ends early without `unported` fails. An entry's gate
-is the furthest `through` that any file in `gates/` gives it, and the gate is
-exact: the furthest stage the entry agrees on must be that stage. Behind it,
-the port regressed and the run fails. Ahead of it, the run fails until a gate
-file says so, which is how progress is recorded.
+In `port` mode every event the Rust probe emits must agree with the oracle's
+up to its `unported` event. A stream that is empty, stops without `end`, or
+ends early without `unported` fails. The `unported` event must be located
+where the port stopped: its `at` is not past the stage of the oracle's next
+event and not before the stage of the last agreeing one, and only `end`
+follows it.
+
+A port gate names a position in the oracle's stream of an entry:
+
+- `through = STAGE` is the last event of that stage (or control event located
+  at it) in one segment. `revision`, `attempt` and `trial` choose the segment
+  and are 0 unless given; `kind` and `index` narrow it to one model class or
+  one `stage[i]`. `through = "end"` is the whole stream.
+- `events = N` is the first N events, for a position no stage names.
+
+An entry's gate is the furthest position any file in `gates/` gives it, and
+the gate is exact: the port must agree on exactly that many events before its
+`unported`. Fewer, and the port regressed. More, and the run fails until a
+gate file records it; the report prints the gate line to add. An entry that no
+port gate names is a harness failure.
 
 So a slice that ports a stage moves its entries by adding its own file, and
-leaves earlier files alone:
+leaves earlier files alone. It lists the entries it moves; the others stay on
+their earlier gate:
 
 ```toml
 # gates/K1.toml
 [[gate]]
-entries = ["*"]
+entries = ["kvs-*", "tcommit-*"]
+kinds = ["source"]
 through = "constants"
+
+# A session that agrees through the result of its second revision.
+[[gate]]
+entries = ["kvs-small-edits"]
+through = "result"
+revision = 1
 ```
 
-When entries stop at different stages, the slice lists them by glob or `kinds`
-in several `[[gate]]` tables; the report of an entry that is ahead names the
-stage to write. Because the furthest gate wins, a later change cannot lower
-an entry's gate without editing the file of the slice that raised it.
-`--slice NAME` reads only that slice's gates and then checks only that the
-entry is not behind them.
+A gate cannot be lowered together with the regression it would hide: `run`
+also reads the gate files of a base commit and fails an entry whose position
+is behind the one the base gives it, or whose corpus entry is gone. The base
+is `--base REF`, by default the commit where the branch left `origin/main`;
+CI passes the commit the change is merged onto. A base that cannot be read is
+a harness failure.
+
+`--slice NAME` runs only the entries that slice's gates name; every gate file
+still applies to them.
 
 ## Checker rows
 
@@ -354,7 +400,21 @@ exit = 1                            # optional: what the Python checker must exi
 Each engine runs the row in its own copy of the entry's files. Their exit
 codes, JSON rows and artifacts must be equal without the `[row]` fields of
 `volatile.toml`. A difference the port keeps on purpose is declared in
-`normalize/<slice>.toml` as a `[[rule]]` with `id`, `rows` (glob patterns over
-row ids), `drop` (key patterns) and `reason`. A row the Rust checker answers
-with `not ported to the Rust engine: ...`, and every row while there is no
-Rust checker, is reported as not ported and does not fail.
+`normalize/<slice>.toml`:
+
+```toml
+[[rule]]
+id = "frontend-message"
+rows = ["refused-*"]                # glob patterns over row ids
+drop = ["reason"]                   # key patterns dropped from both sides
+reason = "the Rust checker prints the frontend's message without Rust's Debug quoting"
+```
+
+A row is compared unless it says `compared = false`. A compared row fails when
+the Rust checker answers `not ported to the Rust engine: ...`, and is a
+harness failure when there is no Rust checker. A row with `compared = false`
+may be not ported; once it agrees it fails until that line is removed. A row
+the base commit compares (`--base`, as for gates) must still exist and be
+compared. `run-differential.sh` runs the rows with
+`target/release/examples/symbolic_worker` as the Rust checker when that
+example is built, or with `--rust-checker`.
