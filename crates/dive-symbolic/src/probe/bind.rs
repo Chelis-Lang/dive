@@ -12,11 +12,16 @@
 //! `layout.leaves` and `variables`; K4 `init`, `constraint`, `property` and
 //! `witness`; K5 `effects` and `partitions`.
 
-use crate::bdd::Bdd;
+use std::collections::HashMap;
+
+use dive_bdd::BddManager as _;
+
+use crate::bdd::{Bdd, Bit};
 use crate::error::Error;
 use crate::model::{Assigned, Bits, Cx, Types};
 use crate::probe::{Probe, encode, unported};
 use crate::pyjson::Json;
+use crate::pyrepr;
 use crate::report::Row;
 use crate::value::Value;
 
@@ -110,10 +115,68 @@ pub fn spec(cx: &mut Cx<'_>, name: Option<&str>) -> Result<(), Error> {
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] under a probe, until slice K3 lands.
+/// A stop, a name with a character above U+00FF, or [`Error::Bug`] for a
+/// variable outside the document.
 pub fn layout_types(cx: &mut Cx<'_>, types: &Types, atoms: &[String]) -> Result<(), Error> {
-    let _ = (types, atoms);
-    pending(cx.probe, "probe event layout.types")
+    if !cx.probe.enabled() {
+        return Ok(());
+    }
+    let mut bounds = Vec::with_capacity(types.len());
+    for (var, bound) in types.iter() {
+        let name = cx.model.names.get(var.index()).cloned().ok_or_else(|| {
+            Error::Bug(format!("state variable {} is outside the document", var.0))
+        })?;
+        bounds.push(Json::Array(vec![
+            Json::from(name),
+            encode::value(cx.manager, cx.probe, bound)?,
+        ]));
+    }
+    let mut reprs = Vec::with_capacity(atoms.len());
+    for atom in atoms {
+        reprs.push(Json::from(pyrepr::str_repr(atom)?));
+    }
+    let mut domains = Vec::with_capacity(cx.model.whole_domains.len());
+    for (path, domain) in cx.model.whole_domains.iter() {
+        domains.push(Json::Array(vec![
+            encode::keys(path)?,
+            encode::value(cx.manager, cx.probe, domain)?,
+        ]));
+    }
+    let mut fields = Row::new();
+    fields
+        .insert("types", Json::Array(bounds))
+        .insert("atoms", Json::Array(reprs))
+        .insert("whole_domains", Json::Array(domains));
+    cx.probe.event("layout.types", &fields);
+    Ok(())
+}
+
+/// The name of a state bit.
+fn bit_name(cx: &Cx<'_>, bit: Bit) -> Result<String, Error> {
+    cx.manager
+        .name(bit.current())
+        .map(str::to_owned)
+        .ok_or_else(|| Error::Bug(format!("state bit {} is not declared", bit.0)))
+}
+
+/// The ordering group of a state bit.
+fn group(cx: &Cx<'_>, bit: Bit) -> Result<i64, Error> {
+    cx.model
+        .groups
+        .get(bit.0 as usize)
+        .copied()
+        .ok_or_else(|| Error::Bug(format!("state bit {} has no group", bit.0)))
+}
+
+/// Each permuted bit's lane and slot among the model's roles.
+fn lanes(cx: &Cx<'_>) -> HashMap<Bit, (usize, usize)> {
+    let mut lanes = HashMap::new();
+    for (lane, bits) in cx.model.roles.iter().enumerate() {
+        for (slot, &bit) in bits.iter().enumerate() {
+            lanes.insert(bit, (lane, slot));
+        }
+    }
+    lanes
 }
 
 /// `layout.leaves[i]`: one event per field of the model's layout, in
@@ -121,18 +184,81 @@ pub fn layout_types(cx: &mut Cx<'_>, types: &Types, atoms: &[String]) -> Result<
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] under a probe, until slice K3 lands.
+/// A name with a character above U+00FF, or [`Error::Bug`] for a field
+/// without bits.
 pub fn layout_leaves(cx: &mut Cx<'_>) -> Result<(), Error> {
-    pending(cx.probe, "probe event layout.leaves")
+    if !cx.probe.enabled() {
+        return Ok(());
+    }
+    let lanes = lanes(cx);
+    let mut events = Vec::with_capacity(cx.model.layout.len());
+    for (path, leaf) in cx.model.layout.iter() {
+        let first = *leaf
+            .bits
+            .first()
+            .ok_or_else(|| Error::Bug("a layout field has no bit".to_owned()))?;
+        let mut bits = Vec::with_capacity(leaf.bits.len());
+        for &bit in &leaf.bits {
+            bits.push(Json::from(bit_name(cx, bit)?));
+        }
+        let choices = match &leaf.choices {
+            Some(choices) => encode::keys(choices)?,
+            None => Json::Null,
+        };
+        let role = match lanes.get(&first) {
+            Some(&(lane, _)) => Json::from(lane),
+            None => Json::from(-1_i64),
+        };
+        let mut fields = Row::new();
+        fields
+            .insert("path", encode::keys(path)?)
+            .insert("bits", Json::Array(bits))
+            .insert("choices", choices)
+            .insert("group", group(cx, first)?)
+            .insert("role", role);
+        events.push(fields);
+    }
+    for fields in &events {
+        cx.probe.event("layout.leaves", fields);
+    }
+    Ok(())
 }
 
 /// `variables[i]`: one event per state bit, in allocation order.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] under a probe, until slice K3 lands.
+/// [`Error::Bug`] for a bit the manager does not declare.
 pub fn variables(cx: &mut Cx<'_>) -> Result<(), Error> {
-    pending(cx.probe, "probe event variables")
+    if !cx.probe.enabled() {
+        return Ok(());
+    }
+    let lanes = lanes(cx);
+    let mut events = Vec::with_capacity(cx.model.width as usize);
+    for bit in cx.model.variables() {
+        let level = |var| {
+            cx.manager
+                .native()
+                .level_of_var(var)
+                .ok_or_else(|| Error::Bug(format!("state bit {} is not declared", bit.0)))
+        };
+        let role = match lanes.get(&bit) {
+            Some(&(lane, slot)) => Json::Array(vec![Json::from(lane), Json::from(slot)]),
+            None => Json::Null,
+        };
+        let mut fields = Row::new();
+        fields
+            .insert("name", bit_name(cx, bit)?)
+            .insert("level", u64::from(level(bit.current())?))
+            .insert("next_level", u64::from(level(bit.next())?))
+            .insert("group", group(cx, bit)?)
+            .insert("role", role);
+        events.push(fields);
+    }
+    for fields in &events {
+        cx.probe.event("variables", fields);
+    }
+    Ok(())
 }
 
 /// `init`: the initial states, the generated count and the members `Init`
