@@ -403,15 +403,16 @@ refuses by accident of its runtime, is declared by a `[[probe]]` table of
 ```toml
 [[probe]]
 id = "long-numeral"
-entries = ["literal-kinds"]          # glob patterns over entry ids, never "*"
+entries = ["literal-kinds"]          # exact corpus entry ids, no patterns
 stage = "assume"                     # the stage (or `at`) of the diverging event
-field = "value"                      # optional glob over the first differing field
+field = "value"                      # the exact first differing field; required with entries
 python = "refusal at assume: int() refuses a literal over 4300 digits"
 rust = "the literal's exact value"
 ```
 
 The text is `reason`, or `python` and `rust`. In `port` mode a divergence
-that a declaration names by entry, stage and field is reported as `DECLARED`
+that a declaration names by exact entry id, stage and first differing field
+is reported as `DECLARED`
 with the declaration's id, the event and both values; it is never counted as
 agreement. Like `unported`, it ends the port's agreement, so the entry's gate
 is held exactly to the events before it and the run passes when the gate

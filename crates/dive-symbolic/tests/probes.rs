@@ -568,13 +568,21 @@ fn digests_match_the_python_vectors() {
             .map(|line| line.as_str().expect("an event line"))
             .collect();
         let events = parse_stream(&lines.join("\n"));
+        // A stream cut at a gate position inside a group, as digest.py freezes one.
+        let limit = stream.get("limit").map_or(events.len(), |limit| {
+            usize::try_from(limit.as_u64().expect("a limit")).expect("a small limit")
+        });
         let expected: Vec<(Group, bool)> = stream["groups"]
             .as_array()
             .expect("groups")
             .iter()
             .map(frozen_group)
             .collect();
-        assert_eq!(digests(&events, &drops, None), expected, "stream {number}");
+        assert_eq!(
+            digests(&events[..limit], &drops, None),
+            expected,
+            "stream {number}"
+        );
     }
 }
 
@@ -622,12 +630,23 @@ fn first_difference(record: &Value, drops: &[Drop], stream: &str) -> Option<Stri
         .map(frozen_group)
         .collect();
     let events = parse_stream(stream);
+    if events.last().and_then(|event| event.text("stage")) != Some("end") {
+        return Some(format!(
+            "the Rust probe's stream of {} events does not finish with end",
+            events.len()
+        ));
+    }
     let stop = events
         .iter()
         .position(|event| event.text("stage") == Some("unported"));
     let unported = stop.map(|at| field(&events[at], "at"));
     let flags: Vec<bool> = frozen.iter().map(|(_, flag)| *flag).collect();
-    let actual = digests(&events[..stop.unwrap_or(events.len())], drops, Some(&flags));
+    // The frozen groups cover the first `events` events of the oracle's
+    // stream, possibly part of a group, so the Rust stream is cut there too.
+    let covered = usize::try_from(record["events"].as_u64().expect("a count of events"))
+        .expect("a small count");
+    let cut = stop.unwrap_or(events.len()).min(covered);
+    let actual = digests(&events[..cut], drops, Some(&flags));
     for (number, (want, _)) in frozen.iter().enumerate() {
         match actual.get(number) {
             Some((got, _)) if got == want => {}
@@ -711,8 +730,30 @@ fn frozen_digests_hold() {
                 .current_dir(&folder)
                 .output()
                 .expect("the probe runs");
-            let stream = String::from_utf8(output.stdout).expect("the stream is UTF-8");
             checked += 1;
+            // The probe exits 0 also when the engine refuses; anything else
+            // means the stream cannot be trusted.
+            if !output.status.success() {
+                let errors = String::from_utf8_lossy(&output.stderr);
+                let tail: String = errors
+                    .chars()
+                    .rev()
+                    .take(2000)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
+                failures.push(format!(
+                    "{slice}.json: {name}: the probe exited with {}: {}",
+                    output.status,
+                    tail.trim()
+                ));
+                continue;
+            }
+            let Ok(stream) = String::from_utf8(output.stdout) else {
+                failures.push(format!("{slice}.json: {name}: the stream is not UTF-8"));
+                continue;
+            };
             if let Some(difference) = first_difference(record, &drops, &stream) {
                 let changed: Vec<String> = record["documents"]
                     .as_array()

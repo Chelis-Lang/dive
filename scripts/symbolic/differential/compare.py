@@ -427,8 +427,15 @@ def hold(outcome, entry, oracle, gates, base_gates, ranks, declarations=()):
 NORMALIZE_TABLES = ("rule", "probe")
 
 
-def probe_faults(declaration, ranks):
-    """What is wrong with a `[[probe]]` table."""
+GLOB = set("*?[")
+
+
+def probe_faults(declaration, ranks, corpus=None):
+    """What is wrong with a `[[probe]]` table. `corpus` is the set of entry ids, when known.
+
+    A declaration names exact entry ids and the exact first differing field, never a pattern, so it cannot
+    grade a divergence it was not written for (a verdict flip, another entry) as declared.
+    """
     faults = [f"no {key}" for key in ("id", "stage") if not declaration.get(key)]
     if not declaration.get("reason") and not (declaration.get("python") and declaration.get("rust")):
         faults.append("no reason (or python and rust)")
@@ -436,21 +443,31 @@ def probe_faults(declaration, ranks):
         faults.append(f"undeclared stage {declaration['stage']}")
     entries = declaration.get("entries", [])
     if not isinstance(entries, list) or not all(isinstance(item, str) and item for item in entries):
-        faults.append("entries is not a list of patterns")
-    elif "*" in entries:
-        faults.append('entries = ["*"] would declare a divergence of every entry')
+        faults.append("entries is not a list of entry ids")
+        entries = []
+    for item in entries:
+        if GLOB & set(item):
+            faults.append(f"entries names {item!r}, a pattern; a declaration names exact entry ids")
+        elif corpus is not None and item not in corpus:
+            faults.append(f"entries names {item!r}, which no corpus entry has")
+    field = declaration.get("field")
+    if entries and not (isinstance(field, str) and field):
+        faults.append("no field: a declaration with entries names the exact first differing field")
+    elif field is not None and (not isinstance(field, str) or GLOB & set(field)):
+        faults.append(f"field {field!r} is a pattern; a declaration names the exact field")
     return faults
 
 
-def load_declarations(ranks, tables=None):
+def load_declarations(ranks, tables=None, corpus=None):
     """Every `[[probe]]` of normalize/*.toml. One without `entries` documents a difference no corpus entry shows."""
+    corpus = set(load_corpus()) if corpus is None else corpus
     declarations, seen = [], set()
     for path, table in load_tables("normalize") if tables is None else tables:
         unknown = sorted(set(table) - set(NORMALIZE_TABLES))
         if unknown:
             raise Harness(f"normalize/{path.name}: unknown table {', '.join(unknown)} (known: rule, probe)")
         for declaration in table.get("probe", []):
-            faults = probe_faults(declaration, ranks)
+            faults = probe_faults(declaration, ranks, corpus)
             if faults:
                 raise Harness(f"normalize/{path.name}: probe {declaration.get('id')}: {'; '.join(faults)}")
             if declaration["id"] in seen:
@@ -461,11 +478,10 @@ def load_declarations(ranks, tables=None):
 
 
 def declared_by(entry, outcome, declarations):
-    """The declaration naming this divergence: by entry, by the stage it is at and, if it gives one, by field."""
+    """The declaration naming this divergence: by entry id, by the stage it is at and by its first differing field."""
     for declaration in declarations:
-        if (any(fnmatchcase(entry["id"], pattern) for pattern in declaration.get("entries", []))
-                and outcome.get("stage") == declaration["stage"]
-                and fnmatchcase(outcome.get("field") or "", declaration.get("field", "*"))):
+        if (entry["id"] in declaration.get("entries", []) and outcome.get("stage") == declaration["stage"]
+                and outcome.get("field") == declaration.get("field")):
             return declaration
     return None
 
@@ -1046,6 +1062,8 @@ def comparator_cases(streams, ranks, patterns):
     yield from sample_cases(stream, ranks)
     import rowdiff
     yield from rowdiff.cases()
+    import digest
+    yield from digest.cases(ranks)
     named = stream("volatile-names")
     if named:
         yield "a state variable named seconds", planted(
@@ -1078,13 +1096,16 @@ def declaration_cases(oracle, ranks, patterns, first, second):
     yield "a declaration for another stage", grade(
         {**declared, "stage": next(name for name in ranks if name != stage)})[0] == "diverged"
     yield "a declaration for another field", grade({**declared, "field": "other"})[0] == "diverged"
+    flipped = [oracle[0], {**oracle[1], "verdict": "flipped"}, *oracle[2:]]
+    yield "a verdict flip at a declared stage", grade(declared, port=flipped)[0] == "diverged"
     yield "a declaration without entries names no ladder entry", grade(
         {key: value for key, value in declared.items() if key != "entries"})[0] == "diverged"
     yield "a declaration does not touch an agreeing port", grade(declared, port=oracle)[0] in ("agree", "ahead")
 
     def loads(*tables):
         try:
-            return bool(load_declarations(ranks, [(Path(f"T{n}.toml"), table) for n, table in enumerate(tables)]))
+            return bool(load_declarations(ranks, [(Path(f"T{n}.toml"), table) for n, table in enumerate(tables)],
+                                          {entry["id"], "other-entry"}))
         except Harness:
             return False
 
@@ -1095,7 +1116,16 @@ def declaration_cases(oracle, ranks, patterns, first, second):
     yield "a declaration without a stage", not loads({"probe": [{**good, "stage": ""}]})
     yield "a declaration at an undeclared stage", not loads({"probe": [{**good, "stage": "nowhere"}]})
     yield "a declaration without a reason", not loads({"probe": [{**good, "reason": ""}]})
-    yield "a declaration of every entry", not loads({"probe": [{**good, "entries": ["*"]}]})
+    for pattern in ("*", "*-*", "?*", "[a-z]*", entry["id"][:-1] + "*"):
+        yield f"a declaration of entries {pattern!r}", not loads({"probe": [{**good, "entries": [pattern]}]})
+    yield "a declaration of an entry the corpus lacks", not loads({"probe": [{**good, "entries": ["no-such-entry"]}]})
+    yield "a declaration of two exact entries loads", loads({"probe": [{**good, "entries": [entry["id"], "other-entry"]}]})
+    yield "a declaration with entries and no field", not loads(
+        {"probe": [{key: value for key, value in good.items() if key != "field"}]})
+    for pattern in ("*", "pla*", "?lanted"):
+        yield f"a declaration of field {pattern!r}", not loads({"probe": [{**good, "field": pattern}]})
+    yield "a declaration without entries or field loads", loads(
+        {"probe": [{key: value for key, value in good.items() if key not in ("entries", "field")}]})
     yield "two declarations with one id", not loads({"probe": [good]}, {"probe": [good]})
     yield "a normalize table that is neither rule nor probe", not loads({"probe": [good], "probes": []})
     try:
@@ -1155,8 +1185,7 @@ def sample_cases(stream, ranks):
         for rule in sample.get("rule", []):
             good = good and not rowdiff.rule_faults(rule)
         for declaration in sample.get("probe", []):
-            good = good and not probe_faults(declaration, ranks) and all(
-                any(fnmatchcase(name, pattern) for name in corpus) for pattern in declaration.get("entries", []))
+            good = good and not probe_faults(declaration, ranks, set(corpus))
         yield f"README.md TOML sample {number} loads and runs", good
 
 

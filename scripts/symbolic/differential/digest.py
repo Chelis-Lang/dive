@@ -131,6 +131,61 @@ def cut_at_unported(events):
     return events
 
 
+def frozen_groups(oracle, port, position, drop):
+    """The digests of the oracle's first `position` events, which the port must reproduce.
+
+    Both streams are cut at `position`, so a gate inside a group (`index`, `events`) freezes the part of the
+    group it covers, and tests/probes.rs cuts the Rust stream at the same count.
+    """
+    if not 0 < position <= len(oracle):
+        raise Harness(f"position {position} is outside the oracle's {len(oracle)} events")
+    frozen = digests(oracle[:position], drop)
+    if sum(record[5] for record in frozen) != position:
+        raise Harness(f"the frozen groups hold {sum(record[5] for record in frozen)} events, not {position}")
+    flags = [len(record) > 7 for record in frozen]
+    reproduced = digests(cut_at_unported(port)[:position], drop, flags)
+    for record, theirs in zip(frozen, reproduced + [None] * len(frozen)):
+        if theirs is None or theirs[:7] != record[:7]:
+            raise Harness(f"the Rust probe does not reproduce {label(record)}: "
+                          f"{theirs and label(theirs)} {theirs and theirs[6]} against {record[6]}")
+    return frozen
+
+
+def cases(ranks):
+    """Self-test cases, run by compare.py selftest: a gate inside a group freezes the part it covers."""
+    envelope = dict(entry="cases", kind="source", revision=0, attempt=0, trial=0)
+    oracle = [dict(seq=0, stage="input", **envelope, sha256="00", bytes=1, options={}),
+              *(dict(seq=1 + n, stage="assume", index=n, **envelope, name=f"A{n}", value={"bdd": "T"})
+                for n in range(3)),
+              dict(seq=4, stage="spec", **envelope, name=None),
+              dict(seq=5, stage="end", **envelope, exit=0)]
+    drop = drop_list()
+    position = compare.gate_position(dict(through="assume", index=0, slice="cases"), oracle, ranks)
+
+    def stops(events, count):
+        return [*events[:count], dict(seq=count, stage="unported", at=compare.located(events[count]), **envelope),
+                dict(seq=count + 1, stage="end", exit=2, **envelope)]
+
+    def holds(port, at=position):
+        try:
+            return frozen_groups(oracle, port, at, drop)
+        except Harness:
+            return None
+
+    frozen = holds(stops(oracle, position))
+    yield "digest: a gate through assume[0] freezes that event of the assume group", (
+        position == 2 and frozen is not None and [record[:6] for record in frozen] == [
+            ["input", "source", 0, 0, 0, 1], ["assume", "source", 0, 0, 0, 1]])
+    yield "digest: a port past the gate still reproduces it", holds(oracle) == frozen
+    changed = [*oracle[:2], {**oracle[2], "value": {"bdd": "F"}}, *oracle[3:]]
+    yield "digest: a difference past the gate inside its group is not frozen", holds(changed) == frozen
+    wrong = [oracle[0], {**oracle[1], "value": {"bdd": "F"}}, *oracle[2:]]
+    yield "digest: a port that differs in assume[0]", holds(wrong) is None
+    yield "digest: a port that stops before assume[0]", holds(stops(oracle, 1)) is None
+    yield "digest: an events gate inside a group", [record[5] for record in holds(oracle, 3) or []] == [1, 2]
+    yield "digest: a position past the stream", holds(oracle, len(oracle) + 1) is None
+
+
 # Building entries.
 
 
@@ -173,17 +228,12 @@ def freeze(entry, gates, ranks, drop, args, roots, work):
     oracle, port = stream(python, folder, "python"), stream(shlex.quote(args.probe), folder, "rust")
     compare.well_formed("oracle", oracle)
     position, gate = compare.port_requirement(entry, gates, oracle, ranks)
-    frozen = [record for record, (_, stop) in zip(digests(oracle, drop), boundaries(oracle)) if stop <= position]
-    if not frozen:
-        raise Harness(f"{entry['id']}: {compare.gate_text(gate)} covers no whole group of the oracle's stream")
-    flags = [len(record) > 7 for record in frozen]
-    reproduced = digests(cut_at_unported(port), drop, flags)
-    for record, theirs in zip(frozen, reproduced + [None] * len(frozen)):
-        if theirs is None or theirs[:7] != record[:7]:
-            raise Harness(f"{entry['id']}: the Rust probe does not reproduce {label(record)} of the gate "
-                          f"{compare.gate_text(gate)}: {theirs and label(theirs)} {theirs and theirs[6]} "
-                          f"against {record[6]}; run compare.py run --entry {entry['id']}")
-    events = sum(record[5] for record in frozen)
+    try:
+        frozen = frozen_groups(oracle, port, position, drop)
+    except Harness as error:
+        raise Harness(f"{entry['id']}: {compare.gate_text(gate)}: {error}; "
+                      f"run compare.py run --entry {entry['id']}") from error
+    events = position
     documents = {}
     for event in oracle:
         if event["stage"] == "input":
@@ -261,8 +311,11 @@ def vector_streams():
 
 def command_vectors(_args):
     drop = drop_list()
-    streams = [dict(events=[json.dumps(event) for event in events], groups=digests(events, drop))
-               for events in vector_streams()]
+    first, refused = vector_streams()
+    # The third stream is the first cut inside its assume group, as frozen_groups cuts at a gate position.
+    streams = [dict(events=[json.dumps(event) for event in events], groups=digests(events[:limit], drop),
+                    **({"limit": limit} if limit < len(events) else {}))
+               for events, limit in ((first, len(first)), (refused, len(refused)), (first, 3))]
     path = FIXTURES / "vectors.json"
     text = json.dumps(dict(format=VECTORS_FORMAT, generator="scripts/symbolic/differential/digest.py vectors",
                            drop=drop, streams=streams), indent=1) + "\n"
