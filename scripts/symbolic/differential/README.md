@@ -13,6 +13,7 @@ scripts/symbolic/differential/
   probe.py        the Python engine's emitter
   compare.py      run, diff, selftest, list
   rowdiff.py      the checker rows of both engines, compared
+  digest.py       frozen digests of the oracle's streams (crates/dive-symbolic/tests/probes.rs)
   volatile.toml   fields that are never compared
   corpus/*.toml   corpus entries, one file per slice
   gates/*.toml    stage order, required agreement and planted mutations, one file per slice
@@ -418,6 +419,23 @@ stops there. A declaration without `entries` documents a difference that no
 corpus entry shows (a Rust test grades it instead) and matches nothing on the
 ladder. The `[[rule]]` tables of the same files are `rowdiff.py`'s; any other
 table is a harness failure.
+
+## Frozen digests
+
+When a slice merges it freezes what it made the Rust engine reproduce:
+
+```sh
+scripts/symbolic/differential/digest.py write --slice K1
+```
+
+runs both probes on every entry `gates/K1.toml` names and writes
+`crates/dive-symbolic/tests/fixtures/probes/K1.json`: for each entry, the
+digests of the oracle's stream through that slice's own gate, one per group
+of events, after checking that the Rust stream has the same ones. The file is
+regenerated, never edited. `crates/dive-symbolic/tests/probes.rs` recomputes
+the digests of the Rust probe's stream without Python and names the first
+group that differs; `digest.py`'s docstring defines the digest and gives the
+commands.
 
 ## Checker rows
 

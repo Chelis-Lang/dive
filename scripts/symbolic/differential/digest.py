@@ -21,6 +21,7 @@ DIR/<entry>/revision-N.json without running any engine. tests/probes.rs runs
 the Rust probe on them when DIVE_PROBE_DOCUMENTS=DIR is set:
 
     scripts/symbolic/differential/digest.py documents --out target/probe-documents
+    cargo build -p dive-symbolic --example probe
     DIVE_PROBE_DOCUMENTS=$PWD/target/probe-documents cargo test -p dive-symbolic --test probes
 
 Digest

@@ -18,12 +18,13 @@
 //!
 //! ```sh
 //! scripts/symbolic/differential/digest.py documents --out target/probe-documents
+//! cargo build -p dive-symbolic --example probe
 //! DIVE_PROBE_DOCUMENTS=$PWD/target/probe-documents cargo test -p dive-symbolic --test probes
 //! ```
 //!
 //! Without `DIVE_PROBE_DOCUMENTS` it says so and checks nothing. The probe is
-//! `DIVE_PROBE`, or the `probe` example that `cargo test` builds beside this
-//! test.
+//! `DIVE_PROBE`, or the `probe` example of this test's own profile
+//! (`cargo test -p dive-symbolic` builds it with the other targets).
 
 #![allow(
     clippy::expect_used,
@@ -196,11 +197,9 @@ impl Reader<'_> {
             Some(b'n') => self.word("null", Node::Null),
             Some(b'-' | b'0'..=b'9') => {
                 let start = self.at;
-                while self
-                    .text
-                    .get(self.at)
-                    .is_some_and(|byte| matches!(byte, b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9'))
-                {
+                while self.text.get(self.at).is_some_and(|byte| {
+                    matches!(byte, b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')
+                }) {
                     self.at += 1;
                 }
                 let number = String::from_utf8_lossy(&self.text[start..self.at]).into_owned();
@@ -293,7 +292,10 @@ fn drops(list: &Value) -> Vec<Drop> {
             let item = item.as_str().expect("a drop is a string");
             let mut parts: Vec<String> = item.split('.').map(str::to_owned).collect();
             assert!(parts.len() >= 2, "a drop names a stage and a key: {item}");
-            assert!(!item.contains('['), "a drop pattern uses only * and ?: {item}");
+            assert!(
+                !item.contains('['),
+                "a drop pattern uses only * and ?: {item}"
+            );
             let pattern = parts.pop().expect("a key pattern");
             let stage = parts.remove(0);
             Drop {
@@ -401,7 +403,11 @@ fn digests(events: &[Node], drops: &[Drop], flags: Option<&[bool]>) -> Vec<(Grou
     for (number, (start, stop)) in boundaries(events).into_iter().enumerate() {
         let group = &events[start..stop];
         let accidental = flags.map_or_else(
-            || group.iter().any(|event| event.text("class") == Some("accidental")),
+            || {
+                group
+                    .iter()
+                    .any(|event| event.text("class") == Some("accidental"))
+            },
             |flags| flags.get(number).copied().unwrap_or(false),
         );
         for event in group {
@@ -553,7 +559,7 @@ fn digests_match_the_python_vectors() {
     assert_eq!(vectors["format"], VECTORS_FORMAT);
     let drops = drops(&vectors["drop"]);
     let streams = vectors["streams"].as_array().expect("streams");
-    assert!(!streams.is_empty());
+    assert_ne!(streams.len(), 0, "vectors.json has no stream");
     for (number, stream) in streams.iter().enumerate() {
         let lines: Vec<&str> = stream["events"]
             .as_array()
@@ -583,7 +589,9 @@ fn reader_keeps_integers_and_escapes() {
     assert_eq!(node.text("a"), Some("\u{e9}\u{1f600}\n"));
     assert_eq!(
         String::from_utf8(pyjson::pack(&node.json()).expect("packs")).expect("ASCII"),
-        format!(r#"{{"a":"{escapes}","b":1267650600228229401496703205376,"c":[1.5,-2,true,null]}}"#)
+        format!(
+            r#"{{"a":"{escapes}","b":1267650600228229401496703205376,"c":[1.5,-2,true,null]}}"#
+        )
     );
     assert!(Reader::parse(r#"{"a": 1} x"#).is_err());
     assert!(Reader::parse(r#"{"a" 1}"#).is_err());
@@ -714,12 +722,13 @@ fn frozen_digests_hold() {
                     .filter_map(|(number, frozen)| {
                         let bytes =
                             std::fs::read(folder.join(format!("revision-{number}.json"))).ok()?;
-                        let now = Sha256::digest(&bytes)
-                            .iter()
-                            .fold(String::new(), |mut text, byte| {
-                                let _ = write!(text, "{byte:02x}");
-                                text
-                            });
+                        let now =
+                            Sha256::digest(&bytes)
+                                .iter()
+                                .fold(String::new(), |mut text, byte| {
+                                    let _ = write!(text, "{byte:02x}");
+                                    text
+                                });
                         (frozen.as_str() != Some(now.as_str()))
                             .then(|| format!("revision {number}'s document changed since freezing"))
                     })
