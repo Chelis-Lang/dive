@@ -122,7 +122,7 @@ class PropertyModel(SourceModel):
             require(len(domain) <= 256, "inferred layout exceeds 256 alternatives at one field")
             return learned
 
-        return {name: grow(bound, self.escapes[name]) if name in self.escapes else bound
+        return {name: grow(bound, sorted(self.escapes[name], key=repr)) if name in self.escapes else bound
                 for name, bound in self.types.items()}
 
     def layout_expression(self, name):
@@ -135,8 +135,9 @@ class PropertyModel(SourceModel):
         self.counters = set(self.names) - found.keys()
         # Keep a singleton coordinate for trace decoding and completeness of each
         # assignment. Only the base, step and UNCHANGED rules below may assign it.
-        for name in self.counters:
-            found[name] = Members([(self.integer(0), self.b.true)])
+        for name in self.names:
+            if name in self.counters:
+                found[name] = Members([(self.integer(0), self.b.true)])
         return found
 
     def eval(self, i, env, assigned):
@@ -274,8 +275,8 @@ class PropertyModel(SourceModel):
             return value
         values = {name: as_scalar(value) for name, value in assigned.items()}
         recipes = {}
-        for name in self.counters:
-            if isinstance(values.get(name), IntegerUpdate):
+        for name in self.names:
+            if name in self.counters and isinstance(values.get(name), IntegerUpdate):
                 recipes[name] = values[name]
                 values[name] = self.atom(self.integer(0))
         bits = super().encode(values, guard)

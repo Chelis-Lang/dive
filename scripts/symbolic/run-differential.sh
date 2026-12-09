@@ -62,6 +62,7 @@ tests=(
     'test_auto|fast|cli|"$py" "$here/test_auto.py" "$installed"'
     'test_bounded_path|fast|worker|"$py" "$here/test_bounded_path.py" --dive "$dive" --exporter "$exporter"'
     'test_compiled|fast|python|"$py" "$here/test_compiled.py" "$dive" "$exporter"'
+    'test_hash_order|fast|worker|"$py" "$here/test_hash_order.py" --dive "$dive" --exporter "$exporter"'
     'test_finite_certificate|fast|cli|"$py" "$here/test_finite_certificate.py" "$installed"'
     'test_inferred_layout|fast|cli|"$py" "$here/test_inferred_layout.py" "$installed" --toy-mutex "$recomp/toy_mutex/2/ToyMutex.tla"'
     'test_learning_switch|fast|cli|"$py" "$here/test_learning_switch.py" "$installed" "$recomp/learning_switch_trans/3"'

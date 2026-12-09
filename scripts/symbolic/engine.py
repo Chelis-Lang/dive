@@ -81,6 +81,11 @@ class PowerSet:
     domain: Members
 
 
+def merged_keys(a, b):
+    """Keys of both mappings in a defined order: those of a, then the new ones of b."""
+    return [*a, *(k for k in b if k not in a)]
+
+
 def unpack(expr):
     if isinstance(expr, str):
         return expr, None
@@ -584,7 +589,7 @@ class SourceModel(FiniteRelation):
             require(not isinstance(a, Function) or a.keys() == b.keys(), "varying function domain")
             return type(a)(
                 (k, self.select(cond, a.get(k, self.b.false), b.get(k, self.b.false)))
-                for k in a.keys() | b.keys()
+                for k in merged_keys(a, b)
             )
         return self.b.ite(cond, self.boolean(a), self.boolean(b))
 
@@ -948,7 +953,7 @@ class SourceModel(FiniteRelation):
                     u, v = a.get(k, self.b.false), b.get(k, self.b.false)
                     return u | v if op == "Cup" else (u & v if op == "Cap" else u & ~v)
 
-                result = Members((k, merge(k)) for k in a.keys() | b.keys())
+                result = Members((k, merge(k)) for k in merged_keys(a, b))
                 if self.reading_init:
                     result.enumeration = self.set_enumeration(op, a, b)
                 return result
@@ -1112,7 +1117,9 @@ class SourceModel(FiniteRelation):
             elif isinstance(schema, Members):
                 require(isinstance(value, Members), "expected a finite set")
                 outside = {}
-                for k in value.keys() - schema.keys():
+                for k in value:
+                    if k in schema:
+                        continue
                     bit = value[k] if guard is None or not self.refining else value[k] & guard
                     if bit == self.b.false:
                         continue
@@ -1251,8 +1258,11 @@ class SourceModel(FiniteRelation):
 
     def changed_guards(self, previous):
         """Compare enabling sets per deterministic update, independently of witness count."""
-        different = self.effects.keys() ^ previous.effects.keys()
-        affected = {update for _, update in different}
+        # This revision's effects first, then the previous one's, each in witness order.
+        affected = dict.fromkeys(
+            update for effects, other in ((self.effects, previous.effects), (previous.effects, self.effects))
+            for key in effects if key not in other for update in key[1:]
+        )
 
         def enabled(effects):
             guards = dict.fromkeys(affected, self.b.false)
