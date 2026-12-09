@@ -64,6 +64,14 @@ one emitter did not word agrees by place and verdict, the rules for checker
 rows, and that every TOML sample in this file loads and runs as the file it
 stands for.
 
+With `--base REF` (CI passes the merge base), `selftest` checks only the corpus
+entries that are new or changed since `REF`, with no mutations and no comparator
+cases, when nothing else it reads changed. Those other inputs are `scripts/symbolic`
+outside `gates/`, `corpus/` and `normalize/`; the stage order, `self` gates and mutations in the
+gate files; and any path outside `crates/dive-symbolic` (other than its `src/input.rs`),
+`crates/dive-bdd`, `docs/` and Markdown. If any of them changed, it checks the whole
+corpus. Without `--base` it always checks everything.
+
 ## Request
 
 A probe is called as `PROBE [options] request.json`. Relative paths are
