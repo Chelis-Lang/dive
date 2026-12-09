@@ -22,7 +22,8 @@ use crate::value::Value;
 pub const AREA: &str = "value operations";
 
 /// The value of a configured constant or override, from its trace value
-/// form.
+/// form. The bind reads the document's constants through
+/// [`dialect::constant`](crate::dialect::constant).
 ///
 /// # Errors
 ///
@@ -116,7 +117,9 @@ pub fn comparable(groups: &[&[Key]]) -> Result<(), Error> {
     Err(Error::not_ported(AREA))
 }
 
-/// Whether `left` equals `right`.
+/// Whether `left` equals `right`. Base body of the
+/// [`same`](crate::dialect::Dialect::same) hook; it compares members through
+/// [`dialect::same`](crate::dialect::same).
 ///
 /// # Errors
 ///

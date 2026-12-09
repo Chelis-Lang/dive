@@ -181,7 +181,7 @@ pub struct Budget {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ProofKey {
-    /// The file `DIVE_PROOF_KEY_FILE` names, when it is set and the file
+    /// The file `DIVE_SYMBOLIC_PROOF_KEY` names, when it is set and the file
     /// qualifies.
     #[default]
     FromEnv,
@@ -271,13 +271,14 @@ impl CheckRequest {
     }
 
     /// Checks the combination of options, with the worker's messages in the
-    /// worker's order. [`check`](super::check) calls it first.
+    /// worker's order ([`usage`](super::usage())). [`check`](super::check())
+    /// calls it first.
     ///
     /// # Errors
     ///
     /// The first rule the request breaks.
     pub fn validate(&self) -> Result<(), UsageError> {
-        super::check::rules(self)
+        super::usage::request(self)
     }
 }
 

@@ -122,8 +122,10 @@ pub struct Model {
     pub groups: Vec<i64>,
     /// Every layout field.
     pub layout: OrderedMap<Path, Leaf>,
-    /// The value of each declared constant.
-    pub constants: Vec<Value>,
+    /// The value of each declared constant
+    /// ([`dialect::constant`](crate::dialect::constant)). `None` is a
+    /// constant an orbit proof leaves unassigned.
+    pub constants: Vec<Option<Value>>,
     /// Definitions the configuration replaces by a value.
     pub overrides: OrderedMap<DefId, Value>,
     /// The state variables' names, by [`VarId`].

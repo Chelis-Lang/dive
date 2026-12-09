@@ -2,7 +2,8 @@
 //!
 //! The Python engine specialises `SourceModel` by subclassing: `PermutedModel`
 //! for value-permutation symmetry, `PropertyModel` for property proofs,
-//! `InductionModel` for named induction and `PathModel` for symbolic paths.
+//! `InductionModel` for named induction, `PathModel` for symbolic paths and
+//! `FiniteProof` (on `PermutedModel`) for orbit proofs.
 //! [`Dialect`] has one hook for every method any of them overrides. A hook
 //! that returns `None` (or `false`) leaves the work to the base body, which
 //! is what [`Base`] does for all of them.
@@ -35,6 +36,7 @@ use crate::count;
 use crate::encode;
 use crate::error::Error;
 use crate::eval;
+use crate::input::Constant;
 use crate::layout;
 use crate::model::{Assigned, Bits, Bound, Counts, Cx, Env, Path, Point, Types};
 use crate::ops;
@@ -72,7 +74,7 @@ pub struct Binder<'a> {
 /// The hooks a model kind overrides. Every default defers to the base body.
 pub trait Dialect {
     /// The model kind, as the probe envelope names it: `source`, `permuted`,
-    /// `property`, `induction` or `path`.
+    /// `property`, `induction`, `path` or `orbit`.
     fn kind(&self) -> &'static str;
 
     /// The dialect as its own type, for a comparison with the dialect of the
@@ -83,6 +85,29 @@ pub trait Dialect {
     /// (`cluster_record_fields`).
     fn cluster_record_fields(&self) -> bool {
         false
+    }
+
+    /// Whether a constant the configuration leaves unassigned binds to no
+    /// value instead of refusing the document (`literal`). Only an orbit
+    /// proof admits one; it refuses every read of it.
+    fn admits_unbound_constants(&self) -> bool {
+        false
+    }
+
+    /// Whether `Quant` tries the pair-exclusion shortcut (`pair_exclusion`).
+    /// An orbit proof never does.
+    fn pair_exclusion(&self) -> bool {
+        true
+    }
+
+    /// Whether `left` equals `right`.
+    ///
+    /// # Errors
+    ///
+    /// A refusal of the request.
+    fn same(&self, cx: &mut Cx<'_>, left: &Value, right: &Value) -> Result<Option<Bdd>, Error> {
+        let _ = (cx, left, right);
+        Ok(None)
     }
 
     /// The expression that declares the layout named `name`.
@@ -358,7 +383,8 @@ pub trait Dialect {
 /// use dive_symbolic::dialect::{Base, Dialect};
 ///
 /// assert_eq!(Base.kind(), "source");
-/// assert!(!Base.cluster_record_fields());
+/// assert!(!Base.cluster_record_fields() && !Base.admits_unbound_constants());
+/// assert!(Base.pair_exclusion());
 /// assert!(Base.as_any().is::<Base>());
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -371,6 +397,35 @@ impl Dialect for Base {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+/// `self.literal(value)` for one entry of the document's constants: its
+/// value, or `None` for an unassigned constant of a dialect that admits one.
+///
+/// # Errors
+///
+/// The base body's refusal, or the refusal of an unassigned constant.
+pub fn constant(cx: &mut Cx<'_>, constant: &Constant) -> Result<Option<Value>, Error> {
+    match constant {
+        Constant::Value(value) => ops::literal(cx, value).map(Some),
+        Constant::Unbound { .. } if cx.dialect.admits_unbound_constants() => Ok(None),
+        Constant::Unbound { .. } => Err(Error::refusal(
+            "configured value outside model-value or finite set fragment",
+        )),
+    }
+}
+
+/// `self.same(left, right)`.
+///
+/// # Errors
+///
+/// The hook's or the base body's refusal.
+pub fn same(cx: &mut Cx<'_>, left: &Value, right: &Value) -> Result<Bdd, Error> {
+    let dialect = cx.dialect;
+    match dialect.same(cx, left, right)? {
+        Some(equal) => Ok(equal),
+        None => ops::same(cx, left, right),
     }
 }
 

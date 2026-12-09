@@ -65,6 +65,7 @@ mod obligations;
 mod request;
 mod select;
 mod strategy;
+mod usage;
 mod validate;
 
 pub use check::{check, check_input};
@@ -74,6 +75,7 @@ pub use request::{
     ProofKey, Replay, Revision, Status, Strategy, Unsupported, UsageError,
 };
 pub use select::{Selection, select};
+pub use usage::{Flags, StrategyKind, usage};
 pub use validate::validate_trace;
 
 /// What the engine of this build can do, for a caller that must agree with it

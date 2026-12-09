@@ -49,6 +49,9 @@ no evaluator with the validator.
      `Error` or `Stopped`, exit codes 0 to 4.
    - `check_input` for a document in memory, `select` for the choice `auto`
      makes, `source_obligations`, `validate_trace` and `capabilities`.
+   - `usage(&Flags)` is the worker's option table over the options as a
+     command line gives them; `CheckRequest::validate` applies it to a
+     request.
    - `CheckRequest` carries the revisions, a `Strategy` (`Auto { workers }`,
      `Symbolic`, `Occupancy`, `Compiled`, `FiniteInduction`, `SymbolicPath`),
      a `Mode`, `compat_tlc`, and the predicate, trace, budget, proof-key and

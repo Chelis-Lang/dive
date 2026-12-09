@@ -137,8 +137,27 @@ impl Ending {
 /// );
 /// # Ok::<(), dive_symbolic::Error>(())
 /// ```
+///
+/// A row without a result has no `format`: [`Row::terminal`] and a row a
+/// strategy marks with [`Row::without_format`]. Set-domain refinement
+/// reports a refusal or a stop of a pass that way, with `module`, `config`,
+/// its own fields and `seconds`:
+///
+/// ```
+/// use dive_symbolic::report::Row;
+/// use dive_symbolic::Error;
+///
+/// let mut row = Row::terminal(&Error::refusal("outside finite layout"));
+/// row.reserve("module").reserve("config").insert("refinement_rounds", 1_u64).reserve("seconds");
+/// row.envelope("dive-symbolic-report-v1", "Mail.tla", "edited.cfg");
+/// let keys: Vec<&str> = row.iter().map(|(key, _)| key).collect();
+/// assert_eq!(keys, ["verdict", "reason", "module", "config", "refinement_rounds", "seconds"]);
+/// ```
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Row(OrderedMap<String, Json>);
+pub struct Row {
+    fields: OrderedMap<String, Json>,
+    without_format: bool,
+}
 
 impl Row {
     /// An empty row.
@@ -150,37 +169,38 @@ impl Row {
     /// Assigns `key`. A new key goes to the end; a present key keeps its
     /// position.
     pub fn insert(&mut self, key: &str, value: impl Into<Json>) -> &mut Self {
-        self.0.insert(key.to_owned(), value.into());
+        self.fields.insert(key.to_owned(), value.into());
         self
     }
 
     /// Fixes the position of `key` now, with `null`, for a value the caller
     /// supplies later. A present key is left alone.
     pub fn reserve(&mut self, key: &str) -> &mut Self {
-        self.0.get_or_insert_with(key.to_owned(), || Json::Null);
+        self.fields
+            .get_or_insert_with(key.to_owned(), || Json::Null);
         self
     }
 
     /// The value of `key`.
     #[must_use]
     pub fn get(&self, key: &str) -> Option<&Json> {
-        self.0.get(&key.to_owned())
+        self.fields.get(&key.to_owned())
     }
 
     /// Removes `key` and returns its value.
     pub fn remove(&mut self, key: &str) -> Option<Json> {
-        self.0.remove(&key.to_owned())
+        self.fields.remove(&key.to_owned())
     }
 
     /// The fields in order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Json)> {
-        self.0.iter().map(|(key, value)| (key.as_str(), value))
+        self.fields.iter().map(|(key, value)| (key.as_str(), value))
     }
 
     /// The row as a JSON object.
     #[must_use]
     pub fn to_json(&self) -> Json {
-        Json::Object(self.0.clone())
+        Json::Object(self.fields.clone())
     }
 
     /// The row as the line Python's `json.dumps` writes, without a newline.
@@ -193,7 +213,15 @@ impl Row {
         pyjson::dumps(&self.to_json())
     }
 
-    /// The row a run ends with when it has no result: `verdict` and `reason`.
+    /// Marks the row as one without a result: [`Row::envelope`] then adds
+    /// no `format`.
+    pub fn without_format(&mut self) -> &mut Self {
+        self.without_format = true;
+        self
+    }
+
+    /// The row a run ends with when it has no result: `verdict` and `reason`,
+    /// and no `format`.
     ///
     /// ```
     /// use dive_symbolic::report::Row;
@@ -215,14 +243,17 @@ impl Row {
         };
         let mut row = Self::new();
         row.insert("verdict", verdict)
-            .insert("reason", error.to_string());
+            .insert("reason", error.to_string())
+            .without_format();
         row
     }
 
     /// Records that the independent validator accepted the counterexample:
     /// `trace_validated`, then the path the trace was published to or, with
     /// no path, the trace itself. Only `dive-api` calls this, after the
-    /// replay.
+    /// replay. A strategy that writes these keys elsewhere than at the end
+    /// reserves them; [`Options::trace_file`](crate::Options::trace_file)
+    /// tells it which of the two the caller will assign.
     pub fn validated(&mut self, trace_file: Option<&str>, trace: Json) -> &mut Self {
         self.insert("trace_validated", true);
         match trace_file {
@@ -231,11 +262,13 @@ impl Row {
         }
     }
 
-    /// Assigns `format`, `module` and `config`.
+    /// Assigns `format`, `module` and `config`; a row
+    /// [without a result](Row::without_format) gets no `format`.
     pub fn envelope(&mut self, format: &str, module: &str, config: &str) -> &mut Self {
-        self.insert("format", format)
-            .insert("module", module)
-            .insert("config", config)
+        if !self.without_format {
+            self.insert("format", format);
+        }
+        self.insert("module", module).insert("config", config)
     }
 
     /// Assigns `seconds`, rounded to microseconds.
@@ -309,6 +342,96 @@ mod tests {
             ]
         );
         assert_eq!(row.remove("trace_file"), Some(Json::from("out.json")));
+    }
+
+    /// The rows of `refine_one` in engine.py: the pass's row with the
+    /// refinement fields after its tail.
+    #[test]
+    fn refined_rows_keep_pythons_order() {
+        let tail = |row: &mut Row| {
+            row.insert("refinement_rounds", 2_u64)
+                .insert("learned_members", 5_u64)
+                .insert("initial_hint_members", 0_u64);
+        };
+        let finding = |trace_file: Option<&str>| {
+            let mut row = Row::new();
+            row.insert("verdict", "invariant-violation")
+                .insert("depth", 3_u64)
+                .insert("reused", false)
+                .reserve("trace_validated");
+            if trace_file.is_none() {
+                row.reserve("trace");
+            }
+            for key in ["format", "module", "config", "seconds"] {
+                row.reserve(key);
+            }
+            if trace_file.is_some() {
+                row.reserve("trace_file");
+            }
+            tail(&mut row);
+            row.validated(
+                trace_file,
+                Json::object([("format", Json::from("dive-trace"))]),
+            )
+            .envelope("dive-symbolic-report-v1", "M.tla", "M.cfg")
+            .seconds(0.5);
+            row
+        };
+        assert_eq!(
+            keys(&finding(Some("t.json"))),
+            [
+                "verdict",
+                "depth",
+                "reused",
+                "trace_validated",
+                "format",
+                "module",
+                "config",
+                "seconds",
+                "trace_file",
+                "refinement_rounds",
+                "learned_members",
+                "initial_hint_members"
+            ]
+        );
+        assert_eq!(
+            keys(&finding(None)),
+            [
+                "verdict",
+                "depth",
+                "reused",
+                "trace_validated",
+                "trace",
+                "format",
+                "module",
+                "config",
+                "seconds",
+                "refinement_rounds",
+                "learned_members",
+                "initial_hint_members"
+            ]
+        );
+
+        let mut refused = Row::terminal(&Error::refusal("outside finite layout"));
+        refused.reserve("module").reserve("config");
+        tail(&mut refused);
+        refused.reserve("seconds");
+        refused
+            .envelope("dive-symbolic-report-v1", "M.tla", "M.cfg")
+            .seconds(0.5);
+        assert_eq!(
+            keys(&refused),
+            [
+                "verdict",
+                "reason",
+                "module",
+                "config",
+                "refinement_rounds",
+                "learned_members",
+                "initial_hint_members",
+                "seconds"
+            ]
+        );
     }
 
     #[test]

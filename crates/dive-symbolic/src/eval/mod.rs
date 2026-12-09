@@ -101,6 +101,7 @@ pub fn base(cx: &mut Cx<'_>, expr: ExprId, env: &Env, assigned: &Assigned) -> Re
         Expr::FcnCons { bounds, body } => core::fcn_cons(cx, bounds, *body, env, assigned),
         Expr::Quant { kind, bounds, body } => {
             if !cx.model.reading_init
+                && cx.dialect.pair_exclusion()
                 && let Some(excluded) =
                     pair_exclusion::pair_exclusion(cx, *kind, bounds, *body, env, assigned)?
             {

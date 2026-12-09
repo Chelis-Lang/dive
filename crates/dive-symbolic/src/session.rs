@@ -97,6 +97,11 @@ pub struct Options {
     /// Whether the closed set of a successful search is wanted as a
     /// predicate file (`--write-predicate`).
     pub write_predicate: bool,
+    /// Whether the caller publishes a counterexample to a file (`--trace`)
+    /// and so reports `trace_file` where it would report `trace`. A
+    /// strategy that reserves the position of either key needs to know
+    /// which.
+    pub trace_file: bool,
     /// Whether a later revision or a predicate output may reuse this
     /// revision's whole-values closure.
     pub retain: bool,
@@ -124,7 +129,9 @@ pub struct Finding {
 pub enum Flow {
     /// The next revision may follow.
     Continue,
-    /// The session is over with this status once the row is delivered.
+    /// The session is over with this status once the row is delivered. The
+    /// row may be one without a result, a refusal or a stop that carries
+    /// the strategy's own fields ([`Row::without_format`]).
     Stop(Status),
 }
 
@@ -134,7 +141,9 @@ pub enum Flow {
 pub struct Step {
     /// The revision's row, without the tail: the caller validates the
     /// finding, then adds `format`, `module`, `config` and `seconds`
-    /// ([`Row::validated`], [`Row::envelope`], [`Row::seconds`]).
+    /// ([`Row::validated`], [`Row::envelope`], [`Row::seconds`]), for every
+    /// step alike. The row decides where those keys go and whether it has a
+    /// `format`.
     pub row: Row,
     /// A counterexample candidate. The row reports a violation only after
     /// the caller has replayed it.
@@ -236,7 +245,7 @@ impl Session {
     /// # Errors
     ///
     /// A refusal, a stop or a bug. The session is over; the caller reports
-    /// [`Row::terminal`].
+    /// [`Row::terminal`] as it is, with no tail.
     pub fn step(
         &mut self,
         input: &SymbolicInput,

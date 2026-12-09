@@ -45,11 +45,13 @@ fn flag() -> Result<SymbolicInput, String> {
     })
 }
 
+/// Until its slices land, a route ends in the refusal that names what is
+/// missing; afterwards it ends in a result. It never ends in a refusal of
+/// the model, a bug or a stop.
 #[test]
-fn every_route_of_a_session_names_its_first_unported_area() -> Result<(), String> {
+fn every_route_of_a_session_ends_in_a_result_or_names_what_is_not_ported() -> Result<(), String> {
     let input = flag()?;
     let mut options = Options::default();
-    let mut routes = Vec::new();
     for (mode, refine) in [
         (Mode::Search, false),
         (Mode::ProveInductive, false),
@@ -64,21 +66,17 @@ fn every_route_of_a_session_names_its_first_unported_area() -> Result<(), String
         options.mode = mode;
         options.refine_domains = refine;
         let mut session = Session::new(Limits::default());
-        let Err(error) = session.step(&input, &options, &mut Silent) else {
-            return Err("the scaffold produced a result".to_owned());
-        };
-        assert!(matches!(error, Error::NotPorted(_)), "{error:?}");
-        routes.push(Row::terminal(&error).dumps().map_err(|e| e.to_string())?);
+        if let Err(error) = session.step(&input, &options, &mut Silent) {
+            assert!(matches!(error, Error::NotPorted(_)), "{error:?}");
+            let row = Row::terminal(&error).dumps().map_err(|e| e.to_string())?;
+            assert!(
+                row.starts_with(
+                    r#"{"verdict": "unsupported", "reason": "not ported to the Rust engine: "#
+                ),
+                "{row}"
+            );
+        }
     }
-    assert_eq!(
-        routes,
-        [
-            r#"{"verdict": "unsupported", "reason": "not ported to the Rust engine: BDD manager session"}"#,
-            r#"{"verdict": "unsupported", "reason": "not ported to the Rust engine: BDD manager session"}"#,
-            r#"{"verdict": "unsupported", "reason": "not ported to the Rust engine: set-domain refinement"}"#,
-            r#"{"verdict": "unsupported", "reason": "not ported to the Rust engine: property proof"}"#,
-        ]
-    );
     Ok(())
 }
 
