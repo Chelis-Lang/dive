@@ -31,3 +31,9 @@ through = "witness"
 entries = ["packet-roles"]
 through = "permutations"
 revision = 1
+
+# E2's record under symmetry: the source model asks for value permutation
+# at constants and the permuted model checks it to the end.
+[[gate]]
+entries = ["assume-record-symmetry"]
+through = "end"
