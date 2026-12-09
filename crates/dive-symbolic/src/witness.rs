@@ -4,19 +4,31 @@
 //! a candidate: `dive-api` replays it through the independent validator and
 //! only then reports a violation.
 //!
-//! Slice K6 fills [`decode`] and [`witness`]: one picked state per layer,
-//! walked backwards through the action partitions. Ported from
-//! `scripts/symbolic/engine.py` (`decode`, `witness`).
+//! [`witness`] picks one state of the violating states, then walks back one
+//! layer at a time: the predecessors of the state picked under each action
+//! in action order, inside the previous layer and the `CONSTRAINT`, until
+//! one action has some, and one of those is picked. Every pick is the state
+//! CUDD's `pick` gives, so the trace is the Python engine's. [`decode`]
+//! turns a picked state into the trace value form.
+//!
+//! Ported from `scripts/symbolic/engine.py` (`decode`, `witness`).
 
-use crate::bdd::Bdd;
-use crate::error::Error;
+use dive_bdd::Var;
+use dive_ir::VarId;
+
+use crate::bdd::{Bdd, Bit};
+use crate::dialect;
+use crate::error::{Error, require};
 use crate::formats;
-use crate::model::{Cx, Point};
+use crate::model::{Cx, Path, Point};
 use crate::ordered::OrderedMap;
 use crate::pyjson::Json;
+use crate::pyrepr::Key;
 use crate::report::Ending;
+use crate::search;
+use crate::value::Value;
 
-/// The area [`Error::NotPorted`] names for this module.
+/// The area [`Error::NotPorted`] once named for this module.
 pub const AREA: &str = "witness reconstruction";
 
 /// The values of one state, by variable name in declaration order, in the
@@ -78,29 +90,205 @@ impl Trace {
     }
 }
 
-/// The values of the state at `point`. Base body of the
+/// The values of the state at `point`, one per state variable in
+/// declaration order. Base body of the
 /// [`decode`](crate::dialect::Dialect::decode) hook.
 ///
+/// A function is `{"fcn": [[key, value], ...]}` in its domain's order, a
+/// set `{"set": [...]}` of the members whose bit is set, and a scalar the
+/// alternative its bits encode: a model value `{"model": name}`, a record
+/// `{"record": {...}}`, a tuple `{"seq": [...]}`, a set of scalars
+/// `{"set": [...]}`, or a Boolean, string or integer as itself.
+///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K6 lands.
+/// The refusal `invalid encoded scalar in witness` for a spare bit
+/// pattern, or [`Error::Bug`] for a point or layout that does not match the
+/// model.
 pub fn decode(cx: &mut Cx<'_>, point: &Point) -> Result<StateValues, Error> {
-    let _ = (cx, point);
-    Err(Error::not_ported(AREA))
+    let model = &*cx.model;
+    let mut values = StateValues::new();
+    for (index, name) in model.names.iter().enumerate() {
+        let var = VarId(u32::try_from(index).map_err(|_| bug("a variable index"))?);
+        let schema = model
+            .state
+            .get(&var)
+            .ok_or_else(|| bug("a state variable without a layout"))?;
+        let path = vec![Key::Model(name.clone())];
+        values.insert(name.clone(), read(model, point, schema, &path)?);
+    }
+    Ok(values)
 }
 
-/// A path through `layers` that ends in `target`. Base body of the
+/// Python's `read(schema, path)`. The depth is the layout's, which the
+/// layout builder already walked under the nesting limit.
+fn read(
+    model: &crate::model::Model,
+    point: &Point,
+    schema: &Value,
+    path: &Path,
+) -> Result<Json, Error> {
+    match schema {
+        Value::Function(function) => {
+            let mut pairs = Vec::with_capacity(function.0.len());
+            for (key, value) in function.0.iter() {
+                let mut inner = path.clone();
+                inner.push(key.clone());
+                pairs.push(Json::Array(vec![
+                    scalar(key)?,
+                    read(model, point, value, &inner)?,
+                ]));
+            }
+            Ok(Json::object([("fcn", Json::Array(pairs))]))
+        }
+        Value::Members(members) => {
+            let mut items = Vec::new();
+            for key in members.items.keys() {
+                let mut inner = path.clone();
+                inner.push(key.clone());
+                let bit = leaf(model, &inner)?
+                    .bits
+                    .first()
+                    .copied()
+                    .ok_or_else(|| bug("a set member's field without a bit"))?;
+                if bit_value(point, bit)? {
+                    items.push(scalar(key)?);
+                }
+            }
+            Ok(Json::object([("set", Json::Array(items))]))
+        }
+        _ => {
+            let field = leaf(model, path)?;
+            let mut code = 0_usize;
+            for (position, &bit) in field.bits.iter().enumerate() {
+                if bit_value(point, bit)? {
+                    let weight = u32::try_from(position)
+                        .ok()
+                        .and_then(|shift| 1_usize.checked_shl(shift))
+                        .ok_or_else(|| bug("a scalar field wider than its alphabet"))?;
+                    code += weight;
+                }
+            }
+            let key = field
+                .choices
+                .as_ref()
+                .and_then(|choices| choices.get(code))
+                .ok_or_else(|| bug("a scalar code outside its alphabet"))?;
+            scalar(key)
+        }
+    }
+}
+
+/// Python's `scalar(key)`: the trace form of a scalar alternative.
+fn scalar(key: &Key) -> Result<Json, Error> {
+    Ok(match key {
+        Key::Model(name) => Json::object([("model", Json::from(name.as_str()))]),
+        Key::Bool(value) => Json::from(*value),
+        Key::Record(fields) => {
+            let mut record = OrderedMap::new();
+            for (name, value) in fields {
+                record.insert(name.clone(), scalar(value)?);
+            }
+            Json::object([("record", Json::Object(record))])
+        }
+        Key::Subset(items) => Json::object([(
+            "set",
+            Json::Array(items.iter().map(scalar).collect::<Result<_, _>>()?),
+        )]),
+        Key::Tuple(items) => Json::object([(
+            "seq",
+            Json::Array(items.iter().map(scalar).collect::<Result<_, _>>()?),
+        )]),
+        Key::Str(text) => Json::from(text.as_str()),
+        Key::Int(value) => Json::from(*value),
+        Key::Padding(_) => return Err(Error::refusal(INVALID_SCALAR)),
+    })
+}
+
+/// The refusal for a picked state whose scalar field holds a spare bit
+/// pattern.
+pub const INVALID_SCALAR: &str = "invalid encoded scalar in witness";
+
+/// The refusal for a state of a layer that no action reaches from the
+/// layer before: the layers do not belong to the model's relation.
+pub const MISSING_PREDECESSOR: &str = "missing predecessor";
+
+fn leaf<'m>(model: &'m crate::model::Model, path: &Path) -> Result<&'m crate::model::Leaf, Error> {
+    model
+        .layout
+        .get(path)
+        .ok_or_else(|| bug("a layout path without a field"))
+}
+
+fn bit_value(point: &Point, bit: Bit) -> Result<bool, Error> {
+    usize::try_from(bit.0)
+        .ok()
+        .and_then(|index| point.get(index).copied())
+        .ok_or_else(|| bug("a picked state without one of its bits"))
+}
+
+fn bug(what: &str) -> Error {
+    Error::Bug(format!("witness decoding: {what}"))
+}
+
+/// A shortest path through `layers` that ends in `target`, the violating
+/// states of the last layer. Base body of the
 /// [`witness`](crate::dialect::Dialect::witness) hook.
+///
+/// From the last layer back, the state picked is decoded through the
+/// [`decode`](crate::dialect::Dialect::decode) hook; its predecessors are
+/// the states of the layer before, inside the `CONSTRAINT`, that the first
+/// action able to reach it, in action order, reaches it from. Each
+/// partition's relation is applied backwards, last partition first.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K6 lands.
+/// The refusal [`MISSING_PREDECESSOR`] when no action reaches a picked
+/// state from the layer before, the [`decode`] hook's error, a stop, or
+/// [`Error::Bug`] for no layers or an empty `target`.
 pub fn witness(
     cx: &mut Cx<'_>,
     layers: &[Bdd],
     target: &Bdd,
     ending: &Ending,
 ) -> Result<Trace, Error> {
-    let _ = (cx, layers, target, ending);
-    Err(Error::not_ported(AREA))
+    let bits: Vec<Bit> = cx.model.variables().collect();
+    let actions = search::actions(cx)?;
+    let mut target = target.clone();
+    let mut path = Vec::with_capacity(layers.len());
+    for depth in (0..layers.len()).rev() {
+        let point = cx
+            .manager
+            .pick(&target, &bits)?
+            .ok_or_else(|| bug("an empty set of states to pick from"))?;
+        path.push(dialect::decode(cx, &point)?);
+        let Some(previous) = depth.checked_sub(1).and_then(|before| layers.get(before)) else {
+            continue;
+        };
+        let literals: Vec<(Bit, bool)> = bits.iter().copied().zip(point).collect();
+        let cube = cx.manager.cube(&literals)?;
+        let admitted = cx.manager.and(previous, &cx.model.constraint)?;
+        for (guard, parts) in &actions {
+            let mut pred = cube.clone();
+            for part in parts.iter().rev() {
+                let back: Vec<(Var, Var)> =
+                    part.rename.iter().map(|&(next, now)| (now, next)).collect();
+                let primed = cx.manager.rename(&pred, &back)?;
+                let next: Vec<Var> = part.rename.iter().map(|&(next, _)| next).collect();
+                pred = cx.manager.and_exists(&primed, &part.relation, &next)?;
+            }
+            let enabled = cx.manager.and(&admitted, guard)?;
+            target = cx.manager.and(&enabled, &pred)?;
+            if !cx.manager.is_false(&target) {
+                break;
+            }
+        }
+        require(!cx.manager.is_false(&target), MISSING_PREDECESSOR)?;
+    }
+    path.reverse();
+    Ok(Trace {
+        variables: cx.model.names.clone(),
+        states: path,
+        ending: ending.clone(),
+    })
 }

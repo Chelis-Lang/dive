@@ -82,29 +82,14 @@ pub enum Outcome {
 }
 
 /// Every action of the model: the guard of each merged witness with its
-/// effect's partitions, the Python engine's `self.actions`.
-///
-/// A model whose `effect_parts` are already built reads them; otherwise
-/// [`partition::actions`] builds them.
+/// effect's partitions, the Python engine's `self.actions`. The partitions
+/// are built on first use ([`partition::actions`]).
 ///
 /// # Errors
 ///
-/// [`Error::Bug`] for an effect without partitions, or
 /// [`partition::actions`]'s error.
 pub fn actions(cx: &mut Cx<'_>) -> Result<Vec<(Bdd, Parts)>, Error> {
-    let Some(parts) = &cx.model.effect_parts else {
-        return partition::actions(cx);
-    };
-    cx.model
-        .action_effects
-        .iter()
-        .map(|(guard, effect)| {
-            parts
-                .get(effect)
-                .map(|parts| (guard.clone(), parts.clone()))
-                .ok_or_else(|| Error::Bug("an effect without partitions".to_owned()))
-        })
-        .collect()
+    partition::actions(cx)
 }
 
 /// The violations among `states`, in report order: each invariant, then
