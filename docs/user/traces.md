@@ -46,9 +46,15 @@ that value on every branch, so a draw bound by `LET` has one result wherever
 it is used. Two actions draw separately, so a helper such as
 `Pick(T) == RandomElement(T)` called by two disjuncts of Next has a result in
 each. A draw bound outside the disjuncts, by a `LET` around them or as an
-operator's argument, is one draw for all of them; when the disjuncts sit
-under any such `LET` or argument, each place keeps one value across all
-actions. The trace is `valid` when
+operator's argument, is one draw for all of them. So the disjuncts draw
+separately only when everything bound around them is shown unable to draw: a
+finished value with no set filter or set map left unevaluated inside it, or a
+`LET` or argument built from literals, variables, value constants and
+standard operators the configuration does not replace (`N + 1`, `pc[p]`,
+`[sum |-> x + y]`). With anything else bound around them, such as a call of a
+definition, a function definition or an unevaluated `{i \in Nat : P(i)}`,
+each place keeps one value across all actions, and two disjuncts that draw
+different results through one helper are `unsupported`. The trace is `valid` when
 every draw had such a value, no listed value is left over and no successor
 exists; a note says the deadlock holds for the listed draws. A successor found
 before any draw makes the claim `invalid`. Anything else is `unsupported`: a
