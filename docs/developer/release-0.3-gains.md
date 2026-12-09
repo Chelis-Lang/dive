@@ -26,6 +26,7 @@ thread count.
 Record: `2026-12-08-symbolic-replay-race.json`. Host: shared Ryzen AI MAX+ 395
 workstation, CPUs 8 to 15, best of three runs under 60 s and one run above.
 
+<!-- gains:replay -->
 | Workload (rung) | CUDD | dive-bdd | Ratio | Threads | CUDD peak RSS, MiB | dive-bdd peak RSS, MiB | Standing |
 |---|---:|---:|---:|---:|---:|---:|---|
 | KVS Small (`kvs-small`) | 1.01 s | 0.22 s | 4.6x | 1 | 73 | 37 | directional |
@@ -57,6 +58,7 @@ workstation, CPUs 8 to 15, best of three runs under 60 s and one run above.
 | EmergencyCall local-1 (`emergency-local-1`) | 419.99 s | 76.98 s | 5.5x | 8 | 1,215 | 1,455 | directional |
 | EmergencyCall local-3 (`emergency-local-3`) | 1,436.01 s | 677.82 s | 2.1x | 1 | 2,354 | 1,543 | directional |
 | EmergencyCall local-3 (`emergency-local-3`) | 1,436.01 s | 231.29 s | 6.2x | 8 | 2,354 | 2,399 | directional |
+<!-- /gains:replay -->
 
 EWD998 at four nodes is the one rung that gets slower with threads; eight
 threads take 79.33 s against 45.51 s at one.
@@ -67,6 +69,55 @@ Record keys: each element of `rows` has `rung`, `engine`, `wall_s` and
 inverse of the ratio here. `distinct`, `generated` and `depth` hold the counts,
 and `same_counts_as_cudd` the agreement. The `oxidd` rows are the candidate
 ADR 0167 did not choose.
+
+## Scale ladder end to end (gate Y2)
+
+The Rust engine against Python/CUDD on the rows of
+`scripts/perf/release/y2-manifest.json`, through `dive check`, at 1, 4 and 8
+threads. `scripts/perf/release/records/gains.py y2 RUST-RECORD --python
+2026-12-09-y2-python-8f07a726.json --write` fills this table once the Rust
+engine has a Y2 record.
+
+<!-- gains:y2 -->
+<!-- /gains:y2 -->
+
+### Python/CUDD reference on the reference host
+
+The Python/CUDD worker at one thread on a quiet c7i.metal-24xl (SMT and turbo
+off, 2.4 GHz), one process at a time, from `main` at `8f07a7261`. Every row's
+distinct, generated and depth (or proof result) equal the manifest's. These are
+the Python figures the Rust rows compare against. Earlier figure is the
+manifest's recorded Python baseline, from the 0.2 cycle's worker.
+
+Record: `2026-12-09-y2-python-8f07a726.json`.
+
+| Workload | Python, this run | Peak RSS, MiB | Earlier figure | Earlier host |
+|---|---:|---:|---:|---|
+| KVS Small: 2 keys, 2 values, 3 transactions (`kvs-small`) | 1.50 s | 80 | 4.01 s | shared Ryzen AI MAX+ 395 workstation |
+| KVS Medium: 3 keys, 3 values, 2 transactions (`kvs-medium`) | 0.55 s | 61 | 0.38 s | shared Ryzen AI MAX+ 395 workstation |
+| KVS Large: 3 keys, 2 values, 3 transactions (`kvs-large`) | 26.69 s | 621 | 133.90 s | c7i.metal-24xl |
+| KVS Medium + one key: 4 keys, 3 values, 2 transactions (`kvs-medium-k4`) | 1.45 s | 81 | 3.68 s | shared Ryzen AI MAX+ 395 workstation |
+| KVS Medium + two keys: 5 keys, 3 values, 2 transactions (`kvs-medium-k5`) | 3.51 s | 117 | 13.97 s | shared Ryzen AI MAX+ 395 workstation |
+| KVS Large + one value: 3 keys, 3 values, 3 transactions (`kvs-large-v3`) | 54.03 s | 634 | 248.44 s | shared Ryzen AI MAX+ 395 workstation |
+| KVS Medium grown to 7 keys (2 transactions), with transaction symmetry (`kvs-2tx-7`) | 16.98 s | 192 | 85.60 s | c7i.metal-24xl |
+| KVS Large grown to 4 keys (3 transactions) (`kvs-3tx-4`) | 229.62 s | 616 | 303.49 s | c7i.4xlarge |
+| KVS Large grown to 5 keys (3 transactions) (`kvs-3tx-5`) | 1,108.95 s | 631 | 1,431.39 s | c7i.4xlarge |
+| TCommit, 160 managers (`tcommit-160`) | 367.73 s | 631 | 591.76 s | c7i.4xlarge |
+| TCommit, 256 managers (`tcommit-256`) | 3,148.80 s | 581 | 4,543.95 s | c7i.4xlarge |
+| TCommit, 1000 managers, inductive safety proof (`tcommit-1000-induction`) | 84.08 s | 582 | 99.01 s | c7i.4xlarge |
+| EmergencyCall f3 (`emergency-f3`) | 1.00 s | 82 | 0.80 s | c7i.4xlarge |
+| EmergencyCall full Init (`emergency-full`) | 94.14 s | 878 | 108.18 s | c7i.4xlarge |
+| EmergencyCall, one extra local emergency number (`emergency-local-1`) | 337.97 s | 1,254 | 333.94 s | c7i.4xlarge |
+| EmergencyCall, one extra ordinary number (`emergency-ordinary-1`) | 246.71 s | 1,275 | 261.94 s | c7i.4xlarge |
+| EmergencyCall, two extra local emergency numbers (`emergency-local-2`) | 644.11 s | 1,399 | 683.73 s | c7i.4xlarge |
+| EmergencyCall, three extra local emergency numbers (`emergency-local-3`) | 1,203.46 s | 2,482 | 1,262.70 s | c7i.4xlarge |
+| EWD998 ring, 3 nodes, invariants and both temporal properties (`ewd998-3`) | 2.21 s | 110 | 2.74 s | r7i.4xlarge |
+| EWD998 ring, 4 nodes, invariants and both temporal properties (`ewd998-4`) | 101.70 s | 1,178 | 143.50 s | r7i.4xlarge |
+
+Not measured here: `kvs-3tx-6`, `kvs-3tx-7` and `ewd998-5` keep their earlier
+figures until a later session runs them on this host type; `kvs-2tx-7-raw` and
+`tcommit-3` to `tcommit-128` were already measured on it; the MongoRaft and
+AsyncRaft induction rows have no Rust path.
 
 ## Baseline: what the Python/CUDD worker reached in the 0.2 cycle
 

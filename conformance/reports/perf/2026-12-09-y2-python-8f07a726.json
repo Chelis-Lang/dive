@@ -1,0 +1,499 @@
+{
+ "schema": "dive-y2-record-v1",
+ "gate": "Y2 (docs/RELEASE.md)",
+ "standing": "directional",
+ "engine": "python",
+ "date": "2026-12-09",
+ "source": "8f07a7261524172ffe920fa7ed7654c3e1557006",
+ "dive_binary_sha256": "60e015a3e7c2ac60680897bf6eafe5eee198193324370505f5ceeb500322e9be",
+ "sha256": {
+  "libexec/dive-symbolic/symbolic_input": "c795a6d42ebd64596c8f9123491f1d37112abe0c8b10955e376c6fae3ddbfb5b",
+  "libexec/dive-symbolic/check.py": "4bdca8628dbd1723d2c8bd95d68837bc94cfcce438c5bf654a4b94eaea8d3005",
+  "libexec/dive-symbolic/engine.py": "690fe878303cf4e1ae865c10ff2e0126703aafa14bcb5a4024a2457f72894212",
+  "libexec/dive-symbolic/finite_values.py": "b5f1505e92f4b2113e0d93a7e711f4c94c78bc0e8fcefe2770dbb87893ee806f",
+  "libexec/dive-symbolic/induction.py": "70b379e33c0b1fe15d4afcf8168123f9db4b9da06db5587aef95b0a172547111"
+ },
+ "manifest": "scripts/perf/release/y2-manifest.json",
+ "manifest_sha256": "c18ce623b5aa8fba07e30da5237084e58f0feb159513012617db732b3d5f8d28",
+ "host": {
+  "cpu": "Intel(R) Xeon(R) Platinum 8488C",
+  "machine": "x86_64",
+  "kernel": "7.0.0-1021-aws"
+ },
+ "y2": {
+  "manifest": "scripts/perf/release/y2-manifest.json",
+  "threads": [
+   1,
+   4,
+   8
+  ],
+  "python_threads": [
+   1
+  ],
+  "binding": "numactl --cpunodebind=0 --membind=0, then taskset to the first N CPUs of node 0 for an N-thread run",
+  "cudd": "dd 0.6.0 with CUDD 3.0.0 as bundled by scripts/symbolic/package-worker.sh, dynamic reordering off"
+ },
+ "command": "scripts/perf/release/node/y2-chain.sh --engine python --tier short --only kvs-small,kvs-medium,kvs-large,kvs-medium-k4,kvs-medium-k5,kvs-large-v3,kvs-2tx-7,kvs-3tx-4,tcommit-160,tcommit-1000-induction,emergency-f3,emergency-full,emergency-local-1,emergency-ordinary-1,emergency-local-2,ewd998-3,ewd998-4 --threads 1 OUT",
+ "timeout_factor": 1.5,
+ "notes": [
+  "One c7i.metal-24xl in us-east-1 bootstrapped by scripts/aws/bench-node.sh (SMT and turbo off, 2.4 GHz); one process at a time on an otherwise idle node. y2run.py pins each run with taskset to the first CPU of NUMA node 0; it does not call numactl, so the y2.binding text describes the Rust campaign, not these runs.",
+  "Four chains on one node and source: the short rows in one call, then emergency-local-3, kvs-3tx-5 and tcommit-256 each with --only. Y2_TIMEOUT_FACTOR=1.5.",
+  "Not run in this session (node stopped for a handover): kvs-3tx-6, kvs-3tx-7 and ewd998-5. Not attempted: kvs-2tx-7-raw and tcommit-3/32/64/128 (already measured on this host type), mongoraft-induction and the AsyncRaft rows (no Rust path)."
+ ],
+ "summary": {
+  "runs": 20,
+  "counts_match": true,
+  "all_ok": true
+ },
+ "rows": [
+  {
+   "id": "kvs-small",
+   "workload": "KVS Small: 2 keys, 2 values, 3 transactions",
+   "threads": 1,
+   "status": "ok",
+   "exit": 0,
+   "wall_s": 1.5,
+   "peak_rss_kib": 81920,
+   "observed": {
+    "verdict": "success",
+    "distinct": "3409605",
+    "generated": "56349379",
+    "depth": 23
+   },
+   "python_baseline": {
+    "wall_s": 4.005876,
+    "host": "shared Ryzen AI MAX+ 395 workstation",
+    "threads": 1,
+    "record": "2026-11-20-symbolic-qualification.json",
+    "path": "trials.large-growth[0]"
+   }
+  },
+  {
+   "id": "kvs-medium",
+   "workload": "KVS Medium: 3 keys, 3 values, 2 transactions",
+   "threads": 1,
+   "status": "ok",
+   "exit": 0,
+   "wall_s": 0.55,
+   "peak_rss_kib": 62576,
+   "observed": {
+    "verdict": "success",
+    "distinct": "17220672",
+    "generated": "365609473",
+    "depth": 22
+   },
+   "python_baseline": {
+    "wall_s": 0.375925,
+    "host": "shared Ryzen AI MAX+ 395 workstation",
+    "threads": 1,
+    "record": "2026-11-20-symbolic-qualification.json",
+    "path": "trials.large-growth[8]"
+   }
+  },
+  {
+   "id": "kvs-large",
+   "workload": "KVS Large: 3 keys, 2 values, 3 transactions",
+   "threads": 1,
+   "status": "ok",
+   "exit": 0,
+   "wall_s": 26.69,
+   "peak_rss_kib": 635872,
+   "observed": {
+    "verdict": "success",
+    "distinct": "594616815",
+    "generated": "13385471536",
+    "depth": 30
+   },
+   "python_baseline": {
+    "wall_s": 133.9,
+    "host": "c7i.metal-24xl",
+    "threads": 1,
+    "record": "2026-11-20-kvs-large-reference.json",
+    "path": "cells.symbolic-1"
+   }
+  },
+  {
+   "id": "kvs-medium-k4",
+   "workload": "KVS Medium + one key: 4 keys, 3 values, 2 transactions",
+   "threads": 1,
+   "status": "ok",
+   "exit": 0,
+   "wall_s": 1.45,
+   "peak_rss_kib": 82664,
+   "observed": {
+    "verdict": "success",
+    "distinct": "4527151872",
+    "generated": "123139562753",
+    "depth": 27
+   },
+   "python_baseline": {
+    "wall_s": 3.68118,
+    "host": "shared Ryzen AI MAX+ 395 workstation",
+    "threads": 1,
+    "record": "2026-11-19-large-model-symbolic.json",
+    "path": "runs.growth-4.steps[1]"
+   }
+  },
+  {
+   "id": "kvs-medium-k5",
+   "workload": "KVS Medium + two keys: 5 keys, 3 values, 2 transactions",
+   "threads": 1,
+   "status": "ok",
+   "exit": 0,
+   "wall_s": 3.51,
+   "peak_rss_kib": 119396,
+   "observed": {
+    "verdict": "success",
+    "distinct": "1183519405056",
+    "generated": "39234075936769",
+    "depth": 32
+   },
+   "python_baseline": {
+    "wall_s": 13.974999,
+    "host": "shared Ryzen AI MAX+ 395 workstation",
+    "threads": 1,
+    "record": "2026-11-19-large-model-symbolic.json",
+    "path": "runs.growth-5.steps[1]"
+   }
+  },
+  {
+   "id": "kvs-large-v3",
+   "workload": "KVS Large + one value: 3 keys, 3 values, 3 transactions",
+   "threads": 1,
+   "status": "ok",
+   "exit": 0,
+   "wall_s": 54.03,
+   "peak_rss_kib": 648864,
+   "observed": {
+    "verdict": "success",
+    "distinct": "13408088064",
+    "generated": "422642244865",
+    "depth": 30
+   },
+   "python_baseline": {
+    "wall_s": 248.437112,
+    "host": "shared Ryzen AI MAX+ 395 workstation",
+    "threads": 1,
+    "record": "2026-11-19-large-model-symbolic.json",
+    "path": "runs.growth-large3v.steps[0]"
+   }
+  },
+  {
+   "id": "kvs-2tx-7",
+   "workload": "KVS Medium grown to 7 keys (2 transactions), with transaction symmetry",
+   "threads": 1,
+   "status": "ok",
+   "exit": 0,
+   "wall_s": 16.98,
+   "peak_rss_kib": 196144,
+   "observed": {
+    "verdict": "success",
+    "distinct": "80269130471718912",
+    "generated": "3618160532973355009",
+    "depth": 42
+   },
+   "python_baseline": {
+    "wall_s": 85.6,
+    "host": "c7i.metal-24xl",
+    "threads": 1,
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "rows[0].trials[2]"
+   }
+  },
+  {
+   "id": "kvs-3tx-4",
+   "workload": "KVS Large grown to 4 keys (3 transactions)",
+   "threads": 1,
+   "status": "ok",
+   "exit": 0,
+   "wall_s": 229.62,
+   "peak_rss_kib": 630972,
+   "observed": {
+    "verdict": "success",
+    "distinct": "592287802857",
+    "generated": "16831060919470",
+    "depth": 37
+   },
+   "python_baseline": {
+    "wall_s": 303.49,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "source_image_selection.product_host.four_key_three_transaction"
+   }
+  },
+  {
+   "id": "tcommit-160",
+   "workload": "TCommit, 160 managers",
+   "threads": 1,
+   "status": "ok",
+   "exit": 0,
+   "wall_s": 367.73,
+   "peak_rss_kib": 645844,
+   "observed": {
+    "verdict": "success",
+    "distinct": "21847450052839212624230656504451736779897953023116436713529106968318864898176",
+    "generated": "3495592008454274019876905040595357753797200250242335087547354473358543780270241",
+    "depth": 321
+   },
+   "python_baseline": {
+    "wall_s": 591.76,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "record": "2026-11-21-wide-source-induction.json",
+    "path": "full_original_160.observed"
+   }
+  },
+  {
+   "id": "tcommit-1000-induction",
+   "workload": "TCommit, 1000 managers, inductive safety proof",
+   "threads": 1,
+   "status": "ok",
+   "exit": 0,
+   "wall_s": 84.08,
+   "peak_rss_kib": 595956,
+   "observed": {
+    "proof": "inductive-safety"
+   },
+   "python_baseline": {
+    "wall_s": 99.01,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "record": "2026-11-21-wide-source-induction.json",
+    "path": "final_original.T1000"
+   }
+  },
+  {
+   "id": "emergency-f3",
+   "workload": "EmergencyCall f3",
+   "threads": 1,
+   "status": "ok",
+   "exit": 0,
+   "wall_s": 1.0,
+   "peak_rss_kib": 84416,
+   "observed": {
+    "verdict": "success",
+    "distinct": "21255936",
+    "generated": "135871232",
+    "depth": 27
+   },
+   "python_baseline": {
+    "wall_s": 0.8,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "record": "2026-11-21-source-whole-values.json",
+    "path": "f3"
+   }
+  },
+  {
+   "id": "emergency-full",
+   "workload": "EmergencyCall full Init",
+   "threads": 1,
+   "status": "ok",
+   "exit": 0,
+   "wall_s": 94.14,
+   "peak_rss_kib": 899488,
+   "observed": {
+    "verdict": "success",
+    "distinct": "49911672768",
+    "generated": "328063574184",
+    "depth": 44
+   },
+   "python_baseline": {
+    "wall_s": 108.18,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "record": "2026-11-21-source-whole-values.json",
+    "path": "full"
+   }
+  },
+  {
+   "id": "emergency-local-1",
+   "workload": "EmergencyCall, one extra local emergency number",
+   "threads": 1,
+   "status": "ok",
+   "exit": 0,
+   "wall_s": 337.97,
+   "peak_rss_kib": 1284280,
+   "observed": {
+    "verdict": "success",
+    "distinct": "193953806512",
+    "generated": "1460900160048",
+    "depth": 44
+   },
+   "python_baseline": {
+    "wall_s": 333.94,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "record": "2026-11-21-emergencycall-growth.json",
+    "path": "variants.local-1.full"
+   }
+  },
+  {
+   "id": "emergency-ordinary-1",
+   "workload": "EmergencyCall, one extra ordinary number",
+   "threads": 1,
+   "status": "ok",
+   "exit": 0,
+   "wall_s": 246.71,
+   "peak_rss_kib": 1305580,
+   "observed": {
+    "verdict": "success",
+    "distinct": "169479392600",
+    "generated": "1273101338520",
+    "depth": 44
+   },
+   "python_baseline": {
+    "wall_s": 261.94,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "record": "2026-11-21-source-whole-growth.json",
+    "path": "rows[0]"
+   }
+  },
+  {
+   "id": "emergency-local-2",
+   "workload": "EmergencyCall, two extra local emergency numbers",
+   "threads": 1,
+   "status": "ok",
+   "exit": 0,
+   "wall_s": 644.11,
+   "peak_rss_kib": 1432452,
+   "observed": {
+    "verdict": "success",
+    "distinct": "570694082176",
+    "generated": "4847988282736",
+    "depth": 44
+   },
+   "python_baseline": {
+    "wall_s": 683.73,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "record": "2026-11-21-source-whole-growth.json",
+    "path": "rows[1]"
+   }
+  },
+  {
+   "id": "ewd998-3",
+   "workload": "EWD998 ring, 3 nodes, invariants and both temporal properties",
+   "threads": 1,
+   "status": "ok",
+   "exit": 0,
+   "wall_s": 2.21,
+   "peak_rss_kib": 112920,
+   "observed": {
+    "initial": 192,
+    "distinct": "1520618",
+    "generated": "11238019",
+    "depth": 59,
+    "left_on_queue": 0,
+    "constraint_excluded_witnesses": 1607014,
+    "terminated": 8771,
+    "detected": 55,
+    "max_system_steps": 7,
+    "progress_paths_leaving_constraint": 0
+   },
+   "python_baseline": {
+    "wall_s": 2.74,
+    "host": "r7i.4xlarge",
+    "threads": 1,
+    "record": "2026-11-21-ewd998-fair-ring.json",
+    "path": "five_node_extension.runs[1]"
+   }
+  },
+  {
+   "id": "ewd998-4",
+   "workload": "EWD998 ring, 4 nodes, invariants and both temporal properties",
+   "threads": 1,
+   "status": "ok",
+   "exit": 0,
+   "wall_s": 101.7,
+   "peak_rss_kib": 1206704,
+   "observed": {
+    "initial": 1024,
+    "distinct": "248006200",
+    "generated": "2696907118",
+    "depth": 104,
+    "left_on_queue": 0,
+    "constraint_excluded_witnesses": 530283897,
+    "terminated": 315186,
+    "detected": 455,
+    "max_system_steps": 10,
+    "progress_paths_leaving_constraint": 0
+   },
+   "python_baseline": {
+    "wall_s": 143.5,
+    "host": "r7i.4xlarge",
+    "threads": 1,
+    "record": "2026-11-21-ewd998-fair-ring.json",
+    "path": "five_node_extension.runs[2]"
+   }
+  },
+  {
+   "id": "emergency-local-3",
+   "workload": "EmergencyCall, three extra local emergency numbers",
+   "threads": 1,
+   "status": "ok",
+   "exit": 0,
+   "wall_s": 1203.46,
+   "peak_rss_kib": 2541244,
+   "observed": {
+    "verdict": "success",
+    "distinct": "1400862255552",
+    "generated": "13256352435648",
+    "depth": 44
+   },
+   "python_baseline": {
+    "wall_s": 1262.7,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "record": "2026-11-21-source-whole-growth.json",
+    "path": "rows[2]"
+   }
+  },
+  {
+   "id": "kvs-3tx-5",
+   "workload": "KVS Large grown to 5 keys (3 transactions)",
+   "threads": 1,
+   "status": "ok",
+   "exit": 0,
+   "wall_s": 1108.95,
+   "peak_rss_kib": 645872,
+   "observed": {
+    "verdict": "success",
+    "distinct": "571514403867075",
+    "generated": "19613909230737652",
+    "depth": 44
+   },
+   "python_baseline": {
+    "wall_s": 1431.39,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "source_image_selection.product_host.five_keys_three_transactions"
+   }
+  },
+  {
+   "id": "tcommit-256",
+   "workload": "TCommit, 256 managers",
+   "threads": 1,
+   "status": "ok",
+   "exit": 0,
+   "wall_s": 3148.8,
+   "peak_rss_kib": 595364,
+   "observed": {
+    "verdict": "success",
+    "distinct": "139008452377144732764939786789661303114218850924321227228921019853607057638454343794271753819750173561269249548462029075456",
+    "generated": "35586163808549051587824585418153293597240025821804846748227308068306320674332259806115010940654052234634357131393398849405185",
+    "depth": 513
+   },
+   "python_baseline": {
+    "wall_s": 4543.95,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "record": "2026-11-21-wide-source-induction.json",
+    "path": "full_original_256_extended.observed"
+   }
+  }
+ ]
+}
