@@ -9,6 +9,10 @@ fail-fast = false
 # minutes on the 2-vCPU hosted runner), and tests of every crate.
 # To run the excluded tests on their own:
 #   cargo nextest run --workspace --profile ci --ignore-default-filter
+# Hosted-minute budget (docs/developer/ci.md, 2026-12-09): the filter also leaves out
+# the slowest tests of features frozen through v0.3 (distributed workers, checkpoint
+# recovery) and the whole-worker-range sweeps, about 560 of 2,920 test-seconds; the
+# fast refusal tests of those binaries stay.
 [profile.ci]
 fail-fast = false
 failure-output = "immediate-final"
@@ -37,5 +41,31 @@ not (
     | (binary_id(dive-store::state_fingerprint) & test(=fingerprint_and_exact_membership_agree_on_a_large_sample))
     | (binary_id(dive-cli::ordinary_final) & test(=default_schedule_stops_at_the_first_due_level))
     | (binary_id(dive-cli::distributed) & test(=four_process_workers_match_local_results_deterministically_across_verdicts))
+    | (binary_id(dive-cli::distributed) & (
+        test(=two_process_workers_match_local_safety_in_both_profiles_and_stores)
+        | test(=endpoints_that_never_answer_or_stall_hit_the_deadline_by_name)
+        | test(=a_later_lost_process_result_cannot_replace_an_earlier_valid_model_error)
+        | test(=a_worker_that_exits_mid_run_is_retried_elsewhere_or_the_run_fails_by_name)
+        | test(=keys_must_be_present_exact_and_shared)
+        | test(=a_unit_longer_than_the_worker_deadline_is_reported_by_the_worker)
+    ))
+    | (binary_id(dive-api::distributed) & (
+        test(=rust_consumers_use_two_processes_with_exact_words_and_owned_construction_history)
+        | test(=owned_alias_receiver_and_normalization_demand_cross_actual_worker_processes)
+        | test(=a_worker_process_restarts_and_uncommitted_units_continue_at_the_same_epoch)
+        | test(=identity_key_and_unsupported_combinations_refuse_before_search_and_caps_never_hold)
+        | test(=per_unit_successor_admission_does_not_cap_ordinary_local_checking)
+    ))
+    | (binary_id(dive-api::core_checkpoint) & (
+        test(=transformed_spilled_and_disk_recovery_preserves_actual_words)
+        | test(=malformed_archive_identity_no_replace_and_storage_failures_never_certify)
+        | test(=pause_fresh_owner_resume_matches_uninterrupted)
+    ))
+    | (binary_id(dive-api::core_parallel) & (
+        test(=every_worker_count_gives_the_one_worker_result)
+    ))
+    | (binary_id(dive-api::core_compat) & (
+        test(=parallel_compat_runs_give_the_one_worker_result)
+    ))
 )
 """
