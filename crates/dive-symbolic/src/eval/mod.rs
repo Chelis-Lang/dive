@@ -1,0 +1,127 @@
+//! The evaluator: one arm per expression tag.
+//!
+//! [`eval`] is Python's `self.eval`: it asks the dialect, then dispatches in
+//! [`base`], which is `SourceModel.eval`. The arms keep the Python order
+//! where two tests can both match: a standard-operator application comes
+//! before a user call, and a definition the configuration overrides is read
+//! as a value inside [`core::def`].
+//!
+//! This file is complete. Each arm calls a function in the file of the slice
+//! that ports that tag, so slices never edit the dispatch:
+//!
+//! | File | Tags |
+//! |---|---|
+//! | [`core`] | `Bool` `Num` `Str` `Var` `Local` `Const` `Def` `Apply` `FcnSet` `FcnCons` `FcnApply` `SetEnum` `Except` `ExceptAt` `Junction` `Not` `Implies` `If` `Builtin` `Quant` |
+//! | [`numeric`] | `Apply` of a standard operator |
+//! | [`records`] | `Record` `RecordSet` `RecordSelect` |
+//! | [`comprehension`] | `Let` `SetFilter` `SetMap` |
+//! | [`pair_exclusion`] | the pair-exclusion shortcut of `Quant` |
+//!
+//! Any other tag is refused as `IR expression <tag>`, as in Python.
+
+use dive_ir::{Expr, ExprId, Ir, Node, OpRef};
+
+use crate::error::Error;
+use crate::model::{Assigned, Cx, Env};
+use crate::value::Value;
+
+pub mod comprehension;
+pub mod core;
+pub mod numeric;
+pub mod pair_exclusion;
+pub mod records;
+
+/// The node of `expr`.
+///
+/// # Errors
+///
+/// [`Error::Bug`] when the document names an expression its specification
+/// does not have.
+pub fn node(ir: &Ir, expr: ExprId) -> Result<&Node, Error> {
+    ir.nodes().get(expr.index()).ok_or_else(|| {
+        Error::Bug(format!(
+            "expression {} is outside the specification",
+            expr.0
+        ))
+    })
+}
+
+/// The value of `expr` under `env`, with `assigned` holding the state
+/// variables assigned so far on this branch.
+///
+/// # Errors
+///
+/// A refusal of the expression, a stop, or a nesting deeper than the
+/// session's depth limit.
+pub fn eval(cx: &mut Cx<'_>, expr: ExprId, env: &Env, assigned: &Assigned) -> Result<Value, Error> {
+    cx.nested(|cx| {
+        let dialect = cx.dialect;
+        match dialect.eval(cx, expr, env, assigned)? {
+            Some(value) => Ok(value),
+            None => base(cx, expr, env, assigned),
+        }
+    })
+}
+
+/// The base evaluator, without the dialect's override of this expression:
+/// Python's `super().eval`. Subexpressions still go through [`eval`].
+///
+/// # Errors
+///
+/// A refusal of the expression or a stop.
+pub fn base(cx: &mut Cx<'_>, expr: ExprId, env: &Env, assigned: &Assigned) -> Result<Value, Error> {
+    let ir = cx.ir;
+    match &node(ir, expr)?.expr {
+        Expr::Let { defs, body } => comprehension::let_in(cx, defs, *body, env, assigned),
+        Expr::SetFilter { bound, pred } => {
+            comprehension::set_filter(cx, bound, *pred, env, assigned)
+        }
+        Expr::SetMap {
+            expr: element,
+            bounds,
+        } => comprehension::set_map(cx, *element, bounds, env, assigned),
+        Expr::Num(text) => core::num(cx, text),
+        Expr::Apply {
+            callee: OpRef::Std(op),
+            args,
+        } => numeric::apply_std(cx, *op, args, env, assigned),
+        Expr::Str(text) => core::string(cx, text),
+        Expr::Bool(flag) => core::boolean(cx, *flag),
+        Expr::Var { var, primed } => core::var(cx, *var, *primed, assigned),
+        Expr::Local(local) => core::local(cx, *local, env),
+        Expr::Const(constant) => core::constant(cx, *constant),
+        Expr::Def(def) => core::def(cx, *def, env, assigned),
+        Expr::Apply { callee, args } => core::apply(cx, callee, args, env, assigned),
+        Expr::Record(fields) => records::record(cx, fields, env, assigned),
+        Expr::RecordSet(fields) => records::record_set(cx, fields, env, assigned),
+        Expr::RecordSelect { record, field } => {
+            records::record_select(cx, *record, field, env, assigned)
+        }
+        Expr::FcnSet { domain, range } => core::fcn_set(cx, *domain, *range, env, assigned),
+        Expr::FcnCons { bounds, body } => core::fcn_cons(cx, bounds, *body, env, assigned),
+        Expr::Quant { kind, bounds, body } => {
+            if !cx.model.reading_init
+                && cx.dialect.pair_exclusion()
+                && let Some(excluded) =
+                    pair_exclusion::pair_exclusion(cx, *kind, bounds, *body, env, assigned)?
+            {
+                return Ok(excluded);
+            }
+            core::quant(cx, *kind, bounds, *body, env, assigned)
+        }
+        Expr::FcnApply { fcn, arg } => core::fcn_apply(cx, *fcn, *arg, env, assigned),
+        Expr::SetEnum(items) => core::set_enum(cx, items, env, assigned),
+        Expr::ExceptAt => core::except_at(cx, env),
+        Expr::Except { base, updates } => core::except(cx, *base, updates, env, assigned),
+        Expr::Junction { kind, items, .. } => core::junction(cx, *kind, items, env, assigned),
+        Expr::Not(operand) => core::not(cx, *operand, env, assigned),
+        Expr::Implies(premise, conclusion) => {
+            core::implies(cx, *premise, *conclusion, env, assigned)
+        }
+        Expr::If { cond, then, other } => {
+            core::if_then_else(cx, *cond, *then, *other, env, assigned)
+        }
+        Expr::Builtin { op, args } => core::builtin(cx, *op, args, env, assigned),
+        other => Err(Error::Refusal(format!("IR expression {}", other.tag()))),
+    }
+}

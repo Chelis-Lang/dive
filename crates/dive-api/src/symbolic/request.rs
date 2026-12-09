@@ -1,0 +1,431 @@
+//! The request and outcome types of a symbolic check.
+//!
+//! These types are the contract between the command line, Sail and the
+//! engine. They are fixed by ADR 0168; the slices that port the engine fill
+//! the functions behind them and do not change them.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+/// One module and the configuration to check it with.
+///
+/// ```
+/// use dive_api::symbolic::Revision;
+///
+/// let revision = Revision::new("Spec.tla", "Spec.cfg");
+/// assert_eq!(revision.config.to_str(), Some("Spec.cfg"));
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Revision {
+    /// The TLA+ module.
+    pub module: PathBuf,
+    /// The model configuration.
+    pub config: PathBuf,
+}
+
+impl Revision {
+    /// The revision of `module` under `config`.
+    pub fn new(module: impl Into<PathBuf>, config: impl Into<PathBuf>) -> Self {
+        Self {
+            module: module.into(),
+            config: config.into(),
+        }
+    }
+}
+
+/// The receipt files of a symbolic-path check. Both may be given: the check
+/// verifies one receipt and writes another.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PathReceipt {
+    /// Where to write the receipt of this check (`--write-path-receipt`).
+    pub write: Option<PathBuf>,
+    /// A receipt of an earlier check to verify (`--verify-path-receipt`).
+    pub verify: Option<PathBuf>,
+}
+
+impl PathReceipt {
+    /// These receipt files.
+    #[must_use]
+    pub fn new(write: Option<PathBuf>, verify: Option<PathBuf>) -> Self {
+        Self { write, verify }
+    }
+}
+
+/// The finite strategy of a check (`--strategy`).
+///
+/// The variants with fields are non-exhaustive; build them with the
+/// constructors.
+///
+/// ```
+/// use dive_api::symbolic::Strategy;
+///
+/// assert_eq!(Strategy::auto(1), Strategy::default());
+/// assert!(matches!(Strategy::compiled(4), Strategy::Compiled { workers: 4, .. }));
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Strategy {
+    /// Choose a finite representation, or tell the caller to run Core.
+    #[non_exhaustive]
+    Auto {
+        /// Workers of a compiled search, 1 to 8.
+        workers: u8,
+    },
+    /// The symbolic engine.
+    Symbolic,
+    /// Exact search on population vectors.
+    #[non_exhaustive]
+    Occupancy {
+        /// The most population vectors to reach (`--max-orbits`).
+        max_orbits: Option<u64>,
+    },
+    /// Exact packed search.
+    #[non_exhaustive]
+    Compiled {
+        /// Workers, 1 to 8.
+        workers: u8,
+    },
+    /// Certification of a finite predicate.
+    FiniteInduction,
+    /// Bounded paths and k-induction over one relation.
+    #[non_exhaustive]
+    SymbolicPath {
+        /// The path bounds to answer (`--path-bound`, at least one).
+        bounds: Vec<u32>,
+        /// The length of the k-induction step (`--k-induction`).
+        k_induction: Option<u32>,
+        /// The receipt files.
+        receipt: PathReceipt,
+    },
+}
+
+impl Strategy {
+    /// `auto`, with this many workers for a compiled search.
+    #[must_use]
+    pub fn auto(workers: u8) -> Self {
+        Self::Auto { workers }
+    }
+
+    /// `occupancy`, reaching at most `max_orbits` population vectors.
+    #[must_use]
+    pub fn occupancy(max_orbits: Option<u64>) -> Self {
+        Self::Occupancy { max_orbits }
+    }
+
+    /// `compiled` with this many workers.
+    #[must_use]
+    pub fn compiled(workers: u8) -> Self {
+        Self::Compiled { workers }
+    }
+
+    /// `symbolic-path` over these bounds.
+    #[must_use]
+    pub fn symbolic_path(bounds: Vec<u32>, k_induction: Option<u32>, receipt: PathReceipt) -> Self {
+        Self::SymbolicPath {
+            bounds,
+            k_induction,
+            receipt,
+        }
+    }
+
+    /// The name `--strategy` takes for this strategy.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Auto { .. } => "auto",
+            Self::Symbolic => "symbolic",
+            Self::Occupancy { .. } => "occupancy",
+            Self::Compiled { .. } => "compiled",
+            Self::FiniteInduction => "finite-induction",
+            Self::SymbolicPath { .. } => "symbolic-path",
+        }
+    }
+}
+
+impl Default for Strategy {
+    fn default() -> Self {
+        Self::auto(1)
+    }
+}
+
+/// What a check is asked to establish.
+pub use dive_symbolic::Mode;
+
+/// The resource budget of one check.
+///
+/// ```
+/// use dive_api::symbolic::Budget;
+///
+/// let mut budget = Budget::default();
+/// budget.max_memory = Some(1 << 30);
+/// assert!(budget.time_limit.is_none() && budget.cancel.is_none());
+/// ```
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct Budget {
+    /// Wall time for the whole check, binding and validation included.
+    pub time_limit: Option<Duration>,
+    /// Memory in bytes. The engine turns it into a node budget.
+    pub max_memory: Option<u64>,
+    /// Set to stop the check; it then ends as [`Status::Stopped`].
+    pub cancel: Option<Arc<AtomicBool>>,
+    /// Threads an image may use; zero lets the engine choose.
+    pub image_threads: usize,
+}
+
+/// Where the local proof key comes from. Seals and receipts are made and
+/// trusted only with a key.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ProofKey {
+    /// The file `DIVE_SYMBOLIC_PROOF_KEY` names, when it is set and the file
+    /// qualifies.
+    #[default]
+    FromEnv,
+    /// No key.
+    None,
+    /// This key.
+    Bytes([u8; 32]),
+}
+
+/// Ablation switches of the symbolic engine. They change cost, never a
+/// result.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Ablation {
+    /// Allocate each variable whole, in declaration order.
+    pub order_by_path: bool,
+    /// Compute each action image in one operation.
+    pub single_partition: bool,
+}
+
+/// One symbolic check: `dive check --strategy ...` as a value.
+///
+/// ```
+/// use dive_api::symbolic::{CheckRequest, Mode, Strategy};
+///
+/// let mut request = CheckRequest::new("Spec.tla".into(), "Spec.cfg".into(), Strategy::Symbolic);
+/// request.mode = Mode::ProveInductive;
+/// assert!(request.validate().is_ok());
+///
+/// request.write_predicate = Some("closed.json".into());
+/// let refused = request.validate().err().map(|error| error.to_string());
+/// assert_eq!(
+///     refused.as_deref(),
+///     Some("direct induction and portable predicate checking require separate runs")
+/// );
+/// ```
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct CheckRequest {
+    /// The revisions: the first is the check, the rest are `--recheck`.
+    pub revisions: Vec<Revision>,
+    /// The strategy.
+    pub strategy: Strategy,
+    /// What to establish.
+    pub mode: Mode,
+    /// Whether the caller runs in the TLC profile (`--compat=tlc`). Finite
+    /// induction refuses it.
+    pub compat_tlc: bool,
+    /// The configured invariant that declares the finite layout
+    /// (`--type-invariant`).
+    pub type_invariant: Option<String>,
+    /// Learn the members of wide set fields (`--refine-domains`).
+    pub refine_domains: bool,
+    /// Where to write the closed set of a successful search
+    /// (`--write-predicate`).
+    pub write_predicate: Option<PathBuf>,
+    /// A predicate to check for induction (`--verify-predicate`).
+    pub verify_predicate: Option<PathBuf>,
+    /// Where to write the first counterexample (`--trace`).
+    pub trace: Option<PathBuf>,
+    /// The resource budget.
+    pub budget: Budget,
+    /// The local proof key.
+    pub proof_key: ProofKey,
+    /// Ablation switches.
+    pub ablation: Ablation,
+}
+
+impl CheckRequest {
+    /// A fresh exhaustive check of `module` under `config`.
+    #[must_use]
+    pub fn new(module: PathBuf, config: PathBuf, strategy: Strategy) -> Self {
+        Self {
+            revisions: vec![Revision { module, config }],
+            strategy,
+            mode: Mode::Search,
+            compat_tlc: false,
+            type_invariant: None,
+            refine_domains: false,
+            write_predicate: None,
+            verify_predicate: None,
+            trace: None,
+            budget: Budget::default(),
+            proof_key: ProofKey::default(),
+            ablation: Ablation::default(),
+        }
+    }
+
+    /// Checks the combination of options, with the worker's messages in the
+    /// worker's order ([`usage`](super::usage())). [`check`](super::check())
+    /// calls it first.
+    ///
+    /// # Errors
+    ///
+    /// The first rule the request breaks.
+    pub fn validate(&self) -> Result<(), UsageError> {
+        super::usage::request(self)
+    }
+}
+
+/// The options of an in-memory check ([`check_input`](super::check_input)).
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct CheckOptions {
+    /// What to establish.
+    pub mode: Mode,
+    /// The configured invariant that declares the finite layout.
+    pub type_invariant: Option<String>,
+    /// Learn the members of wide set fields.
+    pub refine_domains: bool,
+    /// The resource budget.
+    pub budget: Budget,
+    /// Ablation switches.
+    pub ablation: Ablation,
+}
+
+/// A source-obligation question: is `candidate` inductive over the layout
+/// `layout`, and does it imply `property`?
+///
+/// ```
+/// use dive_api::symbolic::{ObligationRequest, Revision};
+///
+/// let request = ObligationRequest::new(Revision::new("Spec.tla", "Spec.cfg"));
+/// assert!(request.candidate.is_none() && request.obligation_cache.is_none());
+/// ```
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct ObligationRequest {
+    /// The module and configuration.
+    pub revision: Revision,
+    /// The source operator that declares the layout.
+    pub layout: Option<String>,
+    /// The candidate inductive invariant.
+    pub candidate: Option<String>,
+    /// The property to prove.
+    pub property: Option<String>,
+    /// The directory of the local obligation cache.
+    pub obligation_cache: Option<PathBuf>,
+    /// The local proof key.
+    pub proof_key: ProofKey,
+    /// The resource budget.
+    pub budget: Budget,
+}
+
+impl ObligationRequest {
+    /// The obligations of `revision`, with nothing named yet.
+    #[must_use]
+    pub fn new(revision: Revision) -> Self {
+        Self {
+            revision,
+            layout: None,
+            candidate: None,
+            property: None,
+            obligation_cache: None,
+            proof_key: ProofKey::default(),
+            budget: Budget::default(),
+        }
+    }
+}
+
+/// A request that combines options the checker does not accept together.
+/// The command line reports it as a usage error.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UsageError {
+    message: String,
+}
+
+impl UsageError {
+    pub(super) fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+
+    /// The message.
+    #[must_use]
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+impl std::fmt::Display for UsageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for UsageError {}
+
+/// Why no finite representation could be selected.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unsupported {
+    /// The reason, as a result row reports it.
+    pub reason: String,
+}
+
+impl std::fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
+    }
+}
+
+impl std::error::Error for Unsupported {}
+
+/// The verdict class of a finished check.
+pub use dive_symbolic::Status;
+
+/// How a check ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Outcome {
+    /// The check delivered its rows and ended with this status.
+    Done(Status),
+    /// `auto` found no finite representation. No row was delivered; the
+    /// caller runs Core on the same model.
+    #[non_exhaustive]
+    UseCore {
+        /// Why no finite representation admits the model.
+        reason: String,
+    },
+}
+
+/// The profile a counterexample is replayed in. Each route names its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Replay {
+    /// The TLC profile, seed 0 and fingerprint 0: the symbolic engine,
+    /// compiled, occupancy and symbolic-path.
+    Tlc,
+    /// The default profile: property proof and finite induction.
+    Default,
+    /// The default profile with the seed Core reported: the counterexample
+    /// of `auto`'s Core run.
+    #[non_exhaustive]
+    DefaultSeeded {
+        /// The seed.
+        seed: u64,
+    },
+}
+
+impl Replay {
+    /// The default profile with `seed`.
+    #[must_use]
+    pub fn default_seeded(seed: u64) -> Self {
+        Self::DefaultSeeded { seed }
+    }
+}

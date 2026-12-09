@@ -201,6 +201,7 @@ dependencies = [
  "dive-sim",
  "dive-stdlib",
  "dive-store",
+ "dive-symbolic",
  "dive-syntax",
  "dive-trace",
  "dive-value",
@@ -407,6 +408,22 @@ dependencies = [
  "dive-value",
  "proptest",
  "serde_json",
+]
+
+[[package]]
+name = "dive-symbolic"
+version = "0.2.0"
+dependencies = [
+ "dive-bdd",
+ "dive-ir",
+ "dive-sema",
+ "hmac",
+ "num-bigint",
+ "num-traits",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

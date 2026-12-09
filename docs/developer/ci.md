@@ -134,6 +134,11 @@ CI uses its workspace-local `target`. Keep that directory exclusive to this
 standalone build. Workspace compilation is not its substitute: the validator's
 dependency and feature resolution must succeed without workspace unification.
 
+Both also compile `dive-symbolic` alone with
+`cargo build -p dive-symbolic --locked --target-dir target/standalone-symbolic`,
+for the same reason: the symbolic engine depends only on `dive-bdd` and
+`dive-ir` (ADR 0168).
+
 Repository tasks resolve the Cargo workspace from the invocation directory at
 runtime. Invoking a task outside a Cargo workspace fails instead of falling back
 to the driver's build directory. This selects the source workspace; it does not
