@@ -1,38 +1,65 @@
 //! `LET`, set filters and set maps.
 //!
-//! Slice E3 fills this file. Ported from `scripts/symbolic/engine.py`
-//! (`let_scope` and the `Let`, `SetFilter` and `SetMap` arms of `eval`).
+//! Ported from `scripts/symbolic/engine.py` (`let_scope` and the `Let`,
+//! `SetFilter` and `SetMap` arms of `eval`). Refusals carry the Python
+//! engine's text and come in its order. A binding whose guard is false is
+//! skipped: its predicate or element is never evaluated.
 
-use dive_ir::{Bound, DefId, ExprId};
+use std::rc::Rc;
 
+use dive_ir::{Bound, DefId, DefScope, ExprId};
+
+use crate::bdd::Bdd;
+use crate::dialect::{self, Binder};
 use crate::error::Error;
+use crate::eval;
 use crate::model::{Assigned, Cx, Env};
-use crate::value::Value;
+use crate::ordered::OrderedMap;
+use crate::pyrepr::Key;
+use crate::value::{Enumeration, Members, Value};
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "LET and set comprehensions";
-
-/// The environment extended by the values of `LET` definitions. The
+/// The environment extended by the values of `LET` definitions, each
+/// evaluated in order in the environment the ones before it extended. The
 /// witness walk uses it too.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice E3 lands.
+/// A refusal of a definition with parameters or declared `RECURSIVE`, and
+/// the definitions' refusals.
 pub fn let_scope(
     cx: &mut Cx<'_>,
     defs: &[DefId],
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Env, Error> {
-    let _ = (cx, defs, env, assigned);
-    Err(Error::not_ported(AREA))
+    let ir = cx.ir;
+    let mut local = env.clone();
+    for def in defs {
+        let Some(definition) = ir.defs().get(def.index()) else {
+            return Err(Error::Bug(format!(
+                "definition {} is outside the specification",
+                def.0
+            )));
+        };
+        let slot = match definition.scope {
+            DefScope::LetValue { slot, .. }
+                if definition.params.is_empty() && !definition.recursive =>
+            {
+                slot
+            }
+            _ => return Err(Error::refusal("non-value or recursive LET")),
+        };
+        let value = eval::eval(cx, definition.body, &local, assigned)?;
+        local.locals.insert(slot, value);
+    }
+    Ok(local)
 }
 
 /// `LET defs IN body` (`Let`).
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice E3 lands.
+/// The refusals of [`let_scope`] and of the body.
 pub fn let_in(
     cx: &mut Cx<'_>,
     defs: &[DefId],
@@ -40,15 +67,28 @@ pub fn let_in(
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Value, Error> {
-    let _ = (cx, defs, body, env, assigned);
-    Err(Error::not_ported(AREA))
+    let scope = let_scope(cx, defs, env, assigned)?;
+    eval::eval(cx, body, &scope, assigned)
 }
 
-/// `{x \in S : p}` (`SetFilter`).
+/// The one key of a binding of a single-variable binder.
+fn single(keys: &[Key]) -> Result<&Key, Error> {
+    match keys {
+        [key] => Ok(key),
+        _ => Err(Error::Bug(
+            "a single-variable binder bound several keys".to_owned(),
+        )),
+    }
+}
+
+/// `{x \in S : p}` (`SetFilter`). Each member of `S` keeps its position and
+/// belongs when it belongs to `S` and `p` holds of it; the result's
+/// enumeration is the domain's.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice E3 lands.
+/// A refusal of an unbounded filter, of a domain that is not a set of
+/// scalars, and the binder's, the domain's and the predicate's refusals.
 pub fn set_filter(
     cx: &mut Cx<'_>,
     bound: &Bound,
@@ -56,15 +96,44 @@ pub fn set_filter(
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Value, Error> {
-    let _ = (cx, bound, pred, env, assigned);
-    Err(Error::not_ported(AREA))
+    let Some(domain) = bound.domain else {
+        return Err(Error::refusal("unbounded set filter"));
+    };
+    let domain = dialect::member_domain(cx, domain, env, assigned)?;
+    let Value::Members(members) = &domain else {
+        return Err(Error::refusal("filter over a non-atomic set"));
+    };
+    let enumeration = members.enumeration;
+    let known = [domain.clone()];
+    let binder = Binder {
+        bounds: std::slice::from_ref(bound),
+        multiple: false,
+        known_domains: Some(&known),
+    };
+    let mut items = OrderedMap::new();
+    dialect::bindings(cx, &binder, env, assigned, &mut |cx, keys, active, scope| {
+        if cx.manager.is_false(&active) {
+            return Ok(());
+        }
+        let key = single(keys)?.clone();
+        let holds = eval::eval(cx, pred, scope, assigned)?;
+        let holds = dialect::boolean(cx, &holds)?;
+        let when = cx.manager.and(&active, &holds)?;
+        items.insert(key, when);
+        Ok(())
+    })?;
+    Ok(Value::Members(Rc::new(Members::new(items, enumeration))))
 }
 
-/// `{e : x \in S}` (`SetMap`).
+/// `{e : x \in S}` (`SetMap`). The image collects each alternative of `e`
+/// in the order first produced, under the disjunction of the bindings that
+/// produce it. A mapped set is an explicit enumeration, so it is
+/// [`Enumeration::Reducible`].
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice E3 lands.
+/// A refusal of an element that is not a scalar, and the binder's, the
+/// domain's and the element's refusals.
 pub fn set_map(
     cx: &mut Cx<'_>,
     element: ExprId,
@@ -72,6 +141,33 @@ pub fn set_map(
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Value, Error> {
-    let _ = (cx, element, bounds, env, assigned);
-    Err(Error::not_ported(AREA))
+    let binder = Binder {
+        bounds,
+        multiple: false,
+        known_domains: None,
+    };
+    let mut items: OrderedMap<Key, Bdd> = OrderedMap::new();
+    dialect::bindings(cx, &binder, env, assigned, &mut |cx, _keys, active, scope| {
+        if cx.manager.is_false(&active) {
+            return Ok(());
+        }
+        let value = eval::eval(cx, element, scope, assigned)?;
+        let Value::Atom(atom) = value else {
+            return Err(Error::refusal("set map of compound values"));
+        };
+        for (key, when) in atom.0.iter() {
+            let term = cx.manager.and(&active, when)?;
+            // `result.get(k, false) | term`; `false | term` is `term`.
+            let joined = match items.get(key) {
+                Some(before) => cx.manager.or(before, &term)?,
+                None => term,
+            };
+            items.insert(key.clone(), joined);
+        }
+        Ok(())
+    })?;
+    Ok(Value::Members(Rc::new(Members::new(
+        items,
+        Enumeration::Reducible,
+    ))))
 }
