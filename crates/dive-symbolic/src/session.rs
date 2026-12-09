@@ -70,8 +70,11 @@ pub enum Mode {
 /// let mut options = Options::default();
 /// options.mode = Mode::ProveInductive;
 /// assert!(options.type_invariant.is_none() && !options.refine_domains);
+/// // `Debug` says whether there is a proof key and never prints it.
+/// options.proof_key = Some(vec![7; 32]);
+/// assert!(format!("{options:?}").contains("proof_key: Some(..)"));
 /// ```
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 #[allow(
     clippy::struct_excessive_bools,
@@ -112,6 +115,45 @@ pub struct Options {
     pub proof_key: Option<Vec<u8>>,
     /// Threads an image may use.
     pub image_threads: usize,
+}
+
+impl std::fmt::Debug for Options {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Every field is named, so a new one cannot be left out.
+        let Self {
+            mode,
+            type_invariant,
+            refine_domains,
+            order_by_path,
+            single_partition,
+            verify_predicate,
+            write_predicate,
+            trace_file,
+            retain,
+            keep_refined_layers,
+            proof_key,
+            image_threads,
+        } = self;
+        let key = if proof_key.is_some() {
+            "Some(..)"
+        } else {
+            "None"
+        };
+        f.debug_struct("Options")
+            .field("mode", mode)
+            .field("type_invariant", type_invariant)
+            .field("refine_domains", refine_domains)
+            .field("order_by_path", order_by_path)
+            .field("single_partition", single_partition)
+            .field("verify_predicate", verify_predicate)
+            .field("write_predicate", write_predicate)
+            .field("trace_file", trace_file)
+            .field("retain", retain)
+            .field("keep_refined_layers", keep_refined_layers)
+            .field("proof_key", &format_args!("{key}"))
+            .field("image_threads", image_threads)
+            .finish()
+    }
 }
 
 /// A counterexample candidate of one revision.
@@ -480,6 +522,22 @@ mod tests {
     use crate::error::Error;
     use crate::limits::Limits;
     use crate::report::Status;
+
+    #[test]
+    fn options_do_not_print_their_key() {
+        let mut options = Options::default();
+        assert!(format!("{options:?}").contains("proof_key: None"));
+        options.proof_key = Some(vec![0xa7; 32]);
+        options.image_threads = 3;
+        for shown in [format!("{options:?}"), format!("{options:#?}")] {
+            assert!(shown.contains("proof_key: Some(..)"), "{shown}");
+            assert!(shown.contains("image_threads: 3"), "{shown}");
+            assert!(
+                !shown.contains("167") && !shown.to_lowercase().contains("a7"),
+                "{shown}"
+            );
+        }
+    }
 
     #[test]
     fn a_new_session_has_nothing_to_report() {
