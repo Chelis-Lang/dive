@@ -12,6 +12,10 @@ only (no network, no git) and fails when:
       dependency line and the results page naming the measured release;
   (c) a user-facing file names a feature the release does not ship
       (UNSHIPPED_FEATURES), outside the preview pages in PREVIEW_ALLOWLIST;
+      or, from 0.3.0, names a surface the in-process symbolic engine removed
+      (REMOVED_SYMBOLIC_SURFACES), or the user guide does not document every
+      symbolic strategy (SYMBOLIC_GUIDE). RULES maps each release line to
+      its rule set, so a 0.2.x patch keeps the 0.2 rules;
   (e) the install guide does not name the archive of a release target
       (ARCHIVE_TARGETS);
   (d) with the optional paths: the mesite Dive book pin is not --tag-commit,
@@ -20,7 +24,9 @@ only (no network, no git) and fails when:
       --sail-version. Sail's CHANGELOG section and user-facing files get the
       (a) and (c) checks too, and Sail's current-state pages must not name
       --previous as the dive release Sail links (SAIL_DIVE_VERSION_TABLE).
-      --sail needs no tag commit, so it can run before the Sail tag.
+      --sail needs no tag commit, so it can run before the Sail tag. From
+      0.3.0 the removed symbolic surfaces are also checked in the mesite
+      guides (MESITE_GUIDES) and the website pages (WEBSITE_PAGES).
 
 Usage:
   check-release-docs.py --version X.Y.Z --previous A.B.C [--tag-commit SHA]
@@ -157,6 +163,93 @@ SAIL_ACTION = "action/action.yml"
 MESITE_PINS = "src/data/docs.json"
 WEBSITE_PIN = "apps/cproof-site/src/data/sail-book.json"
 
+# (c, from 0.3.0) dive 0.3 runs the symbolic engine in process on every
+# install route, in pure Rust: no Python worker, no CUDD, no z3 and no
+# separate dive executable for Sail. A surface that still names one of these
+# describes the 0.2 preview. A pattern with a context applies only in a
+# section (the lines under one heading) that is about symbolic checking, so
+# Sail's z3 pages and `witness-recheck --dive` are not findings.
+SYMBOLIC_CONTEXT = re.compile(
+    r"--strategy[ =](?:symbolic-path|symbolic|compiled|occupancy|finite-induction|auto)\b"
+    r"|\bsymbolic-check\b|\bsource-obligations\b|\bdive-symbolic\b|--property-proof\b"
+    r"|\bsymbolic (?:proofs?|checks?|checking|checker|strategy|strategies|worker|engine|paths?)\b"
+    r"|\b(?:finite|named) induction\b",
+    re.I,
+)
+LINUX_ONLY = re.compile(
+    r"(?:\bLinux[- ]only\b|\bonly on Linux\b|\bon Linux\b|\bLinux (?:x86[-_]64|aarch64|archives?|builds?|hosts?)\b"
+    r"|\b(?:supports|requires) (?:64-bit )?Linux\b|\boptional Linux\b)"
+    r"(?!\s*(?:,|and|or|/)\s*(?:macOS|Mac|Windows))"
+)
+
+
+@dataclass(frozen=True)
+class Forbidden:
+    pattern: re.Pattern[str]
+    context: re.Pattern[str] | None = None
+
+
+REMOVED_SYMBOLIC_SURFACES: dict[str, Forbidden] = {
+    "symbolic worker directory": Forbidden(re.compile(r"libexec/dive-symbolic\b")),
+    "pip install dd": Forbidden(re.compile(r"\bpip3?\s+install\b.*\bdd\b|\bdd==\d", re.I)),
+    "CUDD": Forbidden(re.compile(r"\bcudd\b", re.I)),
+    "--dive FILE": Forbidden(re.compile(r"--dive\b(?!-)"), SYMBOLIC_CONTEXT),
+    "z3": Forbidden(re.compile(r"\bz3\b", re.I), SYMBOLIC_CONTEXT),
+    "Linux-only symbolic note": Forbidden(LINUX_ONLY, SYMBOLIC_CONTEXT),
+}
+# A line that says a surface is gone may name it ("no longer needs CUDD").
+REMOVED_NOTE = re.compile(
+    r"\b(?:no longer|removed|replaces?|replaced|instead of|needs no|requires no|without|dropped)\b", re.I
+)
+# Release notes, older CHANGELOG sections and blog posts are history.
+HISTORY_PATH = re.compile(r"(?:^|/)(?:release-notes|blog)/")
+
+# (c, from 0.3.0) The user guide documents every strategy and names each.
+SYMBOLIC_GUIDE = "docs/user/symbolic.md"
+SYMBOLIC_GUIDE_TERMS: dict[str, re.Pattern[str]] = {
+    **{
+        f"--strategy {name}": re.compile(rf"--strategy[ =]{re.escape(name)}(?![\w-])")
+        for name in ("auto", "symbolic", "occupancy", "compiled", "finite-induction", "symbolic-path")
+    },
+    "--property-proof": re.compile(r"--property-proof\b"),
+    "source obligations": re.compile(r"\bsource[_ -]obligations\b"),
+}
+# Pages that must link the guide.
+SYMBOLIC_GUIDE_LINKS = ("docs/user/README.md", "book/src/SUMMARY.md")
+
+# Files outside dive and Sail checked for removed symbolic surfaces.
+MESITE_GUIDES = ("src/content/guides/**/*.md",)
+WEBSITE_PAGES = tuple(
+    f"apps/cproof-site/src/**/*.{suffix}" for suffix in ("md", "mdx", "astro", "ts")
+)
+
+
+# Once the strategies ship, Sail's symbolic-check page documents a released
+# command and is user-facing too.
+SYMBOLIC_USER_PAGES = ("docs/design/symbolic-check.md",)
+
+
+@dataclass(frozen=True)
+class Rules:
+    """What check (c) asks of one release line."""
+
+    unshipped: dict[str, re.Pattern[str]]
+    removed: dict[str, Forbidden]
+    preview_allowlist: frozenset[str]
+    symbolic_guide: bool
+    extra_user_pages: tuple[str, ...] = ()
+
+
+RULES_0_2 = Rules(UNSHIPPED_FEATURES, {}, PREVIEW_ALLOWLIST, symbolic_guide=False)
+RULES_0_3 = Rules({}, REMOVED_SYMBOLIC_SURFACES, frozenset(), symbolic_guide=True, extra_user_pages=SYMBOLIC_USER_PAGES)
+# The first release of each rule set, newest first.
+RULES: tuple[tuple[tuple[int, int, int], Rules], ...] = (((0, 3, 0), RULES_0_3), ((0, 0, 0), RULES_0_2))
+
+
+def rules_for(version: str) -> Rules:
+    key = tuple(int(part) for part in version.split("."))
+    return next(rules for first, rules in RULES if key >= first)
+
 # --- Checks ---------------------------------------------------------------
 
 VERSION = re.compile(r"^\d+\.\d+\.\d+$")
@@ -288,9 +381,11 @@ def check_archive_targets(root: Path) -> list[Finding]:
     ]
 
 
-def user_facing_files(root: Path) -> list[Path]:
+def user_facing_files(
+    root: Path, preview_allowlist: frozenset[str] = PREVIEW_ALLOWLIST, extra: tuple[str, ...] = ()
+) -> list[Path]:
     files: set[Path] = set()
-    for glob in USER_FACING_GLOBS:
+    for glob in (*USER_FACING_GLOBS, *extra):
         files.update(p for p in root.glob(glob) if p.is_file())
     book = root / "book" / "src"
     for page in book.glob("**/*.md") if book.is_dir() else ():
@@ -303,34 +398,90 @@ def user_facing_files(root: Path) -> list[Path]:
     return sorted(
         p
         for p in (f.resolve() for f in files)
-        if p != changelog and rel(p, root) not in PREVIEW_ALLOWLIST
+        if p != changelog and rel(p, root) not in preview_allowlist
     )
 
 
-def scan_unshipped(name: str, numbered: list[tuple[int, str]]) -> list[Finding]:
+def sections(numbered: list[tuple[int, str]]) -> list[str]:
+    """For each line, the text of its section: the lines under one heading."""
+    heading = re.compile(r"^#{1,6}\s")
+    fence = re.compile(r"^\s*(?:```|~~~)")
+    starts, in_fence = [], False
+    for i, (_, line) in enumerate(numbered):
+        if fence.match(line):
+            in_fence = not in_fence
+        elif not in_fence and heading.match(line):
+            starts.append(i)
+    bounds = [0, *starts, len(numbered)]
+    out: list[str] = []
+    for a, b in zip(bounds, bounds[1:]):
+        out += ["\n".join(line for _, line in numbered[a:b])] * (b - a)
+    return out
+
+
+def scan_unshipped(name: str, numbered: list[tuple[int, str]], rules: Rules = RULES_0_2) -> list[Finding]:
     found = []
-    for n, line in numbered:
-        if NOT_SHIPPED_NOTE.search(line):
+    context = sections(numbered) if rules.removed else []
+    for i, (n, line) in enumerate(numbered):
+        if not NOT_SHIPPED_NOTE.search(line):
+            for what, pattern in rules.unshipped.items():
+                if pattern.search(line):
+                    found.append(Finding(name, n, "unshipped feature", f"{what}: {line.strip()[:120]}"))
+        if HISTORY_PATH.search(name) or REMOVED_NOTE.search(line):
             continue
-        for what, pattern in UNSHIPPED_FEATURES.items():
-            if pattern.search(line):
-                found.append(Finding(name, n, "unshipped feature", f"{what}: {line.strip()[:120]}"))
+        for what, rule in rules.removed.items():
+            if rule.pattern.search(line) and (rule.context is None or rule.context.search(context[i])):
+                found.append(Finding(name, n, "removed symbolic surface", f"{what}: {line.strip()[:120]}"))
     return found
 
 
-def check_unshipped(root: Path, version: str, label: str) -> list[Finding]:
+def check_unshipped(root: Path, version: str, label: str, rules: Rules) -> list[Finding]:
+    """(c) on `root`; `version` names its CHANGELOG section, `rules` follow the dive release."""
     found = []
-    for path in user_facing_files(root):
+    for path in user_facing_files(root, rules.preview_allowlist, rules.extra_user_pages):
         lines = read(path).splitlines()
-        found += scan_unshipped(label + rel(path, root), list(enumerate(lines, 1)))
+        found += scan_unshipped(label + rel(path, root), list(enumerate(lines, 1)), rules)
     changelog = root / "CHANGELOG.md"
     if changelog.is_file():
         section = changelog_section(read(changelog), version)
         if section is not None:
             start, body = section
             found += scan_unshipped(
-                f"{label}CHANGELOG.md", [(start + i, line) for i, line in enumerate(body)]
+                f"{label}CHANGELOG.md", [(start + i, line) for i, line in enumerate(body)], rules
             )
+    return found
+
+
+def check_removed_surfaces(root: Path, globs: tuple[str, ...], version: str, label: str) -> list[Finding]:
+    """The removed symbolic surfaces in a site checkout's pages, from 0.3.0."""
+    rules = rules_for(version)
+    if not rules.removed:
+        return []
+    rules = Rules({}, rules.removed, frozenset(), symbolic_guide=False)
+    found = []
+    for path in sorted({p for glob in globs for p in root.glob(glob) if p.is_file()}):
+        lines = read(path).splitlines()
+        found += scan_unshipped(label + rel(path, root), list(enumerate(lines, 1)), rules)
+    return found
+
+
+def check_symbolic_guide(root: Path, version: str) -> list[Finding]:
+    if not rules_for(version).symbolic_guide:
+        return []
+    path = root / SYMBOLIC_GUIDE
+    if not path.is_file():
+        return [Finding(SYMBOLIC_GUIDE, 1, "symbolic docs", "file is missing")]
+    text = read(path)
+    found = [
+        Finding(SYMBOLIC_GUIDE, 1, "symbolic docs", f"does not document {term}")
+        for term, pattern in SYMBOLIC_GUIDE_TERMS.items()
+        if not pattern.search(text)
+    ]
+    guide = Path(SYMBOLIC_GUIDE).name
+    for name in SYMBOLIC_GUIDE_LINKS:
+        page = root / name
+        if page.is_file() and not re.search(rf"\]\((?:[^)\s]*/)?{re.escape(guide)}[)#]", read(page)):
+            found.append(Finding(name, 1, "symbolic docs", f"does not link {guide}"))
     return found
 
 
@@ -454,18 +605,21 @@ def run(args: argparse.Namespace) -> list[Finding]:
     root = Path(args.root)
     found = check_changelog(root, args.version, "")
     found += check_stale_versions(root, args.previous, args.version)
-    found += check_unshipped(root, args.version, "")
+    found += check_unshipped(root, args.version, "", rules_for(args.version))
+    found += check_symbolic_guide(root, args.version)
     found += check_archive_targets(root)
     if args.mesite:
         found += check_mesite(Path(args.mesite), args.tag_commit, args.sail_tag_commit)
+        found += check_removed_surfaces(Path(args.mesite), MESITE_GUIDES, args.version, "mesite/")
     if args.sail:
         sail = Path(args.sail)
         found += check_changelog(sail, args.sail_version, "sail/")
-        found += check_unshipped(sail, args.sail_version, "sail/")
+        found += check_unshipped(sail, args.sail_version, "sail/", rules_for(args.version))
         found += check_sail_versions(sail, args.sail_version)
         found += check_sail_dive_versions(sail, args.previous)
     if args.website:
         found += check_website(Path(args.website), args.sail_tag_commit)
+        found += check_removed_surfaces(Path(args.website), WEBSITE_PAGES, args.version, "website/")
     return found
 
 
