@@ -111,17 +111,23 @@ pub fn set_filter(
         known_domains: Some(&known),
     };
     let mut items = OrderedMap::new();
-    dialect::bindings(cx, &binder, env, assigned, &mut |cx, keys, active, scope| {
-        if cx.manager.is_false(&active) {
-            return Ok(());
-        }
-        let key = single(keys)?.clone();
-        let holds = eval::eval(cx, pred, scope, assigned)?;
-        let holds = dialect::boolean(cx, &holds)?;
-        let when = cx.manager.and(&active, &holds)?;
-        items.insert(key, when);
-        Ok(())
-    })?;
+    dialect::bindings(
+        cx,
+        &binder,
+        env,
+        assigned,
+        &mut |cx, keys, active, scope| {
+            if cx.manager.is_false(&active) {
+                return Ok(());
+            }
+            let key = single(keys)?.clone();
+            let holds = eval::eval(cx, pred, scope, assigned)?;
+            let holds = dialect::boolean(cx, &holds)?;
+            let when = cx.manager.and(&active, &holds)?;
+            items.insert(key, when);
+            Ok(())
+        },
+    )?;
     Ok(Value::Members(Rc::new(Members::new(items, enumeration))))
 }
 
@@ -147,25 +153,31 @@ pub fn set_map(
         known_domains: None,
     };
     let mut items: OrderedMap<Key, Bdd> = OrderedMap::new();
-    dialect::bindings(cx, &binder, env, assigned, &mut |cx, _keys, active, scope| {
-        if cx.manager.is_false(&active) {
-            return Ok(());
-        }
-        let value = eval::eval(cx, element, scope, assigned)?;
-        let Value::Atom(atom) = value else {
-            return Err(Error::refusal("set map of compound values"));
-        };
-        for (key, when) in atom.0.iter() {
-            let term = cx.manager.and(&active, when)?;
-            // `result.get(k, false) | term`; `false | term` is `term`.
-            let joined = match items.get(key) {
-                Some(before) => cx.manager.or(before, &term)?,
-                None => term,
+    dialect::bindings(
+        cx,
+        &binder,
+        env,
+        assigned,
+        &mut |cx, _keys, active, scope| {
+            if cx.manager.is_false(&active) {
+                return Ok(());
+            }
+            let value = eval::eval(cx, element, scope, assigned)?;
+            let Value::Atom(atom) = value else {
+                return Err(Error::refusal("set map of compound values"));
             };
-            items.insert(key.clone(), joined);
-        }
-        Ok(())
-    })?;
+            for (key, when) in atom.0.iter() {
+                let term = cx.manager.and(&active, when)?;
+                // `result.get(k, false) | term`; `false | term` is `term`.
+                let joined = match items.get(key) {
+                    Some(before) => cx.manager.or(before, &term)?,
+                    None => term,
+                };
+                items.insert(key.clone(), joined);
+            }
+            Ok(())
+        },
+    )?;
     Ok(Value::Members(Rc::new(Members::new(
         items,
         Enumeration::Reducible,

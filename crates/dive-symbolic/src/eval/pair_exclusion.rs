@@ -56,13 +56,7 @@ pub fn indexed_literal_test(cx: &Cx<'_>, term: ExprId) -> Result<Option<(Slot, V
         }
         let target = &eval::node(ir, *fcn)?.expr;
         let index = &eval::node(ir, *arg)?.expr;
-        if let (
-            Expr::Var {
-                var,
-                primed: false,
-            },
-            Expr::Local(local),
-        ) = (target, index)
+        if let (Expr::Var { var, primed: false }, Expr::Local(local)) = (target, index)
             && local.up == 0
         {
             return Ok(Some((local.slot, *var)));
@@ -71,12 +65,13 @@ pub fn indexed_literal_test(cx: &Cx<'_>, term: ExprId) -> Result<Option<(Slot, V
     Ok(None)
 }
 
-/// The keys of a keyed value: Python's `.keys()` of a `dict` subclass.
-fn keys(value: &Value) -> Option<Vec<&Key>> {
+/// Whether a keyed value has `key`: `key in value.keys()` for Python's
+/// `dict` subclasses. `None` for a value without keys.
+fn has_key(value: &Value, key: &Key) -> Option<bool> {
     match value {
-        Value::Atom(atom) => Some(atom.0.keys().collect()),
-        Value::Members(members) => Some(members.items.keys().collect()),
-        Value::Function(function) => Some(function.0.keys().collect()),
+        Value::Atom(atom) => Some(atom.0.contains_key(key)),
+        Value::Members(members) => Some(members.items.contains_key(key)),
+        Value::Function(function) => Some(function.0.contains_key(key)),
         _ => None,
     }
 }
@@ -87,10 +82,10 @@ fn table_covers(cx: &Cx<'_>, var: VarId, domain: &[&Key]) -> bool {
     let Some(Value::FunctionSpace(space)) = cx.model.types.get(&var) else {
         return false;
     };
-    if !matches!(space.codomain, Value::Members(_)) {
-        return false;
-    }
-    keys(&space.domain).is_some_and(|table| domain.iter().all(|key| table.contains(key)))
+    matches!(space.codomain, Value::Members(_))
+        && domain
+            .iter()
+            .all(|key| has_key(&space.domain, key) == Some(true))
 }
 
 /// The value of the quantifier when it has the pair-exclusion shape, `None`

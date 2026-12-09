@@ -1,0 +1,24 @@
+# Slice E3: LET, set filters and set maps.
+#
+# The Rust bind evaluates the ASSUMEs, reports each, checks the
+# SPECIFICATION and reports it, then stops at the layout (K3).
+
+[[gate]]
+entries = ["assume-let", "assume-filter", "assume-map"]
+through = "spec"
+
+# An ASSUME the bind refuses: the whole stream, which ends in the refusal at
+# `assume`.
+[[gate]]
+entries = [
+    "assume-let-operator",
+    "assume-filter-nonatomic",
+    "assume-filter-tuple",
+    "assume-filter-predicate",
+    "assume-map-compound",
+    "assume-map-boolean",
+    "assume-map-binders",
+    "assume-map-tuple",
+    "assume-map-domain",
+]
+through = "end"
