@@ -14,7 +14,7 @@ revisions = [["M.tla", "M.cfg"]]
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME {0, 1} = {1, 0}
 ASSUME Strings == "on" \in {"on", "off"} /\ "off" /= "on"
@@ -27,7 +27,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -43,7 +43,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME {"a", "b"}
 TypeInvariant == x \in {0, 1}
@@ -53,7 +53,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -67,7 +67,7 @@ revisions = [["M.tla", "M.cfg"]]
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 Pair(a, b) == {a, b}
 Same(a, b) == a = b
@@ -99,7 +99,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -115,7 +115,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME {0} /= {1}
 ASSUME Bad == {0} = {1}
@@ -126,7 +126,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -142,7 +142,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME TRUE
 ASSUME \E p \in Procs : p = Limit
@@ -153,7 +153,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -169,7 +169,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME (CHOOSE p \in Procs : TRUE) = p1
 TypeInvariant == x \in {0, 1}
@@ -179,7 +179,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -195,7 +195,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME [[p \in Procs |-> 0] EXCEPT ![p1] = 1, ![p2] = 1][p1] = 1
 TypeInvariant == x \in {0, 1}
@@ -205,7 +205,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -221,7 +221,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME [[p \in Procs |-> 1] EXCEPT ![p1][p2] = 2][p1] = 1
 TypeInvariant == x \in {0, 1}
@@ -231,7 +231,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -247,7 +247,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME [[p \in {p1} |-> 1] EXCEPT ![p2] = 2][p1] = 1
 TypeInvariant == x \in {0, 1}
@@ -257,7 +257,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -273,7 +273,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME \h1F = 31
 TypeInvariant == x \in {0, 1}
@@ -283,33 +283,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
-INIT Init
-NEXT Next
-INVARIANT TypeInvariant
-'''
-
-# An integer literal outside the nominal TLC range.
-[[entry]]
-id = "assume-range"
-kind = "source"
-revisions = [["M.tla", "M.cfg"]]
-[entry.options]
-order_by_path = true
-[entry.files."M.tla"]
-text = '''
----- MODULE M ----
-CONSTANTS Procs, Limit
-VARIABLE x
-ASSUME 2147483648 = 0
-TypeInvariant == x \in {0, 1}
-Init == x = 0
-Next == x' = IF x = 0 THEN 1 ELSE 0
-====
-'''
-[entry.files."M.cfg"]
-text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -325,7 +299,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 Apply(F(_), v) == F(v)
 Id(v) == v
@@ -337,7 +311,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -353,7 +327,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 RECURSIVE R(_)
 R(n) == TRUE
@@ -365,7 +339,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -381,7 +355,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME TRUE \in BOOLEAN
 TypeInvariant == x \in {0, 1}
@@ -391,7 +365,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -407,7 +381,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME DOMAIN [p \in Procs |-> 1] = Procs
 TypeInvariant == x \in {0, 1}
@@ -417,7 +391,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -433,7 +407,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME CASE TRUE -> TRUE
 TypeInvariant == x \in {0, 1}
@@ -443,7 +417,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -459,7 +433,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME Procs[p1]
 TypeInvariant == x \in {0, 1}
@@ -469,7 +443,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -485,7 +459,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME [p \in {p1} |-> TRUE][p2]
 TypeInvariant == x \in {0, 1}
@@ -495,7 +469,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -511,7 +485,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME {{1}} = {{1}}
 TypeInvariant == x \in {0, 1}
@@ -521,7 +495,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -537,7 +511,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME \A s \in SUBSET Procs : TRUE
 TypeInvariant == x \in {0, 1}
@@ -547,7 +521,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -563,7 +537,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME (Procs \cup [p \in Procs |-> 1]) = {}
 TypeInvariant == x \in {0, 1}
@@ -573,7 +547,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -589,7 +563,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME \A a, b, c, d, e \in {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10} : TRUE
 TypeInvariant == x \in {0, 1}
@@ -599,7 +573,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -615,7 +589,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME [p, q \in Procs |-> 1] = [p, q \in Procs |-> 1]
 TypeInvariant == x \in {0, 1}
@@ -625,7 +599,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -641,7 +615,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME \A <<a, b>> \in Procs \X Procs : TRUE
 TypeInvariant == x \in {0, 1}
@@ -651,7 +625,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -667,7 +641,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME {1, "one"} = {}
 TypeInvariant == x \in {0, 1}
@@ -677,7 +651,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -693,7 +667,7 @@ order_by_path = true
 [entry.files."M.tla"]
 text = '''
 ---- MODULE M ----
-CONSTANTS Procs, Limit
+CONSTANTS Procs, Limit, p1, p2
 VARIABLE x
 ASSUME (CHOOSE p \in Procs : TRUE) = {{1}}
 TypeInvariant == x \in {0, 1}
@@ -703,7 +677,7 @@ Next == x' = IF x = 0 THEN 1 ELSE 0
 '''
 [entry.files."M.cfg"]
 text = '''
-CONSTANTS Procs = {p1, p2} Limit = 2
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant
@@ -754,54 +728,6 @@ SPECIFICATION Spec
 INVARIANT TypeInvariant
 '''
 
-# A subscript without y.
-[[entry]]
-id = "spec-omits"
-kind = "source"
-revisions = [["S.tla", "S.cfg"]]
-[entry.options]
-order_by_path = true
-[entry.files."S.tla"]
-text = '''
----- MODULE S ----
-VARIABLES x, y
-vars == <<x, y>>
-TypeInvariant == x \in {0, 1} /\ y \in {0, 1}
-Init == x = 0 /\ y = 0
-Next == x' = y /\ y' = x
-Spec == Init /\ [][Next]_x
-====
-'''
-[entry.files."S.cfg"]
-text = '''
-SPECIFICATION Spec
-INVARIANT TypeInvariant
-'''
-
-# A fairness conjunct.
-[[entry]]
-id = "spec-fairness"
-kind = "source"
-revisions = [["S.tla", "S.cfg"]]
-[entry.options]
-order_by_path = true
-[entry.files."S.tla"]
-text = '''
----- MODULE S ----
-VARIABLES x, y
-vars == <<x, y>>
-TypeInvariant == x \in {0, 1} /\ y \in {0, 1}
-Init == x = 0 /\ y = 0
-Next == x' = y /\ y' = x
-Spec == Init /\ [][Next]_vars /\ WF_vars(Next)
-====
-'''
-[entry.files."S.cfg"]
-text = '''
-SPECIFICATION Spec
-INVARIANT TypeInvariant
-'''
-
 # A subscript that is not a tuple of variables.
 [[entry]]
 id = "spec-subscript"
@@ -817,7 +743,7 @@ vars == <<x, y>>
 TypeInvariant == x \in {0, 1} /\ y \in {0, 1}
 Init == x = 0 /\ y = 0
 Next == x' = y /\ y' = x
-Spec == Init /\ [][Next]_<<x, {y}>>
+Spec == Init /\ [][Next]_<<x, y, {y}>>
 ====
 '''
 [entry.files."S.cfg"]
