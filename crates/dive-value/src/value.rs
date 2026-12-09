@@ -93,7 +93,7 @@ impl Value {
     /// let set = Value::set(vec![Value::Int(1), Value::TRUE], ctx)?;
     /// assert!(set.is_strict());
     /// assert!(Value::nat(ctx).is_strict());
-    /// # Ok::<(), dive_value::Error>(())
+    /// # Ok::<(), dive_value::ValueError>(())
     /// ```
     #[must_use]
     pub fn is_strict(&self) -> bool {
