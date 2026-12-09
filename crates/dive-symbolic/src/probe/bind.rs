@@ -5,7 +5,7 @@
 //! [`bind::bound`](crate::bind::bound) at the point where the Python probe
 //! (`scripts/symbolic/differential/probe.py`, class `Probed`) emits the
 //! event. The fields of each stage are in the protocol's stage table. An
-//! emitter does nothing when the probe is not [enabled](Probe::enabled).
+//! emitter does nothing when the probe is not [enabled](crate::probe::Probe::enabled).
 //!
 //! The slice that ports the step a stage reports writes its emitter here:
 //! K1 `constants`; K2 `assume` and `spec`; K3 `layout.types`,
@@ -21,7 +21,7 @@ use crate::bdd::{Bdd, Bit};
 use crate::error::Error;
 use crate::model::{Assigned, Bits, Cx, Effect, Parts, Types};
 use crate::partition;
-use crate::probe::{Probe, encode};
+use crate::probe::encode;
 use crate::pyjson::Json;
 use crate::pyrepr;
 use crate::report::Row;

@@ -1,0 +1,730 @@
+# Slice K4: witness enumeration and lowering to bits.
+#
+# The action shapes of test_fragment.py's check_action_guards on Paint. The
+# pinned TLC counts depend on assignment progress and on whether a
+# disjunction is read as a predicate or expanded as an action, so each shape
+# pins the witness order, count and refusal; the comment gives TLC's
+# generated count. The last one is the lazy formal of Forced. Refused shapes
+# set `order_by_path`, which keeps the refusal off the whole-value fallback.
+
+# UNCHANGED <<x, got>> \/ UNCHANGED <<x, got>>  (TLC generated 3)
+[[entry]]
+id = "action-guard-01"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == UNCHANGED <<x, got>> \/ UNCHANGED <<x, got>>
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# (x = A \/ x \in Colors) /\ UNCHANGED <<x, got>>  (TLC generated 3)
+[[entry]]
+id = "action-guard-02"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == (x = A \/ x \in Colors) /\ UNCHANGED <<x, got>>
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# UNCHANGED x /\ ((x = A \/ x \in Colors) /\ UNCHANGED got)  (TLC generated 3)
+[[entry]]
+id = "action-guard-03"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == UNCHANGED x /\ ((x = A \/ x \in Colors) /\ UNCHANGED got)
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# ((x = A \/ x \in Colors) /\ UNCHANGED <<x, got>>) \/ UNCHANGED <<x, got>>  (TLC generated 4)
+[[entry]]
+id = "action-guard-04"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == ((x = A \/ x \in Colors) /\ UNCHANGED <<x, got>>) \/ UNCHANGED <<x, got>>
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# UNCHANGED <<x, got>> /\ (x = A \/ x \in Colors)  (TLC generated 2)
+[[entry]]
+id = "action-guard-05"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == UNCHANGED <<x, got>> /\ (x = A \/ x \in Colors)
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# StateGuard /\ UNCHANGED <<x, got>>  (TLC generated 3)
+[[entry]]
+id = "action-guard-06"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == StateGuard /\ UNCHANGED <<x, got>>
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# ((x = A \/ x \in Colors) = TRUE) /\ UNCHANGED <<x, got>>  (TLC generated 2)
+[[entry]]
+id = "action-guard-07"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == ((x = A \/ x \in Colors) = TRUE) /\ UNCHANGED <<x, got>>
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# \E i \in Colors : UNCHANGED <<x, got>>  (TLC generated 3)
+[[entry]]
+id = "action-guard-08"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == \E i \in Colors : UNCHANGED <<x, got>>
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# UNCHANGED <<x, got>> /\ ((TRUE \/ TRUE) = TRUE)  (TLC generated 2)
+[[entry]]
+id = "action-guard-09"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == UNCHANGED <<x, got>> /\ ((TRUE \/ TRUE) = TRUE)
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# (TRUE \/ TRUE) /\ UNCHANGED <<x, got>>  (TLC generated 3)
+[[entry]]
+id = "action-guard-10"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == (TRUE \/ TRUE) /\ UNCHANGED <<x, got>>
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# (\E i \in Colors : i \in Colors) /\ UNCHANGED <<x, got>>  (TLC generated 3)
+[[entry]]
+id = "action-guard-11"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == (\E i \in Colors : i \in Colors) /\ UNCHANGED <<x, got>>
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# UNCHANGED <<x, got>> /\ (TRUE \/ TRUE)  (TLC generated 2)
+[[entry]]
+id = "action-guard-12"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == UNCHANGED <<x, got>> /\ (TRUE \/ TRUE)
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# UNCHANGED <<x, got>> /\ (\E i \in Colors : i \in Colors)  (TLC generated 2)
+[[entry]]
+id = "action-guard-13"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == UNCHANGED <<x, got>> /\ (\E i \in Colors : i \in Colors)
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# G /\ UNCHANGED <<x, got>>  (TLC generated 2)
+[[entry]]
+id = "action-guard-14"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == G /\ UNCHANGED <<x, got>>
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# ([i \in Colors |-> (TRUE \/ TRUE)])[A] /\ UNCHANGED <<x, got>>  (TLC generated 3)
+[[entry]]
+id = "action-guard-15"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == ([i \in Colors |-> (TRUE \/ TRUE)])[A] /\ UNCHANGED <<x, got>>
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Identity((TRUE \/ TRUE)) /\ UNCHANGED <<x, got>>  (TLC generated 3)
+[[entry]]
+id = "action-guard-16"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == Identity((TRUE \/ TRUE)) /\ UNCHANGED <<x, got>>
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Twice((x=x \/ x=x)) /\ UNCHANGED <<x, got>>  (TLC generated 5)
+[[entry]]
+id = "action-guard-17"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == Twice((x=x \/ x=x)) /\ UNCHANGED <<x, got>>
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# (IF x=x THEN (TRUE \/ TRUE) ELSE FALSE) /\ UNCHANGED <<x, got>>  (TLC generated 3)
+[[entry]]
+id = "action-guard-18"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == (IF x=x THEN (TRUE \/ TRUE) ELSE FALSE) /\ UNCHANGED <<x, got>>
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# (x=x => (TRUE \/ TRUE)) /\ UNCHANGED <<x, got>>  (TLC generated 3)
+[[entry]]
+id = "action-guard-19"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == (x=x => (TRUE \/ TRUE)) /\ UNCHANGED <<x, got>>
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# (\A i \in Colors : (TRUE \/ TRUE)) /\ UNCHANGED <<x, got>>  (TLC generated 5)
+[[entry]]
+id = "action-guard-20"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == (\A i \in Colors : (TRUE \/ TRUE)) /\ UNCHANGED <<x, got>>
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# UNCHANGED x /\ (TRUE \/ TRUE) /\ UNCHANGED got  (TLC generated 3)
+[[entry]]
+id = "action-guard-21"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == UNCHANGED x /\ (TRUE \/ TRUE) /\ UNCHANGED got
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# UNCHANGED x /\ UNCHANGED got /\ (TRUE \/ TRUE)  (TLC generated 2)
+[[entry]]
+id = "action-guard-22"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == UNCHANGED x /\ UNCHANGED got /\ (TRUE \/ TRUE)
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Forced((x = A \/ x \in Colors))
+[[entry]]
+id = "action-guard-forced"
+kind = "source"
+revisions = [["Paint.tla", "Paint.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Paint.tla"]
+text = '''
+---- MODULE Paint ----
+CONSTANTS Colors, A, B
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == Forced((x = A \/ x \in Colors))
+====
+'''
+[entry.files."Paint.cfg"]
+text = '''
+CONSTANTS Colors={red,blue} A=red B=blue
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''

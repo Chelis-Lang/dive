@@ -1,0 +1,167 @@
+# Slice K5: the merge of witnesses into actions and their partitions.
+#
+# One refusal-precedence model per bind step from init on: the model for a
+# step fails there and, where it can, at every later step, so the ladder
+# pins which refusal the bind reports first. Steps before init are K2's and
+# K3's. The models set `order_by_path`, which keeps the refusal off the
+# whole-value fallback.
+
+# empty Init
+[[entry]]
+id = "bind-order-init"
+kind = "source"
+revisions = [["Order.tla", "Order.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Order.tla"]
+text = '''
+---- MODULE Order ----
+EXTENDS TLC
+CONSTANTS Procs, Colors, A, B, P1, Other
+VARIABLES x, f
+TypeInvariant == x \in Colors /\ f \in [Procs -> Colors]
+Init == FALSE /\ x = A /\ f = [p \in Procs |-> A]
+Next == x' = Other /\ UNCHANGED f
+Constraint == IF x = A THEN Colors ELSE {A}
+Property == IF x = A THEN Colors ELSE {A}
+Sym == Permutations(Procs)
+====
+'''
+[entry.files."Order.cfg"]
+text = '''
+CONSTANTS Procs={p1,p2} Colors={red,blue} A=red B=blue P1=p1 Other=green
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+INVARIANT Property
+CONSTRAINT Constraint
+SYMMETRY Sym
+'''
+
+# expected a Boolean expression
+[[entry]]
+id = "bind-order-constraint"
+kind = "source"
+revisions = [["Order.tla", "Order.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Order.tla"]
+text = '''
+---- MODULE Order ----
+EXTENDS TLC
+CONSTANTS Procs, Colors, A, B, P1, Other
+VARIABLES x, f
+TypeInvariant == x \in Colors /\ f \in [Procs -> Colors]
+Init == x = A /\ f = [p \in Procs |-> A]
+Next == x' = Other /\ UNCHANGED f
+Constraint == IF x = A THEN Colors ELSE {A}
+Property == IF x = A THEN Colors ELSE {A}
+Sym == Permutations(Procs)
+====
+'''
+[entry.files."Order.cfg"]
+text = '''
+CONSTANTS Procs={p1,p2} Colors={red,blue} A=red B=blue P1=p1 Other=green
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+INVARIANT Property
+CONSTRAINT Constraint
+SYMMETRY Sym
+'''
+
+# expected a Boolean expression
+[[entry]]
+id = "bind-order-property"
+kind = "source"
+revisions = [["Order.tla", "Order.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Order.tla"]
+text = '''
+---- MODULE Order ----
+EXTENDS TLC
+CONSTANTS Procs, Colors, A, B, P1, Other
+VARIABLES x, f
+TypeInvariant == x \in Colors /\ f \in [Procs -> Colors]
+Init == x = A /\ f = [p \in Procs |-> A]
+Next == x' = Other /\ UNCHANGED f
+Constraint == x = x
+Property == IF x = A THEN Colors ELSE {A}
+Sym == Permutations(Procs)
+====
+'''
+[entry.files."Order.cfg"]
+text = '''
+CONSTANTS Procs={p1,p2} Colors={red,blue} A=red B=blue P1=p1 Other=green
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+INVARIANT Property
+CONSTRAINT Constraint
+SYMMETRY Sym
+'''
+
+# scalar assignment outside finite layout
+[[entry]]
+id = "bind-order-witness"
+kind = "source"
+revisions = [["Order.tla", "Order.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Order.tla"]
+text = '''
+---- MODULE Order ----
+EXTENDS TLC
+CONSTANTS Procs, Colors, A, B, P1, Other
+VARIABLES x, f
+TypeInvariant == x \in Colors /\ f \in [Procs -> Colors]
+Init == x = A /\ f = [p \in Procs |-> A]
+Next == x' = Other /\ UNCHANGED f
+Constraint == x = x
+Property == x = x
+Sym == Permutations(Procs)
+====
+'''
+[entry.files."Order.cfg"]
+text = '''
+CONSTANTS Procs={p1,p2} Colors={red,blue} A=red B=blue P1=p1 Other=green
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+INVARIANT Property
+CONSTRAINT Constraint
+SYMMETRY Sym
+'''
+
+# asymmetric action witnesses
+[[entry]]
+id = "bind-order-equivariance"
+kind = "source"
+revisions = [["Order.tla", "Order.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Order.tla"]
+text = '''
+---- MODULE Order ----
+EXTENDS TLC
+CONSTANTS Procs, Colors, A, B, P1, Other
+VARIABLES x, f
+TypeInvariant == x \in Colors /\ f \in [Procs -> Colors]
+Init == x = A /\ f = [p \in Procs |-> A]
+Next == f' = [f EXCEPT ![P1] = B] /\ UNCHANGED x
+Constraint == x = x
+Property == x = x
+Sym == Permutations(Procs)
+====
+'''
+[entry.files."Order.cfg"]
+text = '''
+CONSTANTS Procs={p1,p2} Colors={red,blue} A=red B=blue P1=p1 Other=green
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+INVARIANT Property
+CONSTRAINT Constraint
+SYMMETRY Sym
+'''

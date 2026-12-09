@@ -1,0 +1,588 @@
+//! Witness enumeration and lowering to bits.
+//!
+//! The differential ladder compares `init`, `constraint`, `property[i]` and
+//! `witness[i]` with the Python engine on the corpus
+//! (`scripts/symbolic/differential/corpus/K4.toml` holds the action shapes
+//! of `test_fragment.py`'s `check_action_guards`). These tests pin the
+//! generated counts TLC reports for those shapes and every refusal of the
+//! ported range (`engine.py` `branches`, `initial_choices`,
+//! `action_alternatives`, `encode`, `layout_escape`, `build_initial`, and
+//! the `empty Init` and witness-limit checks of `SourceModel.__init__`),
+//! including the ones no exporter can reach, through a dialect that feeds
+//! the walk what the base evaluator never produces.
+
+use std::any::Any;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use dive_ir::{ExprId, Ir};
+use dive_symbolic::allocate::{Plan, TableOrder};
+use dive_symbolic::bdd::{Bit, Manager};
+use dive_symbolic::bind::{self, Request};
+use dive_symbolic::branches::{self, Call};
+use dive_symbolic::dialect::{Base, Dialect, EmitBranch};
+use dive_symbolic::input::{Constant, InputFormat, NamedExpr, SymbolicInput};
+use dive_symbolic::model::{Assigned, Bits, Bound, Cx, Model};
+use dive_symbolic::probe::{Probe, Silent};
+use dive_symbolic::pyjson::Json;
+use dive_symbolic::pyrepr::Key;
+use dive_symbolic::report::Row;
+use dive_symbolic::value::{Atom, Enumeration, Members, Value};
+use dive_symbolic::{Error, Limits};
+use serde_json::json;
+
+type Outcome<T> = Result<T, String>;
+
+#[allow(clippy::needless_pass_by_value, reason = "the argument of map_err")]
+fn text(error: Error) -> String {
+    format!("{error:?}")
+}
+
+fn lower(source: &str) -> Outcome<Arc<Ir>> {
+    let module = source
+        .split_whitespace()
+        .nth(2)
+        .ok_or("a module without a name")?;
+    let analysis = dive_sema::analyze_source(
+        &format!("{module}.tla"),
+        source,
+        &dive_sema::Options::default(),
+    );
+    Ok(Arc::new(
+        dive_ir::lower(&analysis).map_err(|error| format!("{error:?}"))?,
+    ))
+}
+
+fn body(ir: &Ir, name: &str) -> Outcome<ExprId> {
+    ir.root_def(name)
+        .map(|def| ir.def(def).body)
+        .ok_or_else(|| format!("no {name}"))
+}
+
+/// A document of `source` with `TypeInvariant` as its one invariant and
+/// `constants` in declaration order.
+fn document(source: &str, constants: &[serde_json::Value]) -> Outcome<SymbolicInput> {
+    let ir = lower(source)?;
+    Ok(SymbolicInput {
+        assumptions: Vec::new(),
+        check_deadlock: true,
+        constants: constants.iter().cloned().map(Constant::Value).collect(),
+        constraints: Vec::new(),
+        explicit_deadlock: false,
+        format: InputFormat::Safety,
+        init: body(&ir, "Init")?,
+        invariants: vec![NamedExpr {
+            name: "TypeInvariant".to_owned(),
+            expr: body(&ir, "TypeInvariant")?,
+        }],
+        next: body(&ir, "Next")?,
+        overrides: BTreeMap::new(),
+        specification: None,
+        step_properties: None,
+        symmetry: None,
+        ir,
+    })
+}
+
+fn model(name: &str) -> serde_json::Value {
+    json!({ "model": name })
+}
+
+fn models(names: &[&str]) -> serde_json::Value {
+    json!({ "set": names.iter().map(|name| model(name)).collect::<Vec<_>>() })
+}
+
+/// The constants of [`PAINT`] and [`PAINT_OTHER`]: `Colors = {red, blue}`,
+/// `A = red`, `B = blue` (and `Other = green`).
+fn paint_constants() -> Vec<serde_json::Value> {
+    vec![
+        models(&["red", "blue"]),
+        model("red"),
+        model("blue"),
+        model("green"),
+    ]
+}
+
+/// Records the stage events of a bind.
+#[derive(Default)]
+struct Record {
+    events: Vec<(&'static str, Row)>,
+}
+
+impl Probe for Record {
+    fn enabled(&self) -> bool {
+        true
+    }
+
+    fn event(&mut self, stage: &'static str, fields: &Row) {
+        self.events.push((stage, fields.clone()));
+    }
+}
+
+/// Binds `doc` as a source model under a search plan.
+fn bind_with(doc: &SymbolicInput, probe: &mut dyn Probe) -> Result<Bound, Error> {
+    let limits = Limits::default();
+    let mut manager = Manager::new(&limits)?;
+    let request = Request {
+        input: doc,
+        type_invariant: Some("TypeInvariant"),
+        order_by_path: false,
+        single_partition: false,
+        learned: None,
+        direct_induction: false,
+    };
+    bind::step(&mut manager, &request, &limits, probe)
+}
+
+/// The refusal reason of binding `source`.
+fn refusal(source: &str) -> Outcome<String> {
+    let doc = document(source, &paint_constants())?;
+    match bind_with(&doc, &mut Silent) {
+        Err(Error::Refusal(reason)) => Ok(reason),
+        Err(other) => Err(format!("expected a refusal, got {other:?}")),
+        Ok(_) => Err("expected a refusal, the model bound".to_owned()),
+    }
+}
+
+/// The Paint module of `check_action_guards` with `Next == ACTION`.
+const PAINT: &str = r"---- MODULE Paint ----
+CONSTANTS Colors, A, B, Other
+VARIABLES x, got
+TypeInvariant == x \in Colors /\ got \subseteq Colors
+Init == x = A /\ got = {}
+G == TRUE \/ TRUE
+StateGuard == x = x \/ x = x
+Identity(p) == p
+Forced(p) == /\ p = TRUE
+             /\ p
+             /\ UNCHANGED <<x, got>>
+Twice(p) == p /\ p
+Next == ACTION
+====
+";
+
+fn paint(action: &str) -> String {
+    PAINT.replace("ACTION", action)
+}
+
+const KEEP: &str = r"UNCHANGED <<x, got>>";
+const GUARD: &str = r"(TRUE \/ TRUE)";
+const STATE_GUARD: &str = r"(x = A \/ x \in Colors)";
+const SOME: &str = r"(\E i \in Colors : i \in Colors)";
+
+/// The action shapes of `check_action_guards` with the generated count the
+/// pinned TLC reports, or none where the symbolic engine refuses.
+fn shapes() -> Vec<(String, Option<u32>)> {
+    vec![
+        (format!(r"{KEEP} \/ {KEEP}"), Some(3)),
+        (format!(r"{STATE_GUARD} /\ {KEEP}"), Some(3)),
+        (
+            format!(r"UNCHANGED x /\ ({STATE_GUARD} /\ UNCHANGED got)"),
+            Some(3),
+        ),
+        (format!(r"({STATE_GUARD} /\ {KEEP}) \/ {KEEP}"), Some(4)),
+        (format!(r"{KEEP} /\ {STATE_GUARD}"), None),
+        (format!(r"StateGuard /\ {KEEP}"), None),
+        (format!(r"({STATE_GUARD} = TRUE) /\ {KEEP}"), Some(2)),
+        (format!(r"\E i \in Colors : {KEEP}"), Some(3)),
+        (format!(r"{KEEP} /\ ((TRUE \/ TRUE) = TRUE)"), Some(2)),
+        (format!(r"{GUARD} /\ {KEEP}"), None),
+        (format!(r"{SOME} /\ {KEEP}"), None),
+        (format!(r"{KEEP} /\ {GUARD}"), None),
+        (format!(r"{KEEP} /\ {SOME}"), None),
+        (format!(r"G /\ {KEEP}"), None),
+        (format!(r"([i \in Colors |-> {GUARD}])[A] /\ {KEEP}"), None),
+        (format!(r"Identity({GUARD}) /\ {KEEP}"), None),
+        (format!(r"Twice((x=x \/ x=x)) /\ {KEEP}"), None),
+        (format!(r"(IF x=x THEN {GUARD} ELSE FALSE) /\ {KEEP}"), None),
+        (format!(r"(x=x => {GUARD}) /\ {KEEP}"), None),
+        (format!(r"(\A i \in Colors : {GUARD}) /\ {KEEP}"), None),
+        (format!(r"UNCHANGED x /\ {GUARD} /\ UNCHANGED got"), None),
+        (format!(r"UNCHANGED x /\ UNCHANGED got /\ {GUARD}"), None),
+    ]
+}
+
+/// The witnesses whose guard holds in some state, from the probe.
+fn live_witnesses(record: &Record) -> usize {
+    record
+        .events
+        .iter()
+        .filter(|(stage, fields)| {
+            *stage == "witness" && fields.get("guard") != Some(&Json::from("F"))
+        })
+        .count()
+}
+
+#[test]
+fn action_guard_shapes_have_tlc_generated_counts() -> Outcome<()> {
+    for (action, generated) in shapes() {
+        let doc = document(&paint(&action), &paint_constants())?;
+        let mut record = Record::default();
+        let result = bind_with(&doc, &mut record);
+        match (generated, result) {
+            (Some(generated), Ok(bound)) => {
+                // One initial state, a self-loop: TLC counts the initial
+                // state and every enabled witness.
+                assert_eq!(bound.model.initial_generated, 1_u32.into(), "{action}");
+                let witnesses =
+                    u32::try_from(live_witnesses(&record)).map_err(|e| e.to_string())?;
+                assert_eq!(witnesses + 1, generated, "{action}");
+            }
+            (None, Err(Error::Refusal(reason))) => {
+                assert!(reason.contains("action guard"), "{action}: {reason}");
+            }
+            (expected, other) => {
+                return Err(format!(
+                    "{action}: expected {expected:?}, got {:?}",
+                    other.map(|_| ())
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn refused_action_shapes_name_the_python_reason() -> Outcome<()> {
+    let cases = [
+        (
+            format!(r"{KEEP} /\ {STATE_GUARD}"),
+            "unsupported action guard: overlapping boolean alternatives",
+        ),
+        (
+            format!(r"StateGuard /\ {KEEP}"),
+            "unsupported action guard: overlapping boolean alternatives",
+        ),
+        (
+            format!(r"{GUARD} /\ {KEEP}"),
+            "unsupported action guard: overlapping boolean alternatives",
+        ),
+        (
+            format!(r"{SOME} /\ {KEEP}"),
+            "choice without assignment in action guard",
+        ),
+        (
+            format!(r"([i \in Colors |-> {GUARD}])[A] /\ {KEEP}"),
+            "unsupported action guard: FcnApply",
+        ),
+        (
+            format!(r"(IF x=x THEN {GUARD} ELSE FALSE) /\ {KEEP}"),
+            "unsupported action guard: If",
+        ),
+        (
+            format!(r"(x=x => {GUARD}) /\ {KEEP}"),
+            "unsupported action guard: Implies",
+        ),
+        (
+            format!(r"(\A i \in Colors : {GUARD}) /\ {KEEP}"),
+            "unsupported action guard: Quant",
+        ),
+        (
+            format!(r"Forced({STATE_GUARD})"),
+            "unsupported action guard: Local",
+        ),
+        (
+            format!(r"(x = A \/ (TRUE /\ TRUE)) /\ {KEEP}"),
+            "unsupported action guard: Junction",
+        ),
+    ];
+    for (action, reason) in cases {
+        assert_eq!(refusal(&paint(&action))?, reason, "{action}");
+    }
+    Ok(())
+}
+
+#[test]
+fn walk_refusals() -> Outcome<()> {
+    let cases = [
+        (
+            paint(r"(1 + 1) /\ UNCHANGED <<x, got>>")
+                .replace("CONSTANTS", "EXTENDS Naturals\nCONSTANTS"),
+            "nondeterministic standard action guard",
+        ),
+        (
+            paint(KEEP).replace(
+                "Init == x = A /\\ got = {}",
+                "Init == x = A /\\ got = {} /\\ UNCHANGED x",
+            ),
+            "UNCHANGED in Init",
+        ),
+        (paint(r"UNCHANGED <<x, A>>"), "UNCHANGED of non-variable"),
+        (
+            paint(r"x' = A /\ x' = B /\ UNCHANGED got"),
+            "duplicate assignment x",
+        ),
+        (
+            paint(r"x' = A /\ UNCHANGED <<got, x>>"),
+            "duplicate assignment x",
+        ),
+        (
+            paint(KEEP).replace(
+                "Init == x = A /\\ got = {}",
+                "Init == x = A /\\ x = B /\\ got = {}",
+            ),
+            "duplicate assignment x",
+        ),
+        (
+            paint(r"(\E i \in Colors : x = i) \/ UNCHANGED <<x, got>>"),
+            "choice without assignment in action guard",
+        ),
+        (
+            paint(r"(x = A) \/ UNCHANGED <<x, got>>"),
+            "choice without assignment in action guard",
+        ),
+        (
+            paint(KEEP).replace("got = {}", r"got \in SUBSET Colors"),
+            "Init choice over a non-atomic set",
+        ),
+        (
+            paint(KEEP).replace("Init == x = A", "Init == FALSE /\\ x = A"),
+            "empty Init",
+        ),
+    ];
+    for (source, reason) in cases {
+        assert_eq!(refusal(&source)?, reason, "{source}");
+    }
+    Ok(())
+}
+
+#[test]
+fn init_choices_need_a_certified_enumeration() -> Outcome<()> {
+    // The core evaluator never hands `Init` an uncertified set (the lazy
+    // sets come from records and comprehensions), so the walk's choice
+    // function is called directly.
+    let doc = document(&paint(KEEP), &paint_constants())?;
+    let limits = Limits::default();
+    let mut manager = Manager::new(&limits).map_err(text)?;
+    let mut model = Model::new(doc.clone(), &manager);
+    let mut probe = Silent;
+    let mut cx = Cx::new(
+        &doc.ir,
+        &mut manager,
+        &mut model,
+        &Base,
+        &limits,
+        &mut probe,
+    );
+    let truth = cx.manager.constant(true);
+    let red = Key::Model("red".to_owned());
+    let lazy: Value = Members::new([(red.clone(), truth.clone())], Enumeration::Unproved).into();
+    let unique: Value = Members::new([(red.clone(), truth.clone())], Enumeration::Unique).into();
+    let atom: Value = Atom::from_iter([(red, truth)]).into();
+    let mut offered = 0;
+    let mut count = |_: &mut Cx<'_>, _, _| {
+        offered += 1;
+        Ok(())
+    };
+    let reason = |result: Result<(), Error>| match result {
+        Err(Error::Refusal(reason)) => Ok(reason),
+        other => Err(format!("expected a refusal: {other:?}")),
+    };
+    assert_eq!(
+        reason(branches::initial_choices(&mut cx, &lazy, &mut count))?,
+        "Init membership may enumerate duplicate witnesses in a lazy set"
+    );
+    assert_eq!(
+        reason(branches::initial_choices(&mut cx, &atom, &mut count))?,
+        "Init choice over a non-atomic set"
+    );
+    branches::initial_choices(&mut cx, &unique, &mut count).map_err(text)?;
+    assert_eq!(offered, 1);
+    Ok(())
+}
+
+#[test]
+fn encoding_refusals() -> Outcome<()> {
+    let table = r"---- MODULE Table ----
+CONSTANTS Colors, A, B, Other
+VARIABLES f, x, got
+TypeInvariant == f \in [Colors -> Colors] /\ x \in Colors /\ got \subseteq Colors
+Init == f = [c \in Colors |-> A] /\ x = A /\ got = {}
+Next == ACTION
+====
+";
+    let cases = [
+        (r"x' = A /\ got' = {}", "incomplete state assignment"),
+        (
+            r"f' = [c \in {A} |-> A] /\ UNCHANGED <<x, got>>",
+            "function domain mismatch",
+        ),
+        (
+            r"f' = A /\ UNCHANGED <<x, got>>",
+            "function domain mismatch",
+        ),
+        (r"got' = A /\ UNCHANGED <<f, x>>", "expected a finite set"),
+        (
+            r"got' = {Other} /\ UNCHANGED <<f, x>>",
+            "set assignment outside finite layout",
+        ),
+        (
+            r"x' = Other /\ UNCHANGED <<f, got>>",
+            "scalar assignment outside finite layout",
+        ),
+        (
+            r"x' = {A} /\ UNCHANGED <<f, got>>",
+            "scalar assignment outside finite layout",
+        ),
+        (
+            r"f' = [f EXCEPT ![A] = Other] /\ UNCHANGED <<x, got>>",
+            "scalar assignment outside finite layout",
+        ),
+    ];
+    for (action, reason) in cases {
+        assert_eq!(
+            refusal(&table.replace("ACTION", action))?,
+            reason,
+            "{action}"
+        );
+    }
+    // In Init, a value outside the layout is refused the same way.
+    let init = table
+        .replace("x = A /\\", "x = Other /\\")
+        .replace("ACTION", "UNCHANGED <<f, x, got>>");
+    assert_eq!(refusal(&init)?, "scalar assignment outside finite layout");
+    Ok(())
+}
+
+#[test]
+fn an_unchanged_field_is_not_encoded() -> Outcome<()> {
+    // `x' = x` reuses the layout's own value: the witness changes nothing.
+    // An EXCEPT keeps the untouched entries of the table.
+    let source = r"---- MODULE Keep ----
+CONSTANTS Colors, A, B, Other
+VARIABLES f, x
+TypeInvariant == f \in [Colors -> Colors] /\ x \in Colors
+Init == f = [c \in Colors |-> A] /\ x = A
+Next == f' = [f EXCEPT ![A] = B] /\ x' = x
+====
+";
+    let doc = document(source, &paint_constants())?;
+    let mut record = Record::default();
+    let bound = bind_with(&doc, &mut record).map_err(text)?;
+    let changes: Vec<&Json> = record
+        .events
+        .iter()
+        .filter(|(stage, _)| *stage == "witness")
+        .filter_map(|(_, fields)| fields.get("change"))
+        .collect();
+    assert_eq!(changes.len(), 1);
+    // f[blue] and x keep their bits; only f[red]'s one bit changes.
+    let Json::Array(bits) = changes[0] else {
+        return Err("change is not a list".to_owned());
+    };
+    assert_eq!(bits.len(), 1);
+    assert_eq!(bound.model.width, 3);
+    Ok(())
+}
+
+/// A dialect whose walk emits `witnesses`: the guard is bit 0 when
+/// `symbolic_guard`, and the encoding is a function of bit 0 when
+/// `symbolic_bits`; otherwise both are TRUE and the encoding is empty.
+struct Feeder {
+    init: usize,
+    next: usize,
+    symbolic_guard: bool,
+    symbolic_bits: bool,
+}
+
+impl Dialect for Feeder {
+    fn kind(&self) -> &'static str {
+        "source"
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn branches(
+        &self,
+        cx: &mut Cx<'_>,
+        call: &Call<'_>,
+        emit: &mut EmitBranch<'_>,
+    ) -> Result<bool, Error> {
+        let count = if call.init { self.init } else { self.next };
+        let guard = if call.init && self.symbolic_guard {
+            cx.manager.current(Bit(0))?
+        } else {
+            cx.manager.constant(true)
+        };
+        for _ in 0..count {
+            emit(cx, guard.clone(), &Assigned::new())?;
+        }
+        Ok(true)
+    }
+
+    fn encode(
+        &self,
+        cx: &mut Cx<'_>,
+        _assigned: &Assigned,
+        _guard: Option<&dive_symbolic::bdd::Bdd>,
+    ) -> Result<Option<Bits>, Error> {
+        let mut bits = Bits::new();
+        if self.symbolic_bits {
+            bits.insert(Bit(0), cx.manager.current(Bit(0))?);
+        }
+        Ok(Some(bits))
+    }
+}
+
+/// The refusal of binding a one-variable model with `dialect`.
+fn fed(dialect: Feeder) -> Outcome<String> {
+    let source = r"---- MODULE Fed ----
+VARIABLE x
+TypeInvariant == x \in {TRUE, FALSE}
+Init == x = TRUE
+Next == UNCHANGED x
+====
+";
+    let doc = document(source, &[])?;
+    let limits = Limits::default();
+    let mut manager = Manager::new(&limits).map_err(text)?;
+    let request = Request {
+        input: &doc,
+        type_invariant: Some("TypeInvariant"),
+        order_by_path: false,
+        single_partition: false,
+        learned: None,
+        direct_induction: false,
+    };
+    let plan = Plan {
+        order_by_path: false,
+        table_order: Some(TableOrder::Inner),
+        state_bit_limit: bind::SEARCH_BIT_LIMIT,
+    };
+    match bind::source_model(
+        &mut manager,
+        &request,
+        Box::new(dialect),
+        &plan,
+        &limits,
+        &mut Silent,
+    ) {
+        Err(Error::Refusal(reason)) => Ok(reason),
+        Err(other) => Err(format!("expected a refusal, got {other:?}")),
+        Ok(_) => Err("expected a refusal, the model bound".to_owned()),
+    }
+}
+
+#[test]
+fn initial_and_witness_limits() -> Outcome<()> {
+    let feeder = |init, next, symbolic_guard, symbolic_bits| Feeder {
+        init,
+        next,
+        symbolic_guard,
+        symbolic_bits,
+    };
+    assert_eq!(
+        fed(feeder(100_001, 1, false, false))?,
+        "Init exceeds 100000 expanded witnesses"
+    );
+    assert_eq!(fed(feeder(1, 1, true, false))?, "nonconstant Init guard");
+    assert_eq!(fed(feeder(1, 1, false, true))?, "nonground Init");
+    assert_eq!(fed(feeder(0, 1, false, false))?, "empty Init");
+    assert_eq!(
+        fed(feeder(1, 100_001, false, false))?,
+        "transition exceeds 100000 expanded action witnesses"
+    );
+    Ok(())
+}
