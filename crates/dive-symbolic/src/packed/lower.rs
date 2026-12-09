@@ -1,21 +1,435 @@
 //! Lowering a bound model to a packed program.
 //!
-//! Slice P1 fills this file. Ported from `scripts/symbolic/packed_codegen.py`
-//! (`Rust.__init__`, `edge`, `action`, `emit`).
+//! [`bind()`] binds a document as `compiled.py` does, a source model of at
+//! most [`STATE_BIT_LIMIT`] state bits, and [`lower`] turns it into a
+//! [`Program`]: the packed positions, the initial rows, one guarded update
+//! per action witness, the checked invariants and, on a 64-bit word, the
+//! orbit ranks. Every refusal is the Python generator's, in its order.
+//!
+//! Ported from `scripts/symbolic/packed_codegen.py` (`Rust.__init__`,
+//! `edge`, `action`, `emit`, `orbit_ranks`) and the bind of
+//! `scripts/symbolic/compiled.py` (`emit_worker`).
 
-use super::program::Program;
-use crate::error::Error;
-use crate::model::Cx;
+use std::collections::{BTreeMap, HashSet};
+
+use dive_bdd::{BddNode, Var};
+
+use super::program::{Action, Dag, Edge, Node, Program, Property};
+use super::rank;
+use crate::allocate::{Plan, TableOrder};
+use crate::bdd::{Bdd, Bit, Manager};
+use crate::bind::{self, Request};
+use crate::dialect::Base;
+use crate::error::{Error, require};
+use crate::input::SymbolicInput;
+use crate::limits::Limits;
+use crate::model::{Bound, Cx, Effect};
+use crate::ordered::OrderedMap;
+use crate::probe::Silent;
 
 /// The area [`Error::NotPorted`] names for this module.
 pub const AREA: &str = "packed search";
 
-/// The packed program of the bound model.
+/// The most state bits the bind allocates for a packed program.
+pub const STATE_BIT_LIMIT: u32 = 63;
+
+/// The most decision nodes the generator emits, over all actions and
+/// invariants.
+pub const NODE_LIMIT: usize = 8192;
+
+/// The most action witnesses a program may have.
+pub const ACTION_LIMIT: u64 = 512;
+
+/// The most symmetry lanes a program may have.
+pub const ROLE_LIMIT: usize = 6;
+
+/// The widest fixed part and lane of a 64-bit program: narrower than this.
+pub const RANK_WIDTH_LIMIT: u32 = 16;
+
+/// The largest exact orbit membership bitset: 8 GiB.
+pub const MEMBERSHIP_LIMIT: u128 = 1 << 36;
+
+/// The allocation plan of [`bind()`]: `SourceModel`'s defaults with the
+/// packed limit of [`STATE_BIT_LIMIT`] bits.
+#[must_use]
+pub const fn plan() -> Plan {
+    Plan {
+        order_by_path: false,
+        table_order: Some(TableOrder::Inner),
+        state_bit_limit: STATE_BIT_LIMIT,
+    }
+}
+
+/// Binds `input` for a packed program:
+/// `SourceModel(document, type_invariant, manager, state_bit_limit=63)`,
+/// with no value-permutation retry and no probe.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice P1 lands.
+/// A refusal of the model, among them `finite layout exceeds 63 state bits
+/// at ...`, or a stop.
+pub fn bind(
+    manager: &mut Manager,
+    input: &SymbolicInput,
+    type_invariant: Option<&str>,
+    limits: &Limits,
+) -> Result<Bound, Error> {
+    let request = Request {
+        input,
+        type_invariant,
+        order_by_path: false,
+        single_partition: false,
+        learned: None,
+        direct_induction: false,
+    };
+    bind::source_model(
+        manager,
+        &request,
+        Box::new(Base),
+        &plan(),
+        limits,
+        &mut Silent,
+    )
+}
+
+/// The packed positions of a model and the running node count: the state
+/// of the Python generator's `Rust` object.
+struct Lowering {
+    /// The packed position of each model bit, by bit.
+    positions: Vec<Option<u32>>,
+    /// The word size.
+    word: u32,
+    /// Decision nodes emitted so far.
+    total: usize,
+}
+
+impl Lowering {
+    /// The packed position of `bit`.
+    fn position(&self, bit: Bit) -> Result<u32, Error> {
+        usize::try_from(bit.0)
+            .ok()
+            .and_then(|index| self.positions.get(index).copied().flatten())
+            .ok_or_else(|| Error::Bug(format!("b{} is not a packed state bit", bit.0)))
+    }
+
+    /// The packed position a decision variable reads.
+    fn var_position(&self, var: Var) -> Result<u32, Error> {
+        match Bit::of(var) {
+            (bit, false) => self.position(bit),
+            (bit, true) => Err(Error::Bug(format!(
+                "a packed decision reads b{}_next",
+                bit.0
+            ))),
+        }
+    }
+
+    /// `Rust.edge`: the edge of `f` in `dag`, adding the nodes it needs.
+    /// The walk descends one level per call (and one more for a
+    /// complement), so it is at most twice the 63 state bits deep.
+    fn edge(
+        &mut self,
+        manager: &mut Manager,
+        f: &Bdd,
+        memo: &mut OrderedMap<Bdd, u32>,
+        dag: &mut Dag,
+    ) -> Result<Edge, Error> {
+        if manager.is_true(f) {
+            return Ok(Edge::Const(true));
+        }
+        if manager.is_false(f) {
+            return Ok(Edge::Const(false));
+        }
+        if manager.is_complemented(f)? {
+            let regular = manager.not(f)?;
+            return Ok(match self.edge(manager, &regular, memo, dag)? {
+                Edge::Node { index, negated } => Edge::Node {
+                    index,
+                    negated: !negated,
+                },
+                Edge::Const(value) => Edge::Const(!value),
+            });
+        }
+        if let Some(&index) = memo.get(f) {
+            return Ok(Edge::Node {
+                index,
+                negated: false,
+            });
+        }
+        let BddNode::Inner { var, low, high } = manager.node(f)? else {
+            return Err(Error::Bug("a nonconstant terminal".to_owned()));
+        };
+        let position = self.var_position(var)?;
+        let low = self.edge(manager, &low, memo, dag)?;
+        let high = self.edge(manager, &high, memo, dag)?;
+        let index = u32::try_from(dag.nodes.len())
+            .map_err(|_| Error::Bug("too many decision nodes".to_owned()))?;
+        memo.insert(f.clone(), index);
+        dag.nodes.push(Node {
+            position,
+            low,
+            high,
+        });
+        self.total += 1;
+        require(
+            self.total <= NODE_LIMIT,
+            "generated decision DAG exceeds 8192 nodes",
+        )?;
+        Ok(Edge::Node {
+            index,
+            negated: false,
+        })
+    }
+
+    /// `Rust.action`: one guarded update. Adjacent destination bits that
+    /// copy a contiguous source field move together.
+    fn action(
+        &mut self,
+        manager: &mut Manager,
+        guard: &Bdd,
+        effect: &Effect,
+    ) -> Result<Action, Error> {
+        let mut memo = OrderedMap::new();
+        let mut dag = Dag::default();
+        let condition = self.edge(manager, guard, &mut memo, &mut dag)?;
+        let guard_nodes = dag.nodes.len();
+        let mut copies: BTreeMap<u32, u64> = BTreeMap::new();
+        let mut set = 0_u64;
+        let mut written = 0_u64;
+        let mut compute = Vec::new();
+        // The effect is in the string order of the bits' names, as
+        // `sorted(updates)` is.
+        for (target, root) in effect.iter() {
+            let index = self.position(*target)?;
+            written |= 1 << index;
+            if manager.is_true(root) {
+                set |= 1 << index;
+            } else if manager.is_false(root) {
+                // Cleared by `keep`.
+            } else if let Some(source) = literal(manager, root)? {
+                let source = self.position(source)?;
+                let shift = (index + self.word - source) % self.word;
+                *copies.entry(shift).or_default() |= 1 << source;
+            } else {
+                let function = self.edge(manager, root, &mut memo, &mut dag)?;
+                compute.push((index, function));
+            }
+        }
+        Ok(Action {
+            dag,
+            guard_nodes,
+            guard: condition,
+            keep: word_mask(self.word) ^ written,
+            set,
+            copies: copies.into_iter().collect(),
+            compute,
+        })
+    }
+}
+
+/// The bit `f` is when `f` is a positive current-state literal
+/// (`root == self.model.b.var(root.var)`).
+fn literal(manager: &mut Manager, f: &Bdd) -> Result<Option<Bit>, Error> {
+    let BddNode::Inner { var, .. } = manager.node(f)? else {
+        return Ok(None);
+    };
+    let (bit, next) = Bit::of(var);
+    if next {
+        return Ok(None);
+    }
+    Ok((*f == manager.current(bit)?).then_some(bit))
+}
+
+/// The `word` low bits.
+fn word_mask(word: u32) -> u64 {
+    u64::MAX
+        .checked_shr(64_u32.saturating_sub(word))
+        .unwrap_or(0)
+}
+
+/// The value of a point over packed positions, read as an integer
+/// (`Rust.rank`).
+fn word_of(point: &[bool]) -> u64 {
+    point
+        .iter()
+        .enumerate()
+        .filter(|(_, set)| **set)
+        .fold(0, |word, (position, _)| word | 1 << position)
+}
+
+/// The packed program of the bound model (`Rust(model).emit(..)`).
+///
+/// # Errors
+///
+/// The generator's refusals, in its order: `state constraints in compiled
+/// checking`, `expected one to 63 state bits`, `too many symmetry lanes`,
+/// `unequal compiled symmetry lanes`, `generated worker exceeds 512 action
+/// witnesses`, `generated decision DAG exceeds 8192 nodes`, then on a
+/// 64-bit word `wide compiled states require proved index symmetry`, `wide
+/// compiled states require fixed fields and symmetry lanes narrower than 16
+/// bits`, `asymmetric projected compiled ranks` and `exact dense orbit
+/// membership exceeds 8 GiB`. Or a stop.
 pub fn lower(cx: &mut Cx<'_>) -> Result<Program, Error> {
-    let _ = cx;
-    Err(Error::not_ported(AREA))
+    let model = &*cx.model;
+    let manager = &mut *cx.manager;
+
+    // `Rust.__init__`: the fields outside the lanes, then the lanes.
+    let roles: HashSet<Bit> = model.roles.iter().flatten().copied().collect();
+    let mut bits: Vec<Bit> = model
+        .variables()
+        .filter(|bit| !roles.contains(bit))
+        .collect();
+    let fixed = u32::try_from(bits.len()).map_err(|_| too_many_bits())?;
+    bits.extend(model.roles.iter().flatten().copied());
+    let width = u32::try_from(bits.len()).map_err(|_| too_many_bits())?;
+    let word = if width <= 32 { 32 } else { 64 };
+    let mut positions = vec![None; usize::try_from(model.width).map_err(|_| too_many_bits())?];
+    for (position, bit) in (0_u32..).zip(&bits) {
+        let slot = usize::try_from(bit.0)
+            .ok()
+            .and_then(|index| positions.get_mut(index))
+            .ok_or_else(|| Error::Bug(format!("b{} is not a state bit", bit.0)))?;
+        *slot = Some(position);
+    }
+    let mut lowering = Lowering {
+        positions,
+        word,
+        total: 0,
+    };
+
+    // `emit`.
+    require(
+        manager.is_true(&model.constraint),
+        "state constraints in compiled checking",
+    )?;
+    require(0 < width && width < 64, "expected one to 63 state bits")?;
+    require(model.roles.len() <= ROLE_LIMIT, "too many symmetry lanes")?;
+    let lane_widths: HashSet<usize> = model.roles.iter().map(Vec::len).collect();
+    require(
+        model.roles.is_empty() || lane_widths.len() == 1,
+        "unequal compiled symmetry lanes",
+    )?;
+    let mut initials = Vec::new();
+    for point in manager.pick_iter(&model.initial, &bits)? {
+        initials.push(word_of(&point?));
+    }
+    initials.sort_unstable();
+    let total: u64 = model.effects.values().sum();
+    require(
+        total <= ACTION_LIMIT,
+        "generated worker exceeds 512 action witnesses",
+    )?;
+    let mut actions = Vec::new();
+    for ((guard, effect), &count) in model.effects.iter() {
+        for _ in 0..count {
+            actions.push(lowering.action(manager, guard, effect)?);
+        }
+    }
+    let mut properties = Vec::new();
+    for (index, (_, root)) in model.properties.iter().enumerate() {
+        let mut dag = Dag::default();
+        let holds = lowering.edge(manager, root, &mut OrderedMap::new(), &mut dag)?;
+        if holds != Edge::Const(true) {
+            properties.push(Property { index, dag, holds });
+        }
+    }
+    let lane = model
+        .roles
+        .first()
+        .map_or(Ok(0), |lane| u32::try_from(lane.len()))
+        .map_err(|_| too_many_bits())?;
+    let (ranks, membership_bits) = if word == 64 {
+        let (ranks, capacity) = orbit_ranks(cx, &bits, fixed, lane)?;
+        (Some(ranks), capacity)
+    } else {
+        (None, 1_u64 << width)
+    };
+    let model = &*cx.model;
+    Ok(Program {
+        bits,
+        word,
+        fixed,
+        roles: model.roles.len(),
+        lane,
+        check_deadlock: model.doc.check_deadlock,
+        initial_generated: u64::try_from(&model.initial_generated)
+            .map_err(|_| Error::Bug("more than 2^64 Init witnesses".to_owned()))?,
+        initials,
+        actions,
+        properties,
+        ranks,
+        membership_bits,
+        decision_nodes: lowering.total,
+    })
+}
+
+fn too_many_bits() -> Error {
+    Error::Bug("a packed layout exceeds 32-bit positions".to_owned())
+}
+
+/// `Rust.orbit_ranks`: the rank tables of a 64-bit program and its
+/// membership capacity.
+fn orbit_ranks(
+    cx: &mut Cx<'_>,
+    bits: &[Bit],
+    fixed: u32,
+    lane: u32,
+) -> Result<(super::program::Ranks, u64), Error> {
+    let model = &*cx.model;
+    let manager = &mut *cx.manager;
+    let roles = &model.roles;
+    require(
+        model.symmetry && roles.len() >= 2,
+        "wide compiled states require proved index symmetry",
+    )?;
+    require(
+        fixed < RANK_WIDTH_LIMIT && 0 < lane && lane < RANK_WIDTH_LIMIT,
+        "wide compiled states require fixed fields and symmetry lanes narrower than 16 bits",
+    )?;
+    let properties: Vec<&Bdd> = model.properties.iter().map(|(_, root)| root).collect();
+    let legal = manager.conjunction(properties)?;
+
+    let mut projected_words = |fields: &[Bit]| -> Result<Vec<u64>, Error> {
+        let kept: HashSet<Bit> = fields.iter().copied().collect();
+        let others: Vec<Var> = bits
+            .iter()
+            .filter(|bit| !kept.contains(bit))
+            .map(|bit| bit.current())
+            .collect();
+        let projected = manager.exist(&legal, &others)?;
+        let mut words = Vec::new();
+        for point in manager.pick_iter(&projected, fields)? {
+            words.push(word_of(&point?));
+        }
+        words.sort_unstable();
+        Ok(words)
+    };
+    let fixed_bits = bits
+        .get(..usize::try_from(fixed).map_err(|_| too_many_bits())?)
+        .ok_or_else(too_many_bits)?;
+    let fixed_words = projected_words(fixed_bits)?;
+    let first = roles.first().map_or(&[][..], Vec::as_slice);
+    let lane_words = projected_words(first)?;
+    for other in roles.iter().skip(1) {
+        require(
+            projected_words(other)? == lane_words,
+            "asymmetric projected compiled ranks",
+        )?;
+    }
+    // Sorted lane ordinals form a multiset of the projected lane values.
+    let count = |n: usize| u128::try_from(n).map_err(|_| too_many_bits());
+    let multisets = rank::binomial(
+        count(lane_words.len())? + count(roles.len())? - 1,
+        count(roles.len())?,
+    );
+    let capacity =
+        multisets.and_then(|multisets| multisets.checked_mul(count(fixed_words.len()).ok()?));
+    let capacity = match capacity {
+        Some(capacity) if capacity <= MEMBERSHIP_LIMIT => capacity,
+        _ => {
+            return Err(Error::refusal("exact dense orbit membership exceeds 8 GiB"));
+        }
+    };
+    let ranks = rank::ranks(fixed, lane, roles.len(), &fixed_words, &lane_words)?;
+    let capacity = u64::try_from(capacity).map_err(|_| too_many_bits())?;
+    Ok((ranks, capacity))
 }

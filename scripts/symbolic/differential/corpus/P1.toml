@@ -1,0 +1,69 @@
+# Slice P1: the models test_compiled.py checks with the packed strategy.
+#
+# The packed program is lowered from the bound model, so its bind must agree
+# first. tests/packed_lower.rs compares the lowered program itself with
+# packed_codegen.py (fixtures/packed.json).
+
+# Receipts with a duplicated action: seven action witnesses on three bits.
+[[entry]]
+id = "packed-receipts"
+kind = "source"
+revisions = [["Receipts.tla", "Receipts.cfg"]]
+[entry.files."Receipts.tla"]
+text = '''
+---- MODULE Receipts ----
+CONSTANT IDs
+VARIABLE got
+TypeInvariant == got \subseteq IDs
+Init == got = {}
+Receive == \E i \in IDs \ got : got' = got \union {i}
+Next == \/ Receive
+        \/ Receive
+        \/ UNCHANGED got
+Empty == got = {}
+====
+'''
+[entry.files."Receipts.cfg"]
+text = '''
+CONSTANT IDs = {red, green, blue}
+INIT Init
+INVARIANT TypeInvariant
+NEXT Next
+INVARIANT Empty
+'''
+
+# Three symmetric lanes of twelve token bits: a ranked 64-bit program.
+[[entry]]
+id = "packed-wide-receipts"
+kind = "source"
+revisions = [["WideReceipts.tla", "WideReceipts.cfg"]]
+[entry.files."WideReceipts.tla"]
+text = '''
+---- MODULE WideReceipts ----
+EXTENDS TLC
+CONSTANT IDs
+VARIABLE got
+Tokens == {"red", "blue", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j"}
+TypeInvariant == got \in [IDs -> SUBSET Tokens]
+OnlyRed == \A id \in IDs : got[id] \subseteq {"red"}
+Symmetric == Permutations(IDs)
+Init == got = [id \in IDs |-> {}]
+Receive(token) == \E id \in IDs :
+    /\ got[id] = {}
+    /\ got' = [got EXCEPT ![id] = {token}]
+Next == \/ Receive("red")
+        \/ Receive("red")
+        \/ UNCHANGED got
+NextBad == \/ Next
+           \/ Receive("blue")
+====
+'''
+[entry.files."WideReceipts.cfg"]
+text = '''
+CONSTANT IDs = {p1, p2, p3}
+INIT Init
+INVARIANT TypeInvariant
+SYMMETRY Symmetric
+NEXT NextBad
+INVARIANT OnlyRed
+'''
