@@ -1407,26 +1407,13 @@ fn actions_drawing_different_results_at_one_place_are_unsupported() {
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
 
-/// A definition can hold a draw that runs later without being bound in any
-/// action's context: a set filter over `Nat`, a function over `Nat`, alone or
-/// inside `SUBSET`, a function set, a record or a function's values, behind a
-/// helper, a substituted constant, an instance or an `\E`, at constant or
-/// state level. Two disjuncts reading it read one value, either answer gives
-/// a successor, and no record validates a deadlock.
-#[test]
-fn a_shared_draw_inside_a_definition_is_one_draw() {
-    let dir = std::env::temp_dir().join(format!("dive-core-random-def-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("private directory");
-    let f = "{i \\in Nat : RandomElement({1, 2}) = 1}";
-    std::fs::write(
-        dir.join("InstM.tla"),
-        format!("---- MODULE InstM ----\nEXTENDS Naturals, TLC\nS == {f}\n====\n"),
-    )
-    .expect("module");
+/// Modules whose two disjuncts read one definition holding the deferred
+/// draw `f`: a name, the definitions, the disjuncts and configuration lines.
+fn definition_shapes(f: &str) -> Vec<(&'static str, String, String, &'static str)> {
     let on = |test: &str| format!("({test} /\\ x' = 1) \\/ (~({test}) /\\ x' = 2)");
     let member = on("1 \\in S");
     let drawn = "(F[1] = 1 /\\ x' = 1) \\/ (F[1] = 2 /\\ x' = 2)";
-    let shapes: Vec<(&str, String, String, &str)> = vec![
+    vec![
         ("DefFilter", format!("S == {f}\n"), member.clone(), ""),
         (
             "DefHelper",
@@ -1500,8 +1487,26 @@ fn a_shared_draw_inside_a_definition_is_one_draw() {
             drawn.to_owned(),
             "",
         ),
-    ];
-    for (name, defs, next, cfg) in &shapes {
+    ]
+}
+
+/// A definition can hold a draw that runs later without being bound in any
+/// action's context: a set filter over `Nat`, a function over `Nat`, alone or
+/// inside `SUBSET`, a function set, a record or a function's values, behind a
+/// helper, a substituted constant, an instance or an `\E`, at constant or
+/// state level. Two disjuncts reading it read one value, either answer gives
+/// a successor, and no record validates a deadlock.
+#[test]
+fn a_shared_draw_inside_a_definition_is_one_draw() {
+    let dir = std::env::temp_dir().join(format!("dive-core-random-def-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("private directory");
+    let f = "{i \\in Nat : RandomElement({1, 2}) = 1}";
+    std::fs::write(
+        dir.join("InstM.tla"),
+        format!("---- MODULE InstM ----\nEXTENDS Naturals, TLC\nS == {f}\n====\n"),
+    )
+    .expect("module");
+    for (name, defs, next, cfg) in &definition_shapes(f) {
         let body =
             format!("{defs}Init == x = 0\nSt == x # 0 /\\ x' = x\nNext ==\n  \\/ {next}\n  \\/ St");
         let spec = drawing_module(&dir, name, &body, cfg);
