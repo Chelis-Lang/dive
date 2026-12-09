@@ -58,49 +58,105 @@ pub(in crate::symbolic) fn run(
     })
 }
 
-/// `engine.py`'s `check_revisions` over the request's revisions, on the
-/// engine stack. Each finished row goes to `rows`.
+/// The refusal of `refined_search` for an option set-domain refinement
+/// does not combine with.
+pub(in crate::symbolic) const REFINE_ONLY: &str =
+    "set-domain refinement supports reachability and validated traces";
+
+/// `engine.py`'s `run` and `check_revisions` over the request's
+/// revisions, on the engine stack. Each finished row goes to `rows`.
 fn session(request: &CheckRequest, rows: &mpsc::Sender<Row>) -> Result<Outcome, Error> {
+    if request.refine_domains
+        && (request.verify_predicate.is_some()
+            || request.mode == dive_symbolic::Mode::ProveInductive
+            || request.write_predicate.is_some())
+    {
+        return Err(Error::refusal(REFINE_ONLY));
+    }
     let watch = budget::limits(&request.budget)?;
     let options = options(request)?;
     let mut engine = Session::new(watch.limits().clone());
-    for revision in &request.revisions {
+    for (index, revision) in request.revisions.iter().enumerate() {
         let started = Instant::now();
+        let module = printed(index, &revision.module);
+        let config = printed(index, &revision.config);
+        let input = match export(revision) {
+            Ok(input) => input,
+            Err(error) => {
+                let error = settle(&watch, error);
+                if !request.refine_domains || matches!(error, Error::Stopped(_)) {
+                    return Err(error);
+                }
+                // `refine_one` reports the refusal of its worker with the
+                // fields of a pass. A later revision retries once without
+                // the resident worker or its hints.
+                let mut row = Row::terminal(&error);
+                row.insert("module", module)
+                    .insert("config", config)
+                    .insert("refinement_rounds", if index == 0 { 1_u64 } else { 2 })
+                    .insert("learned_members", 0_u64)
+                    .insert("initial_hint_members", 0_u64)
+                    .seconds(started.elapsed().as_secs_f64());
+                deliver(rows, row)?;
+                return Ok(Outcome::Done(error.status()));
+            }
+        };
         let mut options = options.clone();
         let step = (|| {
-            let input = export(revision)?;
             watch.limits().check()?;
             if let Some(path) = &request.verify_predicate {
                 options.verify_predicate = Some(read_predicate(path)?);
             }
             engine.step(&input, &options, &mut Silent)
         })()
-        .map_err(|error| watch.reason(error))?;
+        .map_err(|error| settle(&watch, error))?;
         let mut row = step.row;
         if let Some((path, bytes)) = request.write_predicate.as_deref().zip(step.predicate) {
-            files::write_atomic(path, &bytes).map_err(|error| Error::refusal(error.to_string()))?;
+            files::write_atomic(path, &bytes)
+                .map_err(|error| settle(&watch, Error::refusal(error.to_string())))?;
         }
         if let Some(finding) = &step.finding {
-            validated(request, revision, &mut row, finding).map_err(|error| watch.reason(error))?;
+            validated(request, revision, &mut row, finding)
+                .map_err(|error| settle(&watch, error))?;
         }
         watch
             .limits()
             .check()
             .map_err(|error| watch.reason(error))?;
-        row.envelope(
-            formats::REPORT,
-            &python_path(&revision.module),
-            &python_path(&revision.config),
-        )
-        .seconds(started.elapsed().as_secs_f64());
-        if rows.send(row).is_err() {
-            return Err(Error::Bug("the caller stopped taking rows".to_owned()));
-        }
+        row.envelope(formats::REPORT, &module, &config)
+            .seconds(started.elapsed().as_secs_f64());
+        deliver(rows, row)?;
         if let Flow::Stop(status) = step.flow {
             return Ok(Outcome::Done(status));
         }
     }
     Ok(Outcome::Done(engine.finish()))
+}
+
+/// Hands `row` to the caller's thread.
+fn deliver(rows: &mpsc::Sender<Row>, row: Row) -> Result<(), Error> {
+    rows.send(row)
+        .map_err(|_| Error::Bug("the caller stopped taking rows".to_owned()))
+}
+
+/// `error`, or the stop of a deadline or interrupt that came first: Python's
+/// supervisor reports the stop whatever the worker was doing.
+fn settle(watch: &budget::Watch, error: Error) -> Error {
+    match watch.limits().check() {
+        Err(stop) => watch.reason(stop),
+        Ok(()) => watch.reason(error),
+    }
+}
+
+/// A revision's path as the rows print it. `check.py` reads the checked
+/// module and configuration as `Path`s, and the `--recheck` pairs as the
+/// strings given.
+fn printed(index: usize, path: &Path) -> String {
+    if index == 0 {
+        python_path(path)
+    } else {
+        path.to_string_lossy().into_owned()
+    }
 }
 
 /// The engine options of `request`, the same for every revision.
@@ -222,7 +278,7 @@ fn python_path(path: &Path) -> String {
 mod tests {
     use std::path::Path;
 
-    use super::{os_error, python_path};
+    use super::{os_error, printed, python_path};
 
     #[test]
     fn paths_print_as_pathlib_prints_them() {
@@ -238,6 +294,15 @@ mod tests {
             ("///x", "/x"),
         ] {
             assert_eq!(python_path(Path::new(given)), printed, "{given}");
+        }
+    }
+
+    #[test]
+    fn recheck_paths_print_as_given() {
+        let path = Path::new("./sub//MCKVS.tla");
+        assert_eq!(printed(0, path), "sub/MCKVS.tla");
+        for index in [1, 2] {
+            assert_eq!(printed(index, path), "./sub//MCKVS.tla");
         }
     }
 

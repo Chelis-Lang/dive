@@ -203,7 +203,8 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// Publishes `bytes` at `path` in one rename: a reader sees the old file or
 /// the whole new one, never a part. The bytes are synced before the rename,
-/// and the temporary file is removed whatever happens.
+/// and the temporary file is removed whatever happens. On Unix the file is
+/// readable and writable by its owner only (mode 0600).
 ///
 /// # Errors
 ///
@@ -222,11 +223,13 @@ pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        // Owner-only, as Python's `NamedTemporaryFile` creates it; the
+        // rename keeps the mode.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(&candidate) {
             Ok(file) => break (candidate, file),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
@@ -507,6 +510,14 @@ mod tests {
         let path = folder.join("trace.json");
         assert!(write_atomic(&path, b"old\n").is_ok());
         assert!(write_atomic(&path, b"{\"new\": 1}\n").is_ok());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(
+                std::fs::metadata(&path)?.permissions().mode() & 0o777,
+                0o600
+            );
+        }
         assert_eq!(
             std::fs::read(&path).ok().as_deref(),
             Some(&b"{\"new\": 1}\n"[..])

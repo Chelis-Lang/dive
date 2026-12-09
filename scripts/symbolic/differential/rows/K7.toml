@@ -67,3 +67,30 @@ id = "refused-missing-config"
 entry = "kvs-small"
 argv = ["MCKVS.tla", "missing.cfg"]
 exit = 2
+
+# --refine-domains: the exporter refusal carries refine_one's fields, and
+# refined_search refuses predicate and induction options before exporting
+# (the refine-* rows compare the reason too).
+[[row]]
+id = "frontend-view-refined"
+entry = "frontend-view"
+argv = ["Flag.tla", "view.cfg", "--refine-domains"]
+exit = 2
+
+[[row]]
+id = "refine-write-predicate"
+entry = "frontend-view"
+argv = ["Flag.tla", "view.cfg", "--refine-domains", "--write-predicate", "p.json"]
+exit = 2
+
+[[row]]
+id = "refine-prove-inductive"
+entry = "frontend-view"
+argv = ["Flag.tla", "view.cfg", "--refine-domains", "--prove-inductive"]
+exit = 2
+
+[[row]]
+id = "refine-verify-missing"
+entry = "frontend-view"
+argv = ["Flag.tla", "Flag.cfg", "--refine-domains", "--verify-predicate", "q.json"]
+exit = 2

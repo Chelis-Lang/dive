@@ -332,3 +332,78 @@ fn nesting_to_the_depth_limit_runs_on_the_engine_stack() -> Checked {
     }
     Ok(())
 }
+
+/// `--refine-domains` as `refined_search` and `refine_one` treat it: the
+/// options it does not combine with are refused before any file is read,
+/// and an exporter refusal carries the fields of a refinement pass.
+#[test]
+fn set_domain_refinement_refuses_before_exporting() -> Checked {
+    let view = SMALL.replace("INVARIANTS", "VIEW store\n\nINVARIANTS");
+    let folder = kvs("refined", &[("view.cfg", view)])?;
+    let refined = |edit: &dyn Fn(&mut CheckRequest)| {
+        let mut request = request(&folder.0, "MCKVS.tla", "view.cfg");
+        request.refine_domains = true;
+        edit(&mut request);
+        run(&request)
+    };
+    let (outcome, rows) = refined(&|_| {})?;
+    assert_eq!(outcome, Outcome::Done(Status::Unsupported));
+    let [row] = rows.as_slice() else {
+        return Err(format!("{rows:?}").into());
+    };
+    let keys: Vec<&str> = row.iter().map(|(key, _)| key).collect();
+    assert_eq!(
+        keys,
+        [
+            "verdict",
+            "reason",
+            "module",
+            "config",
+            "refinement_rounds",
+            "learned_members",
+            "initial_hint_members",
+            "seconds"
+        ]
+    );
+    assert_eq!(
+        field(row, "reason")?,
+        &Json::from("Dive frontend: symbolic checking admits safety invariants and deadlock only")
+    );
+    assert_eq!(field(row, "refinement_rounds")?, &Json::from(1_u64));
+    assert_eq!(field(row, "learned_members")?, &Json::from(0_u64));
+
+    let missing = folder.0.join("missing.json");
+    let written = folder.0.join("p.json");
+    let edits: [&dyn Fn(&mut CheckRequest); 3] = [
+        &|request| request.write_predicate = Some(written.clone()),
+        &|request| request.mode = symbolic::Mode::ProveInductive,
+        &|request| request.verify_predicate = Some(missing.clone()),
+    ];
+    for edit in edits {
+        let (outcome, rows) = refined(edit)?;
+        assert_eq!(outcome, Outcome::Done(Status::Unsupported));
+        let lines: Vec<String> = rows.iter().map(Row::dumps).collect::<Result<_, _>>()?;
+        assert_eq!(
+            lines,
+            [
+                r#"{"verdict": "unsupported", "reason": "set-domain refinement supports reachability and validated traces"}"#
+            ]
+        );
+    }
+    Ok(())
+}
+
+/// A deadline that passes while the exporter refuses is reported as the
+/// time limit, as Python's supervisor reports it.
+#[test]
+fn a_refusal_after_the_deadline_is_the_time_limit() -> Checked {
+    let view = SMALL.replace("INVARIANTS", "VIEW store\n\nINVARIANTS");
+    let folder = kvs("deadline", &[("view.cfg", view)])?;
+    let mut request = request(&folder.0, "MCKVS.tla", "view.cfg");
+    request.budget.time_limit = Some(std::time::Duration::ZERO);
+    let (outcome, rows) = run(&request)?;
+    assert_eq!(outcome, Outcome::Done(Status::Stopped));
+    let lines: Vec<String> = rows.iter().map(Row::dumps).collect::<Result<_, _>>()?;
+    assert_eq!(lines, [r#"{"verdict": "stopped", "reason": "time limit"}"#]);
+    Ok(())
+}
