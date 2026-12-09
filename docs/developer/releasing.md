@@ -151,6 +151,15 @@ names. Its file and pattern tables are at the top of
 `scripts/check-release-docs.py`; its tests are
 `scripts/test-check-release-docs.py`.
 
+The feature rules follow the release line given by `--version`. A 0.2.x
+release must not name the symbolic strategies outside the preview page. From
+0.3.0 the strategies ship in process: `docs/user/symbolic.md` must document
+each strategy, `--property-proof` and source obligations, and be linked from
+the manual index and the book summary. No user-facing page of dive or Sail, no
+mesite guide and no website page may name the 0.2 preview's surfaces:
+`libexec/dive-symbolic`, `pip install dd`, CUDD, or, in a section about
+symbolic checking, `--dive FILE`, z3 or a Linux-only note.
+
 ### After the tag and publication
 
 These live outside this repository and point at the published release. Each
