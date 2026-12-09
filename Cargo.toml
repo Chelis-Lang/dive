@@ -56,7 +56,8 @@ hmac = "0.13"
 getrandom = "0.4"
 signal-hook = { version = "0.4", default-features = false, features = ["iterator"] }
 # Nonreaping Unix child ownership in the conformance harness (ADR 0112).
-rustix = { version = "=1.1.6", features = ["process"] }
+# The no-follow open and the user id of the proof-key file in dive-api.
+rustix = { version = "=1.1.6", features = ["fs", "process"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 num-bigint = "0.5"
 num-integer = "0.1"
