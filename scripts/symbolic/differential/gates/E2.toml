@@ -31,8 +31,12 @@ entries = ["assume-record-symmetry"]
 kind = "source"
 through = "constants"
 
-# Layouts with record fields: the bind now lays them out and allocates
-# their bits, then stops at Init.
+# Layouts with record fields. `choice` binds through its partitions;
+# `choice-lazy` allocates its bits, then stops at Init.
 [[gate]]
-entries = ["choice", "choice-lazy"]
+entries = ["choice"]
+through = "partitions"
+
+[[gate]]
+entries = ["choice-lazy"]
 through = "variables"
