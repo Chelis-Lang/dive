@@ -24,9 +24,15 @@
 //! | a local slot the environment does not bind | `unbound local` |
 //! | `@` outside an `EXCEPT` update | `@ outside an EXCEPT update` |
 //! | a constant an orbit proof leaves unassigned, read by the base evaluator | `unbound constant` |
+//! | `int(x)` of a decimal numeral over 4300 digits (`sys.int_max_str_digits`) | none: the exact value is used, and only a value outside the nominal TLC range is refused |
+//! | `RecursionError` past the interpreter's recursion limit | none below [`EVAL_DEPTH_LIMIT`] levels, then `expression nesting exceeds the depth limit` |
 //!
 //! The probe compares such a refusal with the oracle's accidental one by
-//! stage and verdict only.
+//! stage and verdict only. The last two rows are declared differences
+//! (`scripts/symbolic/differential/normalize/K2.toml`): Rust answers where
+//! Python fails by accident, and never refuses what Python accepts.
+//!
+//! [`EVAL_DEPTH_LIMIT`]: crate::limits::EVAL_DEPTH_LIMIT
 
 use std::rc::Rc;
 

@@ -15,8 +15,55 @@ use crate::error::{Error, StopReason};
 /// The Python engine gives CUDD the same figure.
 pub const DEFAULT_MEMORY_ESTIMATE: usize = 512 << 20;
 
-/// Expression nesting the evaluator follows before it refuses.
+/// Expression nesting the occupancy engine's source walk follows before it
+/// stops with `bound expression nesting limit`.
 pub const DEFAULT_DEPTH_LIMIT: usize = 512;
+
+/// Expression nesting the evaluator follows before it refuses: the default
+/// of [`Limits::depth_limit`].
+///
+/// The Python engine has no named bound: it fails with `RecursionError`, at
+/// a depth set by the interpreter's recursion limit (1000 frames in the
+/// shipped worker, 2000 under the differential probe) and the tag mix,
+/// every nesting level costing it at least one frame. 2048 levels never
+/// refuses what either accepts; nesting Python refuses by accident, such as
+/// a chain of 600 `~`, is evaluated. Run the engine on [`on_engine_stack`]
+/// so that this depth fits on the stack.
+pub const EVAL_DEPTH_LIMIT: usize = 2048;
+
+/// The stack the engine needs for [`EVAL_DEPTH_LIMIT`].
+///
+/// Measured worst case (a quantifier per level, debug build): about 3.75 KB
+/// per nesting level, 7.7 MB at the limit; release builds use about a
+/// quarter of that. 64 MiB leaves a margin above eight times.
+pub const RECOMMENDED_STACK: usize = 64 << 20;
+
+/// Runs `body`, which binds or checks models, on a thread with
+/// [`RECOMMENDED_STACK`] of stack, and returns its result.
+///
+/// ```
+/// use dive_symbolic::limits::on_engine_stack;
+///
+/// assert_eq!(on_engine_stack(|| 6 * 7)?, 42);
+/// # Ok::<(), dive_symbolic::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// A stop when no thread can be started, and [`Error::Bug`] when `body`
+/// panics.
+pub fn on_engine_stack<T: Send>(body: impl FnOnce() -> T + Send) -> Result<T, Error> {
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
+            .name("dive-symbolic".to_owned())
+            .stack_size(RECOMMENDED_STACK)
+            .spawn_scoped(scope, body)
+            .map_err(|_| Error::from(dive_bdd::BddError::ThreadUnavailable))?;
+        worker
+            .join()
+            .map_err(|_| Error::Bug("the engine thread panicked".to_owned()))
+    })
+}
 
 /// Budgets and the cancel hook of one session.
 ///
@@ -47,7 +94,7 @@ impl Default for Limits {
             node_budget: None,
             memory_estimate: DEFAULT_MEMORY_ESTIMATE,
             cancel: None,
-            depth_limit: DEFAULT_DEPTH_LIMIT,
+            depth_limit: EVAL_DEPTH_LIMIT,
         }
     }
 }

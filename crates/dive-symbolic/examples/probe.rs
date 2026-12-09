@@ -325,7 +325,10 @@ fn main() -> ExitCode {
         .collect();
     let ran = arguments
         .map_err(|argument| format!("argument {} is not Unicode", argument.display()))
-        .and_then(|arguments| run(&arguments));
+        .and_then(|arguments| {
+            dive_symbolic::limits::on_engine_stack(|| run(&arguments))
+                .map_err(|error| error.to_string())?
+        });
     match ran {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

@@ -11,6 +11,7 @@
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use dive_ir::BuiltinOp::{Cap, Cup, SetMinus};
@@ -778,6 +779,118 @@ fn nesting_past_the_depth_limit_is_refused() -> Outcome<()> {
         );
         Ok(())
     })
+}
+
+/// The differences `normalize/K2.toml` declares from the Python engine.
+const DECLARED: &str = include_str!("../../../scripts/symbolic/differential/normalize/K2.toml");
+
+fn declared(id: &str) -> Outcome<()> {
+    if DECLARED.contains(&format!("id = \"{id}\"")) {
+        Ok(())
+    } else {
+        Err(format!("normalize/K2.toml does not declare {id}"))
+    }
+}
+
+/// Declared difference `long-numeral`: Python's `int` refuses a decimal
+/// string over 4300 digits; Rust reads its exact value.
+#[test]
+fn a_numeral_over_4300_digits_has_its_exact_value() -> Outcome<()> {
+    declared("long-numeral")?;
+    let padded = format!("{}1", "0".repeat(4300));
+    let large = format!("1{}", "0".repeat(4300));
+    with_defs(
+        &format!("Padded == {padded}\nLarge == {large}\nHolds == {padded} = 1"),
+        |cx| {
+            assert_eq!(value(cx, "Padded").map_err(text)?, atom(cx, &[Key::Int(1)]));
+            assert!(truth(cx, "Holds")?);
+            assert_eq!(
+                refusal(value(cx, "Large"))?,
+                "integer outside the nominal TLC range"
+            );
+            Ok(())
+        },
+    )
+}
+
+/// `n` definitions `Q0 .. Q<n>`, each nesting `level` (with `{}` for the
+/// next one) around the next, and `Q<n> == TRUE`.
+fn chain(n: usize, level: &str) -> String {
+    let mut defs = format!("Q{n} == TRUE\n");
+    for index in (0..n).rev() {
+        let next = format!("Q{}", index + 1);
+        let _ = writeln!(defs, "Q{index} == {}", level.replace("{}", &next));
+    }
+    defs
+}
+
+/// The tag mixes with the largest stack frames per nesting level, and the
+/// plain definition and call chains.
+const LEVELS: &[&str] = &[
+    "{}",
+    "~{}",
+    "{} = TRUE",
+    "{} /\\ TRUE",
+    "IF TRUE THEN {} ELSE FALSE",
+    "\\A v \\in {1} : {}",
+    "[w \\in {1} |-> {}][1]",
+    "[[w \\in {1} |-> FALSE] EXCEPT ![1] = {}][1]",
+];
+
+/// Declared difference `deep-nesting`: every chain past the limit is refused
+/// by name, with the full depth on the stack and no overflow. Run in debug
+/// and release builds.
+#[test]
+fn chains_past_the_depth_limit_are_refused_without_overflow() -> Outcome<()> {
+    declared("deep-nesting")?;
+    let limit = Limits::default().depth_limit;
+    assert!(
+        limit >= 2000,
+        "the limit is below what the probe's Python accepts"
+    );
+    let mut cases: Vec<String> = LEVELS.iter().map(|level| chain(limit + 8, level)).collect();
+    // A call chain: `Q0 == F1(TRUE)`, `F<i>(a) == F<i+1>(a)`.
+    let mut calls = format!("F{}(a) == a\n", limit + 8);
+    for index in (1..limit + 8).rev() {
+        let _ = writeln!(calls, "F{index}(a) == F{}(a)", index + 1);
+    }
+    calls.push_str("Q0 == F1(TRUE)\n");
+    cases.push(calls);
+    dive_symbolic::limits::on_engine_stack(move || {
+        for defs in &cases {
+            with_defs(defs, |cx| {
+                assert_eq!(
+                    refusal(value(cx, "Q0"))?,
+                    "expression nesting exceeds the depth limit"
+                );
+                Ok(())
+            })?;
+        }
+        Ok(())
+    })
+    .map_err(text)?
+}
+
+/// Every nesting level costs Python at least one frame, so chains of 600
+/// levels with up to three nested expressions each, and a plain definition
+/// chain of 2000, are past what `check.py` accepts; the engine evaluates
+/// them.
+#[test]
+fn chains_python_accepts_are_evaluated() -> Outcome<()> {
+    dive_symbolic::limits::on_engine_stack(|| {
+        with_defs(&chain(2000, "{}"), |cx| {
+            assert!(truth(cx, "Q0")?);
+            Ok(())
+        })?;
+        for level in LEVELS {
+            with_defs(&chain(600, level), |cx| {
+                assert!(truth(cx, "Q0")?, "{level}");
+                Ok(())
+            })?;
+        }
+        Ok(())
+    })
+    .map_err(text)?
 }
 
 /// A module with two variables and a specification `Spec == <spec>`; the
