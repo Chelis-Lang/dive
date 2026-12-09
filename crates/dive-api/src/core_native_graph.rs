@@ -809,6 +809,10 @@ impl GraphSink for NativeSink<'_, '_> {
         result.map_err(|error| self.stop(error))
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one source event: admission, binding, values and the row decision in order"
+    )]
     fn source_row(&mut self, _heap: &mut Heap, row: SourceRow<'_>) -> Result<(), Stopped> {
         if self.source_setup.is_none() && self.source_rows.is_none() {
             return Ok(());
@@ -831,23 +835,7 @@ impl GraphSink for NativeSink<'_, '_> {
             return Ok(());
         }
         let result = (|| {
-            if let Some(setup) = self.source_setup.take() {
-                self.source_rows = setup.bind()?;
-            }
-            if self.source_rows.is_none() {
-                return Ok(());
-            }
             let source = usize::try_from(row.source).map_err(|_| bug("native source row index"))?;
-            let original = *self
-                .graph
-                .representatives
-                .get(source)
-                .ok_or_else(|| bug("native source row representative"))?
-                as usize;
-            let state = self
-                .values
-                .read_retained_as(&self.graph, original, row.original, &self.control)
-                .map_err(source_error)?;
             let start = *self
                 .graph
                 .offsets
@@ -865,6 +853,31 @@ impl GraphSink for NativeSink<'_, '_> {
                     .filter(|&end| end >= start)
                     .ok_or_else(|| bug("missing native source row stutter"))?
             };
+            // The row program covers only a source whose successors are all
+            // itself. Any other source leaves the lane before its binding,
+            // whose inspection of every producer can be costly.
+            let targets = self.graph.input().targets;
+            if (start..end).any(|edge| targets.get(edge).map(u64::from) != Some(row.source)) {
+                self.source_setup = None;
+                self.source_rows = None;
+                return Ok(());
+            }
+            if let Some(setup) = self.source_setup.take() {
+                self.source_rows = setup.bind()?;
+            }
+            if self.source_rows.is_none() {
+                return Ok(());
+            }
+            let original = *self
+                .graph
+                .representatives
+                .get(source)
+                .ok_or_else(|| bug("native source row representative"))?
+                as usize;
+            let state = self
+                .values
+                .read_retained_as(&self.graph, original, row.original, &self.control)
+                .map_err(source_error)?;
             let mut targets = Vec::new();
             for index in start..end {
                 let retained = self
