@@ -31,8 +31,8 @@
 use std::rc::Rc;
 
 use dive_ir::{
-    Arg, Bound, BuiltinOp, ConstId, DefId, DefScope, ExceptUpdate, ExprId, JunctionKind,
-    LocalRef, OpRef, QuantKind, Slot, VarId,
+    Arg, Bound, BuiltinOp, ConstId, DefId, DefScope, ExceptUpdate, ExprId, JunctionKind, LocalRef,
+    OpRef, QuantKind, Slot, VarId,
 };
 
 use crate::bdd::Bdd;
@@ -109,9 +109,10 @@ pub fn var(cx: &mut Cx<'_>, var: VarId, primed: bool, assigned: &Assigned) -> Re
         });
     }
     if primed {
-        assigned.get(&var).cloned().ok_or_else(|| {
-            Error::refusal(format!("primed state read before assignment: {name}"))
-        })
+        assigned
+            .get(&var)
+            .cloned()
+            .ok_or_else(|| Error::refusal(format!("primed state read before assignment: {name}")))
     } else {
         cx.model
             .state
@@ -313,10 +314,7 @@ pub fn bindings(
             product.saturating_mul(u128::try_from(size).unwrap_or(u128::MAX))
         })
     };
-    require(
-        total <= BINDING_LIMIT,
-        "quantifier exceeds 100000 bindings",
-    )?;
+    require(total <= BINDING_LIMIT, "quantifier exceeds 100000 bindings")?;
     if total == 0 {
         return Ok(());
     }
@@ -427,22 +425,28 @@ pub fn quant(
         known_domains: None,
     };
     let mut result = cx.manager.constant(forall);
-    dialect::bindings(cx, &binder, env, assigned, &mut |cx, _keys, guard, scope| {
-        let value = eval::eval(cx, body, scope, assigned)?;
-        let value = dialect::boolean(cx, &value)?;
-        let term = if forall {
-            let outside = cx.manager.not(&guard)?;
-            cx.manager.or(&outside, &value)?
-        } else {
-            cx.manager.and(&guard, &value)?
-        };
-        result = if forall {
-            cx.manager.and(&result, &term)?
-        } else {
-            cx.manager.or(&result, &term)?
-        };
-        Ok(())
-    })?;
+    dialect::bindings(
+        cx,
+        &binder,
+        env,
+        assigned,
+        &mut |cx, _keys, guard, scope| {
+            let value = eval::eval(cx, body, scope, assigned)?;
+            let value = dialect::boolean(cx, &value)?;
+            let term = if forall {
+                let outside = cx.manager.not(&guard)?;
+                cx.manager.or(&outside, &value)?
+            } else {
+                cx.manager.and(&guard, &value)?
+            };
+            result = if forall {
+                cx.manager.and(&result, &term)?
+            } else {
+                cx.manager.or(&result, &term)?
+            };
+            Ok(())
+        },
+    )?;
     Ok(Value::Bool(result))
 }
 
@@ -538,7 +542,9 @@ fn replace(
         return Err(Error::refusal("EXCEPT through a nonfunction"));
     };
     let Some(member) = function.0.get(key) else {
-        return Err(Error::refusal("EXCEPT index outside finite function domain"));
+        return Err(Error::refusal(
+            "EXCEPT index outside finite function domain",
+        ));
     };
     let replaced = replace(cx, member.clone(), rest, update, env, assigned)?;
     let mut copy = (*function).clone();

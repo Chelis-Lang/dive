@@ -45,9 +45,7 @@ pub fn check_specification(cx: &mut Cx<'_>, name: &str) -> Result<(), Error> {
         _ => None,
     };
     let Some(always) = always else {
-        return Err(Error::refusal(
-            "expected Init and a stuttering Next action",
-        ));
+        return Err(Error::refusal("expected Init and a stuttering Next action"));
     };
     let Expr::Always(step) = &eval::node(ir, always)?.expr else {
         return Err(Error::refusal("expected always-action specification"));
@@ -80,10 +78,7 @@ fn variables(cx: &mut Cx<'_>, expr: ExprId, found: &mut BTreeSet<usize>) -> Resu
                 let (body, _) = call(cx, *def, &[], &Env::default(), &Assigned::new())?;
                 variables(cx, body, found)
             }
-            Expr::Var {
-                var,
-                primed: false,
-            } => {
+            Expr::Var { var, primed: false } => {
                 found.insert(var.index());
                 Ok(())
             }

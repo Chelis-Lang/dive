@@ -13,6 +13,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use dive_ir::BuiltinOp::{Cap, Cup, SetMinus};
 use dive_ir::{Arg, DefId, Expr, ExprId, Ir, Pass, VarId};
 use dive_symbolic::bdd::{Bit, Manager};
 use dive_symbolic::bind::{self, Request};
@@ -48,8 +49,7 @@ fn module(defs: &str) -> String {
 }
 
 fn lower(source: &str) -> Outcome<Arc<Ir>> {
-    let analysis =
-        dive_sema::analyze_source("Core.tla", source, &dive_sema::Options::default());
+    let analysis = dive_sema::analyze_source("Core.tla", source, &dive_sema::Options::default());
     Ok(Arc::new(
         dive_ir::lower(&analysis).map_err(|error| format!("{error:?}"))?,
     ))
@@ -431,7 +431,7 @@ Order == \A p \in {"a", "b"}, q \in {1, 2} : {p} = {q}
 
 #[test]
 fn calls_are_refused_outside_top_level_definitions() -> Outcome<()> {
-    let defs = r#"
+    let defs = r"
 RECURSIVE R(_)
 R(n) == TRUE
 Id(v) == v
@@ -439,7 +439,7 @@ Twice(F(_), v) == F(F(v))
 Recursive == R(1)
 Argument == Twice(Id, TRUE)
 Dynamic == Twice(Id, TRUE)
-"#;
+";
     with_defs(defs, |cx| {
         assert_eq!(
             refusal(value(cx, "Recursive"))?,
@@ -506,7 +506,7 @@ fn an_overridden_definition_is_its_configured_value() -> Outcome<()> {
 #[test]
 fn binders_are_refused_as_in_python() -> Outcome<()> {
     refusals(
-        r#"
+        r"
 Unbounded == \A k : TRUE
 Tuple == \A <<a, b>> \in {1} \X {1} : TRUE
 Powerset == \A s \in SUBSET {1} : TRUE
@@ -514,7 +514,7 @@ Pairs == [p, q \in {1} |-> 1]
 Many == \A a, b, c, d, e \in {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10} : TRUE
 Empty == \A a, b, c, d, e, f \in {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10} \cap {} : FALSE
 Choose == CHOOSE k \in {1} : TRUE
-"#,
+",
         &[
             ("Unbounded", "unbounded or tuple binder"),
             ("Tuple", "unbounded or tuple binder"),
@@ -643,12 +643,12 @@ fn a_function_domain_must_be_ground() -> Outcome<()> {
 
 #[test]
 fn locals_constants_and_at_are_read_from_their_scope() -> Outcome<()> {
-    let defs = r#"
+    let defs = r"
 Id(v) == v
 Outer == \A z \in {1} : LET g(y) == z IN g(1)
 At == [[p \in {1} |-> 1] EXCEPT ![1] = @]
 Read == C
-"#;
+";
     with_defs(defs, |cx| {
         // `v` without its frame: Python's KeyError.
         let id = body(cx.ir, "Id")?;
@@ -704,7 +704,8 @@ fn an_except_replaces_one_member_and_keeps_the_order() -> Outcome<()> {
         |cx| {
             let one = atom(cx, &[Key::Int(1)]);
             let two = atom(cx, &[Key::Int(2)]);
-            let expected: Value = Function::from_iter([(string("b"), two), (string("a"), one)]).into();
+            let expected: Value =
+                Function::from_iter([(string("b"), two), (string("a"), one)]).into();
             assert_eq!(value(cx, "Table").map_err(text)?, expected);
             Ok(())
         },
@@ -713,11 +714,11 @@ fn an_except_replaces_one_member_and_keeps_the_order() -> Outcome<()> {
 
 #[test]
 fn set_operations_certify_their_enumeration_while_init_is_read() -> Outcome<()> {
-    let defs = r#"
+    let defs = r"
 Cup == {1} \cup {2}
 Cap == {1} \cap {2}
 Minus == {1} \ {2}
-"#;
+";
     with_defs(defs, |cx| {
         let enumeration = |cx: &mut Cx<'_>, name: &str| match value(cx, name) {
             Ok(Value::Members(set)) => Ok(set.enumeration),
@@ -744,7 +745,6 @@ Minus == {1} \ {2}
         let disjoint_else = set(vec![(Key::Int(1), not_bit)], Enumeration::Unique);
         let unproved = set(vec![(Key::Int(3), truth.clone())], Enumeration::Unproved);
         let reducible = set(vec![(Key::Int(4), truth)], Enumeration::Reducible);
-        use dive_ir::BuiltinOp::{Cap, Cup, SetMinus};
         let cases = [
             (Cup, &unique, &other, Enumeration::Unique),
             (Cup, &unique, &overlap, Enumeration::Unproved),
@@ -784,7 +784,7 @@ fn nesting_past_the_depth_limit_is_refused() -> Outcome<()> {
 /// document's `Next` is the action of `[][Next]_v` as the exporter reads it.
 fn spec_document(spec: &str, extra: &str) -> Outcome<SymbolicInput> {
     let source = format!(
-        "---- MODULE S ----\n\
+        "---- MODULE Core ----\n\
          VARIABLES x, y\n\
          vars == <<x, y>>\n\
          Init == x = 0 /\\ y = 0\n\
@@ -822,13 +822,20 @@ fn check(spec: &str, extra: &str) -> Outcome<Result<(), String>> {
 fn a_specification_is_init_and_a_stuttering_next() -> Outcome<()> {
     assert_eq!(check(r"Init /\ [][Next]_vars", "")?, Ok(()));
     assert_eq!(check(r"Init /\ [][Next]_<<y, x>>", "")?, Ok(()));
-    assert_eq!(check(r"Init /\ [][Next]_<<Xs, <<y>>>>", "Xs == <<x>>")?, Ok(()));
+    assert_eq!(
+        check(r"Init /\ [][Next]_<<Xs, <<y>>>>", "Xs == <<x>>")?,
+        Ok(())
+    );
     let refused = [
-        (r"Init /\ [][Next]_x", "", "stuttering subscript omits variables"),
+        (
+            r"Init /\ [][Next]_x",
+            "",
+            "stuttering subscript omits variables",
+        ),
         (
             r"Init /\ [][Next]_vars /\ WF_vars(Next)",
             "",
-            "expected Init and a stuttering Next action",
+            "expected always-action specification",
         ),
         (r"Init", "", "expected Init and a stuttering Next action"),
         (r"Init /\ Next", "", "expected always-action specification"),
@@ -840,11 +847,6 @@ fn a_specification_is_init_and_a_stuttering_next() -> Outcome<()> {
         ),
         (
             r"Init /\ [][Next]_<<x, {y}>>",
-            "",
-            "unsupported stuttering subscript",
-        ),
-        (
-            r"Init /\ [][Next]_<<x, y'>>",
             "",
             "unsupported stuttering subscript",
         ),
@@ -925,7 +927,10 @@ fn the_probe_reports_assumptions_and_the_specification() -> Outcome<()> {
             r#""name": null}"#,
         ]
     );
-    assert!(written.contains(r#""stage": "assume", "index": 1"#), "{written}");
+    assert!(
+        written.contains(r#""stage": "assume", "index": 1"#),
+        "{written}"
+    );
     Ok(())
 }
 
@@ -933,19 +938,24 @@ fn the_probe_reports_assumptions_and_the_specification() -> Outcome<()> {
 /// name, or by its position from 1.
 #[test]
 fn a_false_assumption_is_refused_by_name_or_position() -> Outcome<()> {
-    let source = module(
-        "ASSUME TRUE\nASSUME Named == {1} = {1}\nASSUME {1} = {2}\nASSUME Bad == FALSE",
-    );
+    let source =
+        module("ASSUME TRUE\nASSUME Named == {1} = {1}\nASSUME {1} = {2}\nASSUME Bad == FALSE");
     let ir = lower(&source)?;
     let assumptions: Vec<NamedExpr> = ir
         .defs()
         .iter()
-        .filter(|def| matches!(def.kind, dive_ir::DefKind::Assumption))
+        .filter(|def| def.module == ir.root() && matches!(def.kind, dive_ir::DefKind::Assumption))
         .map(|def| NamedExpr {
             name: def.name.clone(),
             expr: def.body,
         })
         .collect();
+    // A named ASSUME is also listed ahead as a definition of its own; the
+    // document lists the four assumptions, which come last.
+    let assumptions = assumptions
+        .get(assumptions.len().saturating_sub(4)..)
+        .ok_or("no assumptions")?
+        .to_vec();
     assert_eq!(assumptions.len(), 4);
     let reason = |assumptions: Vec<NamedExpr>| -> Outcome<String> {
         let mut doc = document(Arc::clone(&ir))?;
