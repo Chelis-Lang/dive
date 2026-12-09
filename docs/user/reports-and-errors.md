@@ -473,7 +473,8 @@ document ends in `lasso`, `stuttering` or `bad-prefix`. A reader that ignores
 unknown fields needs no change.
 
 The JSON wire format is versioned this way; the Rust library API has no such
-stability promise.
+stability promise. The rows and stored files of the symbolic strategies are
+versioned separately; see [symbolic formats](symbolic-formats.md).
 
 ## Exit codes in comparisons
 

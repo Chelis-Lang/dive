@@ -41,12 +41,68 @@ pub const TRACE: &str = "dive-trace";
 /// The version of [`TRACE`].
 pub const TRACE_VERSION: u32 = 1;
 
-/// The checking implementation that receipts, seals and caches are bound to.
-/// An artifact signed by another implementation, the Python engine included,
-/// does not authenticate.
-pub const IMPLEMENTATION: &str = concat!("dive-symbolic ", env!("CARGO_PKG_VERSION"));
+/// The single source of [`EPOCH`], so that [`IMPLEMENTATION`] can spell it.
+macro_rules! epoch {
+    () => {
+        1
+    };
+}
 
-/// The capabilities callers may probe for.
+/// The identity epoch of the code that discharges obligations.
+///
+/// A receipt, seal or obligation cache records that this engine discharged
+/// some obligations; a later run trusts it instead of discharging them
+/// again. That is sound only while the code that discharged them is
+/// unchanged, and builds from `main` between two releases share a crate
+/// version. Every change to a file under [`EPOCH_COVERS`] therefore bumps
+/// the epoch and records the new [`EPOCH_SOURCES`]; a test fails until it
+/// does. Bumping discards every stored receipt, seal and cache, which costs
+/// one full check and is never wrong.
+pub const EPOCH: u32 = epoch!();
+
+/// The checking implementation that receipts, seals and caches are bound to:
+/// the crate version and the [`EPOCH`]. An artifact signed by another
+/// implementation, another epoch or the Python engine does not
+/// authenticate, and its obligations are discharged again.
+pub const IMPLEMENTATION: &str = concat!(
+    "dive-symbolic ",
+    env!("CARGO_PKG_VERSION"),
+    " epoch ",
+    epoch!()
+);
+
+/// The sources [`EPOCH`] covers, relative to the workspace root; a path
+/// ending in `/` covers every file below it. They are every source that can
+/// change a verdict an artifact vouches for: the decision diagrams, the
+/// whole symbolic engine, the evaluator, model, IR and value crates, and the
+/// `dive-api` symbolic code with the finite-induction helper. Some seals
+/// (the finite-induction certificate, the whole-values predicate) bind
+/// source-level data rather than diagram content, so a fix to evaluation or
+/// binding must change the identity too. This file itself is left out: it
+/// holds the digest.
+pub const EPOCH_COVERS: &[&str] = &[
+    "crates/dive-bdd/src/",
+    "crates/dive-symbolic/src/",
+    "crates/dive-eval/src/",
+    "crates/dive-model/src/",
+    "crates/dive-ir/src/",
+    "crates/dive-value/src/",
+    "crates/dive-api/src/symbolic.rs",
+    "crates/dive-api/src/symbolic/",
+    "crates/dive-api/examples/finite_induction/",
+];
+
+/// The one file under [`EPOCH_COVERS`] the digest leaves out: this one.
+pub const EPOCH_EXCLUDES: &str = "crates/dive-symbolic/src/formats.rs";
+
+/// The digest of the files under [`EPOCH_COVERS`] at this [`EPOCH`]:
+/// `seal::digest` of the `[path, text]` pairs in path order.
+/// `crates/dive-symbolic/tests/formats.rs` recomputes it and prints the new
+/// value when a covered file changes.
+pub const EPOCH_SOURCES: &str = "f14eccfda89cfed419bf86a76264fc625a82f71e23af1c92fcb4853a49bd2fc6";
+
+/// The capabilities callers may probe for: the names the Python worker's
+/// installation listed under `libexec/dive-symbolic/capabilities/`.
 pub const CAPABILITIES: &[&str] = &["named-predicate-repair-v1"];
 
 #[cfg(test)]
@@ -54,6 +110,17 @@ mod tests {
     #[test]
     fn predicate_format_is_the_node_list_of_dive_bdd() {
         assert_eq!(super::PREDICATE, "finite-state-predicate-v1");
-        assert!(super::IMPLEMENTATION.starts_with("dive-symbolic "));
+    }
+
+    #[test]
+    fn the_implementation_names_the_version_and_the_epoch() {
+        assert_eq!(
+            super::IMPLEMENTATION,
+            format!(
+                "dive-symbolic {} epoch {}",
+                env!("CARGO_PKG_VERSION"),
+                super::EPOCH
+            )
+        );
     }
 }

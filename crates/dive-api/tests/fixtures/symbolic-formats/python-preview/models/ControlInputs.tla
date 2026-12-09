@@ -1,0 +1,3 @@
+---- MODULE ControlInputs ----
+StepValue == {"a"}
+====
