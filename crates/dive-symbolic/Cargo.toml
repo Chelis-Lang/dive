@@ -1,0 +1,36 @@
+[package]
+name = "dive-symbolic"
+description = "Symbolic finite-state safety checking for TLA+ on binary decision diagrams"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = ["crates-io"]
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/dive-symbolic"
+readme = "README.md"
+keywords.workspace = true
+categories.workspace = true
+# Tests and examples read workspace fixtures; they are not shipped.
+include = ["/src/**", "/Cargo.toml", "/README.md", "/LICENSE"]
+
+# The list is complete for the port (ADR 0168): slices fill source files and
+# leave this manifest alone.
+[dependencies]
+dive-bdd = { workspace = true }
+dive-ir = { workspace = true }
+num-bigint = { workspace = true }
+num-traits = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+hmac = { workspace = true }
+
+[dev-dependencies]
+# Tests lower their specifications; dev-dependencies are outside the layering.
+dive-sema = { path = "../dive-sema" }
+proptest = { workspace = true }
+
+[lints]
+workspace = true

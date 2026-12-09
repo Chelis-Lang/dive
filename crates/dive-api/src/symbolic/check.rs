@@ -1,0 +1,90 @@
+//! The entry points of a symbolic check and the dispatch to its strategy.
+//!
+//! The dispatch in [`check`] names one file per strategy; a slice that ports
+//! a strategy fills that file and leaves this one alone. The option rules
+//! are in [`usage`](super::usage).
+
+use dive_symbolic::{Error, Row, SymbolicInput};
+
+use super::request::{
+    CheckOptions, CheckRequest, Mode, Outcome, Status, Strategy, Unsupported, UsageError,
+};
+use super::strategy;
+
+/// The area the in-memory check is refused under until it is ported.
+const IN_MEMORY: &str = "in-memory check";
+
+/// Runs a symbolic check.
+///
+/// Every result row goes to `rows` as it is produced; the command line
+/// prints each as one line of JSON ([`Row::dumps`]). An engine refusal,
+/// stop or failure is a row too, and the outcome carries its status.
+///
+/// Until the port of the engine lands (ADR 0168), every strategy ends as
+/// [`Status::Unsupported`] with a row that names the part not ported.
+///
+/// ```
+/// use dive_api::symbolic::{self, CheckRequest, Outcome, Status, Strategy};
+///
+/// let request = CheckRequest::new("Spec.tla".into(), "Spec.cfg".into(), Strategy::Symbolic);
+/// let mut printed = Vec::new();
+/// let outcome = symbolic::check(&request, &mut |row| printed.extend(row.dumps()))?;
+/// assert_eq!(outcome, Outcome::Done(Status::Unsupported));
+/// assert_eq!(
+///     printed,
+///     [r#"{"verdict": "unsupported", "reason": "not ported to the Rust engine: symbolic strategy"}"#]
+/// );
+/// # Ok::<(), symbolic::UsageError>(())
+/// ```
+///
+/// # Errors
+///
+/// A [`UsageError`] when the request combines options the checker does not
+/// accept together. No row is delivered.
+pub fn check(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Outcome, UsageError> {
+    request.validate()?;
+    let result = match (&request.strategy, &request.mode) {
+        (Strategy::Auto { .. }, _) => strategy::auto::run(request, rows),
+        (Strategy::Symbolic, Mode::PropertyProof { .. }) => strategy::property::run(request, rows),
+        (Strategy::Symbolic, _) => strategy::symbolic::run(request, rows),
+        (Strategy::Occupancy { .. }, _) => strategy::occupancy::run(request, rows),
+        (Strategy::Compiled { .. }, _) => strategy::compiled::run(request, rows),
+        (Strategy::FiniteInduction, _) => strategy::finite_induction::run(request, rows),
+        (Strategy::SymbolicPath { .. }, _) => strategy::path::run(request, rows),
+    };
+    Ok(result.unwrap_or_else(|error| {
+        rows(&Row::terminal(&error));
+        Outcome::Done(error.status())
+    }))
+}
+
+/// Checks a document that is already in memory, for Sail and for tests. No
+/// file is read or written.
+///
+/// ```
+/// use dive_api::symbolic::{self, CheckOptions, InputFormat, Status};
+///
+/// let analysis = dive_api::dive_sema::analyze_source(
+///     "Flag.tla",
+///     "---- MODULE Flag ----\nVARIABLE on\nInit == on = FALSE\nNext == on' = ~on\n====\n",
+///     &dive_api::dive_sema::Options::default(),
+/// );
+/// let input = symbolic::export(&analysis, "INIT Init\nNEXT Next\n", InputFormat::Safety)?;
+/// let (status, row) = symbolic::check_input(&input, &CheckOptions::default());
+/// assert_eq!(status, Status::Unsupported);
+/// assert!(row.get("reason").is_some());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[must_use]
+pub fn check_input(input: &SymbolicInput, options: &CheckOptions) -> (Status, Row) {
+    let _ = (input, options);
+    let error = Error::not_ported(IN_MEMORY);
+    (error.status(), Row::terminal(&error))
+}
+
+/// The refusal of a function that answers with [`Unsupported`].
+pub(super) fn not_ported(area: &'static str) -> Unsupported {
+    Unsupported {
+        reason: Error::not_ported(area).to_string(),
+    }
+}

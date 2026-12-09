@@ -85,6 +85,7 @@ A Cargo workspace with small crates and strict dependency direction. Names and b
 | `dive-config` | The TLC configuration format |
 | `dive-store` | State storage: fingerprint sets, exact sets, queues, disk-backed spill |
 | `dive-bdd` | Binary decision diagrams for the symbolic checker (ADR 0167) |
+| `dive-symbolic` | The symbolic safety engine: finite layouts, BDD reachability and induction over the IR, independent of the evaluator and the trace validator (ADR 0168) |
 | `dive-check` | Breadth-first safety checking, deadlock detection, constraints, symmetry, `VIEW` (retired; see appendix item 16) |
 | `dive-liveness` | Temporal properties, fairness, tableau construction and SCC analysis |
 | `dive-sim` | Simulation mode |
