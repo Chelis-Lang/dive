@@ -1,28 +1,482 @@
 //! The files of a check: capped reads, atomic publication and the rule
 //! that outputs and checked inputs are separate paths.
 //!
-//! Slice K7 fills this file. Ported from the predicate and trace publication
-//! of `scripts/symbolic/engine.py` and the path rule of `check.py`.
+//! Ported from `scripts/symbolic/induction.py` (`MAX_BYTES`, `write_atomic`,
+//! `read`) and the path rule of `check.py`.
 
-use std::path::Path;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read as _, Write as _};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use dive_symbolic::Error;
 
-/// The area the refusal names until this file is ported.
-#[expect(dead_code, reason = "slice K7 fills and calls this (ADR 0168)")]
-const AREA: &str = "check files";
+use super::request::{CheckRequest, Strategy, UsageError};
 
-/// The bytes of `path`, at most `limit` and one more, so that an oversized
-/// file is refused by name and never read whole.
-#[expect(dead_code, reason = "slice K7 fills and calls this (ADR 0168)")]
-pub(super) fn read_capped(path: &Path, limit: usize) -> Result<Vec<u8>, Error> {
-    let _ = (path, limit);
-    Err(Error::not_ported(AREA))
+/// The largest predicate, trace or certificate file a check reads or
+/// writes: 16 MiB.
+pub(super) const MAX_BYTES: usize = 16 << 20;
+
+/// The refusal of a predicate file larger than [`MAX_BYTES`].
+pub(super) const TOO_LARGE: &str = "predicate exceeds the file limit";
+
+/// The bytes of `path` when it holds at most `limit` bytes. At most one
+/// byte more than `limit` is ever read, so an oversized file is never read
+/// whole.
+///
+/// `Ok(None)` when the file is larger than `limit`; the caller words that.
+pub(super) fn read_capped(path: &Path, limit: usize) -> io::Result<Option<Vec<u8>>> {
+    let file = File::open(path)?;
+    let cap = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
+    let mut bytes = Vec::new();
+    file.take(cap).read_to_end(&mut bytes)?;
+    Ok((bytes.len() <= limit).then_some(bytes))
 }
 
-/// Replaces `path` with `bytes` atomically.
-#[expect(dead_code, reason = "slice K7 fills and calls this (ADR 0168)")]
-pub(super) fn publish(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    let _ = (path, bytes);
-    Err(Error::not_ported(AREA))
+/// The JSON document in `path`, read as `induction.read` reads a predicate:
+/// at most [`MAX_BYTES`], refused by name when larger.
+///
+/// # Errors
+///
+/// [`TOO_LARGE`] for an oversized file, [`TOO_DEEP`] for one nested deeper
+/// than [`MAX_DEPTH`], and the reason for a file that cannot be read or is
+/// not JSON, as a refusal.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the predicate and finite-induction slices read with it")
+)]
+pub(super) fn read_json(path: &Path) -> Result<serde_json::Value, Error> {
+    let bytes = read_capped(path, MAX_BYTES)
+        .map_err(|error| Error::refusal(error.to_string()))?
+        .ok_or_else(|| Error::refusal(TOO_LARGE))?;
+    parse_json(&bytes)
+}
+
+/// The deepest nesting of arrays and objects [`parse_json`] reads. Python's
+/// `json.loads` stops near its recursion limit, 1000; `serde_json` stops at
+/// 128, which a set of sets nested 63 deep already passes.
+pub(super) const MAX_DEPTH: usize = 1000;
+
+/// The refusal of a document nested deeper than [`MAX_DEPTH`].
+pub(super) const TOO_DEEP: &str = "JSON document nests deeper than 1000 levels";
+
+/// `bytes` as JSON, nested at most [`MAX_DEPTH`] deep. The structure is
+/// read here and each string and number by `serde_json`, so only the depth
+/// bound differs from `serde_json::from_slice`.
+///
+/// # Errors
+///
+/// [`TOO_DEEP`] beyond the bound, and the position of anything that is not
+/// JSON, as refusals.
+pub(super) fn parse_json(bytes: &[u8]) -> Result<serde_json::Value, Error> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|error| Error::refusal(format!("JSON document is not UTF-8: {error}")))?;
+    let mut reader = JsonReader { text, at: 0 };
+    let value = reader.value(0)?;
+    reader.space();
+    if reader.at == text.len() {
+        Ok(value)
+    } else {
+        Err(reader.invalid())
+    }
+}
+
+/// A cursor over JSON text.
+struct JsonReader<'a> {
+    text: &'a str,
+    at: usize,
+}
+
+impl JsonReader<'_> {
+    fn peek(&self) -> Option<u8> {
+        self.text.as_bytes().get(self.at).copied()
+    }
+
+    fn space(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.at += 1;
+        }
+    }
+
+    fn invalid(&self) -> Error {
+        Error::refusal(format!("invalid JSON at byte {}", self.at))
+    }
+
+    fn expect(&mut self, byte: u8) -> Result<(), Error> {
+        self.space();
+        if self.peek() == Some(byte) {
+            self.at += 1;
+            Ok(())
+        } else {
+            Err(self.invalid())
+        }
+    }
+
+    /// The scalar token from here to `end`, read by `serde_json`.
+    fn token<T: serde::de::DeserializeOwned>(&mut self, end: usize) -> Result<T, Error> {
+        let token = self.text.get(self.at..end).ok_or_else(|| self.invalid())?;
+        let value = serde_json::from_str(token).map_err(|_| self.invalid())?;
+        self.at = end;
+        Ok(value)
+    }
+
+    fn string(&mut self) -> Result<String, Error> {
+        self.space();
+        if self.peek() != Some(b'"') {
+            return Err(self.invalid());
+        }
+        let bytes = self.text.as_bytes();
+        let mut end = self.at + 1;
+        loop {
+            match bytes.get(end) {
+                None => return Err(self.invalid()),
+                Some(b'\\') => end += 2,
+                Some(b'"') => break,
+                Some(_) => end += 1,
+            }
+        }
+        self.token(end + 1)
+    }
+
+    fn value(&mut self, depth: usize) -> Result<serde_json::Value, Error> {
+        use serde_json::Value;
+        self.space();
+        match self.peek() {
+            Some(open @ (b'[' | b'{')) => {
+                if depth >= MAX_DEPTH {
+                    return Err(Error::refusal(TOO_DEEP));
+                }
+                self.at += 1;
+                let close = if open == b'[' { b']' } else { b'}' };
+                let mut items = Vec::new();
+                let mut members = serde_json::Map::new();
+                self.space();
+                if self.peek() == Some(close) {
+                    self.at += 1;
+                } else {
+                    loop {
+                        if open == b'[' {
+                            items.push(self.value(depth + 1)?);
+                        } else {
+                            let key = self.string()?;
+                            self.expect(b':')?;
+                            members.insert(key, self.value(depth + 1)?);
+                        }
+                        self.space();
+                        match self.peek() {
+                            Some(b',') => self.at += 1,
+                            Some(byte) if byte == close => {
+                                self.at += 1;
+                                break;
+                            }
+                            _ => return Err(self.invalid()),
+                        }
+                    }
+                }
+                Ok(if open == b'[' {
+                    Value::Array(items)
+                } else {
+                    Value::Object(members)
+                })
+            }
+            Some(b'"') => self.string().map(Value::String),
+            Some(_) => {
+                let rest = &self.text.as_bytes()[self.at..];
+                let length = rest
+                    .iter()
+                    .position(|byte| b",]}: \t\n\r\"[{".contains(byte))
+                    .unwrap_or(rest.len());
+                self.token(self.at + length)
+            }
+            None => Err(self.invalid()),
+        }
+    }
+}
+
+/// A counter that keeps the temporary names of one process apart.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the strategy files publish traces and predicates with write_atomic")
+)]
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// Publishes `bytes` at `path` in one rename: a reader sees the old file or
+/// the whole new one, never a part. The bytes are synced before the rename,
+/// and the temporary file is removed whatever happens.
+///
+/// # Errors
+///
+/// Why the file could not be created, written, synced or renamed.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the strategy files publish traces and predicates with it")
+)]
+pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let stem = path
+        .file_name()
+        .map_or_else(|| "dive".into(), |name| name.to_string_lossy());
+    let (temporary, mut output) = loop {
+        let candidate = parent.join(format!(
+            ".{stem}.{}.{}.tmp",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => break (candidate, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    };
+    let written = output
+        .write_all(bytes)
+        .and_then(|()| output.sync_all())
+        .and_then(|()| fs::rename(&temporary, path));
+    drop(output);
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written
+}
+
+/// `path` as Python's `Path.resolve()` gives it: absolute, with every
+/// symbolic link of the part that exists followed, and the rest appended
+/// with `.` and `..` applied.
+fn resolve(path: &Path) -> io::Result<PathBuf> {
+    let absolute = std::path::absolute(path)?;
+    let mut existing = absolute.clone();
+    let mut rest = Vec::new();
+    let mut resolved = loop {
+        match fs::canonicalize(&existing) {
+            Ok(resolved) => break resolved,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let Some(name) = existing.file_name() else {
+                    return Err(error);
+                };
+                rest.push(name.to_owned());
+                if !existing.pop() {
+                    return Err(error);
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    for name in rest.iter().rev() {
+        for component in Path::new(name).components() {
+            match component {
+                Component::ParentDir => {
+                    resolved.pop();
+                }
+                Component::Normal(part) => resolved.push(part),
+                _ => {}
+            }
+        }
+    }
+    Ok(resolved)
+}
+
+/// The rule of `check.py` that a trace, a predicate output and a path
+/// receipt are written to separate paths, none of them a checked module,
+/// configuration or verified input.
+///
+/// # Errors
+///
+/// The worker's message when two outputs share a path, when an output is
+/// an input, or when a path cannot be resolved.
+pub(super) fn separate_paths(request: &CheckRequest) -> Result<(), UsageError> {
+    let receipt = match &request.strategy {
+        Strategy::SymbolicPath { receipt, .. } => Some(receipt),
+        _ => None,
+    };
+    let outputs: Vec<&Path> = [
+        request.trace.as_deref(),
+        request.write_predicate.as_deref(),
+        receipt.and_then(|receipt| receipt.write.as_deref()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if outputs.is_empty() {
+        return Ok(());
+    }
+    let inputs = request
+        .revisions
+        .iter()
+        .flat_map(|revision| [revision.module.as_path(), revision.config.as_path()])
+        .chain(request.verify_predicate.as_deref())
+        .chain(receipt.and_then(|receipt| receipt.verify.as_deref()));
+    let unresolved = |error: io::Error| {
+        UsageError::new(format!(
+            "cannot resolve symbolic input or output path: {error}"
+        ))
+    };
+    let outputs = outputs
+        .into_iter()
+        .map(resolve)
+        .collect::<io::Result<Vec<_>>>()
+        .map_err(unresolved)?;
+    let inputs = inputs
+        .map(resolve)
+        .collect::<io::Result<Vec<_>>>()
+        .map_err(unresolved)?;
+    let mut distinct = outputs.clone();
+    distinct.sort();
+    distinct.dedup();
+    if distinct.len() != outputs.len() || outputs.iter().any(|path| inputs.contains(path)) {
+        return Err(UsageError::new(
+            "trace, predicate output and checked inputs need separate paths",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::super::request::{CheckRequest, PathReceipt, Strategy};
+    use super::{
+        MAX_BYTES, MAX_DEPTH, TOO_DEEP, TOO_LARGE, parse_json, read_capped, read_json, separate_paths,
+        write_atomic,
+    };
+
+    type Checked = Result<(), Box<dyn std::error::Error>>;
+
+    fn scratch(name: &str) -> std::io::Result<PathBuf> {
+        let folder = std::env::temp_dir().join(format!(
+            "dive-symbolic-files-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder)?;
+        Ok(folder)
+    }
+
+    #[test]
+    fn a_write_replaces_the_whole_file_and_leaves_no_temporary() -> Checked {
+        let folder = scratch("write")?;
+        let path = folder.join("trace.json");
+        assert!(write_atomic(&path, b"old\n").is_ok());
+        assert!(write_atomic(&path, b"{\"new\": 1}\n").is_ok());
+        assert_eq!(
+            std::fs::read(&path).ok().as_deref(),
+            Some(&b"{\"new\": 1}\n"[..])
+        );
+        let names: Vec<_> = std::fs::read_dir(&folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        assert_eq!(names, ["trace.json"]);
+        // A directory in the way: the rename fails and the temporary goes.
+        std::fs::create_dir(folder.join("taken")).ok();
+        std::fs::write(folder.join("taken/inside"), b"x").ok();
+        assert!(write_atomic(&folder.join("taken"), b"x").is_err());
+        assert_eq!(std::fs::read_dir(&folder).into_iter().flatten().count(), 2);
+        std::fs::remove_dir_all(&folder)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_read_stops_one_byte_past_the_limit() -> Checked {
+        let folder = scratch("read")?;
+        let path = folder.join("p.json");
+        std::fs::write(&path, b"[1, 2]").ok();
+        assert_eq!(
+            read_capped(&path, 6).ok().flatten().as_deref(),
+            Some(&b"[1, 2]"[..])
+        );
+        assert_eq!(read_capped(&path, 5).ok(), Some(None));
+        assert_eq!(read_json(&path).ok(), Some(serde_json::json!([1, 2])));
+
+        let big = vec![b' '; MAX_BYTES + 1];
+        std::fs::write(&path, &big).ok();
+        assert_eq!(
+            read_json(&path).err().map(|error| error.to_string()),
+            Some(TOO_LARGE.to_owned())
+        );
+        assert!(read_json(&folder.join("missing.json")).is_err());
+
+        // Deeper than serde_json's own limit, and past the bound.
+        let nested = |depth: usize| format!("{}1{}", "[".repeat(depth), "]".repeat(depth));
+        let deep = serde_json::from_str::<serde_json::Value>(&format!("[{}]", nested(100)))?;
+        assert_eq!(parse_json(format!("[{}]", nested(100)).as_bytes()).ok(), Some(deep));
+        assert!(parse_json(nested(MAX_DEPTH).as_bytes()).is_ok());
+        assert_eq!(
+            parse_json(nested(MAX_DEPTH + 1).as_bytes())
+                .err()
+                .map(|error| error.to_string()),
+            Some(TOO_DEEP.to_owned())
+        );
+        let document = r#" {"a": [true, null, -1.5e3, "x\"\\y"], "b": {}, "c": []} "#;
+        assert_eq!(
+            parse_json(document.as_bytes()).ok(),
+            serde_json::from_str(document).ok()
+        );
+        for broken in ["", "[1,]", "{\"a\" 1}", "[1] x", "\"open", "{1: 2}", "tru"] {
+            assert!(parse_json(broken.as_bytes()).is_err(), "{broken}");
+        }
+        std::fs::remove_dir_all(&folder)?;
+        Ok(())
+    }
+
+    #[test]
+    fn outputs_and_inputs_need_separate_paths() -> Checked {
+        let folder = scratch("paths")?;
+        let module = folder.join("M.tla");
+        let config = folder.join("M.cfg");
+        std::fs::write(&module, b"").ok();
+        std::fs::write(&config, b"").ok();
+        let refused = Some("trace, predicate output and checked inputs need separate paths");
+        let message = |request: &CheckRequest| separate_paths(request).err().map(|e| e.to_string());
+
+        let mut request = CheckRequest::new(module.clone(), config.clone(), Strategy::Symbolic);
+        request.trace = Some(folder.join("t.json"));
+        assert_eq!(message(&request), None);
+        request.write_predicate = Some(folder.join("sub/../t.json"));
+        std::fs::create_dir(folder.join("sub")).ok();
+        assert_eq!(message(&request).as_deref(), refused);
+        request.write_predicate = Some(folder.join("p.json"));
+        request.verify_predicate = Some(folder.join("./p.json"));
+        assert_eq!(message(&request).as_deref(), refused);
+        request.verify_predicate = None;
+        request.trace = Some(config.clone());
+        assert_eq!(message(&request).as_deref(), refused);
+
+        // A symbolic link to a checked input is that input.
+        #[cfg(unix)]
+        {
+            let link = folder.join("link.tla");
+            std::os::unix::fs::symlink(&module, &link).ok();
+            request.trace = Some(link);
+            assert_eq!(message(&request).as_deref(), refused);
+        }
+
+        let mut path = CheckRequest::new(
+            module.clone(),
+            config.clone(),
+            Strategy::symbolic_path(
+                vec![1],
+                None,
+                PathReceipt::new(Some(folder.join("r.json")), Some(folder.join("r.json"))),
+            ),
+        );
+        assert_eq!(message(&path).as_deref(), refused);
+        path.strategy = Strategy::symbolic_path(
+            vec![1],
+            None,
+            PathReceipt::new(None, Some(folder.join("r.json"))),
+        );
+        assert_eq!(message(&path), None);
+        std::fs::remove_dir_all(&folder)?;
+        Ok(())
+    }
 }

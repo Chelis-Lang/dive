@@ -9,7 +9,7 @@ use dive_symbolic::{Error, Row, SymbolicInput};
 use super::request::{
     CheckOptions, CheckRequest, Mode, Outcome, Status, Strategy, Unsupported, UsageError,
 };
-use super::strategy;
+use super::{files, strategy};
 
 /// The area the in-memory check is refused under until it is ported.
 const IN_MEMORY: &str = "in-memory check";
@@ -40,9 +40,11 @@ const IN_MEMORY: &str = "in-memory check";
 /// # Errors
 ///
 /// A [`UsageError`] when the request combines options the checker does not
-/// accept together. No row is delivered.
+/// accept together, or when a file it writes is another file it writes or
+/// one it reads. No row is delivered.
 pub fn check(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Outcome, UsageError> {
     request.validate()?;
+    files::separate_paths(request)?;
     let result = match (&request.strategy, &request.mode) {
         (Strategy::Auto { .. }, _) => strategy::auto::run(request, rows),
         (Strategy::Symbolic, Mode::PropertyProof { .. }) => strategy::property::run(request, rows),
