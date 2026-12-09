@@ -29,6 +29,37 @@ are in git history.
 
 - Fairness checks with `--workers` above 1 now answer `ENABLED` from a state's recorded successors, as one-worker checks already did. ElevatorLivenessLarge and ElevatorLivenessMedium were slower with 4 or 8 workers than with 1 in 0.2.0 for this reason.
 
+## 0.3.0
+
+<!-- Skeleton for the 0.3.0 release. At release, move the Unreleased entries
+above into this section, drop the "preview" wording of the dive-api symbolic
+entry, and fill every TBD comment from docs/developer/release-0.3-gains.md
+(release-standing rows only). check-release-docs.py fails while a TBD remains. -->
+
+### Highlights
+
+- Symbolic checking is part of dive. `dive check --strategy auto`, `symbolic`, `compiled`, `occupancy`, `finite-induction` and `symbolic-path` run in the `dive` process from `cargo install dive-cli --locked`, the Linux and macOS release archives and the Rust API (`dive_api::symbolic`), with nothing else to install. They count reachable states exactly, prove safety by induction, recheck edited models, prove one invariant with `--property-proof`, and answer bounded path queries. Every counterexample is replayed by the independent trace validator. See [symbolic checking](docs/user/symbolic.md).
+- A new verdict, `inductive-safety`, reports safety proved without enumerating states. TLC has no counterpart; see [inductive-safety proofs](docs/tlc-differences.md#d-0xx-inductive-safety-proofs).
+- KVS: <!-- TBD: largest KVS row, distinct states and wall time, from the gains ledger -->
+- Transaction commit: <!-- TBD: TCommit managers proved and time, from the gains ledger -->
+- EmergencyCall: <!-- TBD: full-Init distinct states and time, from the gains ledger -->
+
+### Performance
+
+<!-- TBD: one row per release-standing headline of docs/developer/release-0.3-gains.md, with its record link. -->
+
+| Model | Before | After | Threads | Record |
+|---|---|---|---|---|
+| KVS Large | <!-- TBD --> | <!-- TBD --> | <!-- TBD --> | <!-- TBD --> |
+| TCommit, 160 managers | <!-- TBD --> | <!-- TBD --> | <!-- TBD --> | <!-- TBD --> |
+| EmergencyCall full Init | <!-- TBD --> | <!-- TBD --> | <!-- TBD --> | <!-- TBD --> |
+
+### Changed
+
+- The symbolic strategies need no separate worker, compiler or toolchain, and `--strategy compiled` no longer compiles code at run time.
+- `--strategy auto`, when it selects Core, runs Core with the requested store and output format and reports Core's result.
+- Signed predicates and receipts are bound to the dive release that made them; after an upgrade they are checked in full once. See [proof key](docs/user/symbolic.md#proof-key).
+
 ## 0.2.1
 
 A maintenance release of 0.2.0. Checking behaviour, reports and performance are unchanged.
