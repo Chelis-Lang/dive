@@ -1,7 +1,8 @@
 name: conformance
 
 # Standard and deep conformance tiers (ADR 0001), on manual dispatch with a
-# chosen tier (default small). Nightly, the `baseline` job runs dive's
+# chosen tier (default small). Weekly (Monday 03:17 UTC; hosted minutes are a
+# bounded budget, docs/developer/ci.md), the `baseline` job runs dive's
 # small tier on Core, the default engine, in both profiles and fails on any
 # regression against the committed Core baselines in conformance/baselines/
 # (`run --baseline`), and the `symbolic` job runs the whole symbolic
@@ -17,7 +18,7 @@ name: conformance
 
 on:
   schedule:
-    - cron: "17 3 * * *"
+    - cron: "17 3 * * 1"
   workflow_dispatch:
     inputs:
       tier:

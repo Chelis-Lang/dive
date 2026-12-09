@@ -839,6 +839,42 @@ def command_run(args):
     return status
 
 
+# Paths whose change cannot alter what `selftest` checks: the Rust engine (except the
+# input format the exporter writes), the BDD engine, prose, and the port-only
+# declarations in normalize/. Corpus and gate files are compared table by table. Any other changed path reruns the whole selftest.
+SELFTEST_INERT = ("crates/dive-symbolic/", "crates/dive-bdd/", "docs/")
+
+
+def selftest_scope(base, corpus):
+    """None to check everything, else the corpus entries new or changed since `base`."""
+    commit = resolve_base(base)
+    here = HERE.relative_to(REPO).as_posix()
+    tables = (f"{here}/gates/", f"{here}/corpus/")
+    for path in git("diff", "--name-only", commit, "--").split():
+        if path.startswith(tables) or path.startswith(f"{here}/normalize/"):
+            continue
+        inert = path.startswith(SELFTEST_INERT) or path.endswith(".md")
+        if not inert or path == "crates/dive-symbolic/src/input.rs":
+            return commit, None, f"{path} changed"
+
+    def oracle_tables(pairs):
+        order, stages, mutations, selfs = [], [], [], []
+        for _, table in pairs:
+            order.extend(table.get("order", []))
+            stages.extend(table.get("stage", []))
+            mutations.extend(table.get("mutation", []))
+            selfs.extend(gate for gate in table.get("gate", []) if gate.get("mode") == "self")
+        return json.dumps([order, stages, mutations, selfs], sort_keys=True)
+
+    if oracle_tables(base_tables(commit, "gates")) != oracle_tables(load_tables("gates")):
+        return commit, None, "the stage order, self gates or mutations changed"
+    before = {entry["id"]: entry for _, table in base_tables(commit, "corpus") for entry in table.get("entry", [])}
+    changed = [entry for name, entry in corpus.items()
+               if json.dumps(before.get(name), sort_keys=True) !=
+               json.dumps({key: value for key, value in entry.items() if key != "slice"}, sort_keys=True)]
+    return commit, changed, None
+
+
 def command_selftest(args):
     """The oracle agrees with itself under two hash seeds, and each planted mutation is found where declared."""
     ranks, gates, mutations = load_gates()
@@ -857,6 +893,15 @@ def command_selftest(args):
 
         contract = readme_contract()
         chosen = [corpus[name] for name in args.entry] if args.entry else list(corpus.values())
+        whole = not args.entry
+        if args.base is not None and not args.entry:
+            commit, changed, reason = selftest_scope(args.base, corpus)
+            if changed is None:
+                print(f"selftest: whole corpus ({reason} since {commit[:12]})", flush=True)
+            else:
+                chosen, mutations, whole = changed, [], False
+                print(f"selftest: {len(chosen)} corpus entries new or changed since {commit[:12]}; "
+                      "nothing else that selftest reads changed", flush=True)
         jobs = [(entry["id"], None, submit(entry, "seeds", "PYTHONHASHSEED=2 " + probe)) for entry in chosen]
         jobs += [(f"{m['entry']} --mutate {m['name']}", m,
                   submit(corpus[m["entry"]], m["name"], f"PYTHONHASHSEED=1 {probe} --mutate {m['name']}"))
@@ -885,7 +930,7 @@ def command_selftest(args):
             print(f"{name}: {text}" if good else f"{name}: {text or 'UNEXPECTED'}\n{report(name, None, outcome)}",
                   flush=True)
             status = status or int(not good)
-        if not status:
+        if not status and whole:
             for name, good in comparator_cases(Path(work) / "seeds", ranks, patterns):
                 print(f"comparator: {name}: {'found' if good else 'MISSED'}", flush=True)
                 status = status or int(not good)
@@ -1244,6 +1289,8 @@ def main():
     selftest.add_argument("--examples")
     selftest.add_argument("--recomp")
     selftest.add_argument("--jobs", type=int, default=4)
+    selftest.add_argument("--base", help="check only the corpus entries new or changed since this commit, unless "
+                                         "anything else selftest reads changed (CI passes the merge base)")
     selftest.set_defaults(function=command_selftest)
     commands.add_parser("list", help="print the stage order and every corpus entry").set_defaults(function=command_list)
     args = parser.parse_args()

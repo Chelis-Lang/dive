@@ -41,6 +41,17 @@ notification. GitHub does not merge a draft.
 Marking the PR ready for review runs all three jobs. Never use
 `workflow_dispatch` to exercise CI; `ci.yml` has no dispatch trigger.
 
+Hosted minutes are a bounded budget, not free capacity. Each required job has
+a wall-time budget on a hosted runner: the Workspace gate 12 minutes and the
+Conformance gate 8 minutes. A PR that takes either past its budget moves tests
+to the slow tier in the same PR (the nextest `ci` profile filter, or the
+differential suite's `slow` tier). Do not add a hosted job instead. The slow
+tier runs locally or on an AWS gate node (`scripts/aws/remote-gate.sh`) at
+milestones. Push a PR's fixes in one batch: every push to a ready PR is a full
+run. The scheduled `conformance.yml` run is weekly. In the differential suite,
+`probe_selftest` checks only the corpus entries a change adds or edits unless
+its other inputs changed (`scripts/symbolic/differential/README.md`).
+
 The Workspace job has a bounded 35-minute ceiling. Hosted runs have completed
 all selected tests yet reached the previous 25-minute ceiling before the
 standalone validator, external consumer or dependency checks could finish.
