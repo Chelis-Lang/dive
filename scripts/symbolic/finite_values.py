@@ -210,7 +210,7 @@ class FiniteValueModel(SourceModel):
         # A mandatory literal equality bounds Init even if the layout omits this variable.
         # Literal assignments propose extra codes; reachable RHS closure checks every branch.
         missing = set(range(len(self.names))) - domains.keys()
-        for index in missing:
+        for index in sorted(missing):
             literals = set()
             anchored = False
             for expr, entry in enumerate(self.ir["exprs"]):

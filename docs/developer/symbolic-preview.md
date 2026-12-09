@@ -895,6 +895,7 @@ No test needs Java, TLC or an SMT solver.
 | `test_auto` | fast | cli | `rustc` 1.99.0 |
 | `test_bounded_path` | fast | worker | |
 | `test_compiled` | fast | python | `rustc` 1.99.0 through `rustup` |
+| `test_hash_order` | fast | worker | |
 | `test_finite_certificate` | fast | cli | |
 | `test_inferred_layout` | fast | cli | Recomp `toy_mutex/2` |
 | `test_learning_switch` | fast | cli | Recomp `learning_switch_trans/3` |
@@ -912,6 +913,12 @@ controls of `check_property_proof.py` have no entry point of their own;
 `check_source` and `check_occupancy` run them. `test_whole_value_predicate`
 also accepts `--sail PATH` for the Sail session check, which the runner does
 not pass.
+
+The worker's rows and witnesses are a function of its input and do not depend
+on Python's string hash seed: a set built by `\cup`, `\cap`, `\` or `IF`
+lists the left operand's members first, then the new members of the right
+operand. `test_hash_order` runs the checker under three `PYTHONHASHSEED`
+values and requires identical rows and the witness that order implies.
 
 CI's `Conformance gate` runs the fast tier on every ready PR. The nightly
 `symbolic` job of `conformance.yml` runs both tiers against the release

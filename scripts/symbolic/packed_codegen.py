@@ -117,7 +117,8 @@ class Rust:
         require(len(model.roles) <= 6, "too many symmetry lanes")
         require(not model.roles or len({len(lane) for lane in model.roles}) == 1,
                 "unequal compiled symmetry lanes")
-        root_words = [self.rank(point) for point in model.b.pick_iter(model.initial, self.bits)]
+        # dd enumerates the levels a path skips in set order, which follows the hash seed.
+        root_words = sorted(self.rank(point) for point in model.b.pick_iter(model.initial, self.bits))
         require(model.effects.total() <= 512, "generated worker exceeds 512 action witnesses")
         emit = "emit" if witness else "self.emit"
         expand = "\n        ".join(
