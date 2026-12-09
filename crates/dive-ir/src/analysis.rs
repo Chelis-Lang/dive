@@ -178,7 +178,20 @@ pub(crate) fn effect_tables(
         }
     }
     let mut node_eff = vec![Effects::NONE; ir.exprs.len()];
+    // The standard operators the configuration replaces. A use of one names
+    // the operator, not its definition, so it takes the replacement's effects
+    // from this list.
+    let replaced_std: Vec<(StdOp, usize)> = ir
+        .bound_defs
+        .keys()
+        .filter_map(|d| Some((ir.defs.get(d.index())?.std?, d.index())))
+        .collect();
     loop {
+        let bound: Vec<(StdOp, Effects)> = replaced_std
+            .iter()
+            .map(|&(op, d)| (op, def_eff.get(d).map_or(Effects::NONE, |e| e.host())))
+            .collect();
+        let bound = &bound[..];
         // Operators passed as arguments anywhere: what an operator parameter
         // may be.
         let mut escape = Effects::NONE;
@@ -207,11 +220,11 @@ pub(crate) fn effect_tables(
                 _ => Vec::new(),
             };
             for o in ops {
-                escape |= opref_effects(ir, o, &def_eff, Effects::NONE);
+                escape |= opref_effects(ir, o, &def_eff, Effects::NONE, bound);
             }
         }
         for i in 0..ir.exprs.len() {
-            let e = node_effects(ir, i, &node_eff, &def_eff, &locals, escape);
+            let e = node_effects(ir, i, &node_eff, &def_eff, &locals, escape, bound);
             if let Some(slot) = node_eff.get_mut(i) {
                 *slot = e;
             }
@@ -257,13 +270,27 @@ fn const_effects(ir: &Ir, c: Option<crate::ids::ConstId>, def_eff: &[Effects]) -
         .map_or(Effects::NONE, |by| by.host())
 }
 
-fn opref_effects(ir: &Ir, r: &OpRef, def_eff: &[Effects], escape: Effects) -> Effects {
+/// The effects of the definitions a configuration substitutes for `op`.
+fn std_bound(op: StdOp, bound: &[(StdOp, Effects)]) -> Effects {
+    bound
+        .iter()
+        .filter(|(replaced, _)| *replaced == op)
+        .fold(Effects::NONE, |all, (_, e)| all.union(*e))
+}
+
+fn opref_effects(
+    ir: &Ir,
+    r: &OpRef,
+    def_eff: &[Effects],
+    escape: Effects,
+    bound: &[(StdOp, Effects)],
+) -> Effects {
     match r {
         OpRef::Def(d) => {
             def_eff.get(d.index()).copied().unwrap_or(Effects::NONE) | Effects::MAY_FAIL
         }
         OpRef::Param(_) => escape | Effects::MAY_FAIL,
-        OpRef::Std(op) => std_effects(*op, None),
+        OpRef::Std(op) => std_effects(*op, None) | std_bound(*op, bound),
         OpRef::Builtin(b) => builtin_effects(*b) | Effects::MAY_FAIL,
         OpRef::Const(c) => Effects::OPEN | Effects::MAY_FAIL | const_effects(ir, Some(*c), def_eff),
         OpRef::Subst(decl) => {
@@ -286,6 +313,7 @@ fn node_effects(
     def_eff: &[Effects],
     locals: &[Option<LocalKind>],
     escape: Effects,
+    bound: &[(StdOp, Effects)],
 ) -> Effects {
     let Some(node) = ir.exprs.get(i) else {
         return Effects::MAY_FAIL;
@@ -329,13 +357,13 @@ fn node_effects(
                         Arg::Expr { expr, .. } => ir.exprs.get(expr.index()).map(|n| &n.expr),
                         Arg::Op { .. } => None,
                     });
-                    std_effects(*op, key)
+                    std_effects(*op, key) | std_bound(*op, bound)
                 }
-                other => opref_effects(ir, other, def_eff, escape),
+                other => opref_effects(ir, other, def_eff, escape, bound),
             };
             for a in args {
                 if let Arg::Op { op: o, .. } = a {
-                    c |= opref_effects(ir, o, def_eff, escape);
+                    c |= opref_effects(ir, o, def_eff, escape, bound);
                 }
             }
             c
@@ -344,7 +372,7 @@ fn node_effects(
             let mut c = Effects::NONE;
             for b in bindings {
                 if let Arg::Op { op: o, .. } = &b.value {
-                    c |= opref_effects(ir, o, def_eff, escape);
+                    c |= opref_effects(ir, o, def_eff, escape, bound);
                 }
             }
             c

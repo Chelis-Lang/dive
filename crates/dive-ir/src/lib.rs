@@ -470,6 +470,9 @@ impl Ir {
                 .get(d.index())
                 .map_or(Effects::NONE, |d| d.effects.host())
         };
+        if *consts == self.bound_consts && *defs == self.bound_defs {
+            return false;
+        }
         consts.values().any(|by| of(by) != Effects::NONE)
             || defs.iter().any(|(d, by)| !of(d).contains(of(by)))
     }

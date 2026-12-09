@@ -1449,9 +1449,11 @@ impl<'a> Run<'a> {
         // The last state is the source: its level, as for a step out of it.
         let level = last.saturating_add(1);
         // A draw bound outside the actions' disjunction is one draw in all.
+        // Any value an action's context evaluates later may be such a draw:
+        // the test asks nothing of the effects analysis.
         let shared = m.actions.iter().any(|action| {
             m.evaluator.action_shares_side_effects(action)
-                || m.evaluator.scope_has_effects(&action.scope())
+                || m.evaluator.scope_defers_evaluation(&action.scope())
         });
         choices.begin_ending(shared);
         // The calls made before a successor was generated, and an error.

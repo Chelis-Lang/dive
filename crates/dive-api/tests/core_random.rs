@@ -1022,3 +1022,180 @@ fn a_drawing_helper_shared_by_two_actions_draws_in_each() {
     }
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+/// A draw behind a replaced standard operator (`Cardinality <- Rc`, the
+/// module-scoped form, an infix operator), behind a chain of replacements
+/// and behind a definition of an instantiated module is a draw. A `LET`
+/// around two disjuncts is then one draw for both, and no record gives it a
+/// value in each; the honest deadlocks, steps and initial states validate.
+#[test]
+fn a_draw_behind_a_replaced_standard_operator_is_replayed() {
+    use dive_api::trace::Validation;
+    use serde_json::json;
+    let dir = std::env::temp_dir().join(format!("dive-core-random-std-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("private directory");
+    std::fs::write(
+        dir.join("Ext.tla"),
+        "---- MODULE Ext ----\nEXTENDS TLC\nReal(T) == RandomElement(T)\n====\n",
+    )
+    .expect("module");
+    let rc = "Rc(T) == RandomElement(T)\nH(T) == RandomElement(T)\nW(T) == Cardinality(T)\n";
+    let plain = "CONSTANT Cardinality <- Rc\n";
+    let scoped = "CONSTANT Cardinality <- [FiniteSets] Rc\n";
+    let instance = "CONSTANT Pick(_)\nINSTANCE Ext\n";
+    let module = |name: &str, defs: &str, init: &str, next: &str, cfg: &str| {
+        let body = format!("{defs}Init == {init}\nNext ==\n  {next}");
+        drawing_module(&dir, name, &body, cfg)
+    };
+    // One draw `s` used by two disjuncts: a successor for either result.
+    let shared = [
+        module(
+            "StdThird",
+            rc,
+            "x = 0",
+            "\\/ LET s == Cardinality({x + 1, x + 2}) IN (s = 1 /\\ x' = 1) \\/ (s = 2 /\\ x' = 2)\n  \\/ RandomElement({0}) = 1 /\\ x' = 9",
+            plain,
+        ),
+        module(
+            "StdHelper",
+            rc,
+            "x = 0",
+            "LET s == Cardinality({x + 1, x + 2}) IN (s = 1 /\\ H({0}) = 0 /\\ x' = 1) \\/ (s = 2 /\\ H({0}) = 0 /\\ x' = 2)",
+            plain,
+        ),
+        module(
+            "StdConstant",
+            rc,
+            "x = 0",
+            "LET s == Cardinality({1, 2}) IN (s = 1 /\\ H({0}) = 0 /\\ x' = 1) \\/ (s = 2 /\\ H({0}) = 0 /\\ x' = 2)",
+            plain,
+        ),
+        module(
+            "StdScoped",
+            rc,
+            "x = 0",
+            "LET s == W({x + 1, x + 2}) IN (s = 1 /\\ H({0}) = 0 /\\ x' = 1) \\/ (s = 2 /\\ H({0}) = 0 /\\ x' = 2)",
+            scoped,
+        ),
+        module(
+            "InstanceShared",
+            instance,
+            "x = 0",
+            "LET s == Pick({1, 2}) IN (s = 1 /\\ x' = 1) \\/ (s = 2 /\\ x' = 2)",
+            "CONSTANT Pick <- Real\n",
+        ),
+    ];
+    let records = [
+        json!([[2], [1], [0]]),
+        json!([[2], [1]]),
+        json!([[1], [2]]),
+        json!([[2, 0], [1, 0]]),
+        json!([[1, 0], [2, 0]]),
+        json!([[2, 0], [1]]),
+        json!([[2], [1, 0]]),
+        json!([[1], [0]]),
+        json!([[2], [0]]),
+        json!([[2]]),
+        json!([[1]]),
+        json!([[2, 1, 0]]),
+        json!([[2, 0]]),
+        json!([[2, 1]]),
+        json!([[0], [0]]),
+        json!([]),
+        Value::Null,
+    ];
+    // No result of the draw gives a step.
+    let dead = [
+        module(
+            "StdDead",
+            rc,
+            "x = 0",
+            "Cardinality({1, 2}) = 0 /\\ x' = 1",
+            plain,
+        ),
+        module(
+            "StdScopedDead",
+            rc,
+            "x = 0",
+            "W({1, 2}) = 0 /\\ x' = 1",
+            scoped,
+        ),
+        module(
+            "StdInfix",
+            "Rp(a, b) == RandomElement({a, b})\n",
+            "x = 0",
+            "(1 + 2) = 0 /\\ x' = 1",
+            "CONSTANT + <- Rp\n",
+        ),
+        module(
+            "Chain",
+            "CONSTANT Pick(_)\nMid(T) == Pick(T)\nReal(T) == RandomElement(T)\nTop(T) == CHOOSE v \\in T : TRUE\n",
+            "x = 0",
+            "Top({1, 2}) = 0 /\\ x' = 1",
+            "CONSTANT Pick <- Real\nCONSTANT Top <- Mid\n",
+        ),
+        module(
+            "InstanceDead",
+            instance,
+            "x = 0",
+            "Pick({1, 2}) = 0 /\\ x' = 1",
+            "CONSTANT Pick <- Real\n",
+        ),
+    ];
+    let step = module(
+        "StdStep",
+        rc,
+        "x = 0",
+        "x < 2 /\\ x' = x + Cardinality({1})",
+        plain,
+    );
+    let init = module(
+        "StdInit",
+        rc,
+        "x = Cardinality({0, 1})",
+        "x < 2 /\\ x' = x + 1",
+        plain,
+    );
+    for compat in [false, true] {
+        for spec in &shared {
+            for &seed in SEEDS {
+                let report = run(spec, compat, seed, 1);
+                assert_ne!(report["verdict"], "deadlock", "{spec:?}: {report:#}");
+            }
+            for record in &records {
+                let outcome = validation(spec, compat, &claimed_deadlock(record));
+                assert!(!outcome.is_valid(), "{spec:?} with {record}: {outcome:?}");
+            }
+        }
+        for spec in &dead {
+            let report = run(spec, compat, 0, 1);
+            assert_eq!(report["verdict"], "deadlock", "{spec:?}: {report:#}");
+            let document = report["counterexample"]["trace"].clone();
+            assert_eq!(ending_draws(&document), 1, "{spec:?}: {document:#}");
+            assert_eq!(
+                validation(spec, compat, &document),
+                Validation::Valid,
+                "{spec:?}: {document:#}"
+            );
+            let mut forged = document.clone();
+            forged["ending_draws"] = json!([[0]]);
+            let outcome = validation(spec, compat, &forged);
+            assert!(!outcome.is_valid(), "{spec:?}: {outcome:?}");
+        }
+        for spec in [&step, &init] {
+            let report = run(spec, compat, 0, 1);
+            assert_eq!(report["verdict"], "deadlock", "{spec:?}: {report:#}");
+            let document = report["counterexample"]["trace"].clone();
+            assert_eq!(
+                validation(spec, compat, &document),
+                Validation::Valid,
+                "{spec:?}: {document:#}"
+            );
+            let mut changed = document.clone();
+            changed["states"][0]["values"]["x"] = json!(5);
+            let outcome = validation(spec, compat, &changed);
+            assert!(!outcome.is_valid(), "{spec:?}: {outcome:?}");
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}

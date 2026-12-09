@@ -36,9 +36,10 @@
 //! `LET`-bound draw again at each use where the checker draws it once, so
 //! the place, not the evaluation, identifies a draw within an action. Two
 //! actions draw apart, so a helper operator both call takes a value in
-//! each, unless some action's context holds a lazy value with side effects
-//! (a draw bound outside the disjunction the actions were split from):
-//! then a place has one value in the whole expansion. One admitted value
+//! each, unless some action's context holds a value evaluated later (a
+//! draw may be bound outside the disjunction the actions were split from;
+//! the test is structural and trusts no effects analysis): then a place
+//! has one value in the whole expansion. One admitted value
 //! per place is a possible outcome however the calls share draws; no
 //! successor under it is the deadlock the checker reports.
 //!

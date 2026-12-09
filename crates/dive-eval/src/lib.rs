@@ -369,6 +369,24 @@ impl Evaluator {
         })
     }
 
+    /// Whether `scope` retains anything evaluated later: a lazy value or
+    /// function whose expression is more than literals and bound variables,
+    /// or a captured operator. Unlike [`Self::scope_has_effects`] this asks
+    /// nothing of the effects analysis, so a caller that must not miss a
+    /// deferred side effect can rely on it. Foreign scopes return true.
+    #[must_use]
+    pub fn scope_defers_evaluation(&self, scope: &Scope) -> bool {
+        use dive_ir::Effects;
+        let any = Effects::IMPURE
+            | Effects::LIVE_TLCGET
+            | Effects::MAY_FAIL
+            | Effects::USES_ENABLED
+            | Effects::TEMPORAL
+            | Effects::OPEN;
+        self.validate_scope(scope).is_err()
+            || env::filter_has_unproved_captures(&self.core.ir, &scope.env, any)
+    }
+
     /// An evaluator with its own `Print` sink, admitted before any sink call.
     ///
     /// # Errors

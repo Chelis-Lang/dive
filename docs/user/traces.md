@@ -46,7 +46,9 @@ that value on every branch, so a draw bound by `LET` has one result wherever
 it is used. Two actions draw separately, so a helper such as
 `Pick(T) == RandomElement(T)` called by two disjuncts of Next has a result in
 each. A draw bound outside the disjuncts, by a `LET` around them or as an
-operator's argument, is one draw for all of them. The trace is `valid` when
+operator's argument, is one draw for all of them; when the disjuncts sit
+under any such `LET` or argument, each place keeps one value across all
+actions. The trace is `valid` when
 every draw had such a value, no listed value is left over and no successor
 exists; a note says the deadlock holds for the listed draws. A successor found
 before any draw makes the claim `invalid`. Anything else is `unsupported`: a
@@ -56,7 +58,8 @@ the action or in a recursive definition.
 
 A draw that reaches Init or Next only through the configuration, as with
 `CONSTANT Pick <- Real` where `Real(T) == RandomElement(T)`, is checked the
-same way as one written in the module.
+same way as one written in the module. So is a replaced standard operator
+(`Cardinality <- Rc`, `Cardinality <- [FiniteSets] Rc`, `+ <- Rp`).
 
 `unsupported` names what could not be checked; it is never a decision. These
 always give it: a random draw (`RandomElement`, `Randomization`) that the
