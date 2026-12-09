@@ -8,8 +8,7 @@
 //!
 //! - a result is the reference's function, whatever the thread count;
 //! - a step that fits the node budget with one-thread images fits it with
-//!   threaded ones (the converse is not promised: threads join their unions
-//!   in another order and may need fewer nodes at once);
+//!   threaded ones (the converse is not promised);
 //! - the node count never passes the budget.
 //!
 //! At the end the two budgeted managers hold the same number of nodes. Both
@@ -256,7 +255,7 @@ fn check(seed: u64, tally: &mut Tally) {
     let program = program(&mut random, bits, steps);
 
     let manager = |budget: Option<usize>| {
-        let mut config = Config::default();
+        let mut config = Config::default().with_image_thread_steps(0);
         if let Some(budget) = budget {
             config = config.with_node_budget(budget);
         }

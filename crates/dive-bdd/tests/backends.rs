@@ -27,7 +27,9 @@ fn var(index: usize) -> Var {
 }
 
 fn config() -> Config {
-    Config::default().with_node_budget(1 << 18)
+    Config::default()
+        .with_image_thread_steps(0)
+        .with_node_budget(1 << 18)
 }
 
 fn numbered<M: BddManager>(count: usize, config: Config) -> M {
@@ -172,7 +174,12 @@ fn rejects_malformed_predicates<M: BddManager>() -> Result<(), BddError> {
 
 fn node_budget<M: BddManager>() -> Result<(), BddError> {
     let budget = 2000;
-    let mut m: M = numbered(32, Config::default().with_node_budget(budget));
+    let mut m: M = numbered(
+        32,
+        Config::default()
+            .with_image_thread_steps(0)
+            .with_node_budget(budget),
+    );
     // 3 * 2^16 nodes cannot fit.
     assert_eq!(
         mirrored(&mut m, 16),
@@ -189,7 +196,10 @@ fn node_budget<M: BddManager>() -> Result<(), BddError> {
 /// Garbage does not count against the budget: far more nodes are created
 /// than the budget holds, but never that many at once.
 fn budget_reclaims_garbage<M: BddManager>() -> Result<(), BddError> {
-    let limits = Config::default().with_node_budget(6000).with_cache_log2(12);
+    let limits = Config::default()
+        .with_image_thread_steps(0)
+        .with_node_budget(6000)
+        .with_cache_log2(12);
     let mut m: M = numbered(16, limits);
     let all: Vec<Var> = (0..16).map(var).collect();
     let keep = mirrored(&mut m, 8)?;
@@ -466,6 +476,7 @@ fn image_budget<M: BddManager>() {
     // each flip one bit; the count of the last image and the nodes held.
     let attempt = |budget: usize, threads: usize| {
         let limits = Config::default()
+            .with_image_thread_steps(0)
             .with_node_budget(budget)
             .with_gc_threshold(16);
         let mut m: M = numbered(2 * BITS, limits);
@@ -526,7 +537,12 @@ fn image_budget<M: BddManager>() {
 fn image_ends_when_full<M: BddManager>() -> Result<(), BddError> {
     for budget in [0usize, 1, 2, 3, 7, 8, 9, 15, 16, 17, 64] {
         for threads in [1, 2, 5] {
-            let mut m: M = numbered(64, Config::default().with_node_budget(budget));
+            let mut m: M = numbered(
+                64,
+                Config::default()
+                    .with_image_thread_steps(0)
+                    .with_node_budget(budget),
+            );
             let held = (0..budget)
                 .map(|index| m.var(var(index)))
                 .collect::<Result<Vec<_>, _>>()?;
@@ -554,7 +570,12 @@ fn image_threads_leave_no_claim<M: BddManager>() -> Result<(), BddError> {
     const VARS: usize = 128;
     let mut held_nodes = Vec::new();
     for threads in [1, 8, VARS - 1] {
-        let mut m: M = numbered(VARS, Config::default().with_node_budget(6_000));
+        let mut m: M = numbered(
+            VARS,
+            Config::default()
+                .with_image_thread_steps(0)
+                .with_node_budget(6_000),
+        );
         let vars = (0..VARS)
             .map(|index| m.var(var(index)))
             .collect::<Result<Vec<_>, _>>()?;
@@ -614,13 +635,18 @@ fn pairs<M: BddManager>(
     Ok(all)
 }
 
-/// An image that fits the node budget on one thread fits it on several,
-/// although the threads need every quantification cube from the start: a
+/// On this image, whatever fits the node budget on one thread fits it on
+/// several, although the threads need every quantification cube from the start: a
 /// heavy first action, then sixteen light ones with a cube of their own each.
 /// An image that fails leaves the same nodes behind at every thread count.
 fn image_fits_as_on_one_thread<M: BddManager>() -> Result<(), BddError> {
     let attempt = |budget: usize, threads: usize| -> Result<(bool, usize), BddError> {
-        let mut m: M = numbered(96, Config::default().with_node_budget(budget));
+        let mut m: M = numbered(
+            96,
+            Config::default()
+                .with_image_thread_steps(0)
+                .with_node_budget(budget),
+        );
         let fits = {
             let states = pairs(&mut m, 5, 0, 16)?;
             let guard = pairs(&mut m, 5, 8, 24)?;
@@ -677,7 +703,12 @@ fn image_fits_as_on_one_thread<M: BddManager>() -> Result<(), BddError> {
 /// on one thread, and has the same room for what comes next.
 fn image_threads_keep_no_action<M: BddManager>() -> Result<(), BddError> {
     let attempt = |budget: usize, threads: usize| -> Result<(usize, bool), BddError> {
-        let mut m: M = numbered(64, Config::default().with_node_budget(budget));
+        let mut m: M = numbered(
+            64,
+            Config::default()
+                .with_image_thread_steps(0)
+                .with_node_budget(budget),
+        );
         {
             let (g1, g2) = (pairs(&mut m, 7, 0, 16)?, pairs(&mut m, 7, 8, 24)?);
             let actions = [g1, g2].map(|guard| ImageAction {
@@ -722,9 +753,12 @@ fn image_threads_keep_no_action<M: BddManager>() -> Result<(), BddError> {
 fn memory_estimate<M: BddManager>() -> Result<(), BddError> {
     let mut sizes = Vec::new();
     for config in [
-        Config::default(),
-        Config::default().with_memory_estimate(1 << 20),
+        Config::default().with_image_thread_steps(0),
         Config::default()
+            .with_image_thread_steps(0)
+            .with_memory_estimate(1 << 20),
+        Config::default()
+            .with_image_thread_steps(0)
             .with_memory_estimate(1 << 30)
             .with_gc_threshold(64)
             .with_cache_log2(12),
@@ -847,7 +881,12 @@ fn native_cancels_inside_an_operation() -> Result<(), BddError> {
     let hook = Arc::new(move || {
         is_armed.load(Ordering::Relaxed) && count.fetch_add(1, Ordering::Relaxed) >= 2
     });
-    let mut m: NativeManager = numbered(40, Config::default().with_cancel(hook));
+    let mut m: NativeManager = numbered(
+        40,
+        Config::default()
+            .with_image_thread_steps(0)
+            .with_cancel(hook),
+    );
     // Two halves whose conjunction is far larger than either.
     let mut halves = [m.constant(true), m.constant(true)];
     for i in 0..14 {
@@ -871,7 +910,7 @@ fn native_cancels_inside_an_operation() -> Result<(), BddError> {
 /// Collection returns the in-house arena to exactly the live diagram.
 #[test]
 fn native_collection_is_exact() -> Result<(), BddError> {
-    let mut m: NativeManager = numbered(20, Config::default());
+    let mut m: NativeManager = numbered(20, Config::default().with_image_thread_steps(0));
     let keep = mirrored(&mut m, 6)?;
     let size = m.dag_size(&keep)? - 1;
     drop(mirrored(&mut m, 10)?);

@@ -49,7 +49,12 @@ fn tiny_fixture_replays<M: BddManager>() {
     let fixture = Fixture::parse(TINY).expect("fixture");
     for options in variants() {
         let (mut m, problem) = fixture
-            .load::<M>(Config::default().with_node_budget(1 << 16), &options)
+            .load::<M>(
+                Config::default()
+                    .with_node_budget(1 << 16)
+                    .with_image_thread_steps(0),
+                &options,
+            )
             .expect("load");
         let sources = options.follow.then(|| fixture.recorded_sources());
         let outcome =
