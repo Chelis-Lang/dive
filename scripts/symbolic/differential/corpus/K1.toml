@@ -1,0 +1,106 @@
+# Slice K1: configured values. The bind reads every constant and override
+# before anything else, so a value outside the fragment is refused at
+# `constants`. The refused entries set `order_by_path`, which keeps the
+# refusal off the whole-value fallback.
+
+# Every kind of value a configuration can give: a set written with a
+# repeated member, a Boolean, a string, an integer, model values, and an
+# override.
+[[entry]]
+id = "literal-kinds"
+kind = "source"
+revisions = [["Kinds.tla", "Kinds.cfg"]]
+[entry.files."Kinds.tla"]
+text = '''
+---- MODULE Kinds ----
+CONSTANTS Mixed, Flag, Name, Offset, Value, Empty
+VARIABLE x
+Replaced == {7}
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE 0
+====
+'''
+[entry.files."Kinds.cfg"]
+text = '''
+CONSTANTS Mixed = {b, 2, a, b} Flag = TRUE Name = "it's" Offset = 2147483647 Value = a_ Empty = {}
+CONSTANT Replaced = {c, "c"}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# TLC gives a model value written `a_1` the type `a`.
+[[entry]]
+id = "literal-typed-model"
+kind = "source"
+revisions = [["Literal.tla", "Literal.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Literal.tla"]
+text = '''
+---- MODULE Literal ----
+CONSTANT C
+VARIABLE x
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE 0
+====
+'''
+[entry.files."Literal.cfg"]
+text = '''
+CONSTANT C = {a, a_1}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# A member of a configured set is a scalar.
+[[entry]]
+id = "literal-nested-set"
+kind = "source"
+revisions = [["Literal.tla", "Literal.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Literal.tla"]
+text = '''
+---- MODULE Literal ----
+CONSTANT C
+VARIABLE x
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE 0
+====
+'''
+[entry.files."Literal.cfg"]
+text = '''
+CONSTANT C = {{1}, {2}}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# So is a Boolean one: a Boolean literal is an expression, not a scalar.
+[[entry]]
+id = "literal-boolean-member"
+kind = "source"
+revisions = [["Literal.tla", "Literal.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Literal.tla"]
+text = '''
+---- MODULE Literal ----
+CONSTANT C
+VARIABLE x
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE 0
+====
+'''
+[entry.files."Literal.cfg"]
+text = '''
+CONSTANT C = {TRUE}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''

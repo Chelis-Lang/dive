@@ -15,7 +15,9 @@
 use crate::bdd::Bdd;
 use crate::error::Error;
 use crate::model::{Assigned, Bits, Cx, Types};
-use crate::probe::{Probe, unported};
+use crate::probe::{Probe, encode, unported};
+use crate::pyjson::Json;
+use crate::report::Row;
 use crate::value::Value;
 
 /// The stages of this area, in pipeline order.
@@ -38,13 +40,37 @@ fn pending(probe: &mut dyn Probe, area: &'static str) -> Result<(), Error> {
     unported(&*probe, area)
 }
 
-/// `constants`: the model's constants and overrides as engine values.
+/// `constants`: the model's constants in document order and its overrides
+/// as `[definition index, value]`, as engine values.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] under a probe, until slice K1 lands.
+/// A stop, or a name with a character above U+00FF.
 pub fn constants(cx: &mut Cx<'_>) -> Result<(), Error> {
-    pending(cx.probe, "probe event constants")
+    if !cx.probe.enabled() {
+        return Ok(());
+    }
+    let mut constants = Vec::with_capacity(cx.model.constants.len());
+    for constant in &cx.model.constants {
+        constants.push(match constant {
+            Some(value) => encode::value(cx.manager, cx.probe, value)?,
+            // A constant an orbit proof leaves unassigned is Python's `None`.
+            None => Json::object([("python", Json::from("None"))]),
+        });
+    }
+    let mut overrides = Vec::with_capacity(cx.model.overrides.len());
+    for (definition, value) in cx.model.overrides.iter() {
+        overrides.push(Json::Array(vec![
+            Json::from(u64::from(definition.0)),
+            encode::value(cx.manager, cx.probe, value)?,
+        ]));
+    }
+    let mut fields = Row::new();
+    fields
+        .insert("constants", Json::Array(constants))
+        .insert("overrides", Json::Array(overrides));
+    cx.probe.event("constants", &fields);
+    Ok(())
 }
 
 /// `assume[i]`: the name and the value of one `ASSUME`, before it is
