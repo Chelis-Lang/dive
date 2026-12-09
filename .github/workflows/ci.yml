@@ -167,6 +167,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The parent is the commit a change lands on: the port's ladder
+          # holds the gates to it.
+          fetch-depth: 2
       - name: Install pinned toolchain (rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
@@ -214,10 +217,24 @@ jobs:
       # check script against exact Core, TLC goldens and independent trace
       # validation. The slow tier and the release worker layout run nightly
       # (conformance.yml). The pip cache above holds the dd wheel with CUDD.
+      # `--impl both` adds the port's ladder: the Rust probe against the
+      # Python probe on every corpus entry, each held to its gate, and the
+      # rows of both checkers once the Rust worker exists
+      # (scripts/symbolic/differential/README.md). No gate or compared row
+      # may be lower than on the commit the change lands on. Two changes that
+      # each passed can leave main ahead of a gate neither recorded; a push
+      # run reports that without failing, and the next change records it.
       - name: Symbolic differential suite (fast tier)
+        env:
+          ALLOW_AHEAD: ${{ github.event_name == 'push' && '--allow-ahead' || '' }}
         run: |
           cargo build --release --locked -p dive-api --example symbolic_input
+          cargo build --release --locked -p dive-symbolic --example probe
+          if [ -f crates/dive-api/examples/symbolic_worker.rs ]; then
+            cargo build --release --locked -p dive-api --example symbolic_worker
+          fi
           python -m venv "$RUNNER_TEMP/dive-symbolic"
           "$RUNNER_TEMP/dive-symbolic/bin/pip" install --only-binary=dd -r scripts/symbolic/requirements.txt
-          scripts/symbolic/run-differential.sh --tier fast \
+          # shellcheck disable=SC2086  # ALLOW_AHEAD is one flag or nothing
+          scripts/symbolic/run-differential.sh --tier fast --impl both --base 'HEAD^1' $ALLOW_AHEAD \
             --python "$RUNNER_TEMP/dive-symbolic/bin/python" --logs "$RUNNER_TEMP/symbolic-differential"
