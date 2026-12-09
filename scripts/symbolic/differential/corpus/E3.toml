@@ -1,10 +1,11 @@
 # Slice E3: LET, set filters and set maps.
 #
 # The bind evaluates every ASSUME before it reads the layout, so ASSUME-only
-# modules gate the comprehensions at `assume[i]` and the shape check at
-# `spec`. The refused entries set `order_by_path`, which keeps the refusal
-# off the whole-value fallback. The pair-exclusion shortcut runs only once
-# the layout is read; crates/dive-symbolic/tests/comprehension.rs checks it.
+# modules gate the comprehensions at `assume[i]`; with an ordinary layout
+# they then agree through the bind. The refused entries set
+# `order_by_path`, which keeps the refusal off the whole-value fallback.
+# The pair-exclusion shortcut runs only once the layout is read;
+# crates/dive-symbolic/tests/comprehension.rs checks it.
 
 # LET definitions, each in the scope of the ones before it.
 [[entry]]

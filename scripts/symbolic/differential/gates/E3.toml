@@ -1,11 +1,11 @@
 # Slice E3: LET, set filters and set maps.
 #
-# The Rust bind evaluates the ASSUMEs, reports each, checks the
-# SPECIFICATION and reports it, then stops at the layout (K3).
+# The ASSUME-only entries agree through the bind (K3 to K5): every ASSUME,
+# the specification, the layout and the partitions.
 
 [[gate]]
 entries = ["assume-let", "assume-filter", "assume-map"]
-through = "spec"
+through = "partitions"
 
 # An ASSUME the bind refuses: the whole stream, which ends in the refusal at
 # `assume`.
