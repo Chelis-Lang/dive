@@ -4,11 +4,16 @@ description = "Binary decision diagrams for dive's symbolic checker"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+publish = ["crates-io"]
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+documentation = "https://docs.rs/dive-bdd"
+readme = "README.md"
 keywords.workspace = true
 categories.workspace = true
+# Tests and examples read workspace fixtures; they are not shipped.
+include = ["/src/**", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
 num-bigint.workspace = true

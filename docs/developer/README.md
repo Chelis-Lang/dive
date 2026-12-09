@@ -18,6 +18,7 @@
 | Benchmark method and measurements | [Performance](performance.md) |
 | Release performance runbook, dive and Sail | [Release performance qualification](release-performance-plan.md) |
 | Release performance measurements for 0.1.0 | [Release performance results](release-performance-results.md) |
+| Measured wins of 0.3.0, the source for release notes | [Release 0.3.0 gains ledger](release-0.3-gains.md) |
 | New execution core: design, status and handoff (ADR 0117) | [Core](core/README.md) |
 | Simulation: temporal properties, workers and scale (ADR 0162) | [Simulation design](simulation-design.md) |
 | Source-checkout symmetry certificates and native successor workers | [Source-checkout tools](source-tools.md) |

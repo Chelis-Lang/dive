@@ -7,7 +7,10 @@
 //! `dive-liveness`, `dive-sim` or `dive-store`, so the trace validator stays a genuine second
 //! check. `dive-model`, the binding stage, sits between the evaluator and
 //! every backend (ADR 0013 §8). `dive-trace` shares the core evaluator,
-//! including its `ENABLED` search (ADR 0103). Changing this table is an
+//! including its `ENABLED` search (ADR 0103). `dive-symbolic` reaches only
+//! `dive-bdd` and the IR, so its results owe nothing to the evaluator, the
+//! checkers or the validator that replays its counterexamples (ADR 0168).
+//! Changing this table is an
 //! architectural decision: record an ADR.
 
 /// `(crate, internal crates it may depend on directly)`.
@@ -18,6 +21,8 @@ pub const ALLOWED: &[(&str, &[&str])] = &[
     ("dive-value", &[]),
     // Decision diagrams for the symbolic checker: a leaf (ADR 0167).
     ("dive-bdd", &[]),
+    // The symbolic engine: pure, on the diagrams and the IR alone (ADR 0168).
+    ("dive-symbolic", &["dive-bdd", "dive-ir"]),
     ("dive-config", &["dive-syntax", "dive-value"]),
     ("dive-eval", &["dive-ir", "dive-value"]),
     ("dive-stdlib", &["dive-ir", "dive-value", "dive-eval"]),
@@ -105,6 +110,7 @@ pub const ALLOWED: &[(&str, &[&str])] = &[
             "dive-pluscal",
             "dive-core",
             "dive-explore",
+            "dive-symbolic",
         ],
     ),
     ("dive-cli", &["dive-api", "dive-conformance"]),
@@ -171,6 +177,37 @@ mod tests {
             assert!(
                 !trace.contains(&forbidden),
                 "dive-trace may not depend on {forbidden}"
+            );
+        }
+    }
+
+    #[test]
+    fn symbolic_engine_is_independent_of_checker_and_validator() {
+        let g = graph();
+        let mut reached = BTreeSet::new();
+        let mut pending = vec!["dive-symbolic"];
+        while let Some(krate) = pending.pop() {
+            for dep in g.get(krate).copied().unwrap_or_default() {
+                if reached.insert(*dep) {
+                    pending.push(*dep);
+                }
+            }
+        }
+        assert!(reached.contains("dive-bdd") && reached.contains("dive-ir"));
+        for forbidden in [
+            "dive-trace",
+            "dive-runtime",
+            "dive-core",
+            "dive-explore",
+            "dive-eval",
+            "dive-model",
+            "dive-value",
+            "dive-config",
+            "dive-api",
+        ] {
+            assert!(
+                !reached.contains(forbidden),
+                "dive-symbolic may not reach {forbidden}"
             );
         }
     }

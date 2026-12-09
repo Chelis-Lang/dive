@@ -1,0 +1,238 @@
+//! Why the engine did not produce a result.
+//!
+//! The variants mirror the exceptions of the Python engine. [`Error::Refusal`]
+//! and [`Error::NeedsValuePermutation`] become an `unsupported` row (exit 2),
+//! [`Error::Stopped`] a `stopped` row (exit 4) and [`Error::Bug`] an `error`
+//! row (exit 3). [`Error::Grow`] and [`Error::ChangedRelation`] steer the
+//! set-domain refinement loop and never reach a caller of a finished port.
+
+use std::fmt;
+
+use dive_bdd::BddError;
+
+use crate::pyrepr::Key;
+use crate::report::Status;
+
+/// The prefix of every refusal a part of the engine gives before its slice
+/// has landed.
+pub const NOT_PORTED: &str = "not ported to the Rust engine: ";
+
+/// A reachable set member missing from a refined set-valued field: the field's
+/// path and the member's key.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Coord {
+    /// The field: the variable's name, then the function indices that lead
+    /// to it.
+    pub path: Vec<Key>,
+    /// The member.
+    pub key: Key,
+}
+
+/// Why a run stopped without a semantic result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StopReason {
+    /// A diagram operation needed more nodes than [`Limits`](crate::Limits)
+    /// allows.
+    NodeBudget {
+        /// The budget, in decision nodes.
+        budget: usize,
+    },
+    /// The cancel hook fired. The caller knows whether that was a deadline or
+    /// an interrupt and words the row.
+    Cancelled,
+    /// A named size budget of one strategy was reached.
+    Budget(String),
+}
+
+impl fmt::Display for StopReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NodeBudget { .. } => f.write_str("memory exhausted"),
+            Self::Cancelled => f.write_str("interrupted"),
+            Self::Budget(reason) => f.write_str(reason),
+        }
+    }
+}
+
+/// Why the engine did not produce a result.
+///
+/// ```
+/// use dive_symbolic::{Error, Status};
+///
+/// let refusal = Error::refusal("empty Init");
+/// assert_eq!(refusal.to_string(), "empty Init");
+/// assert_eq!(refusal.status(), Status::Unsupported);
+/// assert_eq!(Error::not_ported("records"), Error::NotPorted("records"));
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Error {
+    /// The finite fragment or this layout cannot represent the program.
+    /// Nothing was approximated. The text is the reason the row carries.
+    Refusal(String),
+    /// A refusal that binding answers by retrying with value-permutation
+    /// symmetry: a scalar value or a group action cannot be represented by
+    /// swapping simple indices.
+    NeedsValuePermutation(String),
+    /// The current coordinate system misses these reachable set members.
+    Grow(Vec<Coord>),
+    /// The edited model must be bound again in a fresh manager.
+    ChangedRelation,
+    /// A budget was reached or the run was cancelled.
+    Stopped(StopReason),
+    /// An internal invariant did not hold. This is a bug in dive.
+    Bug(String),
+    /// This part of the engine has not been ported; the text names the area.
+    /// The variant is removed when the port is complete, so a stub left
+    /// behind does not compile.
+    NotPorted(&'static str),
+}
+
+impl Error {
+    /// A refusal with this reason.
+    ///
+    /// ```
+    /// use dive_symbolic::Error;
+    ///
+    /// assert_eq!(Error::refusal("operator arity"), Error::Refusal("operator arity".into()));
+    /// ```
+    #[must_use]
+    pub fn refusal(reason: impl Into<String>) -> Self {
+        Self::Refusal(reason.into())
+    }
+
+    /// The refusal of a part of the engine whose slice has not landed.
+    ///
+    /// ```
+    /// use dive_symbolic::Error;
+    ///
+    /// assert_eq!(
+    ///     Error::not_ported("records").to_string(),
+    ///     "not ported to the Rust engine: records"
+    /// );
+    /// ```
+    #[must_use]
+    pub fn not_ported(area: &'static str) -> Self {
+        Self::NotPorted(area)
+    }
+
+    /// Whether the Python engine would raise `Unsupported` here: a refusal or
+    /// a request for value-permutation symmetry. An unported area is not one:
+    /// no fallback may hide which area is missing.
+    ///
+    /// ```
+    /// use dive_symbolic::Error;
+    ///
+    /// assert!(Error::NeedsValuePermutation("permuted atoms in a scalar field".into()).is_unsupported());
+    /// assert!(!Error::ChangedRelation.is_unsupported());
+    /// ```
+    #[must_use]
+    pub fn is_unsupported(&self) -> bool {
+        matches!(self, Self::Refusal(_) | Self::NeedsValuePermutation(_))
+    }
+
+    /// The status of a run that ends with this error.
+    #[must_use]
+    pub fn status(&self) -> Status {
+        match self {
+            Self::Refusal(_) | Self::NeedsValuePermutation(_) | Self::NotPorted(_) => {
+                Status::Unsupported
+            }
+            Self::Stopped(_) => Status::Stopped,
+            Self::Grow(_) | Self::ChangedRelation | Self::Bug(_) => Status::Error,
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refusal(reason) | Self::NeedsValuePermutation(reason) | Self::Bug(reason) => {
+                f.write_str(reason)
+            }
+            Self::Grow(_) => f.write_str("set-domain growth outside refinement"),
+            Self::ChangedRelation => f.write_str("changed relation outside refinement"),
+            Self::Stopped(reason) => reason.fmt(f),
+            Self::NotPorted(area) => write!(f, "{NOT_PORTED}{area}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<BddError> for Error {
+    /// A budget or a cancellation stops the run; anything else is a bug,
+    /// because the engine only hands the manager its own variables and
+    /// handles.
+    fn from(error: BddError) -> Self {
+        match error {
+            BddError::NodeBudgetExceeded { budget } => {
+                Self::Stopped(StopReason::NodeBudget { budget })
+            }
+            BddError::Cancelled => Self::Stopped(StopReason::Cancelled),
+            BddError::ThreadUnavailable => {
+                Self::Stopped(StopReason::Budget(BddError::ThreadUnavailable.to_string()))
+            }
+            other => Self::Bug(other.to_string()),
+        }
+    }
+}
+
+/// Refuses with `reason` unless `condition` holds: the Python engine's
+/// `require`.
+///
+/// # Errors
+///
+/// [`Error::Refusal`] when `condition` is false.
+///
+/// ```
+/// use dive_symbolic::error::require;
+///
+/// assert!(require(true, "empty Init").is_ok());
+/// assert_eq!(require(false, "empty Init").unwrap_err().to_string(), "empty Init");
+/// ```
+pub fn require(condition: bool, reason: &str) -> Result<(), Error> {
+    if condition {
+        Ok(())
+    } else {
+        Err(Error::Refusal(reason.to_owned()))
+    }
+}
+
+/// Asks for value-permutation symmetry unless `condition` holds: the Python
+/// engine's `require_index_permutation`.
+///
+/// # Errors
+///
+/// [`Error::NeedsValuePermutation`] when `condition` is false.
+pub fn require_index_permutation(condition: bool, reason: &str) -> Result<(), Error> {
+    if condition {
+        Ok(())
+    } else {
+        Err(Error::NeedsValuePermutation(reason.to_owned()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bdd_errors_stop_or_report_a_bug() {
+        assert_eq!(
+            Error::from(BddError::NodeBudgetExceeded { budget: 8 }),
+            Error::Stopped(StopReason::NodeBudget { budget: 8 })
+        );
+        assert_eq!(Error::from(BddError::Cancelled).status(), Status::Stopped);
+        assert_eq!(Error::from(BddError::ForeignHandle).status(), Status::Error);
+    }
+
+    #[test]
+    fn control_flow_that_escapes_is_an_error() {
+        assert_eq!(Error::ChangedRelation.status(), Status::Error);
+        assert_eq!(Error::Grow(Vec::new()).status(), Status::Error);
+        assert!(!Error::not_ported("records").is_unsupported());
+        assert_eq!(Error::not_ported("records").status(), Status::Unsupported);
+    }
+}

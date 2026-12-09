@@ -2827,3 +2827,12 @@ conjunctively partitioned transition relation (Burch, Clarke and Long,
 written from the paper's description. Its schedule (the source set, the
 guard, the partitions in order, the union of the actions) and the Burnside
 count follow `scripts/symbolic/replay_reference.py`.
+
+## Symbolic engine (ADR 0168)
+
+`dive-symbolic` is a port of dive's own Python checker in `scripts/symbolic/`.
+Each module's header names the Python file and functions it follows. The
+port keeps the Python engine's observable order (dictionary insertion order,
+`repr` sort keys, JSON text) so that rows, variable orders and node counts can
+be compared with it; the structure is its own: one model with a table of
+dialect hooks where Python subclasses `SourceModel`.
