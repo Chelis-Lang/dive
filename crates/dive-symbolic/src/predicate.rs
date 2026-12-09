@@ -7,12 +7,12 @@
 //! complement. The receiver never trusts the file: it checks the predicate
 //! for induction against its own relation (slice E5b). The engine works on
 //! bytes; `dive-api` reads at most [`MAX_BYTES`] + 1 bytes of the file and
-//! publishes the bytes [`store`] and [`file`] return.
+//! publishes the bytes [`store`] and [`file`](fn@file) return.
 //!
 //! | Python (`induction.py`) | here |
 //! | --- | --- |
 //! | `encode(model, states, max_nodes)` | [`encode`] |
-//! | `store(path, model, states, receipt)` | [`store`], [`file`] |
+//! | `store(path, model, states, receipt)` | [`store`], [`file`](fn@file) |
 //! | `read(path)` | [`read`] |
 //! | `decode(doc, model, max_nodes=, format_name=)` | [`decode`] |
 //! | `load(path, model, include_receipt=)` | [`load`], [`load_signed`] |
@@ -136,11 +136,11 @@ pub fn encode(
 }
 
 /// The bytes of the predicate file for the closed set `states` of the
-/// model in `cx`: [`file`] without a receipt.
+/// model in `cx`: [`file`](fn@file) without a receipt.
 ///
 /// # Errors
 ///
-/// As [`file`].
+/// As [`file`](fn@file).
 pub fn store(cx: &mut Cx<'_>, states: &Bdd) -> Result<Vec<u8>, Error> {
     file(cx.manager, cx.model.width, states, None)
 }
