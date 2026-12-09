@@ -47,14 +47,18 @@ D7, and one c7i.8xlarge for S7.
 ### 1. Bootstrap the nodes
 
 ```sh
-scripts/aws/bench-node.sh <rev> --list      # once per node; prints the instance id
+DIVE_BENCH_LINGER_MINUTES=none DIVE_BENCH_HOURS=<campaign hours> \
+  scripts/aws/bench-node.sh <rev> --list    # once per node; prints the instance id
 echo "small=<instance-id>" >> "$DIVE_PERF_STATE"   # and shard1..shard4
 scripts/perf/release/ops/vol small modify   # 16000 IOPS, 1000 MiB/s; repeat per node
 ```
 
 `bench-node.sh` turns SMT and turbo off, fixes 2.4 GHz and the `performance`
 governor, builds `<rev>`, and fetches the oracle and corpora; `--list` makes
-its own `dive-bench` run a no-op. For spot nodes, `DRY_RUN=1
+its own `dive-bench` run a no-op. The node terminates itself
+`DIVE_BENCH_HOURS` after boot (default 24); `DIVE_BENCH_LINGER_MINUTES=none`
+stops it also powering off an hour after that no-op run. Extend the cap with
+`scripts/aws/ssm.sh <id> shutdown -h +<minutes>`. For spot nodes, `DRY_RUN=1
 scripts/aws/bench-node.sh <rev> --list` prints the same user data, which was
 passed to `aws ec2 run-instances` with `--instance-market-options
 MarketType=spot`.
