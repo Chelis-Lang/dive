@@ -128,3 +128,6 @@ Each item is a checkbox in #1417.
 The current numbers live in [scoreboard.md](scoreboard.md). The pinned status
 issue gets one comment per week with the R1–R3 numbers from the latest `main`.
 Release-candidate results go in #1417.
+
+The measured wins that the release notes and the launch post quote are
+collected in the [gains ledger](developer/release-0.3-gains.md).
