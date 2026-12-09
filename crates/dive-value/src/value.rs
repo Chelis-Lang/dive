@@ -90,7 +90,7 @@ impl Value {
     /// ```
     /// use dive_value::{Ctx, Value};
     /// let ctx = Ctx::dive();
-    /// let set = Value::set(vec![Value::Int(1), Value::TRUE], ctx)?;
+    /// let set = Value::set(vec![Value::Int(1), Value::Int(2)], ctx)?;
     /// assert!(set.is_strict());
     /// assert!(Value::nat(ctx).is_strict());
     /// # Ok::<(), dive_value::ValueError>(())
