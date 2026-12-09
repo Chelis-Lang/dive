@@ -157,9 +157,7 @@ impl Walk<'_> {
                 )?;
                 self.planned_bits += u64::from(width(choices.len()));
                 self.exceeds(name)?;
-                *self
-                    .domains
-                    .get_or_insert_with(inner_domain.to_vec(), || 0) += 1;
+                *self.domains.get_or_insert_with(inner_domain.to_vec(), || 0) += 1;
                 self.leaves.push(Found {
                     var,
                     path: path.clone(),
@@ -463,7 +461,10 @@ pub fn allocate(
     // permutation of outer or inner function indices moves the right fields.
     let mut role_fields: Vec<OrderedMap<Relative, Bit>> = vec![OrderedMap::new(); atoms.len()];
     for (_, group, role, leaf) in keyed {
-        let bits = leaf.choices.as_ref().map_or(1, |choices| width(choices.len()));
+        let bits = leaf
+            .choices
+            .as_ref()
+            .map_or(1, |choices| width(choices.len()));
         let mut fields = Vec::with_capacity(bits as usize);
         for bit in 0..bits {
             let at = Bit(cx.model.width);
@@ -549,9 +550,11 @@ fn build(cx: &mut Cx<'_>, bound: &Value, path: &Path) -> Result<Value, Error> {
             for key in dialect::static_set(cx, &set.domain)? {
                 let mut inner = path.clone();
                 inner.push(key.clone());
-                let bit = leaf(cx, &inner)?.bits.first().copied().ok_or_else(|| {
-                    Error::Bug("a set member's field has no bit".to_owned())
-                })?;
+                let bit = leaf(cx, &inner)?
+                    .bits
+                    .first()
+                    .copied()
+                    .ok_or_else(|| Error::Bug("a set member's field has no bit".to_owned()))?;
                 let member = cx.manager.current(bit)?;
                 members.items.insert(key, member);
             }
