@@ -205,15 +205,16 @@ The one-pass product was the in-house engine's alone.
 ### Threads
 
 `BddManager::image` computes the images of a layer's actions on several
-threads. oxidd's manager was shared between threads. The in-house engine gives
-each thread a private manager holding the actions, copies the source set in,
-and merges the unions pairwise. The caller and the workers together stay
-inside the manager's node budget and memory plan: the caller keeps half of
-the planned nodes and cache and the workers share the other half. Every run
-then stays within 1.25 times CUDD's peak RSS, and the threads pay for it:
-each worker has a sixteenth of the cache at eight threads, EmergencyCall
-gains a factor of 2.4 to 2.9, KeyValueStore and TCommit less than 1.5, and
-EWD998 loses.
+threads. oxidd's manager was shared between threads. When this table was
+measured, the in-house engine gave each thread a private manager holding the
+actions, copied the source set in and merged the unions pairwise. The caller
+and the workers together stayed inside the manager's node budget and memory
+plan: the caller kept half of the planned nodes and cache and the workers
+shared the other half. Every run then stayed within 1.25 times CUDD's peak
+RSS, and the threads paid for it: each worker had a sixteenth of the cache at
+eight threads, EmergencyCall gained a factor of 2.4 to 2.9, KeyValueStore and
+TCommit less than 1.5, and EWD998 lost. The engine has since replaced the
+worker managers with one shared node store (see the verdict).
 
 | Model | Engine | 1 thread s | 4 threads s | 8 threads s | CUDD / 8 threads | RSS MiB at 1, 4, 8 |
 |---|---|---:|---:|---:|---:|---|
@@ -236,7 +237,7 @@ EWD998 loses.
 
 The layer checks, the frontier and reached-set updates and the node counts
 stay on one thread: about 10 s of EmergencyCall full at any thread count,
-and the in-house engine's copies in and out add to it. EmergencyCall local-3
+and the worker managers' copies in and out added to it. EmergencyCall local-3
 has no four-thread run. The oxidd rows were measured before it left the
 crate.
 
@@ -252,18 +253,27 @@ The in-house engine also meets the memory criterion on every rung: 0.23 to
 TCommit 64 and 128, and 1.5 to 3.4 on the small rungs, where its reserved
 node store dominates.
 
-**The in-house engine, with images on worker managers as an option.** At one
+**The in-house engine, with images on several threads as an option.** At one
 thread it is as fast as oxidd or faster on every rung but the three larger
 EmergencyCall ones, where it is 14 to 22% slower; it uses less memory
 everywhere, can be cancelled inside an operation and adds no dependency. On
-eight threads it stays inside the memory criterion and is faster than oxidd
-on TCommit 160 and EmergencyCall, slower on the other four rungs.
+eight threads with worker managers it stayed inside the memory criterion and
+was faster than oxidd on TCommit 160 and EmergencyCall, slower on the other
+four rungs.
 
-**Known next step: a node store and unique table that image threads
-share.** Private worker managers copy the actions and the source set, and
-divide the cache; that is what the threads lose to. The oxidd column shows
-what a shared manager gains, and the in-house engine's explicit task stack
-allows one without recursion.
+**The next step is in: image threads share one node store and unique
+table.** The private worker managers are gone. A manager keeps the plain
+arena while its images run on one thread, so the one-thread path is
+unchanged. The first image on several threads moves the nodes, index for
+index, to an arena and unique table of atomics; the threads insert with a
+compare-and-swap on the bucket head and each keeps a private slice of the
+computed cache. The node budget and the memory plan are the manager's own
+again. An image that fits the node budget on one thread fits it on any
+number, because an attempt that runs out on several threads is decided again
+on one; several threads may fit a budget that one thread does not, since
+they join their unions in another order. The thread rows above were measured with the worker managers; the
+evidence campaign measures the shared store on a quiet host and refreshes
+the record.
 
 oxidd left the crate with this decision: its wrapper, the cargo feature, the
 31 crates it added to `Cargo.lock` and the `RUSTSEC-2024-0370` entry in
