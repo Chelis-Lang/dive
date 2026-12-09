@@ -1449,13 +1449,15 @@ pub fn startup_formula_error(
     }
     let control = evaluator_control(opts).ok()?;
     let _entered = control.enter(&model.evaluator).ok()?;
-    let (plans, equivalence) = plan::lower_roles(model, limits.formula).ok()?;
-    if let Some(source) = equivalence {
-        return Some(dive_model::BindError::tlc(
-            dive_model::Ec::TlcLiveCannotHandleFormula,
-            &[&source.location],
-        ));
-    }
+    let plans = match plan::lower_roles(model, limits.formula).ok()? {
+        plan::Roles::Equivalence(source) => {
+            return Some(dive_model::BindError::tlc(
+                dive_model::Ec::TlcLiveCannotHandleFormula,
+                &[&source.location],
+            ));
+        }
+        plan::Roles::Plans(plans) => plans,
+    };
     let formulas = plans.iter().map(|p| &p.formula).collect::<Vec<_>>();
     let (fairness, properties) = formulas.split_at(model.temporals.len());
     matches!(

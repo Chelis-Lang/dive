@@ -199,3 +199,88 @@ fn compat_reports_the_startup_error_before_a_false_assume_or_a_failing_next() {
     }
     std::fs::remove_dir_all(dir).expect("remove fixture");
 }
+
+const LATER: &str = r"---- MODULE Later ----
+EXTENDS Naturals, TLC
+CONSTANT S
+VARIABLE x
+Init == x = 0
+Next == x' = 1 - x
+Spec == Init /\ [][Next]_x /\ WF_x(Next)
+AE0 == []<>(x = 0)
+AE1 == []<>(x = 1)
+P == AE0 <=> AE1
+Q == CASE TRUE -> AE0 [] OTHER -> AE1
+E == \E i \in {0, 1} : []<>(x = i) <=> AE0
+EA == \E i \in {0} : \A j \in {1} : ([]<>(x = i) <=> []<>(x = j))
+AE == \A i \in {0} : \E j \in {1} : ([]<>(x = i) <=> []<>(x = j))
+Moves == <><<Next>>_x
+Sym == Permutations(S)
+====
+";
+
+/// Checks `Later` under `--compat=tlc` with `cfg` after `SPECIFICATION Spec`,
+/// at 1 and 4 workers, in a directory private to `case`; both reports must
+/// agree.
+fn later(case: &str, cfg: &str) -> serde_json::Value {
+    let dir =
+        std::env::temp_dir().join(format!("dive-startup-later-{}-{case}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("private directory");
+    let module = dir.join("Later.tla");
+    let config = dir.join("Later.cfg");
+    std::fs::write(&module, LATER).expect("module");
+    std::fs::write(
+        &config,
+        format!("CONSTANT S = {{s1, s2}}\nSPECIFICATION Spec\n{cfg}\n"),
+    )
+    .expect("config");
+    let one = check(&module, &config, 1, true);
+    let four = check(&module, &config, 4, true);
+    std::fs::remove_dir_all(dir).expect("remove fixture");
+    assert_eq!(one["message"], four["message"], "{cfg}: {one} {four}");
+    assert_eq!(one["tlc"], four["tlc"], "{cfg}: {one} {four}");
+    one
+}
+
+fn location(line: u32, from: u32, to: u32) -> String {
+    format!(
+        "TLC cannot handle the temporal formula line {line}, col {from} to line {line}, col {to} of module Later"
+    )
+}
+
+#[test]
+fn compat_reports_the_first_equivalence_when_a_later_property_cannot_be_planned() {
+    // TLC stops at P's `<=>` before it reaches Q's temporal CASE, which dive
+    // cannot plan.
+    let report = later("later-case", "PROPERTY P Q");
+    assert_startup_error(&report, 2213, "TLC_LIVE_CANNOT_HANDLE_FORMULA", EQUIVALENCE);
+    assert_eq!(report["message"], location(10, 6, 16), "{report}");
+}
+
+#[test]
+fn compat_names_the_outermost_bounded_exists_around_an_equivalence() {
+    // TLC's bounded `\E` conversion raises the 2213 of its body again on
+    // itself; `\A` passes the inner location through.
+    for (property, line, from, to) in [("E", 12, 6, 42), ("EA", 13, 7, 65), ("AE", 14, 22, 65)] {
+        let report = later(property, &format!("PROPERTY {property}"));
+        assert_startup_error(&report, 2213, "TLC_LIVE_CANNOT_HANDLE_FORMULA", EQUIVALENCE);
+        assert_eq!(
+            report["message"],
+            location(line, from, to),
+            "{property}: {report}"
+        );
+    }
+}
+
+#[test]
+fn compat_reports_the_startup_error_before_the_symmetry_refusal() {
+    let report = later("symmetry-iff", "SYMMETRY Sym\nPROPERTY P");
+    assert_startup_error(&report, 2213, "TLC_LIVE_CANNOT_HANDLE_FORMULA", EQUIVALENCE);
+    assert_eq!(report["message"], location(10, 6, 16), "{report}");
+    let report = later("symmetry-moves", "SYMMETRY Sym\nPROPERTY Moves");
+    assert_startup_error(&report, 2214, "TLC_LIVE_WRONG_FORMULA_FORMAT", ACTION);
+    // A property TLC accepts still meets the SYMMETRY refusal.
+    let report = later("symmetry-accepted", "SYMMETRY Sym\nPROPERTY AE0");
+    assert_eq!(report["verdict"], "unsupported", "{report}");
+    assert_eq!(report["message"], "SYMMETRY Sym", "{report}");
+}

@@ -1925,10 +1925,18 @@ impl Lower<'_> {
             }
             Expr::Quant { kind, body, .. } if *kind != QuantKind::Choose => {
                 let scopes = self.finite_scopes(expr, scope, depth)?;
+                let outer = self.equivalence.is_none();
                 let children = scopes
                     .iter()
                     .map(|s| self.expr(*body, s, depth))
-                    .collect::<Result<Vec<_>, _>>()?;
+                    .collect::<Result<Vec<_>, _>>();
+                // TLC's bounded `\E` conversion catches the 2213 of its body
+                // and raises it again on the whole `\E`, so the outermost
+                // enclosing `\E` is the location TLC names. `\A` does not.
+                if outer && *kind == QuantKind::Exists && self.equivalence.is_some() {
+                    self.equivalence = Some(expr);
+                }
+                let children = children?;
                 if *kind == QuantKind::Forall {
                     Node::And(children)
                 } else {
@@ -2047,15 +2055,17 @@ impl Lower<'_> {
 /// Effects, nested opaque ENABLED, dynamic/opaque scopes, unsupported temporal
 /// constructors, constant evaluation failures and explicit construction bounds.
 pub fn lower(model: &Model, pred: &Pred, limits: Limits) -> Result<Plan, PlanningError> {
-    lower_role(model, pred, limits).map(|(plan, _)| plan)
+    lower_role(model, pred, limits, &mut None)
 }
 
-/// [`lower`], with the first temporal-level `<=>` of the predicate.
+/// [`lower`], recording in `equivalence` the first temporal-level `<=>` met
+/// before the conversion finished or failed.
 fn lower_role(
     model: &Model,
     pred: &Pred,
     limits: Limits,
-) -> Result<(Plan, Option<ExprId>), PlanningError> {
+    equivalence: &mut Option<ExprId>,
+) -> Result<Plan, PlanningError> {
     let mut cx = Lower {
         memo: memo::Memo::new(&model.evaluator),
         model,
@@ -2074,39 +2084,41 @@ fn lower_role(
         .evaluator
         .validate_predicate(&pred.scope, pred.expr)
         .map_err(|e| cx.refused(pred.expr, e.to_string()))?;
-    let root = cx.expr(pred.expr, &pred.scope, 0)?;
+    let root = cx.expr(pred.expr, &pred.scope, 0);
+    *equivalence = cx.equivalence;
     let formula =
-        Formula::new(cx.nodes, root).map_err(|e| PlanningError::formula(model, pred.expr, e))?;
-    Ok((
-        Plan {
-            formula,
-            atoms: cx.atoms,
-        },
-        cx.equivalence,
-    ))
+        Formula::new(cx.nodes, root?).map_err(|e| PlanningError::formula(model, pred.expr, e))?;
+    Ok(Plan {
+        formula,
+        atoms: cx.atoms,
+    })
 }
 
-/// Converts each fairness conjunct and then each temporal property on its
-/// own, in TLC's conversion order, for TLC's start-up formula classifier.
-/// The second value is the first temporal-level `<=>` met, if any.
-pub(crate) fn lower_roles(
-    model: &Model,
-    limits: Limits,
-) -> Result<(Vec<Plan>, Option<Source>), PlanningError> {
-    let mut equivalence = None;
-    let plans = model
-        .temporals
-        .iter()
-        .chain(&model.implied_temporals)
-        .map(|role| {
-            let (plan, found) = lower_role(model, &role.pred, limits)?;
-            if equivalence.is_none() {
-                equivalence = found;
-            }
-            Ok(plan)
-        })
-        .collect::<Result<Vec<_>, PlanningError>>()?;
-    Ok((plans, equivalence.map(|expr| Source::new(model, expr))))
+/// TLC's start-up view of a model's temporal formulas: each fairness
+/// conjunct and then each temporal property converted on its own, in TLC's
+/// conversion order.
+pub(crate) enum Roles {
+    /// Every role converted.
+    Plans(Vec<Plan>),
+    /// The first temporal-level `<=>` in conversion order, where TLC stops
+    /// with 2213. Conversion stops there, so a role dive cannot plan later
+    /// does not hide it.
+    Equivalence(Source),
+}
+
+/// Converts the roles in TLC's order, stopping at the first temporal-level
+/// `<=>`.
+pub(crate) fn lower_roles(model: &Model, limits: Limits) -> Result<Roles, PlanningError> {
+    let mut plans = Vec::new();
+    for role in model.temporals.iter().chain(&model.implied_temporals) {
+        let mut equivalence = None;
+        let plan = lower_role(model, &role.pred, limits, &mut equivalence);
+        if let Some(expr) = equivalence {
+            return Ok(Roles::Equivalence(Source::new(model, expr)));
+        }
+        plans.push(plan?);
+    }
+    Ok(Roles::Plans(plans))
 }
 
 /// Plans the behavior temporal conjuncts AND the negation of one property.

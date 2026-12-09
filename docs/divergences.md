@@ -1377,14 +1377,17 @@ graph, including the closing transition of a lasso and never on a stuttering
 step for `<<A>>_v`, by the product that already checks `[]<><<A>>_v` and
 fairness (`crates/dive-liveness/src/product/semantics_tests.rs` compares it
 with direct word truth). Each violation carries an independently validated
-counterexample. Nine default-profile rows are registered in
-`conformance/expected-divergences.toml` (`d048-*`): the six models above,
+counterexample. Six default-profile entries in
+`conformance/expected-divergences.toml` (`d048-*`) cover nine models: the six above,
 `ActionThenEquivalence`, and the two `FalseAssume` models, where dive accepts
 the formula and so reports the false ASSUME (2104, exit 10).
 
 Under `--compat=tlc`, Core reports TLC's error class, code, message and exit
-255 before any ASSUME, at every worker count; all 28 corpus models agree at 1
-and 4 workers. Temporal `CASE` and action-guarded temporal `IF` are refused by
+255 before any ASSUME and before the SYMMETRY refusal, at every worker count;
+all 28 corpus models agree at 1 and 4 workers. Conversion stops at the first
+temporal-level `<=>`, so a later formula dive cannot plan does not hide it.
+Under a bounded `\E` the 2213 location is the outermost enclosing `\E`, as
+TLC names it. Temporal `CASE` and action-guarded temporal `IF` are refused by
 name in both profiles, as before.
 See [the user explanation](tlc-differences.md#d-048-temporal-formulas-tlc-refuses-at-start-up).
 
