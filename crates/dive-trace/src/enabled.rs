@@ -153,6 +153,7 @@ fn enabled_query(
             .evaluator
             .enabled_scoped(&action.scope, action.expr, nonstuttering, state.clone());
     let composed = guard.composed();
+    let drew = guard.drew();
     let printed = guard
         .host
         .print_attempt
@@ -163,6 +164,11 @@ fn enabled_query(
         && error.class() == dive_eval::ErrorClass::Interrupted
     {
         return Err(EnabledError::Interrupted(error.clone()));
+    }
+    // The search answers for every value a draw may take only by not drawing:
+    // one that reached it through a route no purity test saw decides nothing.
+    if drew {
+        return Err(EnabledError::Unsupported(ENABLED_DRAW.into()));
     }
     if printed {
         return Err(EnabledError::Unsupported(DEADLOCK_PRINT.into()));
@@ -188,6 +194,9 @@ fn enabled_query(
     })
 }
 
+/// The reason given when an `ENABLED` search applies a random operator.
+const ENABLED_DRAW: &str = "a random draw in ENABLED";
+
 /// Typed source-row query after independent canonical/context admission.
 pub(crate) fn source_enabled(
     model: &Model,
@@ -207,6 +216,7 @@ pub(crate) fn source_enabled(
             .evaluator
             .enabled_scoped(&action.scope, action.expr, nonstuttering, state.clone());
     let composed = guard.composed();
+    let drew = guard.drew();
     drop(guard);
     if let Err(error) = &result
         && matches!(
@@ -217,6 +227,9 @@ pub(crate) fn source_enabled(
         )
     {
         return Err(error.clone());
+    }
+    if drew {
+        return Err(dive_eval::EvalError::unsupported(ENABLED_DRAW));
     }
     if composed {
         return Err(dive_eval::EvalError::unsupported(
@@ -240,6 +253,8 @@ struct ComposeGuardHost {
     print_attempt: Option<AtomicBool>,
     inner: Option<Arc<dyn Host>>,
     composition: AtomicBool,
+    /// A random operator was applied during the evaluation.
+    drew: AtomicBool,
     cache_domain: u64,
 }
 
@@ -270,6 +285,7 @@ impl Host for ComposeGuardHost {
     }
 
     fn random(&self, op: StdOp, args: &[Value], ctx: Ctx) -> Option<Result<Value, HostError>> {
+        self.drew.store(true, Ordering::Relaxed);
         self.inner.as_ref().and_then(|h| h.random(op, args, ctx))
     }
 
@@ -280,6 +296,7 @@ impl Host for ComposeGuardHost {
         args: &[Value],
         ctx: Ctx,
     ) -> Option<Result<Value, HostError>> {
+        self.drew.store(true, Ordering::Relaxed);
         self.inner
             .as_ref()
             .and_then(|h| h.random_at(site, op, args, ctx))
@@ -372,6 +389,7 @@ impl<'a> ComposeGuard<'a> {
             print_attempt: refuse_prints.then(|| AtomicBool::new(false)),
             inner: inner.clone(),
             composition: AtomicBool::new(false),
+            drew: AtomicBool::new(false),
             cache_domain,
         });
         let _installed_before = model.evaluator.replace_host(Some(host.clone()));
@@ -380,6 +398,11 @@ impl<'a> ComposeGuard<'a> {
 
     pub(crate) fn composed(&self) -> bool {
         self.host.composition.load(Ordering::Relaxed)
+    }
+
+    /// A random operator was applied while the guard was installed.
+    pub(crate) fn drew(&self) -> bool {
+        self.host.drew.load(Ordering::Relaxed)
     }
 }
 

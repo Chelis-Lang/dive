@@ -824,3 +824,705 @@ fn a_drawing_deadlock_validates_with_constraints_initial_states_and_recursion() 
     }
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+/// Every record of up to two actions and two values from `values`, with the
+/// absent and empty records.
+fn forged_records(values: &[Value]) -> Vec<Value> {
+    use serde_json::json;
+    let mut records = vec![Value::Null, json!([]), json!([[]]), json!([[], []])];
+    for a in values {
+        records.push(json!([[a]]));
+        records.push(json!([[], [a]]));
+        for b in values {
+            records.push(json!([[a, b]]));
+            records.push(json!([[a], [b]]));
+            records.push(json!([[a, b], []]));
+        }
+    }
+    records
+}
+
+/// The two ways a configuration puts a draw where the module's text has
+/// none: a constant operator bound to a drawing definition, and a pure
+/// definition replaced by one.
+const SUBSTITUTED: [(&str, &str); 2] = [
+    ("Const", "CONSTANT Pick(_)\nReal(T) == RandomElement(T)\n"),
+    (
+        "Redef",
+        "Pick(T) == CHOOSE v \\in T : TRUE\nReal(T) == RandomElement(T)\n",
+    ),
+];
+
+/// A draw that reaches `Next` only through a configuration substitution is
+/// a draw: the claimed deadlock of a specification that always has a
+/// successor never validates, whatever the trace records, and the honest
+/// deadlocks behind the same substitution validate as visible draws do.
+#[test]
+fn a_draw_behind_a_substitution_is_replayed() {
+    use dive_api::trace::Validation;
+    use serde_json::json;
+    let dir = std::env::temp_dir().join(format!("dive-core-random-subst-{}", std::process::id()));
+    let cfg = "CONSTANT Pick <- Real\n";
+    for (kind, defs) in SUBSTITUTED {
+        let module = |name: &str, init: &str, next: &str| {
+            let name = format!("{kind}{name}");
+            let body = format!("{defs}Init == {init}\nNext ==\n  {next}");
+            drawing_module(&dir, &name, &body, cfg)
+        };
+        // Either result of the draw gives a step.
+        let live = module(
+            "Live",
+            "x = 0",
+            "LET s == Pick({1, 2}) IN x' \\in {1, 2} /\\ s = x'",
+        );
+        // No result gives a step; a result of 1 does not; a step, then none.
+        let dead = module("Dead", "x = 0", "Pick({1, 2}) = 0 /\\ x' = 1");
+        let coin = module(
+            "Coin",
+            "x = 0",
+            "LET r == Pick({0, 1}) IN r = 0 /\\ x' = 1 - x",
+        );
+        let step = module("Step", "x = 0", "x < 2 /\\ x' = x + Pick({1})");
+        let init = module("Init", "x = Pick({0, 1})", "x < 2 /\\ x' = x + 1");
+        for compat in [false, true] {
+            for &seed in SEEDS {
+                let report = run(&live, compat, seed, 1);
+                assert_ne!(report["verdict"], "deadlock", "{kind}: {report:#}");
+            }
+            for record in forged_records(&[json!(1), json!(2), json!(5)]) {
+                let outcome = validation(&live, compat, &claimed_deadlock(&record));
+                assert!(
+                    matches!(outcome, Validation::Unsupported(_)),
+                    "{kind} with {record}: {outcome:?}"
+                );
+            }
+
+            let report = run(&dead, compat, 0, 1);
+            assert_eq!(report["verdict"], "deadlock", "{kind}: {report:#}");
+            let document = report["counterexample"]["trace"].clone();
+            assert_eq!(ending_draws(&document), 1, "{kind}: {document:#}");
+            assert_eq!(validation(&dead, compat, &document), Validation::Valid);
+
+            let document = SEEDS
+                .iter()
+                .map(|&seed| run(&coin, compat, seed, 1))
+                .find(|report| report["verdict"] == "deadlock")
+                .map(|report| report["counterexample"]["trace"].clone())
+                .expect("a seed that deadlocks");
+            assert_eq!(validation(&coin, compat, &document), Validation::Valid);
+            for record in [Value::Null, json!([[0]]), json!([[7]]), json!([[1, 1]])] {
+                let mut forged = document.clone();
+                forged["ending_draws"] = record.clone();
+                let outcome = validation(&coin, compat, &forged);
+                assert!(
+                    matches!(outcome, Validation::Unsupported(_)),
+                    "{kind} with {record}: {outcome:?}"
+                );
+            }
+
+            // Steps and Init behind the substitution: the honest trace
+            // validates and a changed state does not.
+            for (spec, length) in [(&step, 3), (&init, 0)] {
+                let report = run(spec, compat, 0, 1);
+                assert_eq!(report["verdict"], "deadlock", "{kind}: {report:#}");
+                let document = report["counterexample"]["trace"].clone();
+                let states = document["states"].as_array().expect("states").len();
+                assert!(length == 0 || states == length, "{kind}: {document:#}");
+                assert_eq!(
+                    validation(spec, compat, &document),
+                    Validation::Valid,
+                    "{kind}: {document:#}"
+                );
+                let mut changed = document.clone();
+                changed["states"][0]["values"]["x"] = json!(5);
+                let outcome = validation(spec, compat, &changed);
+                assert!(!outcome.is_valid(), "{kind}: {outcome:?}");
+                if states > 1 {
+                    let mut short = document.clone();
+                    short["states"].as_array_mut().expect("states").pop();
+                    short["length"] = json!(states - 1);
+                    let outcome = validation(spec, compat, &short);
+                    assert!(!outcome.is_valid(), "{kind}: {outcome:?}");
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// A place has one value in the whole expansion: a helper operator two
+/// actions call validates when both draw the same result, and is unsupported,
+/// never valid, when the record gives the place a value per action. A draw
+/// bound outside the disjunction the actions were split from is one draw in
+/// all of them, and no record validates its deadlock.
+#[test]
+fn a_drawing_helper_shared_by_two_actions_has_one_value_per_place() {
+    use dive_api::trace::Validation;
+    use serde_json::json;
+    let dir = std::env::temp_dir().join(format!("dive-core-random-helper-{}", std::process::id()));
+    let helper = "Pick(T) == RandomElement(T)\nSub(T) == RandomSubset(1, T)\n";
+    let module = |name: &str, next: &str| {
+        let body = format!("{helper}Init == x = 0\nNext ==\n  {next}");
+        drawing_module(&dir, name, &body, "")
+    };
+    let never = module(
+        "Never",
+        "\\/ Pick({1, 2}) = 0 /\\ x' = 1\n  \\/ Pick({3, 4}) = 0 /\\ x' = 2",
+    );
+    let split = module(
+        "Split",
+        "\\/ Sub({1, 2}) = {1} /\\ x' = 1\n  \\/ Sub({1, 2}) = {2} /\\ x' = 2",
+    );
+    let sets = [json!({"set": [1]}), json!({"set": [2]})];
+    for compat in [false, true] {
+        // The two calls cannot return one value: the honest record gives the
+        // place two.
+        let report = run(&never, compat, 0, 1);
+        assert_eq!(report["verdict"], "deadlock", "Never: {report:#}");
+        let document = report["counterexample"]["trace"].clone();
+        assert_eq!(ending_draws(&document), 2, "Never: {document:#}");
+        let outcome = validation(&never, compat, &document);
+        assert!(
+            matches!(outcome, Validation::Unsupported(_)),
+            "Never: {outcome:?}"
+        );
+
+        let document = SEEDS
+            .iter()
+            .map(|&seed| run(&split, compat, seed, 1))
+            .find(|report| report["verdict"] == "deadlock")
+            .map(|report| report["counterexample"]["trace"].clone())
+            .expect("a seed that deadlocks");
+        let honest = json!([[{"set": [2]}], [{"set": [1]}]]);
+        assert_eq!(document["ending_draws"], honest, "Split: {document:#}");
+        let outcome = validation(&split, compat, &document);
+        assert!(
+            matches!(outcome, Validation::Unsupported(_)),
+            "Split: {outcome:?}"
+        );
+        for record in forged_records(&sets) {
+            let outcome = validation(&split, compat, &claimed_deadlock(&record));
+            assert!(!outcome.is_valid(), "Split with {record}: {outcome:?}");
+        }
+
+        // One draw used by both actions: a `LET` around the disjunction or
+        // around an existential, and an operator's argument.
+        for (name, next) in [
+            (
+                "LetOuter",
+                "LET s == Sub({1, 2}) IN\n    \\/ s = {1} /\\ x' = 1\n    \\/ s = {2} /\\ x' = 2",
+            ),
+            (
+                "ExOuter",
+                "LET s == Sub({1, 2}) IN \\E i \\in {1, 2} : s = {i} /\\ x' = i",
+            ),
+            ("Argument", "Both(Sub({1, 2}))"),
+        ] {
+            let both = "Both(s) ==\n  \\/ s = {1} /\\ x' = 1\n  \\/ s = {2} /\\ x' = 2\n";
+            let body = format!("{helper}{both}Init == x = 0\nNext ==\n  {next}");
+            let spec = drawing_module(&dir, name, &body, "");
+            for &seed in SEEDS {
+                let report = run(&spec, compat, seed, 1);
+                assert_ne!(report["verdict"], "deadlock", "{name}: {report:#}");
+            }
+            for record in forged_records(&sets) {
+                let outcome = validation(&spec, compat, &claimed_deadlock(&record));
+                assert!(!outcome.is_valid(), "{name} with {record}: {outcome:?}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// Definitions and configuration lines for a draw behind a replaced
+/// standard operator, and a module whose `Real` an instance imports.
+const STD_DEFS: &str =
+    "Rc(T) == RandomElement(T)\nH(T) == RandomElement(T)\nW(T) == Cardinality(T)\n";
+const STD_PLAIN: &str = "CONSTANT Cardinality <- Rc\n";
+const STD_SCOPED: &str = "CONSTANT Cardinality <- [FiniteSets] Rc\n";
+const INSTANCE_DEFS: &str = "CONSTANT Pick(_)\nINSTANCE Ext\n";
+
+/// A private directory holding `Ext`, and a writer of one-variable modules
+/// in it from definitions, `Init`, `Next` and configuration lines.
+fn substituted_modules(tag: &str) -> (PathBuf, impl Fn(&str, &str, &str, &str, &str) -> PathBuf) {
+    let dir = std::env::temp_dir().join(format!("dive-core-random-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("private directory");
+    std::fs::write(
+        dir.join("Ext.tla"),
+        "---- MODULE Ext ----\nEXTENDS TLC\nReal(T) == RandomElement(T)\n====\n",
+    )
+    .expect("module");
+    let at = dir.clone();
+    let module = move |name: &str, defs: &str, init: &str, next: &str, cfg: &str| {
+        let body = format!("{defs}Init == {init}\nNext ==\n  {next}");
+        drawing_module(&at, name, &body, cfg)
+    };
+    (dir, module)
+}
+
+/// One draw `s`, bound by a `LET` around two disjuncts, gives a successor
+/// for either result. Hidden behind a replaced standard operator
+/// (`Cardinality <- Rc`, also module-scoped) or a definition of an
+/// instantiated module it is still one draw: no record gives it a value in
+/// each action, so a claimed deadlock never validates.
+#[test]
+fn a_shared_draw_behind_a_replaced_standard_operator_is_one_draw() {
+    use serde_json::json;
+    let (dir, module) = substituted_modules("std-shared");
+    let helper = "(s = 1 /\\ H({0}) = 0 /\\ x' = 1) \\/ (s = 2 /\\ H({0}) = 0 /\\ x' = 2)";
+    let shared = [
+        module(
+            "StdThird",
+            STD_DEFS,
+            "x = 0",
+            "\\/ LET s == Cardinality({x + 1, x + 2}) IN (s = 1 /\\ x' = 1) \\/ (s = 2 /\\ x' = 2)\n  \\/ RandomElement({0}) = 1 /\\ x' = 9",
+            STD_PLAIN,
+        ),
+        module(
+            "StdHelper",
+            STD_DEFS,
+            "x = 0",
+            &format!("LET s == Cardinality({{x + 1, x + 2}}) IN {helper}"),
+            STD_PLAIN,
+        ),
+        module(
+            "StdConstant",
+            STD_DEFS,
+            "x = 0",
+            &format!("LET s == Cardinality({{1, 2}}) IN {helper}"),
+            STD_PLAIN,
+        ),
+        module(
+            "StdScoped",
+            STD_DEFS,
+            "x = 0",
+            &format!("LET s == W({{x + 1, x + 2}}) IN {helper}"),
+            STD_SCOPED,
+        ),
+        module(
+            "InstanceShared",
+            INSTANCE_DEFS,
+            "x = 0",
+            "LET s == Pick({1, 2}) IN (s = 1 /\\ x' = 1) \\/ (s = 2 /\\ x' = 2)",
+            "CONSTANT Pick <- Real\n",
+        ),
+    ];
+    let records = [
+        json!([[2], [1], [0]]),
+        json!([[2], [1]]),
+        json!([[1], [2]]),
+        json!([[2, 0], [1, 0]]),
+        json!([[1, 0], [2, 0]]),
+        json!([[2, 0], [1]]),
+        json!([[2], [1, 0]]),
+        json!([[1], [0]]),
+        json!([[2], [0]]),
+        json!([[2]]),
+        json!([[1]]),
+        json!([[2, 1, 0]]),
+        json!([[2, 0]]),
+        json!([[2, 1]]),
+        json!([[0], [0]]),
+        json!([]),
+        Value::Null,
+    ];
+    for compat in [false, true] {
+        for spec in &shared {
+            for &seed in SEEDS {
+                let report = run(spec, compat, seed, 1);
+                assert_ne!(report["verdict"], "deadlock", "{spec:?}: {report:#}");
+            }
+            for record in &records {
+                let outcome = validation(spec, compat, &claimed_deadlock(record));
+                assert!(!outcome.is_valid(), "{spec:?} with {record}: {outcome:?}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// The honest deadlocks, steps and initial states of a specification whose
+/// draw sits behind a replaced standard operator (plain, module-scoped,
+/// infix), a chain of replacements or a definition of an instantiated
+/// module validate, and a forged record or a changed state does not.
+#[test]
+fn a_draw_behind_a_replaced_standard_operator_is_replayed() {
+    use dive_api::trace::Validation;
+    use serde_json::json;
+    let (dir, module) = substituted_modules("std-honest");
+    // No result of the draw gives a step.
+    let dead = [
+        module(
+            "StdDead",
+            STD_DEFS,
+            "x = 0",
+            "Cardinality({1, 2}) = 0 /\\ x' = 1",
+            STD_PLAIN,
+        ),
+        module(
+            "StdScopedDead",
+            STD_DEFS,
+            "x = 0",
+            "W({1, 2}) = 0 /\\ x' = 1",
+            STD_SCOPED,
+        ),
+        module(
+            "StdInfix",
+            "Rp(a, b) == RandomElement({a, b})\n",
+            "x = 0",
+            "(1 + 2) = 0 /\\ x' = 1",
+            "CONSTANT + <- Rp\n",
+        ),
+        module(
+            "Chain",
+            "CONSTANT Pick(_)\nMid(T) == Pick(T)\nReal(T) == RandomElement(T)\nTop(T) == CHOOSE v \\in T : TRUE\n",
+            "x = 0",
+            "Top({1, 2}) = 0 /\\ x' = 1",
+            "CONSTANT Pick <- Real\nCONSTANT Top <- Mid\n",
+        ),
+        module(
+            "InstanceDead",
+            INSTANCE_DEFS,
+            "x = 0",
+            "Pick({1, 2}) = 0 /\\ x' = 1",
+            "CONSTANT Pick <- Real\n",
+        ),
+    ];
+    let step = module(
+        "StdStep",
+        STD_DEFS,
+        "x = 0",
+        "x < 2 /\\ x' = x + Cardinality({1})",
+        STD_PLAIN,
+    );
+    let init = module(
+        "StdInit",
+        STD_DEFS,
+        "x = Cardinality({0, 1})",
+        "x < 2 /\\ x' = x + 1",
+        STD_PLAIN,
+    );
+    for compat in [false, true] {
+        for spec in &dead {
+            let report = run(spec, compat, 0, 1);
+            assert_eq!(report["verdict"], "deadlock", "{spec:?}: {report:#}");
+            let document = report["counterexample"]["trace"].clone();
+            assert_eq!(ending_draws(&document), 1, "{spec:?}: {document:#}");
+            assert_eq!(
+                validation(spec, compat, &document),
+                Validation::Valid,
+                "{spec:?}: {document:#}"
+            );
+            let mut forged = document.clone();
+            forged["ending_draws"] = json!([[0]]);
+            let outcome = validation(spec, compat, &forged);
+            assert!(!outcome.is_valid(), "{spec:?}: {outcome:?}");
+        }
+        for spec in [&step, &init] {
+            let report = run(spec, compat, 0, 1);
+            assert_eq!(report["verdict"], "deadlock", "{spec:?}: {report:#}");
+            let document = report["counterexample"]["trace"].clone();
+            assert_eq!(
+                validation(spec, compat, &document),
+                Validation::Valid,
+                "{spec:?}: {document:#}"
+            );
+            let mut changed = document.clone();
+            changed["states"][0]["values"]["x"] = json!(5);
+            let outcome = validation(spec, compat, &changed);
+            assert!(!outcome.is_valid(), "{spec:?}: {outcome:?}");
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// Records of small integers for a claimed one-state deadlock of a
+/// specification with a shared draw from `{1, 2}`.
+fn integer_records() -> Vec<Value> {
+    use serde_json::json;
+    vec![
+        json!([[2], [1]]),
+        json!([[2], [1], []]),
+        json!([[1], [2]]),
+        json!([[2], [1], [0]]),
+        json!([[2, 2], [1, 1]]),
+        json!([[2, 1]]),
+        json!([[1, 2]]),
+        json!([[2]]),
+        json!([[1]]),
+        json!([[], [2], [1]]),
+        json!([[2], [], [1]]),
+        json!([]),
+        Value::Null,
+    ]
+}
+
+/// A value can hold a draw that runs later: a set filter over `Nat` keeps
+/// its predicate. Passed to an operator whose body is two disjuncts, or
+/// bound by an `\E` around them, the one filter reaches both actions inside
+/// a value, a record, a tuple, a union or a set of sequences. Either
+/// membership answer gives a successor, so no record validates a deadlock.
+#[test]
+fn a_shared_draw_inside_a_bound_value_is_one_draw() {
+    let dir = std::env::temp_dir().join(format!("dive-core-random-value-{}", std::process::id()));
+    let b = "(1 \\in S /\\ x' = 1) \\/ (1 \\notin S /\\ x' = 2)";
+    let f = "{i \\in Nat : RandomElement({1, 2}) = 1}";
+    let g = format!("G(S) == {b}\nRc(T) == RandomElement(T)\n");
+    let rc = "Rc(T) == RandomElement(T)\n";
+    let on = |test: &str| format!("({test} /\\ x' = 1) \\/ (~({test}) /\\ x' = 2)");
+    let replaced = "CONSTANT Cardinality <- Rc\n";
+    let shapes: Vec<(&str, String, String, &str)> = vec![
+        ("Argument", g.clone(), format!("G({f})"), ""),
+        (
+            "Bound",
+            String::new(),
+            format!("\\E S \\in {{{f}}} : {b}"),
+            "",
+        ),
+        (
+            "Field",
+            format!("GR(r) == {}\n", on("1 \\in r.a")),
+            format!("GR([a |-> {f}])"),
+            "",
+        ),
+        (
+            "BoundField",
+            String::new(),
+            format!("\\E r \\in {{[a |-> {f}]}} : {}", on("1 \\in r.a")),
+            "",
+        ),
+        (
+            "Element",
+            format!("GT(t) == {}\n", on("1 \\in t[1]")),
+            format!("GT(<<{f}>>)"),
+            "",
+        ),
+        ("Union", g.clone(), format!("G({f} \\cup {{5}})"), ""),
+        (
+            "BoundUnion",
+            String::new(),
+            format!("\\E S \\in {{{f} \\cup {{5}}}} : {b}"),
+            "",
+        ),
+        (
+            "SeqFilter",
+            format!("GS(S) == {}\n", on("<<1>> \\in S")),
+            "GS({s \\in Seq({1}) : RandomElement({1, 2}) = 1})".to_owned(),
+            "",
+        ),
+        (
+            "Helper",
+            g.clone(),
+            "G({i \\in Nat : Rc({1, 2}) = 1})".to_owned(),
+            "",
+        ),
+        (
+            "BoundHelper",
+            rc.to_owned(),
+            format!("\\E S \\in {{{{i \\in Nat : Rc({{1, 2}}) = 1}}}} : {b}"),
+            "",
+        ),
+        (
+            "Replaced",
+            g.clone(),
+            "G({i \\in Nat : Cardinality({1, 2}) = 1})".to_owned(),
+            replaced,
+        ),
+        (
+            "BoundReplaced",
+            rc.to_owned(),
+            format!("\\E S \\in {{{{i \\in Nat : Cardinality({{1, 2}}) = 1}}}} : {b}"),
+            replaced,
+        ),
+    ];
+    for (name, defs, next, cfg) in &shapes {
+        let body = format!(
+            "LOCAL INSTANCE Sequences\n{defs}Init == x = 0\nSt == x # 0 /\\ x' = x\nNext ==\n  \\/ {next}\n  \\/ St"
+        );
+        let spec = drawing_module(&dir, name, &body, cfg);
+        for compat in [false, true] {
+            for &seed in SEEDS {
+                let report = run(&spec, compat, seed, 1);
+                assert_ne!(report["verdict"], "deadlock", "{name}: {report:#}");
+            }
+            for record in integer_records() {
+                let outcome = validation(&spec, compat, &claimed_deadlock(&record));
+                assert!(!outcome.is_valid(), "{name} with {record}: {outcome:?}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// Two actions drawing through one helper, under a `LET` whose values cannot
+/// draw: the honest deadlock validates when both drew the same result and is
+/// unsupported when they drew different ones, since a place has one value in
+/// the whole expansion. It is never invalid.
+#[test]
+fn actions_drawing_different_results_at_one_place_are_unsupported() {
+    use dive_api::trace::Validation;
+    let dir = std::env::temp_dir().join(format!("dive-core-random-let-{}", std::process::id()));
+    let pick = "Pick(T) == RandomElement(T)\n";
+    let constant = drawing_module(
+        &dir,
+        "ConstantLet",
+        &format!(
+            "CONSTANT N\n{pick}Init == x = 0\nNext ==\n  LET top == N + 1 IN\n    \\/ x < top /\\ Pick({{0, 1}}) = 1 /\\ x' = x + 1\n    \\/ x < top /\\ Pick({{0, 1, 2}}) = 2 /\\ x' = x + 2"
+        ),
+        "CONSTANT N = 3\n",
+    );
+    let state = drawing_module(
+        &dir,
+        "StateLet",
+        &format!(
+            "{pick}Init == x = 0\nNext ==\n  LET lim == x + 2\n      r == [sum |-> x + 1, room |-> 4 - x] IN\n    \\/ x < lim /\\ r.room > 0 /\\ Pick({{0, 1}}) = 1 /\\ x' = x + 1\n    \\/ x < lim /\\ r.room > 0 /\\ Pick({{0, 1, 2}}) = 2 /\\ x' = x + 2"
+        ),
+        "",
+    );
+    for spec in [&constant, &state] {
+        for compat in [false, true] {
+            let (mut same, mut apart) = (false, false);
+            for seed in 0..12 {
+                let report = run(spec, compat, seed, 1);
+                if report["verdict"] != "deadlock" {
+                    continue;
+                }
+                let document = report["counterexample"]["trace"].clone();
+                let draws = &document["ending_draws"];
+                let outcome = validation(spec, compat, &document);
+                if draws[0][0] == draws[1][0] {
+                    same = true;
+                    assert_eq!(outcome, Validation::Valid, "{spec:?} at seed {seed}");
+                } else {
+                    apart = true;
+                    assert!(
+                        matches!(outcome, Validation::Unsupported(_)),
+                        "{spec:?} at seed {seed}: {outcome:?}"
+                    );
+                }
+            }
+            assert!(same && apart, "{spec:?}: same {same}, apart {apart}");
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// Modules whose two disjuncts read one definition holding the deferred
+/// draw `f`: a name, the definitions, the disjuncts and configuration lines.
+fn definition_shapes(f: &str) -> Vec<(&'static str, String, String, &'static str)> {
+    let on = |test: &str| format!("({test} /\\ x' = 1) \\/ (~({test}) /\\ x' = 2)");
+    let member = on("1 \\in S");
+    let drawn = "(F[1] = 1 /\\ x' = 1) \\/ (F[1] = 2 /\\ x' = 2)";
+    vec![
+        ("DefFilter", format!("S == {f}\n"), member.clone(), ""),
+        (
+            "DefHelper",
+            "Pick(T) == RandomElement(T)\nS == {i \\in Nat : Pick({1, 2}) = 1}\n".to_owned(),
+            member.clone(),
+            "",
+        ),
+        (
+            "DefConstant",
+            format!("CONSTANT C\nS == {f}\n"),
+            on("1 \\in C"),
+            "CONSTANT C <- S\n",
+        ),
+        (
+            "DefInstance",
+            "I == INSTANCE InstM\n".to_owned(),
+            on("1 \\in I!S"),
+            "",
+        ),
+        (
+            "DefBound",
+            format!("S == {f}\nA(p) == p \\in S /\\ x' = 1\nB(p) == p \\notin S /\\ x' = 2\n"),
+            "\\E p \\in {1} : A(p) \\/ B(p)".to_owned(),
+            "",
+        ),
+        (
+            "DefSubset",
+            format!("S == SUBSET {f}\n"),
+            on("{1} \\in S"),
+            "",
+        ),
+        (
+            "DefFcnSet",
+            format!("S == [{{1}} -> {f}]\n"),
+            on("[i \\in {1} |-> 1] \\in S"),
+            "",
+        ),
+        (
+            "DefRecord",
+            format!("R == [a |-> {f}]\n"),
+            on("1 \\in R.a"),
+            "",
+        ),
+        (
+            "DefValues",
+            "F == [i \\in {1, 2} |-> {j \\in Nat : RandomElement({1, 2}) = 1}]\n".to_owned(),
+            on("1 \\in F[1]"),
+            "",
+        ),
+        (
+            "DefLazy",
+            "F == [i \\in Nat |-> RandomElement({1, 2})]\n".to_owned(),
+            drawn.to_owned(),
+            "",
+        ),
+        (
+            "DefMade",
+            "Mk(r) == [i \\in Nat |-> r]\nF == Mk(RandomElement({1, 2}))\n".to_owned(),
+            drawn.to_owned(),
+            "",
+        ),
+        (
+            "StateFilter",
+            "S == {i \\in Nat : RandomElement({x + 1, x + 2}) = 1}\n".to_owned(),
+            member.clone(),
+            "",
+        ),
+        (
+            "StateLazy",
+            "F == [i \\in Nat |-> RandomElement({x + 1, x + 2})]\n".to_owned(),
+            drawn.to_owned(),
+            "",
+        ),
+    ]
+}
+
+/// A definition can hold a draw that runs later without being bound in any
+/// action's context: a set filter over `Nat`, a function over `Nat`, alone or
+/// inside `SUBSET`, a function set, a record or a function's values, behind a
+/// helper, a substituted constant, an instance or an `\E`, at constant or
+/// state level. Two disjuncts reading it read one value, either answer gives
+/// a successor, and no record validates a deadlock.
+#[test]
+fn a_shared_draw_inside_a_definition_is_one_draw() {
+    let dir = std::env::temp_dir().join(format!("dive-core-random-def-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("private directory");
+    let f = "{i \\in Nat : RandomElement({1, 2}) = 1}";
+    std::fs::write(
+        dir.join("InstM.tla"),
+        format!("---- MODULE InstM ----\nEXTENDS Naturals, TLC\nS == {f}\n====\n"),
+    )
+    .expect("module");
+    for (name, defs, next, cfg) in &definition_shapes(f) {
+        let body =
+            format!("{defs}Init == x = 0\nSt == x # 0 /\\ x' = x\nNext ==\n  \\/ {next}\n  \\/ St");
+        let spec = drawing_module(&dir, name, &body, cfg);
+        for compat in [false, true] {
+            for &seed in SEEDS {
+                let report = run(&spec, compat, seed, 1);
+                assert_ne!(report["verdict"], "deadlock", "{name}: {report:#}");
+            }
+            for record in integer_records() {
+                let outcome = validation(&spec, compat, &claimed_deadlock(&record));
+                assert!(
+                    matches!(outcome, dive_api::trace::Validation::Unsupported(_)),
+                    "{name} with {record}: {outcome:?}"
+                );
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
