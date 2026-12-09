@@ -267,7 +267,7 @@ class Stream:
         if kind == "property":
             self.ctx["trial"] = 0 if inferred is None else self.ctx["trial"] + 1
         if not self.announce(kind) and kind == "property" and inferred is not None:
-            self.emit("retry", cause="layout-growth", at="effects", escapes=self.escapes)
+            self.emit("retry", cause="layout-growth", at=self.stage, escapes=self.escapes)
         self.stage = "constants"
 
     def refuse(self, verdict, reason, row=None):
@@ -427,7 +427,7 @@ class Probed:
 
     def allocate(self, types, group_atoms, order_by_path, table_order, state_bit_limit):
         S.emit("layout.types", types=[[name, S.value(bound)] for name, bound in types.items()],
-               atoms=list(group_atoms),
+               atoms=[repr(atom) for atom in group_atoms],
                whole_domains=[[[repr(k) for k in path], S.value(domain)]
                               for path, domain in self.whole_domains.items()])
         S.stage = "layout.leaves"
@@ -790,7 +790,6 @@ def install():
         except BaseException as error:
             if not getattr(error, "probe_seen", False):
                 # The trial loop gave up on the escapes of its last layout.
-                S.stage = "effects"
                 S.failed(error)
             raise
 
@@ -805,7 +804,8 @@ def install():
     def probed_image(model, layer):
         result = image(model, layer)
         S.path_depth += 1
-        S.emit("layer" if S.path_mode == "solve" else "induction", S.path_depth, frontier=S.bdd(result))
+        solving = S.path_mode == "solve"
+        S.emit("layer" if solving else "induction", S.path_depth - (not solving), frontier=S.bdd(result))
         return result
 
     def probed_solve(model, bounds, induction):

@@ -502,16 +502,16 @@ Jump == Back \/ (Shortcut /\ UNCHANGED mail)
 Grow == Jump \/ (Late /\ UNCHANGED mail)
 ====
 '''
-[entry.files."Walk.cfg"]
-text = '''
-INIT Init
-NEXT Walk
-INVARIANT TypeInvariant
-'''
 [entry.files."Grow.cfg"]
 text = '''
 INIT Init
 NEXT Grow
+INVARIANT TypeInvariant
+'''
+[entry.files."Jump.cfg"]
+text = '''
+INIT Init
+NEXT Jump
 INVARIANT TypeInvariant
 '''
 [entry.files."Back.cfg"]
@@ -520,10 +520,10 @@ INIT Init
 NEXT Back
 INVARIANT TypeInvariant
 '''
-[entry.files."Jump.cfg"]
+[entry.files."Walk.cfg"]
 text = '''
 INIT Init
-NEXT Jump
+NEXT Walk
 INVARIANT TypeInvariant
 '''
 
@@ -700,6 +700,30 @@ text = '''
 INIT Init
 NEXT Next
 INVARIANT TypeInvariant Safe
+'''
+
+# A variable and a record field whose names look like timing fields, in a witness.
+[[entry]]
+id = "volatile-names"
+kind = "whole"
+revisions = [["Names.tla", "Names.cfg"]]
+[entry.files."Names.tla"]
+text = '''
+---- MODULE Names ----
+VARIABLES r,seconds,flag
+TypeInvariant == r \in [delay_ms : {0, 1}] /\ seconds \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (\/ UNCHANGED <<r, seconds>> \/ /\ seconds' = 1 /\ UNCHANGED <<r>>) /\ UNCHANGED <<flag>>
+Safe == seconds = seconds
+Bad == seconds = 0
+====
+'''
+[entry.files."Names.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+INVARIANT Bad
 '''
 
 # Set-domain refinement: growth attempts, a warm revision, a witness, a cold restart.

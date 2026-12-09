@@ -8,7 +8,8 @@
 #
 # and its requirements with [[gate]] tables.
 
-# Pipeline order. A gate's `through` names the last stage that must agree.
+# Stage ranks. A gate's `through` covers every event whose stage is not past it,
+# in every revision, attempt and trial (README.md, Comparison).
 order = [
     "input",
     "constants",

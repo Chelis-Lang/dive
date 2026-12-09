@@ -13,11 +13,13 @@ divergence, 2 a harness failure.
 """
 
 import argparse
+import copy
 from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatchcase
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -88,17 +90,22 @@ def required_through(entry, gates, ranks, mode, slices):
 
 
 def volatile():
+    """Dropped fields as (stage, path of field names, key pattern)."""
     table = tomllib.loads((HERE / "volatile.toml").read_text())
-    return [*table["row"]["drop"], *table["probe"]["drop"]]
+    return [(stage, names, pattern) for stage, *names, pattern in (item.split(".") for item in table["probe"]["drop"])]
 
 
-def scrub(value, patterns):
-    if isinstance(value, dict):
-        return {key: scrub(item, patterns) for key, item in value.items()
-                if not any(fnmatchcase(key, pattern) for pattern in patterns)}
-    if isinstance(value, list):
-        return [scrub(item, patterns) for item in value]
-    return value
+def scrub(event, patterns):
+    """The event without `seq`, `note` and its volatile fields. Nothing below a named field is touched."""
+    event = {key: copy.deepcopy(value) for key, value in event.items() if key not in ("seq", "note")}
+    for stage, names, pattern in patterns:
+        node = event if stage == event["stage"] else None
+        for name in names:
+            node = node.get(name) if isinstance(node, dict) else None
+        if isinstance(node, dict):
+            for key in [key for key in node if fnmatchcase(key, pattern)]:
+                del node[key]
+    return event
 
 
 def read_stream(path):
@@ -160,42 +167,71 @@ def label(event):
     return text
 
 
+def well_formed(name, events):
+    if not events:
+        raise Harness(f"the {name} stream is empty")
+    if events[-1]["stage"] != "end":
+        raise Harness(f"the {name} stream does not finish with an end event")
+    if any(not isinstance(event.get("revision"), int) for event in events):
+        raise Harness(f"the {name} stream has an event without a revision")
+
+
+def select(events, ranks, limit):
+    """The events a gate covers: every event up to its stage, in every revision, attempt and trial.
+
+    A control event located past that stage ends its revision: what follows
+    depends on work the gate does not require. Returns the kept events and the
+    revision in which a refusal or `unported` past the stage ended the stream.
+    """
+    kept, stopped, ended = [], set(), None
+    for event in events:
+        if event["revision"] in stopped:
+            continue
+        if rank(event, ranks) <= limit:
+            kept.append(event)
+        elif event["stage"] in LOCATED:
+            stopped.add(event["revision"])
+            if event["stage"] in ("refusal", "unported"):
+                ended = event["revision"]
+    if ended is not None and any(event["revision"] > ended for event in kept):
+        ended = None
+    return kept, ended
+
+
 def compare_streams(left, right, ranks, through=None, required=True, patterns=()):
-    """Walk both streams in step, each cut before its first event past `through`."""
+    """Walk the covered events of both streams in step."""
     limit = ranks[through] if through is not None else max(ranks.values())
-    sides = []
-    for side in (left, right):
-        cut = next((n for n, event in enumerate(side) if rank(event, ranks) > limit), len(side))
-        sides.append(side[:cut])
-    last = None
+    well_formed("left", left)
+    well_formed("right", right)
+    selected = [select(side, ranks, limit) for side in (left, right)]
+    # A side that stopped past the gate's stage does not say whether later revisions exist.
+    last = min((ended for _, ended in selected if ended is not None), default=None)
+    sides = [[event for event in kept if last is None or event["revision"] <= last] for kept, _ in selected]
+    previous = None
     for position in range(max(map(len, sides))):
         a, b = (side[position] if position < len(side) else None for side in sides)
         unported = next((event for event in (a, b) if event and event["stage"] == "unported"), None)
         if unported is not None and not required:
-            return dict(status="partial", stage=unported.get("at"), compared=position, last=last)
-        found = None
+            return dict(status="partial", stage=unported.get("at"), compared=position, last=previous)
         if a is None or b is None:
             found = ("stage", label(a), label(b))
         else:
-            x, y = ({key: value for key, value in event.items() if key not in ("seq", "note")} for event in (a, b))
+            x, y = scrub(a, patterns), scrub(b, patterns)
             if a["stage"] == b["stage"] == "refusal" and "accidental" in (a.get("class"), b.get("class")):
                 # An accidental Python exception text is compared by where it happened and its verdict.
                 x.pop("reason", None)
                 y.pop("reason", None)
-            found = difference(scrub(x, patterns), scrub(y, patterns))
+            found = difference(x, y)
         if found:
             event = a or b
             located = event["stage"] in LOCATED
             return dict(status="diverged", stage=event.get("at") if located else event["stage"],
                         event=label(event), index=event.get("index"), field=found[0], left=found[1], right=found[2],
-                        envelope={key: event.get(key) for key in ENVELOPE[2:]}, compared=position, last=last,
+                        envelope={key: event.get(key) for key in ENVELOPE[2:]}, compared=position, last=previous,
                         left_seq=a and a.get("seq"), right_seq=b and b.get("seq"),
                         left_note=a and a.get("note"), right_note=b and b.get("note"))
-        last = label(a)
-    for name, side in zip(("left", "right"), sides):
-        if required and through is None and (not side or side[-1]["stage"] != "end"):
-            raise Harness(f"the {name} stream has no end event")
-    return dict(status="agree", compared=max(map(len, sides)), last=last)
+        previous = label(a)
+    return dict(status="agree", compared=len(sides[0]), last=previous)
 
 
 def short(value, width=300):
@@ -218,6 +254,114 @@ def report(entry, through, outcome):
         if outcome.get(side + "_note"):
             lines.append(f"  {side} provenance: {short(outcome[side + '_note'], 600)}")
     return "\n".join(lines)
+
+
+# README.md is the contract a second emitter is written from; a real stream must fit it.
+
+
+def parse_sequence(text):
+    """`a b* (c d?)+` as nested ("seq", items), ("*", item), ("+", item), ("?", item) and stage names."""
+    tokens = re.findall(r"[a-z.]+|[()?*+]", text)
+
+    def sequence(at):
+        items = []
+        while at < len(tokens) and tokens[at] != ")":
+            if tokens[at] == "(":
+                node, at = sequence(at + 1)
+                at += 1
+            else:
+                node, at = tokens[at], at + 1
+            if at < len(tokens) and tokens[at] in "?*+":
+                node, at = (tokens[at], node), at + 1
+            items.append(node)
+        return ("seq", items), at
+
+    return sequence(0)[0]
+
+
+def reach(node, stages, starts, exhausted):
+    """The positions at which `node` can stop, having started at any of `starts`."""
+    if len(stages) in starts:
+        exhausted.append(True)
+    if isinstance(node, str):
+        return {at + 1 for at in starts if at < len(stages) and stages[at] == node}
+    operator, body = node
+    if operator == "seq":
+        for item in body:
+            starts = reach(item, stages, starts, exhausted)
+        return starts
+    if operator == "?":
+        return starts | reach(body, stages, starts, exhausted)
+    found, frontier = (set(starts) if operator == "*" else set()), starts
+    while frontier := reach(body, stages, frontier, exhausted) - found:
+        found |= frontier
+    return found
+
+
+def readme_contract():
+    text = (HERE / "README.md").read_text()
+    rows = {}
+    for line in text.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        head = re.fullmatch(r"`([a-z.]+)(\[[a-z]\])?`(?: \(batch\))?", cells[0])
+        if not line.startswith("|") or len(cells) != 4 or head is None:
+            continue
+        kinds = KINDS if cells[1] == "all" else tuple(kind.strip() for kind in cells[1].split(","))
+        names = re.findall(r"`([a-z_0-9]+\??)`", cells[2])
+        for kind in kinds:
+            if kind not in KINDS or (head[1], kind) in rows:
+                raise Harness(f"README.md: stage table row for {head[1]} and kind {kind!r} is unknown or repeated")
+            rows[head[1], kind] = (head[2] is not None, {name for name in names if not name.endswith("?")},
+                                   {name.rstrip("?") for name in names})
+    block = re.search(r"```sequences\n(.*?)```", text, re.S)
+    if block is None:
+        raise Harness("README.md: no sequences block")
+    sequences = {kind.strip(): parse_sequence(items) for kind, items in
+                 (line.split(":", 1) for line in block[1].splitlines() if line.strip())}
+    return rows, sequences
+
+
+def check_contract(name, events, contract):
+    """Every event has the README's fields and index, and every segment its kind's stage sequence."""
+    rows, sequences = contract
+    segments = []
+    opened = None
+    for event in events:
+        stage, kind = event["stage"], event.get("kind")
+        if (stage, kind) not in rows:
+            raise Harness(f"{name}: README.md has no row for stage {stage} of kind {kind} (seq {event['seq']})")
+        indexed, needed, allowed = rows[stage, kind]
+        fields = set(event) - set(ENVELOPE) - {"seq", "note"}
+        if not needed <= fields <= allowed:
+            raise Harness(f"{name}: {label(event)} of kind {kind} has fields {sorted(fields)}, "
+                          f"README.md says {sorted(needed)} of {sorted(allowed)}")
+        if indexed != ("index" in event):
+            raise Harness(f"{name}: {label(event)} of kind {kind} and README.md disagree on having an index")
+        if stage in LOCATED or stage == "end":
+            if stage != "end" and segments:
+                segments[-1]["cut"] = True
+            opened = event.get("cause", stage) if stage in ("retry", "grow") else None
+            continue
+        key = tuple(event[field] for field in ("revision", "attempt", "trial", "kind"))
+        if not segments or opened is not None or segments[-1]["key"] != key:
+            segments.append(dict(key=key, stages=[], counts={}, cut=False, opened=opened))
+            opened = None
+        segment = segments[-1]
+        if indexed and event["index"] != segment["counts"].get(stage, 0):
+            raise Harness(f"{name}: {label(event)} is event {segment['counts'].get(stage, 0)} of its stage "
+                          f"in {key}; README.md numbers from 0")
+        segment["counts"][stage] = segment["counts"].get(stage, 0) + 1
+        segment["stages"].append(stage)
+    for segment in segments:
+        stages, kind = segment["stages"], segment["key"][3]
+        exhausted = []
+        whole = len(stages) in reach(sequences[kind], stages, {0}, exhausted)
+        if not (whole or (segment["cut"] and exhausted)):
+            raise Harness(f"{name}: segment {segment['key']} does not fit README.md's sequence for {kind}: "
+                          f"{' '.join(stages)}")
+        if (stages[0] == "input") == (segment["opened"] in ("value-permutation", "whole-values", "layout-growth")):
+            raise Harness(f"{name}: segment {segment['key']} opened by {segment['opened']} "
+                          f"{'has' if stages[0] == 'input' else 'lacks'} an input event")
 
 
 # Building a corpus entry and running the two probes on it.
@@ -262,7 +406,10 @@ def run_entry(entry, args, roots, ranks, gates, patterns):
     folder = Path(args.work) / entry["id"]
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
-    materialize(entry, folder, roots)
+    try:
+        materialize(entry, folder, roots)
+    except OSError as error:
+        raise Harness(f"{entry['id']}: {error}") from error
     revisions = []
     for number, (module, config) in enumerate(entry["revisions"]):
         document = f"revision-{number}.json"
@@ -361,6 +508,7 @@ def command_selftest(args):
                                          dump=None, left="PYTHONHASHSEED=1 " + probe, right=right)
             return pool.submit(run_entry, entry, options, roots, ranks, gates, patterns)
 
+        contract = readme_contract()
         chosen = [corpus[name] for name in args.entry] if args.entry else list(corpus.values())
         jobs = [(entry["id"], None, submit(entry, "seeds", "PYTHONHASHSEED=2 " + probe)) for entry in chosen]
         jobs += [(f"{m['entry']} --mutate {m['name']}", m,
@@ -376,6 +524,13 @@ def command_selftest(args):
             if mutation is None:
                 good = outcome["status"] == "agree"
                 text = f"agree under two hash seeds ({outcome['compared']} events)" if good else None
+                if good:
+                    try:
+                        check_contract(name, read_stream(Path(work) / "seeds" / name / "left.jsonl"), contract)
+                    except Harness as error:
+                        print(f"{name}: FAILED: {error}", flush=True)
+                        status = 2
+                        continue
             else:
                 where = f"{mutation['stage']}[{mutation['index']}]"
                 good = outcome["status"] == "diverged" and outcome["event"] == where
@@ -383,7 +538,57 @@ def command_selftest(args):
             print(f"{name}: {text}" if good else f"{name}: {text or 'UNEXPECTED'}\n{report(name, None, outcome)}",
                   flush=True)
             status = status or int(not good)
+        if not status:
+            for name, good in comparator_cases(Path(work) / "seeds", ranks, patterns):
+                print(f"comparator: {name}: {'found' if good else 'MISSED'}", flush=True)
+                status = status or int(not good)
     return status
+
+
+def comparator_cases(streams, ranks, patterns):
+    """Streams the comparator must not pass, built from the real ones (for the entries that were run)."""
+
+    def stream(entry):
+        path = streams / entry / "left.jsonl"
+        return read_stream(path) if path.exists() else None
+
+    def refused(left, right, **options):
+        try:
+            compare_streams(left, right, ranks, patterns=patterns, **options)
+        except Harness:
+            return True
+        return False
+
+    def planted(events, through, change, **where):
+        """Change the last event matching `where`; the comparison must diverge there."""
+        position = max(n for n, event in enumerate(events)
+                       if all(event.get(key) == value for key, value in where.items()))
+        edited = copy.deepcopy(events)
+        change(edited[position])
+        outcome = compare_streams(events, edited, ranks, through, patterns=patterns)
+        return (outcome["status"] == "diverged" and outcome["event"] == label(events[position])
+                and outcome["envelope"]["revision"] == events[position]["revision"])
+
+    any_stream = next((events for events in map(stream, sorted(p.name for p in streams.iterdir())) if events), None)
+    if any_stream:
+        yield "two empty streams", refused([], [], through="end")
+        yield "two streams cut before end", refused(any_stream[:-1], any_stream[:-1], through="end")
+        yield "two streams cut before end, gated through input", refused(any_stream[:1], any_stream[:1], through="input")
+    proof = stream("toy-mutex")
+    if proof:
+        yield "certify after the sweeps, gated through certify", planted(
+            proof, "certify", lambda event: event.update(failed="planted"), stage="certify")
+    session = stream("kvs-small-edits")
+    if session:
+        yield "layer of a later revision, gated through layer", planted(
+            session, "layer", lambda event: event["reached"].update(nodes=event["reached"]["nodes"] + 1),
+            stage="layer", revision=1, index=2)
+    named = stream("volatile-names")
+    if named:
+        yield "a state variable named seconds", planted(
+            named, None, lambda event: event["values"].update(seconds=7), stage="trace")
+        yield "a record field named delay_ms", planted(
+            named, None, lambda event: event["values"]["r"]["record"].update(delay_ms=7), stage="trace")
 
 
 def command_diff(args):
