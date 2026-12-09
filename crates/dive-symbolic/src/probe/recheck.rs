@@ -1,8 +1,10 @@
 //! Probe events of multi-revision recheck.
 //!
-//! Slice E6 adds the emitters of this area here, one function per stage,
-//! as [`bind`](crate::probe::bind) has; the protocol is described in
-//! [`crate::probe`].
+//! A recheck emits no stage of its own: like a fresh search, it reports the
+//! layers its model holds when it returns through
+//! [`search::layers`](crate::probe::search::layers), and a revision that
+//! reuses its predecessor's closure (`reused: true`) reports every kept
+//! layer again. The protocol is described in [`crate::probe`].
 
 /// The stages only this area emits, in rank order
 /// ([`ORDER`](crate::probe::ORDER)).
