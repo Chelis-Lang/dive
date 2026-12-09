@@ -871,10 +871,47 @@ fn chains_past_the_depth_limit_are_refused_without_overflow() -> Outcome<()> {
     .map_err(text)?
 }
 
-/// Every nesting level costs Python at least one frame, so chains of 600
-/// levels with up to three nested expressions each, and a plain definition
-/// chain of 2000, are past what `check.py` accepts; the engine evaluates
-/// them.
+/// A caller that evaluates on its own small stack gets a named refusal,
+/// never an overflow: every mix past the limit on a 2 MiB thread, the
+/// default for a spawned Rust thread.
+#[test]
+fn a_small_caller_stack_refuses_instead_of_overflowing() -> Outcome<()> {
+    let limit = Limits::default().depth_limit;
+    let cases: Vec<String> = LEVELS.iter().map(|level| chain(limit + 8, level)).collect();
+    let caller = std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || -> Outcome<Vec<String>> {
+            let mut reasons = Vec::new();
+            for defs in &cases {
+                reasons.push(with_defs(defs, |cx| refusal(value(cx, "Q0")))?);
+            }
+            Ok(reasons)
+        })
+        .map_err(|error| error.to_string())?;
+    let reasons = caller.join().map_err(|_| "the caller thread panicked")??;
+    for (level, reason) in LEVELS.iter().zip(&reasons) {
+        assert!(
+            reason == dive_symbolic::limits::CALLER_STACK_REFUSAL
+                || reason == "expression nesting exceeds the depth limit",
+            "{level}: {reason}"
+        );
+    }
+    // In a debug build the heaviest mixes reach the stack budget first.
+    if cfg!(debug_assertions) {
+        assert!(
+            reasons
+                .iter()
+                .any(|reason| reason == dive_symbolic::limits::CALLER_STACK_REFUSAL),
+            "{reasons:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Python spends at least two frames for each depth unit the evaluator
+/// spends, so chains of 600 levels with up to three nested expressions each,
+/// and a plain definition chain of 2000, are past what `check.py` accepts;
+/// the engine evaluates them.
 #[test]
 fn chains_python_accepts_are_evaluated() -> Outcome<()> {
     dive_symbolic::limits::on_engine_stack(|| {
