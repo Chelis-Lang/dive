@@ -1,0 +1,798 @@
+{
+ "models": [
+  {
+   "id": "packet-both",
+   "module": "---- MODULE PacketRoles ----\nEXTENDS TLC\nCONSTANTS Senders, Receivers, Preferred\nVARIABLES last, messages\nPackets == [sender : Senders, receiver : Receivers]\nTypeInvariant == last \\in Packets /\\ messages \\subseteq Packets\nInit == /\\ last \\in Packets /\\ messages = {}\nNext == \\E s \\in Senders, r \\in Receivers :\n          /\\ last' = [sender |-> s, receiver |-> r]\n          /\\ messages' = messages \\cup {last}\nBoth == Permutations(Senders) \\cup Permutations(Receivers)\nOne == Permutations(Senders)\nEmpty == messages = {}\nOnlyPreferred == last.sender = Preferred\n====\n",
+   "config": "CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p\nINIT Init\nNEXT Next\nINVARIANT TypeInvariant\nSYMMETRY Both\n",
+   "flags": [],
+   "body": {
+    "levels": 12,
+    "variables": [
+     {
+      "name": "b0",
+      "current": 0,
+      "next": 1
+     },
+     {
+      "name": "b1",
+      "current": 2,
+      "next": 3
+     },
+     {
+      "name": "b2",
+      "current": 4,
+      "next": 5
+     },
+     {
+      "name": "b3",
+      "current": 6,
+      "next": 7
+     },
+     {
+      "name": "b4",
+      "current": 8,
+      "next": 9
+     },
+     {
+      "name": "b5",
+      "current": 10,
+      "next": 11
+     }
+    ],
+    "initial": -5,
+    "constraint": 1,
+    "initial_generated": "4",
+    "actions": [
+     {
+      "guard": 1,
+      "count_guard": 1,
+      "partitions": [
+       0,
+       1,
+       2,
+       3,
+       4
+      ]
+     },
+     {
+      "guard": 1,
+      "count_guard": 1,
+      "partitions": [
+       0,
+       1,
+       2,
+       3,
+       5
+      ]
+     },
+     {
+      "guard": 1,
+      "count_guard": 1,
+      "partitions": [
+       0,
+       1,
+       2,
+       3,
+       6
+      ]
+     },
+     {
+      "guard": 1,
+      "count_guard": 1,
+      "partitions": [
+       0,
+       1,
+       2,
+       3,
+       7
+      ]
+     }
+    ],
+    "checks": [
+     {
+      "name": "TypeInvariant",
+      "kind": "invariant",
+      "when": "layer",
+      "holds": 1
+     },
+     {
+      "name": "deadlock",
+      "kind": "deadlock",
+      "when": "layer",
+      "holds": 1
+     }
+    ],
+    "count": {
+     "permutations": [
+      [],
+      [
+       -1,
+       28,
+       29,
+       28,
+       29
+      ],
+      [
+       -1,
+       31,
+       31,
+       32,
+       32
+      ],
+      [
+       -1,
+       -1,
+       33,
+       34,
+       34,
+       33
+      ]
+     ]
+    },
+    "partitions": [
+     {
+      "relation": 9,
+      "quantify": [
+       4
+      ],
+      "rename": [
+       [
+        5,
+        4
+       ]
+      ]
+     },
+     {
+      "relation": 13,
+      "quantify": [
+       6
+      ],
+      "rename": [
+       [
+        7,
+        6
+       ]
+      ]
+     },
+     {
+      "relation": 17,
+      "quantify": [
+       8
+      ],
+      "rename": [
+       [
+        9,
+        8
+       ]
+      ]
+     },
+     {
+      "relation": 21,
+      "quantify": [
+       10
+      ],
+      "rename": [
+       [
+        11,
+        10
+       ]
+      ]
+     },
+     {
+      "relation": -23,
+      "quantify": [
+       0,
+       2
+      ],
+      "rename": [
+       [
+        1,
+        0
+       ],
+       [
+        3,
+        2
+       ]
+      ]
+     },
+     {
+      "relation": -24,
+      "quantify": [
+       0,
+       2
+      ],
+      "rename": [
+       [
+        1,
+        0
+       ],
+       [
+        3,
+        2
+       ]
+      ]
+     },
+     {
+      "relation": -25,
+      "quantify": [
+       0,
+       2
+      ],
+      "rename": [
+       [
+        1,
+        0
+       ],
+       [
+        3,
+        2
+       ]
+      ]
+     },
+     {
+      "relation": 26,
+      "quantify": [
+       0,
+       2
+      ],
+      "rename": [
+       [
+        1,
+        0
+       ],
+       [
+        3,
+        2
+       ]
+      ]
+     }
+    ],
+    "nodes": [
+     [
+      10,
+      -1,
+      1
+     ],
+     [
+      8,
+      2,
+      1
+     ],
+     [
+      6,
+      3,
+      1
+     ],
+     [
+      4,
+      4,
+      1
+     ],
+     [
+      5,
+      -1,
+      1
+     ],
+     [
+      4,
+      -6,
+      6
+     ],
+     [
+      2,
+      6,
+      7
+     ],
+     [
+      0,
+      8,
+      7
+     ],
+     [
+      7,
+      -1,
+      1
+     ],
+     [
+      6,
+      -10,
+      10
+     ],
+     [
+      2,
+      10,
+      11
+     ],
+     [
+      0,
+      11,
+      12
+     ],
+     [
+      9,
+      -1,
+      1
+     ],
+     [
+      8,
+      -14,
+      14
+     ],
+     [
+      2,
+      15,
+      14
+     ],
+     [
+      0,
+      16,
+      15
+     ],
+     [
+      11,
+      -1,
+      1
+     ],
+     [
+      10,
+      -18,
+      18
+     ],
+     [
+      2,
+      19,
+      18
+     ],
+     [
+      0,
+      19,
+      20
+     ],
+     [
+      3,
+      -1,
+      1
+     ],
+     [
+      1,
+      22,
+      1
+     ],
+     [
+      1,
+      -22,
+      1
+     ],
+     [
+      1,
+      1,
+      22
+     ],
+     [
+      1,
+      -1,
+      22
+     ],
+     [
+      8,
+      -1,
+      1
+     ],
+     [
+      4,
+      -27,
+      27
+     ],
+     [
+      6,
+      -2,
+      2
+     ],
+     [
+      6,
+      -1,
+      1
+     ],
+     [
+      4,
+      -30,
+      30
+     ],
+     [
+      8,
+      -2,
+      2
+     ],
+     [
+      4,
+      -2,
+      2
+     ],
+     [
+      6,
+      -27,
+      27
+     ]
+    ]
+   }
+  },
+  {
+   "id": "packet-one-order-by-path",
+   "module": "---- MODULE PacketRoles ----\nEXTENDS TLC\nCONSTANTS Senders, Receivers, Preferred\nVARIABLES last, messages\nPackets == [sender : Senders, receiver : Receivers]\nTypeInvariant == last \\in Packets /\\ messages \\subseteq Packets\nInit == /\\ last \\in Packets /\\ messages = {}\nNext == \\E s \\in Senders, r \\in Receivers :\n          /\\ last' = [sender |-> s, receiver |-> r]\n          /\\ messages' = messages \\cup {last}\nBoth == Permutations(Senders) \\cup Permutations(Receivers)\nOne == Permutations(Senders)\nEmpty == messages = {}\nOnlyPreferred == last.sender = Preferred\n====\n",
+   "config": "CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p\nINIT Init\nNEXT Next\nINVARIANT TypeInvariant\nSYMMETRY One\n",
+   "flags": [
+    "--order-by-path"
+   ],
+   "body": {
+    "levels": 12,
+    "variables": [
+     {
+      "name": "b0",
+      "current": 0,
+      "next": 1
+     },
+     {
+      "name": "b1",
+      "current": 2,
+      "next": 3
+     },
+     {
+      "name": "b2",
+      "current": 4,
+      "next": 5
+     },
+     {
+      "name": "b3",
+      "current": 6,
+      "next": 7
+     },
+     {
+      "name": "b4",
+      "current": 8,
+      "next": 9
+     },
+     {
+      "name": "b5",
+      "current": 10,
+      "next": 11
+     }
+    ],
+    "initial": -5,
+    "constraint": 1,
+    "initial_generated": "4",
+    "actions": [
+     {
+      "guard": 1,
+      "count_guard": 1,
+      "partitions": [
+       0,
+       1,
+       2,
+       3,
+       4
+      ]
+     },
+     {
+      "guard": 1,
+      "count_guard": 1,
+      "partitions": [
+       0,
+       1,
+       2,
+       3,
+       5
+      ]
+     },
+     {
+      "guard": 1,
+      "count_guard": 1,
+      "partitions": [
+       0,
+       1,
+       2,
+       3,
+       6
+      ]
+     },
+     {
+      "guard": 1,
+      "count_guard": 1,
+      "partitions": [
+       0,
+       1,
+       2,
+       3,
+       7
+      ]
+     }
+    ],
+    "checks": [
+     {
+      "name": "TypeInvariant",
+      "kind": "invariant",
+      "when": "layer",
+      "holds": 1
+     },
+     {
+      "name": "deadlock",
+      "kind": "deadlock",
+      "when": "layer",
+      "holds": 1
+     }
+    ],
+    "count": {
+     "permutations": [
+      [],
+      [
+       -1,
+       28,
+       28,
+       29,
+       29
+      ]
+     ]
+    },
+    "partitions": [
+     {
+      "relation": 9,
+      "quantify": [
+       4
+      ],
+      "rename": [
+       [
+        5,
+        4
+       ]
+      ]
+     },
+     {
+      "relation": 13,
+      "quantify": [
+       6
+      ],
+      "rename": [
+       [
+        7,
+        6
+       ]
+      ]
+     },
+     {
+      "relation": 17,
+      "quantify": [
+       8
+      ],
+      "rename": [
+       [
+        9,
+        8
+       ]
+      ]
+     },
+     {
+      "relation": 21,
+      "quantify": [
+       10
+      ],
+      "rename": [
+       [
+        11,
+        10
+       ]
+      ]
+     },
+     {
+      "relation": -23,
+      "quantify": [
+       0,
+       2
+      ],
+      "rename": [
+       [
+        1,
+        0
+       ],
+       [
+        3,
+        2
+       ]
+      ]
+     },
+     {
+      "relation": -24,
+      "quantify": [
+       0,
+       2
+      ],
+      "rename": [
+       [
+        1,
+        0
+       ],
+       [
+        3,
+        2
+       ]
+      ]
+     },
+     {
+      "relation": -25,
+      "quantify": [
+       0,
+       2
+      ],
+      "rename": [
+       [
+        1,
+        0
+       ],
+       [
+        3,
+        2
+       ]
+      ]
+     },
+     {
+      "relation": 26,
+      "quantify": [
+       0,
+       2
+      ],
+      "rename": [
+       [
+        1,
+        0
+       ],
+       [
+        3,
+        2
+       ]
+      ]
+     }
+    ],
+    "nodes": [
+     [
+      10,
+      -1,
+      1
+     ],
+     [
+      8,
+      2,
+      1
+     ],
+     [
+      6,
+      3,
+      1
+     ],
+     [
+      4,
+      4,
+      1
+     ],
+     [
+      5,
+      -1,
+      1
+     ],
+     [
+      4,
+      -6,
+      6
+     ],
+     [
+      2,
+      6,
+      7
+     ],
+     [
+      0,
+      8,
+      7
+     ],
+     [
+      7,
+      -1,
+      1
+     ],
+     [
+      6,
+      -10,
+      10
+     ],
+     [
+      2,
+      10,
+      11
+     ],
+     [
+      0,
+      11,
+      12
+     ],
+     [
+      9,
+      -1,
+      1
+     ],
+     [
+      8,
+      -14,
+      14
+     ],
+     [
+      2,
+      15,
+      14
+     ],
+     [
+      0,
+      16,
+      15
+     ],
+     [
+      11,
+      -1,
+      1
+     ],
+     [
+      10,
+      -18,
+      18
+     ],
+     [
+      2,
+      19,
+      18
+     ],
+     [
+      0,
+      19,
+      20
+     ],
+     [
+      3,
+      -1,
+      1
+     ],
+     [
+      1,
+      22,
+      1
+     ],
+     [
+      1,
+      -22,
+      1
+     ],
+     [
+      1,
+      1,
+      22
+     ],
+     [
+      1,
+      -1,
+      22
+     ],
+     [
+      6,
+      -1,
+      1
+     ],
+     [
+      4,
+      -27,
+      27
+     ],
+     [
+      8,
+      -2,
+      2
+     ]
+    ]
+   }
+  }
+ ]
+}

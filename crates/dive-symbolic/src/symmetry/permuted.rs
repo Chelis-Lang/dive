@@ -60,7 +60,7 @@ pub struct Permuted {
 
 impl Permuted {
     /// The bit map of every group element. Empty while the model is bound,
-    /// complete once [`bind`] returns it.
+    /// complete once [`bind()`] returns it.
     #[must_use]
     pub fn permutations(&self) -> &Permutations {
         &self.permutations
@@ -155,11 +155,11 @@ fn orbit_counts(
 }
 
 /// Binds `request` under value-permutation symmetry: the retry of
-/// [`bind::step`](crate::bind::step). As the outermost binder it frames the
+/// [`bind::step`]. As the outermost binder it frames the
 /// bind for the probe: [`Probe::begin`] with `permuted` first, the source
-/// pipeline through [`bind::source_model`](crate::bind::source_model) on
+/// pipeline through [`bind::source_model`] on
 /// the document without its symmetry, its own proof of each generator,
-/// [`bind::bound`](crate::bind::bound), then the `permutations` events.
+/// [`bind::bound`], then the `permutations` events.
 ///
 /// The group is verified first ([`group::finite_group`]). Under refinement
 /// every learned member brings all its images. The proofs run at the stage
@@ -190,7 +190,7 @@ pub fn bind(
     result
 }
 
-/// The body of [`bind`], inside its probe framing.
+/// The body of [`bind()`], inside its probe framing.
 fn bind_permuted(
     manager: &mut Manager,
     request: &Request<'_>,
@@ -306,8 +306,7 @@ fn prove(
     for perm in &group.generators {
         let inverse = group::inverse(perm)
             .ok_or_else(|| Error::Bug("a generator without an inverse".to_owned()))?;
-        let (Some(forward), Some(reverse)) =
-            (permutations.get(perm), permutations.get(&inverse))
+        let (Some(forward), Some(reverse)) = (permutations.get(perm), permutations.get(&inverse))
         else {
             return Err(Error::Bug(
                 "a generator or its inverse outside the group".to_owned(),
@@ -362,9 +361,17 @@ fn check_closed(
 }
 
 /// Maps each output coordinate to its Boolean function of the original
-/// state: Python's `bit_permutation`. Coordinates the renaming fixes are
-/// left out.
-fn bit_permutation(
+/// state under the renaming `mapping`: Python's `bit_permutation`.
+/// Coordinates the renaming fixes are left out. A scalar field whose
+/// alternatives the renaming reorders is re-encoded bit by bit.
+///
+/// # Errors
+///
+/// A stop, or the refusals `finite coordinate domain is not closed under
+/// symmetry`, `unequal permuted scalar widths`, `finite scalar alphabet is
+/// not closed under symmetry` and `unequal permuted field types` for a
+/// layout the renaming does not map onto itself.
+pub fn bit_permutation(
     cx: &mut Cx<'_>,
     mapping: &OrderedMap<String, String>,
 ) -> Result<Bits, Error> {
@@ -488,8 +495,8 @@ fn verify_generator(cx: &mut Cx<'_>, forward: &Bits, reverse: &Bits) -> Result<(
         .iter()
         .map(|(_, property)| property.clone())
         .collect();
-    let mut symmetric = back(cx, reverse, &initial)? == initial
-        && back(cx, reverse, &constraint)? == constraint;
+    let mut symmetric =
+        back(cx, reverse, &initial)? == initial && back(cx, reverse, &constraint)? == constraint;
     for property in &properties {
         if !symmetric {
             break;
