@@ -75,7 +75,7 @@ pub use request::{
     ProofKey, Replay, Revision, Status, Strategy, Unsupported, UsageError,
 };
 pub use select::{Selection, select};
-pub use usage::{Flags, StrategyKind, usage};
+pub use usage::{Flags, StrategyKind, int_like, parse_int, usage};
 pub use validate::validate_trace;
 
 /// What the engine of this build can do, for a caller that must agree with it

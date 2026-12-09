@@ -1,6 +1,10 @@
 //! Dispatch the explicitly requested finite safety strategy: to the Python
 //! worker of the release companion, or in process to the Rust engine when
 //! `DIVE_SYMBOLIC_ENGINE=rust` (ADR 0168).
+//!
+//! On the Rust engine a command that breaks several rules may get a
+//! different one of its usage errors than the Python launcher gives, and an
+//! option value may start with `-`; such commands are refused either way.
 
 mod auto;
 mod signals;
@@ -229,10 +233,7 @@ fn python(
 
 /// `int(value)` as the worker's argument parser reads it.
 fn int(option: &str, value: &str) -> Result<i64, String> {
-    value
-        .trim()
-        .parse()
-        .map_err(|_| format!("argument {option}: invalid int value: '{value}'"))
+    symbolic::parse_int(option, value).map_err(|error| error.message().to_owned())
 }
 
 /// The arguments of `dive check --strategy ...` as the rule table reads
@@ -278,8 +279,9 @@ fn parse(args: &[String]) -> Result<CheckRequest, String> {
             }
             "--property-proof" => flags.property_proof = Some(value()?.to_owned()),
             "--type-invariant" => {
-                type_invariant = Some(value()?.to_owned());
-                flags.type_invariant = true;
+                let name = value()?;
+                flags.type_invariant = !name.is_empty();
+                type_invariant = Some(name.to_owned());
             }
             "--write-predicate" => {
                 write_predicate = Some(PathBuf::from(value()?));

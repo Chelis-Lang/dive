@@ -71,12 +71,28 @@ const REFUSED: &[(&[&str], &str)] = &[
         "argument --path-bound: invalid int value: 'x'",
     ),
     (
+        &["--symbolic-path", "--path-bound", "_1"],
+        "argument --path-bound: invalid int value: '_1'",
+    ),
+    (
+        &["--k-induction", "1_"],
+        "argument --k-induction: invalid int value: '1_'",
+    ),
+    (
+        &["--finite-induction", "--type-invariant", "T"],
+        "finite induction accepts only a fresh finite safety question or a portable predicate",
+    ),
+    (
         &["--time-limit", "abc"],
         "argument --time-limit: invalid positive_seconds value: 'abc'",
     ),
     (
         &["--time-limit", "-1"],
         "argument --time-limit: expected positive finite seconds",
+    ),
+    (
+        &["--max-memory", "99999999999999999999"],
+        "argument --max-memory: expected a positive number of MiB",
     ),
     (
         &["--max-memory", "0"],
@@ -344,6 +360,16 @@ fn an_accepted_command_reaches_the_engine() -> Checked {
         &["--occupancy", "--max-orbits", "5"][..],
         &["--compiled", "--workers", "8"][..],
         &["--finite-induction"][..],
+        &["--finite-induction", "--type-invariant", ""][..],
+        &[
+            "--symbolic-path",
+            "--path-bound",
+            " 1_0 ",
+            "--k-induction",
+            "+2",
+        ][..],
+        &["--time-limit", "1e20"][..],
+        &["--time-limit", "18446744073709551615"][..],
         &["--symbolic-path", "--path-bound", "0", "--k-induction", "2"][..],
         &["--auto-core-args", "[\"M.tla\"]"][..],
     ] {

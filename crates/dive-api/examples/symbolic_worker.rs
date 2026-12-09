@@ -89,11 +89,7 @@ fn negative_number(word: &str) -> bool {
 
 /// `int(value)` as argparse calls it for an option of type `int`.
 fn int(option: &str, value: &str) -> Result<i64, String> {
-    value
-        .trim()
-        .replace('_', "")
-        .parse()
-        .map_err(|_| format!("argument {option}: invalid int value: '{value}'"))
+    symbolic::parse_int(option, value).map_err(|error| error.message().to_owned())
 }
 
 /// Parses `args` as `check.py`'s argument parser does, before its rules.
@@ -158,8 +154,9 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
         let flags = &mut parsed.flags;
         match option {
             "--type-invariant" => {
-                parsed.type_invariant = Some(value()?);
-                flags.type_invariant = true;
+                let name = value()?;
+                flags.type_invariant = !name.is_empty();
+                parsed.type_invariant = Some(name);
             }
             "--exporter" => {
                 value()?;
@@ -255,9 +252,16 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
             }
             "--max-memory" => {
                 let text = value()?;
-                let mib = int("--max-memory", &text).map_err(|_| {
-                    format!("argument --max-memory: invalid positive_mib value: '{text}'")
-                })?;
+                let mib = match symbolic::parse_int("--max-memory", &text) {
+                    Ok(mib) => mib,
+                    // Past 64 bits is past `sys.maxsize >> 20` too.
+                    Err(_) if symbolic::int_like(&text) => i64::MAX,
+                    Err(_) => {
+                        return Err(format!(
+                            "argument --max-memory: invalid positive_mib value: '{text}'"
+                        ));
+                    }
+                };
                 match u64::try_from(mib) {
                     Ok(mib @ 1..=MAX_MIB) => {
                         parsed.max_memory = Some(mib);
@@ -354,7 +358,10 @@ pub fn request(parsed: &Parsed) -> Result<CheckRequest, String> {
         .verify_predicate
         .clone_from(&parsed.verify_predicate);
     request.trace.clone_from(&parsed.trace);
-    request.budget.time_limit = parsed.time_limit.map(Duration::from_secs_f64);
+    // Python waits that long; past what a `Duration` holds there is no limit.
+    request.budget.time_limit = parsed
+        .time_limit
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
     request.budget.max_memory = parsed.max_memory.map(|mib| mib << 20);
     request.ablation.order_by_path = flags.order_by_path;
     request.ablation.single_partition = flags.single_partition;

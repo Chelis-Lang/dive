@@ -4,6 +4,8 @@
 //! Ported from `scripts/symbolic/induction.py` (`MAX_BYTES`, `write_atomic`,
 //! `read`) and the path rule of `check.py`.
 
+use std::collections::HashMap;
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
@@ -255,40 +257,152 @@ pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     written
 }
 
-/// `path` as Python's `Path.resolve()` gives it: absolute, with every
-/// symbolic link of the part that exists followed, and the rest appended
-/// with `.` and `..` applied.
-fn resolve(path: &Path) -> io::Result<PathBuf> {
-    let absolute = std::path::absolute(path)?;
-    let mut existing = absolute.clone();
-    let mut rest = Vec::new();
-    let mut resolved = loop {
-        match fs::canonicalize(&existing) {
-            Ok(resolved) => break resolved,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let Some(name) = existing.file_name() else {
-                    return Err(error);
-                };
-                rest.push(name.to_owned());
-                if !existing.pop() {
-                    return Err(error);
-                }
+/// A path as `posixpath` builds it while resolving: a root or none, and the
+/// names after it. A relative path keeps its leading `..` names.
+#[derive(Clone, Debug, Default)]
+struct Lexical {
+    absolute: bool,
+    names: Vec<OsString>,
+}
+
+impl Lexical {
+    fn path(&self) -> PathBuf {
+        let mut path = PathBuf::from(if self.absolute { "/" } else { "" });
+        path.extend(&self.names);
+        path
+    }
+
+    /// `..`: drop the last name, as `os.path.split` does.
+    fn parent(&mut self) {
+        match self.names.last() {
+            Some(last) if last == ".." => self.names.push("..".into()),
+            Some(_) => {
+                self.names.pop();
             }
-            Err(error) => return Err(error),
-        }
-    };
-    for name in rest.iter().rev() {
-        for component in Path::new(name).components() {
-            match component {
-                Component::ParentDir => {
-                    resolved.pop();
-                }
-                Component::Normal(part) => resolved.push(part),
-                _ => {}
-            }
+            None if !self.absolute => self.names.push("..".into()),
+            None => {}
         }
     }
-    Ok(resolved)
+}
+
+/// The names of `text`, with its root.
+fn names(text: &Path) -> (bool, Vec<OsString>) {
+    let mut absolute = false;
+    let mut names = Vec::new();
+    for component in text.components() {
+        match component {
+            Component::RootDir => absolute = true,
+            Component::ParentDir => names.push("..".into()),
+            Component::Normal(name) => names.push(name.to_owned()),
+            Component::CurDir | Component::Prefix(_) => {}
+        }
+    }
+    (absolute, names)
+}
+
+/// `posixpath._joinrealpath(path, rest, strict=False, seen)`: `rest`
+/// resolved after `path`, and whether no symbolic link loops.
+fn join_realpath(
+    mut path: Lexical,
+    rest: &Path,
+    seen: &mut HashMap<PathBuf, Option<Lexical>>,
+) -> io::Result<(Lexical, bool)> {
+    let (absolute, rest) = names(rest);
+    if absolute {
+        path = Lexical {
+            absolute: true,
+            names: Vec::new(),
+        };
+    }
+    for (at, name) in rest.iter().enumerate() {
+        if name == ".." {
+            path.parent();
+            continue;
+        }
+        let mut next = path.clone();
+        next.names.push(name.clone());
+        let link =
+            fs::symlink_metadata(next.path()).is_ok_and(|meta| meta.file_type().is_symlink());
+        if !link {
+            path = next;
+            continue;
+        }
+        let key = next.path();
+        if let Some(known) = seen.get(&key) {
+            if let Some(known) = known {
+                path = known.clone();
+                continue;
+            }
+            // A loop: the rest stays as written.
+            next.names.extend(rest.iter().skip(at + 1).cloned());
+            return Ok((next, false));
+        }
+        seen.insert(key.clone(), None);
+        let target = fs::read_link(&key)?;
+        let (resolved, ok) = join_realpath(path, &target, seen)?;
+        if !ok {
+            let mut stuck = resolved;
+            stuck.names.extend(rest.iter().skip(at + 1).cloned());
+            return Ok((stuck, false));
+        }
+        seen.insert(key, Some(resolved.clone()));
+        path = resolved;
+    }
+    Ok((path, true))
+}
+
+/// `path` as Python 3.11's `Path.resolve()` gives it (`strict=False`):
+/// every symbolic link followed, a dangling one to its target; a name that
+/// cannot be examined kept as written; `..` applied to what is resolved so
+/// far; and the result made absolute.
+///
+/// # Errors
+///
+/// A symbolic link loop, worded as Python's `RuntimeError`, and a link
+/// that cannot be read.
+fn resolve(path: &Path) -> io::Result<PathBuf> {
+    let (resolved, _) = join_realpath(Lexical::default(), path, &mut HashMap::new())?;
+    // os.path.abspath: join the working directory and normalize.
+    let mut absolute = if resolved.absolute {
+        Lexical {
+            absolute: true,
+            names: Vec::new(),
+        }
+    } else {
+        let (_, cwd) = names(&std::env::current_dir()?);
+        Lexical {
+            absolute: true,
+            names: cwd,
+        }
+    };
+    for name in resolved.names {
+        if name == ".." {
+            absolute.parent();
+        } else {
+            absolute.names.push(name);
+        }
+    }
+    let absolute = absolute.path();
+    match fs::metadata(&absolute) {
+        Err(error) if is_loop(&error) => Err(io::Error::other(format!(
+            "Symlink loop from '{}'",
+            absolute.display()
+        ))),
+        _ => Ok(absolute),
+    }
+}
+
+/// Whether `error` is `ELOOP`, too many levels of symbolic links.
+fn is_loop(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        error.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = error;
+        false
+    }
 }
 
 /// The rule of `check.py` that a trace, a predicate output and a path
@@ -486,6 +600,92 @@ mod tests {
             PathReceipt::new(None, Some(folder.join("r.json"))),
         );
         assert_eq!(message(&path), None);
+        std::fs::remove_dir_all(&folder)?;
+        Ok(())
+    }
+
+    /// The cases where `Path.resolve()` and `fs::canonicalize` part ways,
+    /// with what python3.11 gives for each.
+    #[cfg(unix)]
+    #[test]
+    fn paths_resolve_as_pythons_path_resolve() -> Checked {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let folder = scratch("resolve")?;
+        let folder = super::resolve(&folder)?;
+        let module = folder.join("M.tla");
+        let config = folder.join("M.cfg");
+        std::fs::write(&module, b"")?;
+        std::fs::write(&config, b"")?;
+        symlink(folder.join("nothere.json"), folder.join("dl"))?;
+        symlink(folder.join("b"), folder.join("a"))?;
+        symlink(folder.join("a"), folder.join("b"))?;
+        symlink("sub/../M.cfg", folder.join("rel"))?;
+        std::fs::create_dir(folder.join("closed"))?;
+        std::fs::set_permissions(
+            folder.join("closed"),
+            std::fs::Permissions::from_mode(0o000),
+        )?;
+
+        for (given, resolved) in [
+            ("missing/../t.json", "t.json"),
+            ("M.tla/x", "M.tla/x"),
+            ("dl", "nothere.json"),
+            ("rel", "M.cfg"),
+            ("closed/inner/x.json", "closed/inner/x.json"),
+            ("./sub/./../dl", "nothere.json"),
+            ("", ""),
+        ] {
+            let path = if given.is_empty() {
+                folder.clone()
+            } else {
+                folder.join(given)
+            };
+            let expected = if resolved.is_empty() {
+                folder.clone()
+            } else {
+                folder.join(resolved)
+            };
+            assert_eq!(super::resolve(&path)?, expected, "{given}");
+        }
+        assert_eq!(
+            super::resolve(&folder.join("a/x"))
+                .err()
+                .map(|error| error.to_string()),
+            Some(format!(
+                "Symlink loop from '{}'",
+                folder.join("a/x").display()
+            ))
+        );
+
+        let refused = Some("trace, predicate output and checked inputs need separate paths");
+        let message = |request: &CheckRequest| separate_paths(request).err().map(|e| e.to_string());
+        let mut request = CheckRequest::new(module, config, Strategy::Symbolic);
+        // Two outputs that meet through a dangling link.
+        request.trace = Some(folder.join("dl"));
+        request.write_predicate = Some(folder.join("nothere.json"));
+        assert_eq!(message(&request).as_deref(), refused);
+        // An output reached through a relative link to an input.
+        request.write_predicate = Some(folder.join("rel"));
+        assert_eq!(message(&request).as_deref(), refused);
+        // Paths Python accepts though nothing can be written there.
+        for given in ["missing/../t.json", "M.tla/x", "closed/inner/x.json"] {
+            request.write_predicate = Some(folder.join(given));
+            assert_eq!(message(&request), None, "{given}");
+        }
+        request.write_predicate = Some(folder.join("a/x"));
+        assert_eq!(
+            message(&request),
+            Some(format!(
+                "cannot resolve symbolic input or output path: Symlink loop from '{}'",
+                folder.join("a/x").display()
+            ))
+        );
+
+        std::fs::set_permissions(
+            folder.join("closed"),
+            std::fs::Permissions::from_mode(0o700),
+        )?;
         std::fs::remove_dir_all(&folder)?;
         Ok(())
     }
