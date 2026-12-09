@@ -102,8 +102,12 @@ above 2^53 are exact JSON integers.
 
 A failing invariant or a deadlock gives a shortest counterexample, validated
 by replay, with `verdict: "invariant-violation"` or `"deadlock"`, the `depth`
-and the `ending`. When several states fail at that depth, the reported one can
-differ from the one Core finds first. A violation row has no explicit-search
+and the `ending`. The search checks every state of a breadth-first layer
+before expanding it, so it reports the shortest depth at which any violation
+exists. That can be a different genuine violation from the one Core finds
+first: another state, another invariant, or a deadlock instead of an
+invariant, possibly at a smaller depth. See
+[symbolic evidence and TLC](../tlc-differences.md#d-030-finite-symbolic-safety-evidence). A violation row has no explicit-search
 prefix counts. `--trace FILE` writes the validated trace to a file instead of
 the row; `dive validate-trace` reads it.
 
