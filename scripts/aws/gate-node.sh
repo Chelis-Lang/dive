@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: scripts/aws/gate-node.sh
+# Usage: scripts/aws/gate-node.sh [--review]
 # Launches a Linux gate node (c7i.16xlarge) that runs `cargo xtask gate --fast|--full`,
 # or a focused clippy and nextest run for named crates, for revisions pushed to origin.
 # Up to three gates run at once, one per slot. Slot K has a lock (~/slot-K.lock), a
@@ -11,6 +11,11 @@
 # finishes later, and a gate queued before then waits for its slot.
 # The node powers off, and so terminates, after DIVE_GATE_HOURS (default 24) hours.
 # Extend with `scripts/aws/ssm.sh <id> shutdown -h +<minutes>`. Terminate it when done.
+# --review (what scripts/aws/review-node.sh runs) launches a review node instead: no
+# slots, warming or cargo-deny; it adds Python 3.11 with the dd/CUDD venv of
+# scripts/symbolic/requirements.txt (~/symbolic-python, via uv), the Examples corpus
+# and the Recomp-Verify inputs, and terminates after DIVE_REVIEW_HOURS (default 8).
+# Drive it with scripts/aws/remote-run.sh. Core dumps are off on both kinds of node.
 # DRY_RUN=1 prints the generated user data instead of launching.
 # Required environment: AWS_PROFILE, DIVE_AWS_AMI (AMI id), DIVE_AWS_INSTANCE_PROFILE
 # (IAM instance profile) and DIVE_AWS_GH_TOKEN_PARAM (SSM SecureString parameter
@@ -20,8 +25,13 @@ set -eu
 : "${DIVE_AWS_AMI:?set DIVE_AWS_AMI to an Ubuntu x86_64 AMI id}"
 : "${DIVE_AWS_INSTANCE_PROFILE:?set DIVE_AWS_INSTANCE_PROFILE to an IAM instance profile that can read the token parameter}"
 : "${DIVE_AWS_GH_TOKEN_PARAM:?set DIVE_AWS_GH_TOKEN_PARAM to the SSM SecureString parameter holding a GitHub token}"
-HOURS=${DIVE_GATE_HOURS:-24}
-[[ $HOURS =~ ^[1-9][0-9]*$ ]] || { echo "DIVE_GATE_HOURS must be a positive whole number" >&2; exit 2; }
+REVIEW=; KIND=gate; HOURS=${DIVE_GATE_HOURS:-24}
+case ${1:-} in
+  '') ;;
+  --review) REVIEW=1; KIND=review; HOURS=${DIVE_REVIEW_HOURS:-8} ;;
+  *) echo "usage: $0 [--review]" >&2; exit 2 ;;
+esac
+[[ $HOURS =~ ^[1-9][0-9]*$ ]] || { echo "DIVE_${KIND^^}_HOURS must be a positive whole number" >&2; exit 2; }
 export AWS_REGION=${AWS_REGION:-us-east-1} AWS_PAGER=""
 UD=$(mktemp)
 trap 'rm -f "$UD"' EXIT
@@ -30,6 +40,7 @@ trap 'rm -f "$UD"' EXIT
   printf 'AWS_REGION=%q\n' "$AWS_REGION"
   printf 'TOKEN_PARAM=%q\n' "$DIVE_AWS_GH_TOKEN_PARAM"
   printf 'CAP_MINUTES=%q\n' "$((HOURS * 60))"
+  printf 'REVIEW=%q\n' "$REVIEW"
 } > "$UD"
 cat >> "$UD" <<'OUTER'
 exec > /var/log/dive-bootstrap.log 2>&1
@@ -39,6 +50,9 @@ set -eu
 export DEBIAN_FRONTEND=noninteractive HOME=/root
 apt-get update -q && apt-get install -yq build-essential pkg-config git curl jq unzip python3
 systemctl stop snapd unattended-upgrades apt-daily.timer apt-daily-upgrade.timer || true
+# No core dumps: a crashing run must not fill the disk.
+echo '* hard core 0' > /etc/security/limits.d/90-nocore.conf
+sysctl -w kernel.core_pattern='|/bin/false'
 (cd /tmp && curl -sSfo awscliv2.zip https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip && unzip -qo awscliv2.zip && ./aws/install --update)
 useradd -m -s /bin/bash gate || true
 /usr/local/bin/aws ssm get-parameter --region "$AWS_REGION" --name "$TOKEN_PARAM" --with-decryption --query Parameter.Value --output text > /home/gate/.gh-token
@@ -59,13 +73,28 @@ source ~/slots.sh
 curl -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.99.0 --profile minimal -c clippy,rustfmt >/dev/null
 source ~/.cargo/env
 curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C ~/.cargo/bin
-cargo install -q --locked cargo-deny
+[ -n "$REVIEW" ] || cargo install -q --locked cargo-deny
 T=$(cat ~/.gh-token)
 git clone -q https://x-access-token:$T@github.com/jeffreykentjr/dive.git ~/dive
 cd ~/dive
+mkdir -p ~/reports ~/wt ~/targets
+if [ -n "$REVIEW" ]; then
+  export CARGO_TARGET_DIR=~/targets/setup
+  GH_TOKEN=$T cargo run -q -p dive-conformance --release -- oracle fetch >/dev/null
+  GH_TOKEN=$T cargo run -q -p dive-conformance --release -- corpus fetch --corpus examples >/dev/null
+  rm -rf "$CARGO_TARGET_DIR"
+  scripts/symbolic/fetch-recomp-inputs.sh >/dev/null
+  curl -LsSf https://astral.sh/uv/install.sh | sh -s -- --no-modify-path >/dev/null
+  ~/.local/bin/uv python install -q 3.11
+  ~/.local/bin/uv venv -q --python 3.11 ~/symbolic-python
+  ~/.local/bin/uv pip install -q --python ~/symbolic-python/bin/python --only-binary dd -r scripts/symbolic/requirements.txt
+  ~/symbolic-python/bin/python -c 'import sys; from dd import cudd; assert sys.version_info[:2] == (3, 11)'
+  mkdir -p ~/logs ~/locks
+  date -u +%FT%TZ > ~/SETUP_DONE
+  exit 0
+fi
 GH_TOKEN=$T cargo run -q -p dive-conformance --release -- oracle fetch >/dev/null
 GH_TOKEN=$T cargo run -q -p dive-conformance --release -- corpus fetch >/dev/null
-mkdir -p ~/reports ~/wt ~/targets
 warm() { # build origin/main into slot $1's target from the slot's own worktree path
   local W=~/wt/slot-$1
   drop_worktree "$W"
@@ -131,7 +160,7 @@ echo "$rc" > "$R.rc"
 INNER
 chmod 644 /home/gate/slots.sh; chmod 755 /home/gate/setup.sh /home/gate/gate.sh
 chown gate: /home/gate/slots.sh /home/gate/setup.sh /home/gate/gate.sh
-systemd-run --unit=dive-gate-setup --uid=gate --setenv=HOME=/home/gate --working-directory=/home/gate /home/gate/setup.sh
+systemd-run --unit=dive-gate-setup --uid=gate --setenv=HOME=/home/gate --setenv=REVIEW="$REVIEW" -p LimitCORE=0 --working-directory=/home/gate /home/gate/setup.sh
 OUTER
 [ -n "${DRY_RUN:-}" ] && { cat "$UD"; exit 0; }
 aws ec2 run-instances --image-id "$DIVE_AWS_AMI" --instance-type c7i.16xlarge \
@@ -139,5 +168,5 @@ aws ec2 run-instances --image-id "$DIVE_AWS_AMI" --instance-type c7i.16xlarge \
   --instance-initiated-shutdown-behavior terminate \
   --block-device-mappings 'DeviceName=/dev/sda1,Ebs={VolumeSize=400,VolumeType=gp3}' \
   --user-data "file://$UD" \
-  --tag-specifications 'ResourceType=instance,Tags=[{Key=project,Value=dive},{Key=Name,Value=dive-gate}]' \
+  --tag-specifications "ResourceType=instance,Tags=[{Key=project,Value=dive},{Key=Name,Value=dive-$KIND}]" \
   --query 'Instances[0].InstanceId' --output text
