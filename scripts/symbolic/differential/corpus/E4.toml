@@ -1,0 +1,442 @@
+# Slice E4: value-permutation symmetry as fresh single-revision checks.
+#
+# PacketRoles' record-valued domains, and a symmetry that is not a full
+# group, make the source model ask for value permutation. The permuted
+# model proves each generator and reports orbit counts, or refuses an
+# asymmetric invariant. Roles keeps index symmetry, with Init counted
+# before deduplication.
+
+[[entry]]
+id = "permuted-packet-both"
+kind = "permuted"
+revisions = [["PacketRoles.tla", "both.cfg"]]
+[entry.files."PacketRoles.tla"]
+text = '''
+---- MODULE PacketRoles ----
+EXTENDS TLC
+CONSTANTS Senders, Receivers, Preferred
+VARIABLES last, messages
+Packets == [sender : Senders, receiver : Receivers]
+TypeInvariant == last \in Packets /\ messages \subseteq Packets
+Init == /\ last \in Packets /\ messages = {}
+Next == \E s \in Senders, r \in Receivers :
+          /\ last' = [sender |-> s, receiver |-> r]
+          /\ messages' = messages \cup {last}
+Both == Permutations(Senders) \cup Permutations(Receivers)
+One == Permutations(Senders)
+Empty == messages = {}
+OnlyPreferred == last.sender = Preferred
+====
+'''
+[entry.files."both.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Both
+'''
+
+[[entry]]
+id = "permuted-packet-one"
+kind = "permuted"
+revisions = [["PacketRoles.tla", "one.cfg"]]
+[entry.files."PacketRoles.tla"]
+text = '''
+---- MODULE PacketRoles ----
+EXTENDS TLC
+CONSTANTS Senders, Receivers, Preferred
+VARIABLES last, messages
+Packets == [sender : Senders, receiver : Receivers]
+TypeInvariant == last \in Packets /\ messages \subseteq Packets
+Init == /\ last \in Packets /\ messages = {}
+Next == \E s \in Senders, r \in Receivers :
+          /\ last' = [sender |-> s, receiver |-> r]
+          /\ messages' = messages \cup {last}
+Both == Permutations(Senders) \cup Permutations(Receivers)
+One == Permutations(Senders)
+Empty == messages = {}
+OnlyPreferred == last.sender = Preferred
+====
+'''
+[entry.files."one.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY One
+'''
+
+[[entry]]
+id = "permuted-packet-nonempty"
+kind = "permuted"
+revisions = [["PacketRoles.tla", "nonempty.cfg"]]
+[entry.files."PacketRoles.tla"]
+text = '''
+---- MODULE PacketRoles ----
+EXTENDS TLC
+CONSTANTS Senders, Receivers, Preferred
+VARIABLES last, messages
+Packets == [sender : Senders, receiver : Receivers]
+TypeInvariant == last \in Packets /\ messages \subseteq Packets
+Init == /\ last \in Packets /\ messages = {}
+Next == \E s \in Senders, r \in Receivers :
+          /\ last' = [sender |-> s, receiver |-> r]
+          /\ messages' = messages \cup {last}
+Both == Permutations(Senders) \cup Permutations(Receivers)
+One == Permutations(Senders)
+Empty == messages = {}
+OnlyPreferred == last.sender = Preferred
+====
+'''
+[entry.files."nonempty.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Both
+INVARIANT Empty
+'''
+
+[[entry]]
+id = "permuted-packet-preferred"
+kind = "permuted"
+revisions = [["PacketRoles.tla", "preferred.cfg"]]
+[entry.files."PacketRoles.tla"]
+text = '''
+---- MODULE PacketRoles ----
+EXTENDS TLC
+CONSTANTS Senders, Receivers, Preferred
+VARIABLES last, messages
+Packets == [sender : Senders, receiver : Receivers]
+TypeInvariant == last \in Packets /\ messages \subseteq Packets
+Init == /\ last \in Packets /\ messages = {}
+Next == \E s \in Senders, r \in Receivers :
+          /\ last' = [sender |-> s, receiver |-> r]
+          /\ messages' = messages \cup {last}
+Both == Permutations(Senders) \cup Permutations(Receivers)
+One == Permutations(Senders)
+Empty == messages = {}
+OnlyPreferred == last.sender = Preferred
+====
+'''
+[entry.files."preferred.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Both
+INVARIANT OnlyPreferred
+'''
+
+[[entry]]
+id = "permuted-packet-both-path"
+kind = "permuted"
+revisions = [["PacketRoles.tla", "both.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."PacketRoles.tla"]
+text = '''
+---- MODULE PacketRoles ----
+EXTENDS TLC
+CONSTANTS Senders, Receivers, Preferred
+VARIABLES last, messages
+Packets == [sender : Senders, receiver : Receivers]
+TypeInvariant == last \in Packets /\ messages \subseteq Packets
+Init == /\ last \in Packets /\ messages = {}
+Next == \E s \in Senders, r \in Receivers :
+          /\ last' = [sender |-> s, receiver |-> r]
+          /\ messages' = messages \cup {last}
+Both == Permutations(Senders) \cup Permutations(Receivers)
+One == Permutations(Senders)
+Empty == messages = {}
+OnlyPreferred == last.sender = Preferred
+====
+'''
+[entry.files."both.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Both
+'''
+
+[[entry]]
+id = "permuted-packet-nonempty-path"
+kind = "permuted"
+revisions = [["PacketRoles.tla", "nonempty.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."PacketRoles.tla"]
+text = '''
+---- MODULE PacketRoles ----
+EXTENDS TLC
+CONSTANTS Senders, Receivers, Preferred
+VARIABLES last, messages
+Packets == [sender : Senders, receiver : Receivers]
+TypeInvariant == last \in Packets /\ messages \subseteq Packets
+Init == /\ last \in Packets /\ messages = {}
+Next == \E s \in Senders, r \in Receivers :
+          /\ last' = [sender |-> s, receiver |-> r]
+          /\ messages' = messages \cup {last}
+Both == Permutations(Senders) \cup Permutations(Receivers)
+One == Permutations(Senders)
+Empty == messages = {}
+OnlyPreferred == last.sender = Preferred
+====
+'''
+[entry.files."nonempty.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Both
+INVARIANT Empty
+'''
+
+[[entry]]
+id = "permuted-packet-both-single"
+kind = "permuted"
+revisions = [["PacketRoles.tla", "both.cfg"]]
+[entry.options]
+single_partition = true
+[entry.files."PacketRoles.tla"]
+text = '''
+---- MODULE PacketRoles ----
+EXTENDS TLC
+CONSTANTS Senders, Receivers, Preferred
+VARIABLES last, messages
+Packets == [sender : Senders, receiver : Receivers]
+TypeInvariant == last \in Packets /\ messages \subseteq Packets
+Init == /\ last \in Packets /\ messages = {}
+Next == \E s \in Senders, r \in Receivers :
+          /\ last' = [sender |-> s, receiver |-> r]
+          /\ messages' = messages \cup {last}
+Both == Permutations(Senders) \cup Permutations(Receivers)
+One == Permutations(Senders)
+Empty == messages = {}
+OnlyPreferred == last.sender = Preferred
+====
+'''
+[entry.files."both.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Both
+'''
+
+[[entry]]
+id = "permuted-roles-init"
+kind = "source"
+revisions = [["Roles.tla", "Roles.cfg"]]
+[entry.files."Roles.tla"]
+text = '''
+---- MODULE Roles ----
+EXTENDS TLC
+CONSTANTS Roleset, Colors, A, B
+VARIABLE chosen
+TypeInvariant == chosen \in [Roleset -> Colors]
+Init == \E r \in Roleset : chosen = [u \in Roleset |-> IF u=r THEN A ELSE B]
+Duplicates == Init \/ Init
+Next == UNCHANGED chosen
+Sym == Permutations(Roleset)
+NoA == \A u \in Roleset: chosen[u] = B
+====
+'''
+[entry.files."Roles.cfg"]
+text = '''
+CONSTANTS Roleset={r1,r2} Colors={red,blue} A=red B=blue
+NEXT Next
+INVARIANT TypeInvariant
+INIT Init
+SYMMETRY Sym
+'''
+
+[[entry]]
+id = "permuted-roles-duplicates"
+kind = "source"
+revisions = [["Roles.tla", "Roles.cfg"]]
+[entry.files."Roles.tla"]
+text = '''
+---- MODULE Roles ----
+EXTENDS TLC
+CONSTANTS Roleset, Colors, A, B
+VARIABLE chosen
+TypeInvariant == chosen \in [Roleset -> Colors]
+Init == \E r \in Roleset : chosen = [u \in Roleset |-> IF u=r THEN A ELSE B]
+Duplicates == Init \/ Init
+Next == UNCHANGED chosen
+Sym == Permutations(Roleset)
+NoA == \A u \in Roleset: chosen[u] = B
+====
+'''
+[entry.files."Roles.cfg"]
+text = '''
+CONSTANTS Roleset={r1,r2} Colors={red,blue} A=red B=blue
+NEXT Next
+INVARIANT TypeInvariant
+INIT Duplicates
+SYMMETRY Sym
+'''
+
+[[entry]]
+id = "permuted-roles-bad"
+kind = "source"
+revisions = [["Roles.tla", "Roles.cfg"]]
+[entry.files."Roles.tla"]
+text = '''
+---- MODULE Roles ----
+EXTENDS TLC
+CONSTANTS Roleset, Colors, A, B
+VARIABLE chosen
+TypeInvariant == chosen \in [Roleset -> Colors]
+Init == \E r \in Roleset : chosen = [u \in Roleset |-> IF u=r THEN A ELSE B]
+Duplicates == Init \/ Init
+Next == UNCHANGED chosen
+Sym == Permutations(Roleset)
+NoA == \A u \in Roleset: chosen[u] = B
+====
+'''
+[entry.files."Roles.cfg"]
+text = '''
+CONSTANTS Roleset={r1,r2} Colors={red,blue} A=red B=blue
+NEXT Next
+INVARIANT TypeInvariant
+INIT Init
+INVARIANT NoA
+SYMMETRY Sym
+'''
+
+# Refusals of the value-permutation model, under order_by_path so that the
+# bit-level refusal is the result (the whole-values fallback is W1's).
+
+[[entry]]
+id = "permuted-refuse-invariant"
+kind = "permuted"
+revisions = [["PacketRoles.tla", "preferred.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."PacketRoles.tla"]
+text = '''
+---- MODULE PacketRoles ----
+EXTENDS TLC
+CONSTANTS Senders, Receivers, Preferred
+VARIABLES last, messages
+Packets == [sender : Senders, receiver : Receivers]
+TypeInvariant == last \in Packets /\ messages \subseteq Packets
+Init == /\ last \in Packets /\ messages = {}
+Next == \E s \in Senders, r \in Receivers :
+          /\ last' = [sender |-> s, receiver |-> r]
+          /\ messages' = messages \cup {last}
+Both == Permutations(Senders) \cup Permutations(Receivers)
+One == Permutations(Senders)
+Empty == messages = {}
+OnlyPreferred == last.sender = Preferred
+====
+'''
+[entry.files."preferred.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Both
+INVARIANT OnlyPreferred
+'''
+
+[[entry]]
+id = "permuted-refuse-domain"
+kind = "permuted"
+revisions = [["Asymmetric.tla", "Asymmetric.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Asymmetric.tla"]
+text = '''
+---- MODULE Asymmetric ----
+EXTENDS TLC
+CONSTANTS Full, Partial
+VARIABLE f
+TypeInvariant == f \in [Partial -> SUBSET {}]
+Init == f = [k \in Partial |-> {}]
+Next == UNCHANGED f
+Sym == Permutations(Full)
+====
+'''
+[entry.files."Asymmetric.cfg"]
+text = '''
+CONSTANTS Full={a,b} Partial={a}
+INIT Init NEXT Next INVARIANT TypeInvariant SYMMETRY Sym
+'''
+
+[[entry]]
+id = "permuted-refuse-init"
+kind = "permuted"
+revisions = [["PacketRoles.tla", "both.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."PacketRoles.tla"]
+text = '''
+---- MODULE PacketRoles ----
+EXTENDS TLC
+CONSTANTS Senders, Receivers, Preferred
+VARIABLES last, messages
+Packets == [sender : Senders, receiver : Receivers]
+TypeInvariant == last \in Packets /\ messages \subseteq Packets
+Init == /\ last \in Packets /\ last.sender = Preferred /\ messages = {}
+Next == \E s \in Senders, r \in Receivers :
+          /\ last' = [sender |-> s, receiver |-> r]
+          /\ messages' = messages \cup {last}
+Both == Permutations(Senders) \cup Permutations(Receivers)
+One == Permutations(Senders)
+Empty == messages = {}
+OnlyPreferred == last.sender = Preferred
+====
+'''
+[entry.files."both.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Both
+'''
+
+[[entry]]
+id = "permuted-refuse-witnesses"
+kind = "permuted"
+revisions = [["PacketRoles.tla", "both.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."PacketRoles.tla"]
+text = '''
+---- MODULE PacketRoles ----
+EXTENDS TLC
+CONSTANTS Senders, Receivers, Preferred
+VARIABLES last, messages
+Packets == [sender : Senders, receiver : Receivers]
+TypeInvariant == last \in Packets /\ messages \subseteq Packets
+Init == /\ last \in Packets /\ messages = {}
+Next == \E s \in {Preferred}, r \in Receivers :
+          /\ last' = [sender |-> s, receiver |-> r]
+          /\ messages' = messages \cup {last}
+Both == Permutations(Senders) \cup Permutations(Receivers)
+One == Permutations(Senders)
+Empty == messages = {}
+OnlyPreferred == last.sender = Preferred
+====
+'''
+[entry.files."both.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Both
+'''

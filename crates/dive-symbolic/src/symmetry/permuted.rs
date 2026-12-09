@@ -6,18 +6,153 @@
 //! the whole group. The dialect overrides `counts` and
 //! `same_encoding_and_admission`.
 //!
-//! Slice E4 fills this file. Ported from `scripts/symbolic/engine.py`
-//! (`PermutedModel`).
+//! Ported from `scripts/symbolic/engine.py` (`PermutedModel`).
 
-use crate::bdd::Manager;
-use crate::bind::Request;
-use crate::error::Error;
+#![allow(
+    clippy::mutable_key_type,
+    reason = "a diagram handle hashes by its node, which never changes; the interior mutability is the manager's root table"
+)]
+
+use std::any::Any;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use dive_bdd::Var;
+use num_bigint::BigUint;
+use num_traits::Zero;
+
+use crate::allocate::Plan;
+use crate::bdd::{Bdd, Bit, Manager};
+use crate::bind::{self, Request, SEARCH_BIT_LIMIT};
+use crate::count;
+use crate::dialect::{self, Dialect};
+use crate::error::{Coord, Error, require};
 use crate::limits::Limits;
-use crate::model::Bound;
-use crate::probe::Probe;
+use crate::model::{Bits, Bound, Counts, Cx, Effect};
+use crate::ordered::OrderedMap;
+use crate::partition;
+use crate::probe::{self, Probe};
+use crate::recheck;
+use crate::symmetry::group::{self, Group, rename_value};
+use crate::value::Value;
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "value-permutation symmetry";
+/// The bit map of each group element, by permutation in sorted order: each
+/// renamed coordinate with its Boolean function of the original state. A
+/// coordinate the permutation fixes is left out, so the identity's map is
+/// empty.
+pub type Permutations = OrderedMap<Vec<usize>, Bits>;
+
+/// The dialect of a model under value-permutation symmetry: Python's
+/// `PermutedModel`.
+///
+/// ```
+/// use dive_symbolic::dialect::Dialect;
+/// use dive_symbolic::symmetry::permuted::Permuted;
+///
+/// let dialect = Permuted::default();
+/// assert_eq!(dialect.kind(), "permuted");
+/// assert!(dialect.permutations().is_empty());
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Permuted {
+    permutations: Permutations,
+}
+
+impl Permuted {
+    /// The bit map of every group element. Empty while the model is bound,
+    /// complete once [`bind`] returns it.
+    #[must_use]
+    pub fn permutations(&self) -> &Permutations {
+        &self.permutations
+    }
+}
+
+impl Dialect for Permuted {
+    fn kind(&self) -> &'static str {
+        "permuted"
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn counts(
+        &self,
+        cx: &mut Cx<'_>,
+        states: &Bdd,
+        symmetry: bool,
+        initial_generated: &BigUint,
+    ) -> Result<Option<Counts>, Error> {
+        if !symmetry {
+            return Ok(None);
+        }
+        orbit_counts(cx, &self.permutations, states, initial_generated).map(Some)
+    }
+
+    fn same_encoding_and_admission(
+        &self,
+        cx: &mut Cx<'_>,
+        other: &Bound,
+    ) -> Result<Option<bool>, Error> {
+        let same_group = other
+            .dialect
+            .as_any()
+            .downcast_ref::<Self>()
+            .is_some_and(|previous| previous.permutations == self.permutations);
+        if !same_group {
+            return Ok(Some(false));
+        }
+        recheck::same_encoding_and_admission(cx, other).map(Some)
+    }
+}
+
+/// Orbit counts by Burnside's lemma over the whole group: each element
+/// fixes the states whose renamed coordinates equal their images.
+fn orbit_counts(
+    cx: &mut Cx<'_>,
+    permutations: &Permutations,
+    states: &Bdd,
+    initial_generated: &BigUint,
+) -> Result<Counts, Error> {
+    let bits: Vec<Bit> = cx.model.variables().collect();
+    let guards: Vec<Bdd> = cx
+        .model
+        .action_effects
+        .iter()
+        .map(|(guard, _)| guard.clone())
+        .collect();
+    let mut distinct = BigUint::zero();
+    let mut generated = BigUint::zero();
+    for rename in permutations.values() {
+        // Intersect each fixed-coordinate equation with the states at once:
+        // the unrestricted equality can be exponentially larger.
+        let mut subset = states.clone();
+        for (bit, value) in rename.iter() {
+            cx.manager.check()?;
+            let current = cx.manager.current(*bit)?;
+            let equal = cx.manager.equiv(&current, value)?;
+            subset = cx.manager.and(&subset, &equal)?;
+            if cx.manager.is_false(&subset) {
+                break;
+            }
+        }
+        distinct += count::states(cx.manager, &subset, &bits)?;
+        for guard in &guards {
+            cx.manager.check()?;
+            let enabled = cx.manager.and(&subset, guard)?;
+            generated += count::states(cx.manager, &enabled, &bits)?;
+        }
+    }
+    let size = BigUint::from(permutations.len());
+    require(
+        !size.is_zero() && (&distinct % &size).is_zero() && (&generated % &size).is_zero(),
+        "incomplete symmetry orbits",
+    )?;
+    Ok(Counts {
+        distinct: distinct / &size,
+        generated: initial_generated + generated / &size,
+    })
+}
 
 /// Binds `request` under value-permutation symmetry: the retry of
 /// [`bind::step`](crate::bind::step). As the outermost binder it frames the
@@ -26,15 +161,403 @@ pub const AREA: &str = "value-permutation symmetry";
 /// the document without its symmetry, its own proof of each generator,
 /// [`bind::bound`](crate::bind::bound), then the `permutations` events.
 ///
+/// The group is verified first ([`group::finite_group`]). Under refinement
+/// every learned member brings all its images. The proofs run at the stage
+/// the source pipeline ends in, `effects`: every generator maps each
+/// variable's finite domain and every scalar alphabet onto itself, and
+/// preserves `Init`, the constraint, the invariants and the multiset of
+/// merged action witnesses.
+///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice E4 lands.
+/// A refusal of the model (the group's, the source pipeline's, or
+/// `asymmetric finite index domain or scalar alphabet`, `finite coordinate
+/// domain is not closed under symmetry`, `unequal permuted scalar widths`,
+/// `finite scalar alphabet is not closed under symmetry`, `unequal permuted
+/// field types`, `asymmetric Init, constraint or invariant`, `asymmetric
+/// action witnesses`), a stop, or [`Error::Grow`] under refinement.
 pub fn bind(
     manager: &mut Manager,
     request: &Request<'_>,
     limits: &Limits,
     probe: &mut dyn Probe,
 ) -> Result<Bound, Error> {
-    let _ = (manager, request, limits, probe);
-    Err(Error::not_ported(AREA))
+    probe.begin("permuted");
+    let result = bind_permuted(manager, request, limits, probe);
+    if let Err(error) = &result {
+        probe.failed(error);
+    }
+    result
+}
+
+/// The body of [`bind`], inside its probe framing.
+fn bind_permuted(
+    manager: &mut Manager,
+    request: &Request<'_>,
+    limits: &Limits,
+    probe: &mut dyn Probe,
+) -> Result<Bound, Error> {
+    let Some(declaration) = &request.input.symmetry else {
+        return Err(Error::Bug(
+            "value-permutation symmetry without a configured symmetry".to_owned(),
+        ));
+    };
+    let group = group::finite_group(declaration)?;
+    let mappings: Vec<(Vec<usize>, OrderedMap<String, String>)> = group
+        .permutations
+        .iter()
+        .map(|perm| (perm.clone(), group.mapping(perm)))
+        .collect();
+    // Every retained network member needs all its images. An actual
+    // emission outside the retained domain still forces another pass.
+    let learned: Option<Vec<Coord>> = request.learned.map(|learned| {
+        let mut seen = HashSet::new();
+        let mut images = Vec::new();
+        for coord in learned {
+            for (_, mapping) in &mappings {
+                let image = Coord {
+                    path: coord.path.clone(),
+                    key: rename_value(&coord.key, mapping),
+                };
+                if seen.insert(image.clone()) {
+                    images.push(image);
+                }
+            }
+        }
+        images
+    });
+    // Bind the labeled program. Expose quotient counts only after proving
+    // that each generator preserves initial states, obligations and edges.
+    let mut unlabeled = request.input.clone();
+    unlabeled.symmetry = None;
+    let inner = Request {
+        input: &unlabeled,
+        learned: learned.as_deref(),
+        ..*request
+    };
+    let plan = Plan {
+        order_by_path: request.order_by_path,
+        table_order: None,
+        state_bit_limit: SEARCH_BIT_LIMIT,
+    };
+    let mut bound = bind::source_model(
+        manager,
+        &inner,
+        Box::new(Permuted::default()),
+        &plan,
+        limits,
+        probe,
+    )?;
+    bound.model.symmetry = true;
+    bound.model.doc = request.input.clone();
+    let permutations = prove(manager, &mut bound, &group, &mappings, limits, probe)?;
+    bound.dialect = Box::new(Permuted {
+        permutations: permutations.clone(),
+    });
+    bind::bound(manager, &mut bound, limits, probe)?;
+    probe::permuted::permutations(manager, probe, &permutations)?;
+    probe.stage("layer");
+    Ok(bound)
+}
+
+/// The proofs of `PermutedModel.__init__` after the source pipeline: each
+/// generator's domains, every element's bit map, each generator's action on
+/// the bound model.
+fn prove(
+    manager: &mut Manager,
+    bound: &mut Bound,
+    group: &Group,
+    mappings: &[(Vec<usize>, OrderedMap<String, String>)],
+    limits: &Limits,
+    probe: &mut dyn Probe,
+) -> Result<Permutations, Error> {
+    let ir = Arc::clone(&bound.model.doc.ir);
+    let mut cx = Cx::new(
+        &ir,
+        manager,
+        &mut bound.model,
+        &*bound.dialect,
+        limits,
+        probe,
+    );
+    let mapping_of = |perm: &[usize]| {
+        mappings
+            .iter()
+            .find(|(candidate, _)| candidate.as_slice() == perm)
+            .map(|(_, mapping)| mapping)
+            .ok_or_else(|| Error::Bug("a permutation outside the verified group".to_owned()))
+    };
+    let types: Vec<Value> = cx.model.types.values().cloned().collect();
+    let whole: Vec<Value> = cx.model.whole_domains.values().cloned().collect();
+    for perm in &group.generators {
+        let mapping = mapping_of(perm)?;
+        for domain in &types {
+            verify_domain(&mut cx, domain, mapping)?;
+        }
+        for original in &whole {
+            verify_domain(&mut cx, &Value::powerset(original.clone()), mapping)?;
+        }
+    }
+    let mut permutations = Permutations::new();
+    for (perm, mapping) in mappings {
+        let renamed = bit_permutation(&mut cx, mapping)?;
+        permutations.insert(perm.clone(), renamed);
+    }
+    for perm in &group.generators {
+        let inverse = group::inverse(perm)
+            .ok_or_else(|| Error::Bug("a generator without an inverse".to_owned()))?;
+        let (Some(forward), Some(reverse)) =
+            (permutations.get(perm), permutations.get(&inverse))
+        else {
+            return Err(Error::Bug(
+                "a generator or its inverse outside the group".to_owned(),
+            ));
+        };
+        verify_generator(&mut cx, forward, reverse)?;
+    }
+    Ok(permutations)
+}
+
+/// Refuses a finite bound whose keys the renaming does not map onto
+/// themselves. A function with an empty set as its only possible output
+/// has no encoded bits; its domain keys still form part of every concrete
+/// state.
+fn verify_domain(
+    cx: &mut Cx<'_>,
+    bound: &Value,
+    mapping: &OrderedMap<String, String>,
+) -> Result<(), Error> {
+    // Iterate down a chain of function codomains, then check each level's
+    // domain from the innermost out, as the Python recursion does.
+    let mut levels = Vec::new();
+    let mut current = bound.clone();
+    while let Value::FunctionSpace(space) = &current {
+        levels.push(space.domain.clone());
+        let next = space.codomain.clone();
+        current = next;
+    }
+    let innermost = match &current {
+        Value::PowerSet(set) => set.domain.clone(),
+        other => other.clone(),
+    };
+    check_closed(cx, &innermost, mapping)?;
+    for domain in levels.iter().rev() {
+        check_closed(cx, domain, mapping)?;
+    }
+    Ok(())
+}
+
+/// Refuses a constant set the renaming does not map onto itself.
+fn check_closed(
+    cx: &mut Cx<'_>,
+    values: &Value,
+    mapping: &OrderedMap<String, String>,
+) -> Result<(), Error> {
+    let keys: HashSet<_> = dialect::static_set(cx, values)?.into_iter().collect();
+    let renamed: HashSet<_> = keys.iter().map(|key| rename_value(key, mapping)).collect();
+    require(
+        renamed == keys,
+        "asymmetric finite index domain or scalar alphabet",
+    )
+}
+
+/// Maps each output coordinate to its Boolean function of the original
+/// state: Python's `bit_permutation`. Coordinates the renaming fixes are
+/// left out.
+fn bit_permutation(
+    cx: &mut Cx<'_>,
+    mapping: &OrderedMap<String, String>,
+) -> Result<Bits, Error> {
+    let layout: Vec<_> = cx
+        .model
+        .layout
+        .iter()
+        .map(|(path, leaf)| (path.clone(), leaf.clone()))
+        .collect();
+    let mut renamed = Bits::new();
+    for (path, leaf) in layout {
+        cx.manager.check()?;
+        let mut dest = Vec::with_capacity(path.len());
+        let mut keys = path.iter();
+        if let Some(head) = keys.next() {
+            dest.push(head.clone());
+        }
+        dest.extend(keys.map(|key| rename_value(key, mapping)));
+        let Some(other) = cx.model.layout.get(&dest).cloned() else {
+            return Err(Error::refusal(
+                "finite coordinate domain is not closed under symmetry",
+            ));
+        };
+        require(
+            leaf.bits.len() == other.bits.len(),
+            "unequal permuted scalar widths",
+        )?;
+        let mut new_bits = Vec::with_capacity(leaf.bits.len());
+        for bit in &leaf.bits {
+            new_bits.push(cx.manager.current(*bit)?);
+        }
+        if let Some(choices) = &leaf.choices {
+            let keys: Vec<_> = choices
+                .iter()
+                .map(|key| rename_value(key, mapping))
+                .collect();
+            let closed = other.choices.as_ref().is_some_and(|alternatives| {
+                let left: HashSet<_> = keys.iter().collect();
+                let right: HashSet<_> = alternatives.iter().collect();
+                left == right
+            });
+            require(
+                closed,
+                "finite scalar alphabet is not closed under symmetry",
+            )?;
+            let alternatives = other.choices.clone().unwrap_or_default();
+            if keys != alternatives {
+                new_bits = recode(cx, &new_bits, &keys, &alternatives)?;
+            }
+        } else {
+            require(other.choices.is_none(), "unequal permuted field types")?;
+        }
+        for (target, expr) in other.bits.iter().zip(new_bits) {
+            if cx.manager.current(*target)? != expr {
+                renamed.insert(*target, expr);
+            }
+        }
+    }
+    Ok(renamed)
+}
+
+/// The bits of a scalar field whose code `i` stands for `keys[i]`,
+/// re-encoded so that each key gets its code in `alternatives`.
+fn recode(
+    cx: &mut Cx<'_>,
+    bits: &[Bdd],
+    keys: &[crate::pyrepr::Key],
+    alternatives: &[crate::pyrepr::Key],
+) -> Result<Vec<Bdd>, Error> {
+    let mut positions = std::collections::HashMap::new();
+    for (index, key) in alternatives.iter().enumerate() {
+        positions.insert(key, index);
+    }
+    let mut values = Vec::with_capacity(keys.len());
+    for code in 0..keys.len() {
+        cx.manager.check()?;
+        let code = u64::try_from(code)
+            .map_err(|_| Error::Bug("a scalar alphabet beyond 64-bit codes".to_owned()))?;
+        values.push(cx.manager.encoding(bits, code)?);
+    }
+    let mut recoded = Vec::with_capacity(bits.len());
+    for bit in 0..bits.len() {
+        let mut terms = Vec::new();
+        for (key, value) in keys.iter().zip(&values) {
+            let position = positions.get(key).copied().unwrap_or(0);
+            if u32::try_from(bit)
+                .ok()
+                .and_then(|shift| position.checked_shr(shift))
+                .is_some_and(|rest| rest & 1 == 1)
+            {
+                terms.push(value);
+            }
+        }
+        recoded.push(cx.manager.any(terms)?);
+    }
+    Ok(recoded)
+}
+
+/// `f` with the coordinates of `reverse` substituted: the action of the
+/// inverse on a Boolean function of the state.
+fn back(cx: &mut Cx<'_>, reverse: &Bits, f: &Bdd) -> Result<Bdd, Error> {
+    if reverse.is_empty() {
+        return Ok(f.clone());
+    }
+    let substitution: Vec<(Bit, Bdd)> = reverse
+        .iter()
+        .map(|(bit, value)| (*bit, value.clone()))
+        .collect();
+    cx.manager.compose(f, &substitution)
+}
+
+/// Refuses a generator that does not preserve `Init`, the constraint, an
+/// invariant or the multiset of merged action witnesses. The renamed update
+/// is `P o Update o P^-1`.
+fn verify_generator(cx: &mut Cx<'_>, forward: &Bits, reverse: &Bits) -> Result<(), Error> {
+    let initial = cx.model.initial.clone();
+    let constraint = cx.model.constraint.clone();
+    let properties: Vec<Bdd> = cx
+        .model
+        .properties
+        .iter()
+        .map(|(_, property)| property.clone())
+        .collect();
+    let mut symmetric = back(cx, reverse, &initial)? == initial
+        && back(cx, reverse, &constraint)? == constraint;
+    for property in &properties {
+        if !symmetric {
+            break;
+        }
+        symmetric = back(cx, reverse, property)? == *property;
+    }
+    require(symmetric, "asymmetric Init, constraint or invariant")?;
+
+    let effects: Vec<((Bdd, Effect), u64)> = cx
+        .model
+        .effects
+        .iter()
+        .map(|(key, multiplicity)| (key.clone(), *multiplicity))
+        .collect();
+    let variables: Vec<Bit> = cx.model.variables().collect();
+    let mut after: OrderedMap<(Bdd, Effect), u64> = OrderedMap::new();
+    for ((guard, update), multiplicity) in effects {
+        let change: Bits = update.iter().cloned().collect();
+        let changed: HashSet<Var> = change.keys().map(|bit| bit.current()).collect();
+        let substitution: Vec<(Bit, Bdd)> = update.iter().cloned().collect();
+        let mut conjugate = Bits::new();
+        for &name in &variables {
+            cx.manager.check()?;
+            let value = match forward.get(&name) {
+                None => match change.get(&name) {
+                    None => continue,
+                    Some(next) => back(cx, reverse, next)?,
+                },
+                Some(coordinate) => {
+                    let support = cx.manager.support(coordinate)?;
+                    if !support.iter().any(|var| changed.contains(var)) {
+                        continue;
+                    }
+                    let applied = cx.manager.compose(coordinate, &substitution)?;
+                    back(cx, reverse, &applied)?
+                }
+            };
+            if value != cx.manager.current(name)? {
+                conjugate.insert(name, value);
+            }
+        }
+        let guard = back(cx, reverse, &guard)?;
+        *after.get_or_insert_with((guard, partition::effect(&conjugate)), || 0) += multiplicity;
+    }
+    require(after == cx.model.effects, "asymmetric action witnesses")
+}
+
+/// The fixed-coordinate equations of every group element of a permuted
+/// model, for the replay fixture: one list per element in sorted order,
+/// one equation `bit == image` per renamed coordinate. `None` for another
+/// dialect.
+///
+/// # Errors
+///
+/// A stop.
+pub fn count_equations(cx: &mut Cx<'_>) -> Result<Option<Vec<Vec<Bdd>>>, Error> {
+    let Some(permuted) = cx.dialect.as_any().downcast_ref::<Permuted>() else {
+        return Ok(None);
+    };
+    let permutations = permuted.permutations.clone();
+    let mut equations = Vec::with_capacity(permutations.len());
+    for rename in permutations.values() {
+        let mut terms = Vec::with_capacity(rename.len());
+        for (bit, value) in rename.iter() {
+            let current = cx.manager.current(*bit)?;
+            terms.push(cx.manager.equiv(&current, value)?);
+        }
+        equations.push(terms);
+    }
+    Ok(Some(equations))
 }
