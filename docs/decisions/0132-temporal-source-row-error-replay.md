@@ -93,6 +93,15 @@ state predicates on the initial state before `Next`, so a word whose predicate
 fails there is refused, not valid. The `RowDifferentPrimary`, `DivRow` and
 `AssertNext` goldens of the `fairness-primary` corpus pin TLC's result.
 
+The checker applies the same test (`Model::temporal_state_parts_total`) before
+it reports a `Next` error on an initial state, at every worker count: when the
+state is not the only initial state or a state-level part does not evaluate on
+it, the result is a named refusal. TLC reports the predicate's error there
+(GENERAL 1000; the `RowBehindTableauError` and `TableauInitNextError`
+goldens). The test skips `p` in `[]<>p` and `<>[]p` when only definitions and
+Boolean connectives enclose them: TLC splits those off the tableau and
+evaluates `p` after `Next`.
+
 Interruption, resource and internal failures carry typed progress and no Valid
 certificate, holding result or fabricated completion. Validation proves the
 word and error lifecycle, not BFS counts; counters remain actual producer

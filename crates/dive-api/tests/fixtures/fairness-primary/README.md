@@ -16,6 +16,9 @@ fails with a CHOOSE. Pinned TLC reports the Next error (2179, exit 255, 1
 distinct and generated state, depth 1), and so does dive at every worker count;
 the lane owns only a GENERAL Next error. The corpus also holds `DivRow` (the
 fair action is the same division) and `AssertNext` (2132, exit 14).
+In `RowBehindTableauError` and `TableauInitNextError` a state predicate of the
+property also fails on the initial state; TLC reports that error first (GENERAL
+1000) and dive refuses by name at every worker count.
 `RowCandidateBeforeTemporal` stays a named refusal.
 
 `MinChooseOtherFair` contains harmless unrelated fairness, while `MinChoosePlain`

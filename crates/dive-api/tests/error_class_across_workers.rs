@@ -195,9 +195,12 @@ fn every_first_state_error_fixture_agrees_across_worker_counts_in_both_profiles(
 }
 
 #[test]
-fn a_next_error_word_is_not_valid_when_a_property_predicate_fails_on_the_initial_state() {
+fn a_next_error_is_neither_reported_nor_valid_when_a_property_predicate_fails_on_the_initial_state()
+{
     // TLC evaluates the tableau's state predicates on the initial state before
-    // Next, so the Next error is not proved to be what TLC reports.
+    // Next, so the Next error is not what TLC reports. `[]<>p` and `<>[]p` are
+    // split off the tableau: TLC evaluates their `p` only after Next (pinned
+    // TLC reports 2179 for both recurrence shapes and 1000 for `<>p`).
     let scratch = std::env::temp_dir().join(format!("dive-first-source-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).expect("temporary source directory");
     let file = scratch.join("InitAtom.tla");
@@ -206,7 +209,7 @@ fn a_next_error_word_is_not_valid_when_a_property_predicate_fails_on_the_initial
         "SPECIFICATION Spec\nPROPERTY Live\n",
     )
     .expect("configuration");
-    for (live, valid) in [("<>(x = 1)", true), ("<>((1 \\div x) = 1)", false)] {
+    let write = |live: &str| {
         std::fs::write(
             &file,
             format!(
@@ -214,17 +217,66 @@ fn a_next_error_word_is_not_valid_when_a_property_predicate_fails_on_the_initial
             ),
         )
         .expect("source");
-        for tlc in [false, true] {
-            let one = observed(&file, tlc, 1);
-            assert_eq!(one["tlc"]["code"], 2179, "{one}");
-            let result = validation(&file, tlc, &one["trace"]);
-            assert_eq!(result == "valid", valid, "{live}: {result}");
-            assert!(valid || result.starts_with("unsupported"), "{result}");
+    };
+    for tlc in [false, true] {
+        let mut word = Value::Null;
+        for live in [
+            "<>(x = 1)",
+            "[]<>((1 \\div x) = 1)",
+            "<>[]((1 \\div x) = 1)",
+            "[]<>((1 \\div x) = 1) => <>(x = 1)",
+        ] {
+            write(live);
+            let one = same_at(&file, tlc, &WIDTHS);
+            assert_eq!(one["tlc"]["code"], 2179, "{live}: {one}");
+            assert_eq!(validation(&file, tlc, &one["trace"]), "valid", "{live}");
             // The claimed class is checked, not trusted.
             let mut forged = one["trace"].clone();
             forged["ending"]["ec"] = json!("TLC_MODULE_EVALUATING");
             assert_ne!(validation(&file, tlc, &forged), "valid");
+            word = one["trace"].clone();
+        }
+        for live in [
+            "<>((1 \\div x) = 1)",
+            "((1 \\div x) = 1) ~> (x = 1)",
+            "[]([]<>((1 \\div x) = 1))",
+        ] {
+            write(live);
+            let one = same_at(&file, tlc, &WIDTHS);
+            assert_refusal(&one, &file);
+            // The same word is not valid for this property either.
+            let result = validation(&file, tlc, &word);
+            assert!(result.starts_with("unsupported"), "{live}: {result}");
         }
     }
     std::fs::remove_dir_all(scratch).expect("remove temporary source inputs");
+}
+
+/// TLC evaluates a property's state predicates on the initial state before
+/// Next, so their error (GENERAL 1000 in both goldens) is its primary and the
+/// Next error is never reached. dive refuses by name at every worker count
+/// and never reports the Next error (#1467).
+#[test]
+fn a_next_error_behind_a_failing_initial_tableau_predicate_is_refused_at_every_worker_count() {
+    for name in ["RowBehindTableauError", "TableauInitNextError"] {
+        let file = corpus(name);
+        let golden: Value = serde_json::from_str(
+            &std::fs::read_to_string(root().join(format!(
+                "conformance/golden/tlc-2026.10.06.014338/fairness-primary/specifications/{name}/{name}.cfg.json"
+            )))
+            .expect("golden"),
+        )
+        .expect("golden JSON");
+        assert_eq!(golden["result"]["error_codes"][0], 1000, "{name}");
+        for tlc in [false, true] {
+            let one = same_at(&file, tlc, &WIDTHS);
+            assert_refusal(&one, &file);
+            assert!(
+                one["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("state predicates of the temporal")),
+                "{name}: {one}"
+            );
+        }
+    }
 }

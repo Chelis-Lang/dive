@@ -608,6 +608,7 @@ fn check_configured_inner(
         stopped.phase = Phase::Capture;
     }
     dive_runtime::capture::refuse_unproved_temporal_next_error(&model, &mut safety);
+    dive_runtime::capture::refuse_next_error_behind_initial_tableau_error(&model, &mut safety);
     if safety.verdict != Verdict::Success {
         record_metrics(run, &graph, &values, &atoms);
         safety.symmetry_liveness = Some(model.symmetry_liveness().clone());

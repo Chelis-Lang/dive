@@ -283,7 +283,7 @@ different domains make them unequal in the default profile.
 
 ### Errors on a source row
 
-dive can report an evaluation error at the state where it happens. The eight
+dive can report an evaluation error at the state where it happens. Eight
 models of `conformance/corpus/fairness-primary/` agree with TLC at any worker
 count, in both profiles:
 
@@ -291,8 +291,11 @@ count, in both profiles:
   whatever the fairness condition would do: a division by zero (2179, exit
   255) or a failed `Assert` (2132, exit 14), for example. The trace ends at
   that state and `dive validate-trace` confirms it under the temporal
-  configuration, provided every state predicate of the properties and
-  fairness conditions evaluates on the Init state.
+  configuration. When a state predicate of a property or fairness condition
+  also fails on the Init state, or there are several Init states, TLC reports
+  the predicate's error first (GENERAL 1000) and dive refuses by name. The
+  predicate of a top-level `[]<>p` or `<>[]p` does not count: TLC evaluates it
+  after `Next`.
 - TLC GENERAL (1000), exit 255, when the first source after exactly one Init
   state has only itself as successor. This covers a `Next` failure before any
   successor, a self successor followed by a fairness error, and a self

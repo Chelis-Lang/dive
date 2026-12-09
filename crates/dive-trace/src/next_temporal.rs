@@ -219,86 +219,12 @@ pub(crate) fn first_source(
             detail: "claimed source is not the sole initial state".into(),
         })));
     }
-    for property in model.temporals.iter().chain(&model.implied_temporals) {
-        let pred = &property.pred;
-        if pred.scope.has_substitutions()
-            || model.evaluator.scope_has_effects(&pred.scope)
-            || !state_parts_total(model, &pred.scope, pred.expr, &first, 64)?
-        {
-            return refuse(
-                "temporal first-source Next error: a state predicate of a temporal formula is not proved total on the initial state",
-            );
-        }
+    if !model.temporal_state_parts_total(&first)? {
+        return refuse(
+            "temporal first-source Next error: a state predicate of a temporal formula is not proved total on the initial state",
+        );
     }
     Ok(None)
-}
-
-/// Whether every state-level part of the temporal formula `expression`
-/// evaluates on `state`. Action-level parts are evaluated by TLC only after
-/// Next and are skipped. An unrecognised temporal shape is not total.
-fn state_parts_total(
-    model: &Model,
-    scope: &dive_eval::Scope,
-    expression: dive_ir::ExprId,
-    state: &State,
-    fuel: u32,
-) -> Result<bool, EvalError> {
-    let Some(fuel) = fuel.checked_sub(1) else {
-        return Ok(false);
-    };
-    let node = model.ir.node(expression);
-    match node.level {
-        dive_ir::Level::Constant | dive_ir::Level::State => {
-            let st = dive_eval::St::state(state.clone());
-            return match model.evaluator.eval_scoped(scope, expression, &st) {
-                Ok(_) => Ok(true),
-                Err(error)
-                    if matches!(error.class(), ErrorClass::Eval | ErrorClass::Unsupported) =>
-                {
-                    Ok(false)
-                }
-                Err(error) => Err(error),
-            };
-        }
-        dive_ir::Level::Action => return Ok(true),
-        dive_ir::Level::Temporal => {}
-    }
-    let expr = model.ir.expr(expression);
-    let definition = match expr {
-        dive_ir::Expr::Def(definition) => Some(*definition),
-        dive_ir::Expr::Apply {
-            callee: dive_ir::OpRef::Def(definition),
-            args,
-        } if args.is_empty() => Some(*definition),
-        dive_ir::Expr::Junction { .. }
-        | dive_ir::Expr::Not(_)
-        | dive_ir::Expr::Implies(..)
-        | dive_ir::Expr::Equiv(..)
-        | dive_ir::Expr::Always(_)
-        | dive_ir::Expr::Eventually(_)
-        | dive_ir::Expr::LeadsTo(..)
-        | dive_ir::Expr::Wf { .. }
-        | dive_ir::Expr::Sf { .. } => None,
-        _ => return Ok(false),
-    };
-    if let Some(definition) = definition {
-        if model.evaluator.redirected(definition) != definition
-            || model.evaluator.is_value_override(definition)
-        {
-            return Ok(false);
-        }
-        let definition = model.ir.def(definition);
-        if !definition.params.is_empty() || definition.recursive || definition.std.is_some() {
-            return Ok(false);
-        }
-        return state_parts_total(model, scope, definition.body, state, fuel);
-    }
-    for child in expr.children() {
-        if !state_parts_total(model, scope, child, state, fuel)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }
 
 fn primitive(error: &EvalError) -> bool {

@@ -81,6 +81,7 @@ mod reach;
 mod spec;
 pub mod symmetry;
 mod tables;
+mod temporal_parts;
 mod tlc_names;
 mod walk;
 

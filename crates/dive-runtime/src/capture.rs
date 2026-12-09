@@ -76,6 +76,70 @@ pub fn refuse_unproved_temporal_next_error(model: &Model, result: &mut CheckResu
     true
 }
 
+/// Refuses a Next error on an initial state unless that state is the only
+/// initial state and every state predicate of the temporal properties is
+/// proved to evaluate on it.
+///
+/// TLC evaluates the tableau's state predicates on an initial state before it
+/// evaluates Next there, so a failing predicate is its primary error (GENERAL
+/// 1000) and the Next error is never reached. The refusal holds at every
+/// worker count; a total property leaves the result unchanged.
+///
+/// ```no_run
+/// # fn stopped(model: &dive_model::Model, result: &mut dive_runtime::CheckResult) {
+/// if dive_runtime::capture::refuse_next_error_behind_initial_tableau_error(model, result) {
+///     assert!(!result.verdict.is_verdict());
+/// }
+/// # }
+/// ```
+pub fn refuse_next_error_behind_initial_tableau_error(
+    model: &Model,
+    result: &mut CheckResult,
+) -> bool {
+    if model.temporals.is_empty() && model.implied_temporals.is_empty() {
+        return false;
+    }
+    let Verdict::EvaluationError { site, cause, .. } = &result.verdict else {
+        return false;
+    };
+    if !matches!(
+        site,
+        crate::ErrorSite::Next
+            | crate::ErrorSite::ActionConstraint
+            | crate::ErrorSite::ImpliedAction
+    ) {
+        return false;
+    }
+    let Some([first]) = result
+        .counterexample
+        .as_ref()
+        .map(|word| word.states.as_slice())
+    else {
+        return false;
+    };
+    let state: std::sync::Arc<[Option<dive_value::Value>]> =
+        first.values.iter().cloned().map(Some).collect();
+    // With several initial states TLC evaluates the predicates on all of
+    // them before any Next; only the reported one is at hand here.
+    let complete = first.partial.is_none()
+        && state.len() == result.var_names.len()
+        && result
+            .stats
+            .as_ref()
+            .is_some_and(|stats| stats.initial_generated == 1);
+    if complete && matches!(model.temporal_state_parts_total(&state), Ok(true)) {
+        return false;
+    }
+    let observed = format!("Observed {site:?} evaluation error: {}", cause.tool_text());
+    result.verdict = Verdict::Unsupported {
+        feature: "a Next error on an initial state where the state predicates of the temporal properties are not proved to evaluate on every initial state (TLC reports a predicate's error first)".into(),
+    };
+    result.tlc_prints_stats = false;
+    result.counterexample = None;
+    result.notes.push(observed);
+    true
+}
+
 /// Maximum concurrently expanded source units during parallel capture.
 /// Fixed waves use this cap regardless of physical worker pool width.
 pub const MAX_EXPANSION_UNITS: usize = 8;
