@@ -5,7 +5,7 @@
 //! [`bind::bound`](crate::bind::bound) at the point where the Python probe
 //! (`scripts/symbolic/differential/probe.py`, class `Probed`) emits the
 //! event. The fields of each stage are in the protocol's stage table. An
-//! emitter does nothing when the probe is not [enabled](Probe::enabled).
+//! emitter does nothing when the probe is not [enabled](crate::probe::Probe::enabled).
 //!
 //! The slice that ports the step a stage reports writes its emitter here:
 //! K1 `constants`; K2 `assume` and `spec`; K3 `layout.types`,
@@ -15,11 +15,13 @@
 use std::collections::HashMap;
 
 use dive_bdd::BddManager as _;
+use dive_bdd::Var;
 
 use crate::bdd::{Bdd, Bit};
 use crate::error::Error;
-use crate::model::{Assigned, Bits, Cx, Types};
-use crate::probe::{Probe, encode, unported};
+use crate::model::{Assigned, Bits, Cx, Effect, Parts, Types};
+use crate::partition;
+use crate::probe::encode;
 use crate::pyjson::Json;
 use crate::pyrepr;
 use crate::report::Row;
@@ -40,10 +42,6 @@ pub const STAGES: &[&str] = &[
     "effects",
     "partitions",
 ];
-
-fn pending(probe: &mut dyn Probe, area: &'static str) -> Result<(), Error> {
-    unported(&*probe, area)
-}
 
 /// `constants`: the model's constants in document order and its overrides
 /// as `[definition index, value]`, as engine values.
@@ -262,31 +260,64 @@ pub fn variables(cx: &mut Cx<'_>) -> Result<(), Error> {
 }
 
 /// `init`: the initial states, the generated count and the members `Init`
-/// needs outside a narrowed field.
+/// needs outside a narrowed field, as the sorted `repr`s of their
+/// `(path, member)` pairs.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] under a probe, until slice K4 lands.
+/// A stop, or a name with a character above U+00FF.
 pub fn init(cx: &mut Cx<'_>) -> Result<(), Error> {
-    pending(cx.probe, "probe event init")
+    if !cx.probe.enabled() {
+        return Ok(());
+    }
+    let initial = encode::function(cx.manager, cx.probe, &cx.model.initial)?;
+    let mut missing = Vec::with_capacity(cx.model.initial_missing.len());
+    for coord in &cx.model.initial_missing {
+        missing.push(pyrepr::coord_repr(&coord.path, &coord.key)?);
+    }
+    missing.sort();
+    let mut fields = Row::new();
+    fields
+        .insert("initial", initial)
+        .insert("generated", cx.model.initial_generated.clone())
+        .insert("missing", missing);
+    cx.probe.event("init", &fields);
+    Ok(())
 }
 
 /// `constraint`: the model's constraint.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] under a probe, until slice K4 lands.
+/// A stop.
 pub fn constraint(cx: &mut Cx<'_>) -> Result<(), Error> {
-    pending(cx.probe, "probe event constraint")
+    if !cx.probe.enabled() {
+        return Ok(());
+    }
+    let constraint = encode::function(cx.manager, cx.probe, &cx.model.constraint)?;
+    let mut fields = Row::new();
+    fields.insert("constraint", constraint);
+    cx.probe.event("constraint", &fields);
+    Ok(())
 }
 
 /// `property[i]`: one event per entry of the model's properties.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] under a probe, until slice K4 lands.
+/// A stop.
 pub fn properties(cx: &mut Cx<'_>) -> Result<(), Error> {
-    pending(cx.probe, "probe event property")
+    if !cx.probe.enabled() {
+        return Ok(());
+    }
+    let properties = cx.model.properties.clone();
+    for (name, predicate) in properties {
+        let predicate = encode::function(cx.manager, cx.probe, &predicate)?;
+        let mut fields = Row::new();
+        fields.insert("name", name).insert("predicate", predicate);
+        cx.probe.event("property", &fields);
+    }
+    Ok(())
 }
 
 /// `witness[i]`: one enumerated action witness: its guard, the variables it
@@ -294,32 +325,114 @@ pub fn properties(cx: &mut Cx<'_>) -> Result<(), Error> {
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] under a probe, until slice K4 lands.
+/// A stop.
 pub fn witness(
     cx: &mut Cx<'_>,
     guard: &Bdd,
     assigned: &Assigned,
     change: &Bits,
 ) -> Result<(), Error> {
-    let _ = (guard, assigned, change);
-    pending(cx.probe, "probe event witness")
+    if !cx.probe.enabled() {
+        return Ok(());
+    }
+    let guard = encode::function(cx.manager, cx.probe, guard)?;
+    let names: Vec<Json> = assigned
+        .keys()
+        .map(|var| Json::from(cx.model.names.get(var.index()).cloned().unwrap_or_default()))
+        .collect();
+    let change = encode::update(cx.manager, cx.probe, change)?;
+    let mut fields = Row::new();
+    fields
+        .insert("guard", guard)
+        .insert("assigned", Json::Array(names))
+        .insert("change", change);
+    cx.probe.event("witness", &fields);
+    Ok(())
 }
 
 /// `effects[i]`: one event per entry of the model's merged action list.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] under a probe, until slice K5 lands.
+/// A stop.
 pub fn effects(cx: &mut Cx<'_>) -> Result<(), Error> {
-    pending(cx.probe, "probe event effects")
+    if !cx.probe.enabled() {
+        return Ok(());
+    }
+    let actions = cx.model.action_effects.clone();
+    for (guard, effect) in actions {
+        let guard = encode::function(cx.manager, cx.probe, &guard)?;
+        let map: Bits = effect.iter().cloned().collect();
+        let update = encode::update(cx.manager, cx.probe, &map)?;
+        let mut fields = Row::new();
+        fields.insert("guard", guard).insert("update", update);
+        cx.probe.event("effects", &fields);
+    }
+    Ok(())
 }
 
-/// `partitions[i]`: one event per distinct effect, with the image relations
-/// built for it.
+/// The name of a manager variable.
+fn var_name(cx: &Cx<'_>, var: Var) -> Result<Json, Error> {
+    cx.manager
+        .name(var)
+        .map(Json::from)
+        .ok_or_else(|| Error::Bug("a relation reads an unnamed bit".to_owned()))
+}
+
+/// `partitions[i]`: one event per distinct effect, in the order the effects
+/// first occur: the indices of the merged actions with that effect, and
+/// each partition's relation, quantified bits and renaming, in image order.
+/// The model builds its partitions here, as a search would.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] under a probe, until slice K5 lands.
+/// A stop.
 pub fn partitions(cx: &mut Cx<'_>) -> Result<(), Error> {
-    pending(cx.probe, "probe event partitions")
+    if !cx.probe.enabled() {
+        return Ok(());
+    }
+    partition::actions(cx)?;
+    let built: Vec<(Effect, Parts)> = match &cx.model.effect_parts {
+        Some(parts) => parts
+            .iter()
+            .map(|(effect, parts)| (effect.clone(), parts.clone()))
+            .collect(),
+        None => Vec::new(),
+    };
+    for (effect, parts) in built {
+        let users: Vec<Json> = cx
+            .model
+            .action_effects
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, other))| *other == effect)
+            .map(|(index, _)| Json::from(index))
+            .collect();
+        let mut relations = Vec::with_capacity(parts.len());
+        for part in parts.iter() {
+            let relation = encode::function(cx.manager, cx.probe, &part.relation)?;
+            let mut quantify = Vec::with_capacity(part.quantify.len());
+            for var in &part.quantify {
+                quantify.push(var_name(cx, *var)?);
+            }
+            let mut rename = Vec::with_capacity(part.rename.len());
+            for (primed, current) in &part.rename {
+                rename.push(Json::Array(vec![
+                    var_name(cx, *primed)?,
+                    var_name(cx, *current)?,
+                ]));
+            }
+            relations.push(Json::object([
+                ("relation", relation),
+                ("quantify", Json::Array(quantify)),
+                ("rename", Json::Array(rename)),
+            ]));
+        }
+        let mut fields = Row::new();
+        fields
+            .insert("effects", Json::Array(users))
+            .insert("parts", Json::Array(relations));
+        cx.probe.event("partitions", &fields);
+    }
+    Ok(())
 }

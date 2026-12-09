@@ -4,16 +4,45 @@
 //! formula can be satisfied: its guard and the variables it assigns. It
 //! follows TLC's enumeration, so the generated count is TLC's.
 //!
-//! Slice K4 fills this file. Ported from `scripts/symbolic/engine.py`
-//! (`branches`, `initial_choices`, `action_alternatives`).
+//! The walk is the Python generator `branches`, turned inside out: each
+//! witness goes to `emit` as soon as it is found, in the generator's order,
+//! and an error from `emit` stops the walk where Python's consumer would
+//! have stopped the generator. Every recursive step goes through
+//! [`dialect::branches`], as Python's `self.branches` does, so a dialect
+//! that overrides the walk sees each sub-formula.
+//!
+//! The arms, in the order they are tried:
+//!
+//! | Formula | Witnesses |
+//! |---|---|
+//! | `LET` | the body's, under the `LET` values |
+//! | `a <= b` and friends of `Naturals` | one, guarded by the comparison |
+//! | an operator call | the body's, under the arguments |
+//! | a state-level disjunction in an action | one per arm when arms overlap inside an action conjunction that still assigns, else one |
+//! | another disjunction | each arm's, every one of which must assign |
+//! | a conjunction | the product of the items', left to right |
+//! | `\E` | each binding's body, every witness of which must assign |
+//! | `UNCHANGED` | one, assigning the current values |
+//! | `x \in S` in `Init` | one per member of `S` |
+//! | `x' = e` (`x = e` in `Init`) | one, assigning `e` |
+//! | a guard (`TRUE`, `~`, a constant, `=`, `/=`, `\in`, `\notin`, `\subseteq`, a state-level `\A` over one of those) | one, guarded by it |
+//!
+//! A false guard ends a branch before its formula is read; a witness whose
+//! guard became false on the last step is still yielded, so the generated
+//! count stays TLC's.
+//!
+//! Ported from `scripts/symbolic/engine.py` (`branches`, `initial_choices`,
+//! `action_alternatives`).
 
-use dive_ir::ExprId;
+use dive_ir::{Arg, BuiltinOp, Expr, ExprId, JunctionKind, Level, OpRef, QuantKind, StdOp};
 
 use crate::bdd::Bdd;
-use crate::dialect::{EmitBranch, EmitChoice};
-use crate::error::Error;
+use crate::dialect::{self, Binder, EmitBranch, EmitChoice};
+use crate::error::{Error, require};
+use crate::eval::{self, comprehension, core};
 use crate::model::{Assigned, Cx, Env};
-use crate::value::Value;
+use crate::ops;
+use crate::value::{Enumeration, Value};
 
 /// The area [`Error::NotPorted`] names for this module.
 pub const AREA: &str = "witness enumeration";
@@ -35,15 +64,396 @@ pub struct Call<'a> {
     pub action_conjunct: bool,
 }
 
+/// The builtins a guard may apply: `=`, `/=`, `\in`, `\notin` and
+/// `\subseteq`.
+fn guard_builtin(op: BuiltinOp) -> bool {
+    matches!(
+        op,
+        BuiltinOp::Eq | BuiltinOp::Neq | BuiltinOp::In | BuiltinOp::NotIn | BuiltinOp::Subseteq
+    )
+}
+
+/// The state variable `expr` reads and whether it is primed, when it is one.
+fn variable(cx: &Cx<'_>, expr: ExprId) -> Result<Option<(dive_ir::VarId, bool)>, Error> {
+    Ok(match &eval::node(cx.ir, expr)?.expr {
+        Expr::Var { var, primed } => Some((*var, *primed)),
+        _ => None,
+    })
+}
+
+/// The name of state variable `var`.
+fn name<'c>(cx: &'c Cx<'_>, var: dive_ir::VarId) -> Result<&'c str, Error> {
+    cx.model
+        .names
+        .get(var.index())
+        .map(String::as_str)
+        .ok_or_else(|| {
+            Error::Bug(format!(
+                "state variable {} is outside the specification",
+                var.0
+            ))
+        })
+}
+
+/// `assigned` with `var` set to `value`, appended after the others.
+fn extended(assigned: &Assigned, var: dive_ir::VarId, value: Value) -> Assigned {
+    let mut result = assigned.clone();
+    result.insert(var, value);
+    result
+}
+
+/// Runs one step of a flat conjunction's walk, refusing by name once the
+/// walk has used the stack the evaluator may (the measure
+/// [`Cx::nested`](crate::model::Cx::nested) applies, without its depth
+/// count: a conjunction is one level of nesting however many items it has).
+///
+/// The walk follows Python's lazy generators, which reach the next item
+/// under each witness before the item's next witness, so it recurses per
+/// item rather than iterating; collecting an item's witnesses first would
+/// move its refusals and probe events ahead of the earlier witnesses'
+/// subtrees.
+fn stacked<T>(body: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+    let outermost = crate::limits::enter_stack()?;
+    let result = body();
+    crate::limits::leave_stack(outermost);
+    result
+}
+
+/// `self.branches(...)` on a sub-formula with the caller's bindings, one
+/// level of [`Cx::nested`](crate::model::Cx::nested) deeper.
+fn recurse(
+    cx: &mut Cx<'_>,
+    call: &Call<'_>,
+    expr: ExprId,
+    env: &Env,
+    action_conjunct: bool,
+    emit: &mut EmitBranch<'_>,
+) -> Result<(), Error> {
+    let next = Call {
+        expr,
+        env,
+        init: call.init,
+        guard: call.guard.clone(),
+        assigned: call.assigned,
+        action_conjunct,
+    };
+    cx.nested(|cx| dialect::branches(cx, &next, emit))
+}
+
 /// The witnesses of `call`. Base body of the
 /// [`branches`](crate::dialect::Dialect::branches) hook.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K4 lands.
+/// The refusals of the formulas the walk does not admit (`unsupported
+/// action guard: <tag>`, `nondeterministic standard action guard`,
+/// `UNCHANGED in Init`, `UNCHANGED of non-variable`, `duplicate assignment
+/// <name>`, `choice without assignment in action guard`, `unsupported action
+/// guard: overlapping boolean alternatives`), the evaluator's refusals, a
+/// stop, or `emit`'s error.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one arm per formula, in the order of the Python generator"
+)]
 pub fn base(cx: &mut Cx<'_>, call: &Call<'_>, emit: &mut EmitBranch<'_>) -> Result<(), Error> {
-    let _ = (cx, call, emit);
-    Err(Error::not_ported(AREA))
+    if cx.manager.is_false(&call.guard) {
+        return Ok(());
+    }
+    let ir = cx.ir;
+    let node = eval::node(ir, call.expr)?;
+    let env = call.env;
+    let assigned = call.assigned;
+    let guard = &call.guard;
+    match &node.expr {
+        Expr::Let { defs, body } => {
+            let scope = comprehension::let_scope(cx, defs, env, assigned)?;
+            return recurse(cx, call, *body, &scope, false, emit);
+        }
+        Expr::Apply {
+            callee: OpRef::Std(op),
+            ..
+        } => {
+            require(
+                matches!(
+                    op,
+                    StdOp::NaturalsLeq | StdOp::NaturalsGeq | StdOp::NaturalsLt | StdOp::NaturalsGt
+                ),
+                "nondeterministic standard action guard",
+            )?;
+            return yield_guard(cx, call, emit);
+        }
+        Expr::Def(def) if !cx.model.overrides.contains_key(def) => {
+            let (body, frame) = core::call(cx, *def, &[], env, assigned)?;
+            return recurse(cx, call, body, &frame, false, emit);
+        }
+        Expr::Apply { callee, args } => {
+            let OpRef::Def(def) = callee else {
+                return Err(Error::refusal(
+                    "unsupported operator argument or dynamic callee",
+                ));
+            };
+            let args: &[Arg] = args;
+            let (body, frame) = core::call(cx, *def, args, env, assigned)?;
+            return recurse(cx, call, body, &frame, false, emit);
+        }
+        Expr::Junction { kind, items, .. } => {
+            return junction(cx, call, node.level, *kind, items, emit);
+        }
+        Expr::Quant {
+            kind: QuantKind::Exists,
+            bounds,
+            body,
+        } => {
+            let binder = Binder {
+                bounds,
+                multiple: true,
+                known_domains: None,
+            };
+            let body = *body;
+            let init = call.init;
+            return dialect::bindings(cx, &binder, env, assigned, &mut |cx, _, when, scope| {
+                let active = cx.manager.and(guard, &when)?;
+                let arm = Call {
+                    expr: body,
+                    env: scope,
+                    init,
+                    guard: active,
+                    assigned,
+                    action_conjunct: false,
+                };
+                cx.nested(|cx| action_alternatives(cx, &arm, emit))
+            });
+        }
+        Expr::Unchanged(operand) => return unchanged(cx, call, *operand, emit),
+        Expr::Builtin {
+            op: BuiltinOp::In,
+            args,
+        } if call.init => {
+            if let [left, right] = &args[..]
+                && let Some((var, false)) = variable(cx, *left)?
+                && !assigned.contains_key(&var)
+            {
+                let domain = dialect::member_domain(cx, *right, env, assigned)?;
+                return dialect::initial_choices(cx, &domain, &mut |cx, included, value| {
+                    let active = cx.manager.and(guard, &included)?;
+                    emit(cx, active, &extended(assigned, var, value))
+                });
+            }
+        }
+        Expr::Builtin {
+            op: BuiltinOp::Eq,
+            args,
+        } => {
+            if let [left, right] = &args[..]
+                && let Some((var, primed)) = variable(cx, *left)?
+                && primed != call.init
+            {
+                require(
+                    !assigned.contains_key(&var),
+                    &format!("duplicate assignment {}", name(cx, var)?),
+                )?;
+                let value = eval::eval(cx, *right, env, assigned)?;
+                return emit(cx, guard.clone(), &extended(assigned, var, value));
+            }
+        }
+        _ => {}
+    }
+    let admitted = match &node.expr {
+        Expr::Bool(_) | Expr::Not(_) | Expr::Const(_) => true,
+        Expr::Quant {
+            kind: QuantKind::Forall,
+            body,
+            ..
+        } => {
+            matches!(node.level, Level::Constant | Level::State)
+                && matches!(
+                    &eval::node(ir, *body)?.expr,
+                    Expr::Builtin { op, .. } if guard_builtin(*op)
+                )
+        }
+        Expr::Builtin { op, .. } => guard_builtin(*op),
+        _ => false,
+    };
+    require(
+        admitted,
+        &format!("unsupported action guard: {}", node.expr.tag()),
+    )?;
+    yield_guard(cx, call, emit)
+}
+
+/// One witness that assigns nothing, guarded by the formula's value.
+fn yield_guard(cx: &mut Cx<'_>, call: &Call<'_>, emit: &mut EmitBranch<'_>) -> Result<(), Error> {
+    let value = eval::eval(cx, call.expr, call.env, call.assigned)?;
+    let holds = dialect::boolean(cx, &value)?;
+    let active = cx.manager.and(&call.guard, &holds)?;
+    emit(cx, active, call.assigned)
+}
+
+/// The witnesses of a conjunction or disjunction.
+fn junction(
+    cx: &mut Cx<'_>,
+    call: &Call<'_>,
+    level: Level,
+    kind: JunctionKind,
+    items: &[ExprId],
+    emit: &mut EmitBranch<'_>,
+) -> Result<(), Error> {
+    match kind {
+        JunctionKind::Or if !call.init && matches!(level, Level::State | Level::Constant) => {
+            boolean_alternatives(cx, call, level, items, emit)
+        }
+        JunctionKind::Or => {
+            for &item in items {
+                let arm = Call {
+                    expr: item,
+                    env: call.env,
+                    init: call.init,
+                    guard: call.guard.clone(),
+                    assigned: call.assigned,
+                    action_conjunct: false,
+                };
+                action_alternatives(cx, &arm, emit)?;
+            }
+            Ok(())
+        }
+        JunctionKind::And => conjunction(
+            cx,
+            call,
+            items,
+            level == Level::Action,
+            call.guard.clone(),
+            call.assigned,
+            emit,
+        ),
+    }
+}
+
+/// The witnesses of `items` from the first, each item's walked under every
+/// witness of the ones before it.
+fn conjunction(
+    cx: &mut Cx<'_>,
+    call: &Call<'_>,
+    items: &[ExprId],
+    action_conjunct: bool,
+    active: Bdd,
+    values: &Assigned,
+    emit: &mut EmitBranch<'_>,
+) -> Result<(), Error> {
+    let Some((&first, rest)) = items.split_first() else {
+        return emit(cx, active, values);
+    };
+    let item = Call {
+        expr: first,
+        env: call.env,
+        init: call.init,
+        guard: active,
+        assigned: values,
+        action_conjunct,
+    };
+    stacked(|| {
+        dialect::branches(cx, &item, &mut |cx, guard, assigned| {
+            conjunction(cx, call, rest, action_conjunct, guard, assigned, emit)
+        })
+    })
+}
+
+/// A state-level disjunction inside an action: the arms are read as Boolean
+/// guards. Arms that overlap under the guard are enumerated one witness each,
+/// which only an action conjunction that still has variables to assign
+/// admits; otherwise their union is one witness.
+fn boolean_alternatives(
+    cx: &mut Cx<'_>,
+    call: &Call<'_>,
+    level: Level,
+    items: &[ExprId],
+    emit: &mut EmitBranch<'_>,
+) -> Result<(), Error> {
+    // A literal disjunction inside an action conjunction enumerates its arms
+    // until all variables are bound. A completed assignment can instead
+    // evaluate a pending state predicate as one Boolean.
+    let can_count_arms =
+        call.action_conjunct && call.assigned.len() < cx.model.names.len() && level == Level::State;
+    let mut alternatives = Vec::with_capacity(items.len());
+    let mut overlapping = false;
+    let mut combined = cx.manager.constant(false);
+    for &item in items {
+        let node = eval::node(cx.ir, item)?;
+        let admitted = match &node.expr {
+            Expr::Const(_) | Expr::Bool(_) => true,
+            Expr::Builtin { op, .. } => guard_builtin(*op),
+            _ => false,
+        };
+        require(
+            admitted,
+            &format!("unsupported action guard: {}", node.expr.tag()),
+        )?;
+        let value = eval::eval(cx, item, call.env, call.assigned)?;
+        let alternative = dialect::boolean(cx, &value)?;
+        let shared = cx.manager.and(&alternative, &combined)?;
+        let shared = cx.manager.and(&shared, &call.guard)?;
+        if !cx.manager.is_false(&shared) {
+            require(
+                can_count_arms,
+                "unsupported action guard: overlapping boolean alternatives",
+            )?;
+            overlapping = true;
+        }
+        combined = cx.manager.or(&combined, &alternative)?;
+        alternatives.push(alternative);
+    }
+    if overlapping {
+        for alternative in &alternatives {
+            let active = cx.manager.and(&call.guard, alternative)?;
+            if !cx.manager.is_false(&active) {
+                emit(cx, active, call.assigned)?;
+            }
+        }
+        Ok(())
+    } else {
+        let active = cx.manager.and(&call.guard, &combined)?;
+        emit(cx, active, call.assigned)
+    }
+}
+
+/// `UNCHANGED v`: one witness that assigns each variable of `v` its current
+/// value, the very value the layout holds, so the encoding skips it.
+fn unchanged(
+    cx: &mut Cx<'_>,
+    call: &Call<'_>,
+    operand: ExprId,
+    emit: &mut EmitBranch<'_>,
+) -> Result<(), Error> {
+    require(!call.init, "UNCHANGED in Init")?;
+    let ir = cx.ir;
+    let mut target = operand;
+    while let Expr::Def(def) = &eval::node(ir, target)?.expr {
+        if cx.model.overrides.contains_key(def) {
+            break;
+        }
+        target = core::call(cx, *def, &[], call.env, call.assigned)?.0;
+    }
+    let items: Vec<ExprId> = match &eval::node(ir, target)?.expr {
+        Expr::Tuple(items) => items.to_vec(),
+        _ => vec![target],
+    };
+    let mut result = call.assigned.clone();
+    for item in items {
+        let Some((var, false)) = variable(cx, item)? else {
+            return Err(Error::refusal("UNCHANGED of non-variable"));
+        };
+        require(
+            !result.contains_key(&var),
+            &format!("duplicate assignment {}", name(cx, var)?),
+        )?;
+        let current = cx.model.state.get(&var).cloned().ok_or_else(|| {
+            Error::Bug(format!(
+                "state variable {} has no layout value",
+                name(cx, var).unwrap_or("?")
+            ))
+        })?;
+        result.insert(var, current);
+    }
+    emit(cx, call.guard.clone(), &result)
 }
 
 /// The values `x \in domain` offers in `Init`. Base body of the
@@ -51,26 +461,54 @@ pub fn base(cx: &mut Cx<'_>, call: &Call<'_>, emit: &mut EmitBranch<'_>) -> Resu
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K4 lands.
+/// The refusals `Init choice over a non-atomic set` and `Init membership may
+/// enumerate duplicate witnesses in a lazy set`, a refusal of members of
+/// kinds TLC cannot compare, or `emit`'s error.
 pub fn initial_choices(
     cx: &mut Cx<'_>,
     domain: &Value,
     emit: &mut EmitChoice<'_>,
 ) -> Result<(), Error> {
-    let _ = (cx, domain, emit);
-    Err(Error::not_ported(AREA))
+    let Value::Members(members) = domain else {
+        return Err(Error::refusal("Init choice over a non-atomic set"));
+    };
+    require(
+        members.enumeration != Enumeration::Unproved,
+        "Init membership may enumerate duplicate witnesses in a lazy set",
+    )?;
+    ops::comparable([members.items.keys()])?;
+    for (key, included) in members.items.iter() {
+        let value = dialect::atom(cx, key)?;
+        emit(cx, included.clone(), value)?;
+    }
+    Ok(())
 }
 
 /// The witnesses of a disjunct, each of which must assign a variable.
 ///
+/// Pure Boolean choices can be evaluated once or enumerated as several
+/// witnesses depending on binding order and operator level, so only
+/// alternatives that bind a state variable are admitted.
+///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice K4 lands.
+/// The refusal `choice without assignment in action guard`, the walk's
+/// refusals, or `emit`'s error.
 pub fn action_alternatives(
     cx: &mut Cx<'_>,
     call: &Call<'_>,
     emit: &mut EmitBranch<'_>,
 ) -> Result<(), Error> {
-    let _ = (cx, call, emit);
-    Err(Error::not_ported(AREA))
+    let before = call.assigned.len();
+    let plain = Call {
+        action_conjunct: false,
+        ..call.clone()
+    };
+    dialect::branches(cx, &plain, &mut |cx, active, values| {
+        require(
+            values.len() > before,
+            "choice without assignment in action guard",
+        )?;
+        emit(cx, active, values)
+    })
 }
