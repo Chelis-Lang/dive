@@ -284,7 +284,7 @@ impl Store {
                 let start = self.bump.fetch_add(BLOCK, Relaxed);
                 if ix(start) + ix(BLOCK) > self.capacity {
                     self.bump.fetch_sub(BLOCK, Relaxed);
-                    return Err(Abort::Budget);
+                    return Err(Abort::Crowded);
                 }
                 self.node_in_new_segment(start);
                 st.block_next = start;
@@ -299,6 +299,49 @@ impl Store {
         let index = st.block_next;
         st.block_next += 1;
         Ok(index)
+    }
+
+    /// Take back every slot the interpreter `st` has claimed and not used,
+    /// as chains that any interpreter can claim. An interpreter that is not
+    /// running holds no room that another one needs.
+    fn release(&self, st: &mut Local) {
+        let mut chains = Vec::new();
+        let (mut head, mut length) = (0, 0);
+        let mut give = |index: u32| {
+            self.node(index).next.store(head, Relaxed);
+            head = index;
+            length += 1;
+            if length == BLOCK {
+                chains.push(head);
+                (head, length) = (0, 0);
+            }
+        };
+        if st.returned != 0 {
+            give(st.returned);
+        }
+        let mut index = st.free;
+        while index != 0 {
+            let next = self.node(index).next.load(Relaxed);
+            give(index);
+            index = next;
+        }
+        for index in (st.block_next..st.block_end).rev() {
+            give(index);
+        }
+        if head != 0 {
+            chains.push(head);
+        }
+        st.forget_slots();
+        if !chains.is_empty() {
+            self.free_chains().extend(chains);
+        }
+    }
+
+    /// Room for `threads` interpreters to hold a claimed block each on top
+    /// of the budget, so that the arena never runs out before the budget.
+    fn make_blocks_for(&mut self, threads: usize) {
+        let slots = (self.budget + (threads + 64) * ix(BLOCK)).min(MAX_NODES);
+        self.capacity = self.capacity.max(slots.div_ceil(SEGMENT) * SEGMENT);
     }
 
     fn free_chains(&self) -> std::sync::MutexGuard<'_, Vec<u32>> {
@@ -749,6 +792,9 @@ struct CacheEntry {
 #[derive(Clone, Copy, Debug)]
 enum Abort {
     Budget,
+    /// The arena has no unclaimed block left although the node count is
+    /// within the budget: a collection makes room.
+    Crowded,
     Cancelled,
     /// A rename by relabelling met a variable out of order.
     Unordered,
@@ -1940,6 +1986,8 @@ impl Engine<Alone> {
         self.make_room();
         let gc_trigger = self.gc_trigger;
         let home = &mut self.run.home;
+        home.store.make_blocks_for(rounds.len());
+        home.store.release(&mut self.run.st);
         *home.store.pause.get_mut() = false;
         let store = &home.store;
         let slice = home.cache.len() / rounds.len().max(1);
@@ -2143,6 +2191,7 @@ impl Run<Shared<'_>> {
                 None => Ok(union),
             });
         self.home.report(&mut self.st);
+        self.home.store.release(&mut self.st);
         match outcome {
             Ok(union) => Worked {
                 union,
@@ -2242,11 +2291,12 @@ macro_rules! operate {
                 let $run = &mut engine.run;
                 $body
             });
-            if matches!(outcome, Err(Abort::Budget)) && !retried {
+            if matches!(outcome, Err(Abort::Budget | Abort::Crowded)) && !retried {
                 retried = true;
                 let before = manager.engine.in_use();
                 manager.engine.collect(&manager.roots);
-                if manager.engine.in_use() < before {
+                // A collection always makes room in a crowded arena.
+                if manager.engine.in_use() < before || matches!(outcome, Err(Abort::Crowded)) {
                     continue;
                 }
             }
@@ -2405,7 +2455,7 @@ impl NativeManager {
 
     fn error(&self, abort: Abort) -> BddError {
         match abort {
-            Abort::Budget => BddError::NodeBudgetExceeded {
+            Abort::Budget | Abort::Crowded => BddError::NodeBudgetExceeded {
                 budget: self.engine.budget(),
             },
             Abort::Cancelled => BddError::Cancelled,
@@ -2583,7 +2633,7 @@ impl NativeManager {
                         unions[thread + stride] = self.constant(false);
                     }
                     None => {}
-                    Some(Abort::Budget) => stopped = true,
+                    Some(Abort::Budget | Abort::Crowded) => stopped = true,
                     Some(abort) => return Err(self.error(abort)),
                 }
             }
@@ -2673,12 +2723,18 @@ impl NativeManager {
                 failure = failure.or(worked.abort);
             }
             match failure {
-                None => {}
-                Some(Abort::Budget) => {
-                    self.engine.collect(&self.roots);
+                None | Some(Abort::Budget | Abort::Crowded) => {
+                    if failure.is_some() {
+                        self.engine.collect(&self.roots);
+                    }
                     if !progressed {
-                        // The threads' garbage does not fit together: this
-                        // thread alone collects between two operations.
+                        // A round that finishes no action must not be
+                        // followed by another like it. Either the threads'
+                        // garbage does not fit together, or the manager is
+                        // so full that every thread stopped for a collection
+                        // before its first action. This thread alone
+                        // collects between two operations: it finishes the
+                        // image or reports the budget.
                         let mut rest = Union::default();
                         for (action, _) in actions.iter().zip(&done).filter(|(_, done)| !**done) {
                             let image = self.image_here(states, std::slice::from_ref(action))?;
@@ -3015,6 +3071,7 @@ mod tests {
                         barrier.wait();
                         let made = layers(&mut run, thread);
                         run.home.report(&mut run.st);
+                        store.release(&mut run.st);
                         made
                     })
                 })

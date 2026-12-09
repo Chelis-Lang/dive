@@ -521,6 +521,83 @@ fn image_budget<M: BddManager>() {
     }
 }
 
+/// An image on several threads ends at every node budget, the smallest
+/// included, when the manager is as full as the budget allows.
+fn image_ends_when_full<M: BddManager>() -> Result<(), BddError> {
+    for budget in [0usize, 1, 2, 3, 7, 8, 9, 15, 16, 17, 64] {
+        for threads in [1, 2, 5] {
+            let mut m: M = numbered(64, Config::default().with_node_budget(budget));
+            let held = (0..budget)
+                .map(|index| m.var(var(index)))
+                .collect::<Result<Vec<_>, _>>()?;
+            assert_eq!(m.stats().nodes, budget);
+            let states = held.first().cloned().unwrap_or_else(|| m.constant(true));
+            let step = || ImageAction {
+                guard: m.constant(true),
+                parts: Vec::new(),
+            };
+            let actions = [step(), step(), step()];
+            assert_eq!(
+                m.image(&states, &actions, threads)?,
+                states,
+                "budget {budget}, {threads} threads"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// What an operation after an image does within the node budget does not
+/// depend on how many threads the image ran on: threads leave no claim on
+/// the manager's room behind.
+fn image_threads_leave_no_claim<M: BddManager>() -> Result<(), BddError> {
+    const VARS: usize = 128;
+    let mut held_nodes = Vec::new();
+    for threads in [1, 8, VARS - 1] {
+        let mut m: M = numbered(VARS, Config::default().with_node_budget(6_000));
+        let vars = (0..VARS)
+            .map(|index| m.var(var(index)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let last = &vars[VARS - 1];
+        let actions: Vec<ImageAction<M::Bdd>> = vars[..VARS - 1]
+            .iter()
+            .map(|guard| ImageAction {
+                guard: guard.clone(),
+                parts: Vec::new(),
+            })
+            .collect();
+        let image = m.image(last, &actions, threads)?;
+        // Hold what the image made: every conjunction and a tree of unions.
+        let mut held = Vec::new();
+        for guard in &vars[..VARS - 1] {
+            held.push(m.and(last, guard)?);
+        }
+        let mut layer = held.clone();
+        while layer.len() > 1 {
+            let mut next = Vec::new();
+            for pair in layer.chunks(2) {
+                next.push(match pair {
+                    [a, b] => m.or(a, b)?,
+                    _ => pair[0].clone(),
+                });
+            }
+            held.extend(next.iter().cloned());
+            layer = next;
+        }
+        assert_eq!(layer[0], image);
+        // New nodes, all kept, far below the budget.
+        for i in 0..60 {
+            for j in i + 1..60 {
+                held.push(m.and(&vars[i], &vars[j])?);
+            }
+        }
+        held_nodes.push(m.stats().nodes);
+    }
+    assert!(held_nodes.windows(2).all(|pair| pair[0] == pair[1]));
+    assert!(held_nodes[0] < 3_000);
+    Ok(())
+}
+
 /// A memory estimate plans the collection threshold and the cache; explicit
 /// settings win, and results do not depend on either.
 fn memory_estimate<M: BddManager>() -> Result<(), BddError> {
@@ -599,6 +676,16 @@ macro_rules! backend_tests {
             #[test]
             fn image_threads_share_the_node_budget() {
                 image_budget::<$manager>();
+            }
+
+            #[test]
+            fn images_end_when_the_manager_is_full() {
+                assert_eq!(image_ends_when_full::<$manager>(), Ok(()));
+            }
+
+            #[test]
+            fn image_threads_leave_no_claim_behind() {
+                assert_eq!(image_threads_leave_no_claim::<$manager>(), Ok(()));
             }
 
             #[test]
