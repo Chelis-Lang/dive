@@ -13,6 +13,7 @@ scripts/symbolic/differential/
   probe.py        the Python engine's emitter
   compare.py      run, diff, selftest, list
   rowdiff.py      the checker rows of both engines, compared
+  digest.py       frozen digests of the oracle's streams (crates/dive-symbolic/tests/probes.rs)
   volatile.toml   fields that are never compared
   corpus/*.toml   corpus entries, one file per slice
   gates/*.toml    stage order, required agreement and planted mutations, one file per slice
@@ -392,6 +393,50 @@ adds the gate line the report prints.
 
 `--slice NAME` runs only the entries that slice's gates name; every gate file
 still applies to them.
+
+### Declared differences
+
+A divergence the port keeps on purpose, such as an answer where Python
+refuses by accident of its runtime, is declared by a `[[probe]]` table of
+`normalize/<slice>.toml`:
+
+```toml
+[[probe]]
+id = "long-numeral"
+entries = ["literal-kinds"]          # exact corpus entry ids, no patterns
+stage = "assume"                     # the stage (or `at`) of the diverging event
+field = "value"                      # the exact first differing field; required with entries
+python = "refusal at assume: int() refuses a literal over 4300 digits"
+rust = "the literal's exact value"
+```
+
+The text is `reason`, or `python` and `rust`. In `port` mode a divergence
+that a declaration names by exact entry id, stage and first differing field
+is reported as `DECLARED`
+with the declaration's id, the event and both values; it is never counted as
+agreement. Like `unported`, it ends the port's agreement, so the entry's gate
+is held exactly to the events before it and the run passes when the gate
+stops there. A declaration without `entries` documents a difference that no
+corpus entry shows (a Rust test grades it instead) and matches nothing on the
+ladder. The `[[rule]]` tables of the same files are `rowdiff.py`'s; any other
+table is a harness failure.
+
+## Frozen digests
+
+When a slice merges it freezes what it made the Rust engine reproduce:
+
+```sh
+scripts/symbolic/differential/digest.py write --slice K1
+```
+
+runs both probes on every entry `gates/K1.toml` names and writes
+`crates/dive-symbolic/tests/fixtures/probes/K1.json`: for each entry, the
+digests of the oracle's stream through that slice's own gate, one per group
+of events, after checking that the Rust stream has the same ones. The file is
+regenerated, never edited. `crates/dive-symbolic/tests/probes.rs` recomputes
+the digests of the Rust probe's stream without Python and names the first
+group that differs; `digest.py`'s docstring defines the digest and gives the
+commands.
 
 ## Checker rows
 
