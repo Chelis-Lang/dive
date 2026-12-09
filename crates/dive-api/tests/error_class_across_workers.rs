@@ -213,7 +213,7 @@ fn a_next_error_is_neither_reported_nor_valid_when_a_property_predicate_fails_on
         std::fs::write(
             &file,
             format!(
-                "---- MODULE InitAtom ----\nEXTENDS Naturals\nVARIABLE x\nInit == x = 0\nNext == x' = 1 \\div x\nSpec == Init /\\ [][Next]_x\nLive == {live}\n====\n"
+                "---- MODULE InitAtom ----\nEXTENDS Naturals\nVARIABLE x\nInit == x = 0\nNext == x' = 1 \\div x\nSpec == Init /\\ [][Next]_x\nFairDef == WF_x(Next)\nLive == {live}\n====\n"
             ),
         )
         .expect("source");
@@ -231,6 +231,7 @@ fn a_next_error_is_neither_reported_nor_valid_when_a_property_predicate_fails_on
             "TRUE ~> ((1 \\div x) = 1)",
             "[](WF_x(Next))",
             "[](WF_<<1 \\div x>>(Next))",
+            "[](FairDef)",
         ] {
             write(live);
             let one = same_at(&file, tlc, &WIDTHS);
@@ -252,10 +253,6 @@ fn a_next_error_is_neither_reported_nor_valid_when_a_property_predicate_fails_on
             "[]<>(7)",
             "<>((x = 5) => (1 \\div 0 = 1))",
             "<>(IF x = 5 THEN 1 \\div 0 = 1 ELSE FALSE)",
-            "([]<>(x + 1)) <=> <>(x = 5)",
-            "<><<Next>>_x",
-            "[](SF_x(Next))",
-            "[](WF_x(Next) \\/ <>(x = 5))",
         ] {
             write(live);
             let one = same_at(&file, tlc, &WIDTHS);
@@ -263,6 +260,33 @@ fn a_next_error_is_neither_reported_nor_valid_when_a_property_predicate_fails_on
             // The same word is not valid for this property either.
             let result = validation(&file, tlc, &word);
             assert!(result.starts_with("unsupported"), "{live}: {result}");
+        }
+        // TLC rejects these at startup (2213, 2214), as --compat=tlc reports;
+        // the default profile checks `<=>` and `<><<A>>_v` with their TLA+
+        // meaning (D-048) and refuses the others. Under --compat=tlc a word
+        // claiming the Next error is never valid.
+        for (live, code, canonical) in [
+            ("([]<>(x + 1)) <=> <>(x = 5)", 2213, true),
+            ("WF_x(Next) <=> <>(x = 5)", 2213, true),
+            ("<><<Next>>_x", 2214, true),
+            ("[](SF_x(Next))", 2214, false),
+            ("[](WF_x(Next) \\/ <>(x = 5))", 2214, false),
+        ] {
+            write(live);
+            let one = same_at(&file, tlc, &WIDTHS);
+            let result = validation(&file, tlc, &word);
+            if tlc {
+                assert_eq!(one["verdict"], "model-error", "{live}: {one}");
+                assert_eq!(one["tlc"]["code"], code, "{live}");
+                assert_eq!(one["exit_code"], 255, "{live}");
+                assert!(result.starts_with("unsupported"), "{live}: {result}");
+            } else if canonical {
+                assert_eq!(one["tlc"]["code"], 2179, "{live}: {one}");
+                assert_eq!(validation(&file, tlc, &one["trace"]), "valid", "{live}");
+            } else {
+                assert_refusal(&one, &file);
+                assert!(result.starts_with("unsupported"), "{live}: {result}");
+            }
         }
     }
     std::fs::remove_dir_all(scratch).expect("remove temporary source inputs");
@@ -509,7 +533,12 @@ fn a_next_error_on_a_later_initial_state_is_refused_and_never_valid() {
             assert_eq!(validation(&file, tlc, &honest["trace"]), "valid");
             write(init, next, fair, live);
             let one = same_at(&file, tlc, &WIDTHS);
-            assert_refusal(&one, &file);
+            if tlc && live.starts_with("<><<") {
+                // TLC rejects `<><<A>>_v` at startup (2214).
+                assert_eq!(one["tlc"]["code"], 2214, "{live}: {one}");
+            } else {
+                assert_refusal(&one, &file);
+            }
             let result = validation(&file, tlc, &honest["trace"]);
             assert!(result.starts_with("unsupported"), "{live}: {result}");
         }

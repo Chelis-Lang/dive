@@ -157,8 +157,9 @@ fn evaluated(result: Result<Value, EvalError>) -> Result<Option<Value>, EvalErro
 /// Whether `expression` has none of the shapes TLC rejects while it builds
 /// the liveness checker, before any state exists: a constant-level operand of
 /// a temporal operator or Boolean connective that fails or is not a Boolean,
-/// and `<=>` between temporal formulas. Fairness is not entered. This is not
-/// the whole of TLC's start-up check.
+/// and, under `--compat=tlc`, `<=>` between temporal formulas (the default
+/// profile checks it with its TLA+ meaning, D-048). Fairness is not entered.
+/// This is not the whole of TLC's start-up check.
 fn startup_admits(
     model: &Model,
     scope: &dive_eval::Scope,
@@ -188,9 +189,10 @@ fn startup_admits(
             vec![body]
         }
         dive_ir::Expr::Equiv(left, right) => {
-            if [left, right]
-                .iter()
-                .any(|side| model.ir.node(**side).level == dive_ir::Level::Temporal)
+            if model.evaluator.options().is_tlc()
+                && [left, right]
+                    .iter()
+                    .any(|side| model.ir.node(**side).level == dive_ir::Level::Temporal)
             {
                 return Ok(false);
             }
@@ -237,8 +239,8 @@ fn plain_body(
 
 /// Whether every state-level part of the temporal formula `expression`
 /// evaluates to a Boolean on `state`; TLC stops on any other value too.
-/// An unrecognised temporal shape is not total, and neither is an action
-/// outside the forms below: TLC rejects it.
+/// An unrecognised temporal shape is not total, and under `--compat=tlc`
+/// neither is an action outside the forms below: TLC rejects it.
 ///
 /// `outer` holds while only definitions and Boolean connectives enclose
 /// `expression`. There TLC splits `[]<>p` and `<>[]p` with a non-temporal `p`
@@ -275,7 +277,9 @@ fn state_parts_total(
                 Err(error) => Err(error),
             };
         }
-        dive_ir::Level::Action => return Ok(false),
+        // TLC rejects such an action at startup (2214); the default profile
+        // checks it with its TLA+ meaning, after Next (D-048).
+        dive_ir::Level::Action => return Ok(!model.evaluator.options().is_tlc()),
         dive_ir::Level::Temporal => {}
     }
     let expr = model.ir.expr(expression);
@@ -293,10 +297,10 @@ fn state_parts_total(
     }
     if outer
         && let dive_ir::Expr::Always(inner) = expr
-        && matches!(
+        && (matches!(
             model.ir.expr(*inner),
             dive_ir::Expr::Always(_) | dive_ir::Expr::Wf { .. }
-        )
+        ) || weak_fairness_definition(model, *inner))
     {
         return state_parts_total(model, scope, *inner, state, outer, fuel);
     }
@@ -343,6 +347,22 @@ fn state_parts_total(
         }
     }
     Ok(true)
+}
+
+/// Whether `expression` names a definition, without arguments, whose body is
+/// a `WF`.
+fn weak_fairness_definition(model: &Model, expression: dive_ir::ExprId) -> bool {
+    let expr = model.ir.expr(expression);
+    let (dive_ir::Expr::Def(definition)
+    | dive_ir::Expr::Apply {
+        callee: dive_ir::OpRef::Def(definition),
+        ..
+    }) = expr
+    else {
+        return false;
+    };
+    plain_body(model, *definition, expr)
+        .is_some_and(|body| matches!(model.ir.expr(body), dive_ir::Expr::Wf { .. }))
 }
 
 /// Whether `from ~> to` with a constant `from` needs no evaluation before

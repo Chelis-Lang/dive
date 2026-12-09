@@ -299,8 +299,8 @@ count, in both profiles:
     them after `Next`;
   - `Next` fails on a later Init state. TLC finishes the earlier ones first,
     and any temporal error on their rows is the one it reports;
-  - the property has a shape TLC rejects at startup, such as `<=>` between
-    temporal formulas or `<>` of an action.
+  - a constant part of the property fails or is not a Boolean: TLC rejects
+    the property at startup.
 - TLC GENERAL (1000), exit 255, when the first source after exactly one Init
   state has only itself as successor. This covers a `Next` failure before any
   successor, a self successor followed by a fairness error, and a self

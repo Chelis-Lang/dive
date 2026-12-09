@@ -119,8 +119,10 @@ named refusal when it fails. The test has these parts:
   `[]<>p`, and `FALSE ~> p` holds.
 - Shapes TLC rejects before it computes a state fail it: a constant-level
   operand of a temporal operator or Boolean connective that fails or is not a
-  Boolean, `<=>` between temporal formulas, and an action outside `[]<>A`,
-  `<>[]A` and fairness.
+  Boolean, and, under `--compat=tlc`, `<=>` between temporal formulas and an
+  action outside `[]<>A`, `<>[]A` and fairness. The checker reports TLC's 2213
+  or 2214 for those before it gets here; the default profile checks them with
+  their TLA+ meaning (D-048).
 
 Interruption, resource and internal failures carry typed progress and no Valid
 certificate, holding result or fabricated completion. Validation proves the
