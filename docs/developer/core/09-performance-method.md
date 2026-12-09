@@ -31,6 +31,11 @@ counter cannot see lock contention, atomics or cache misses: #495, the largest
   `/home/bench/out`. Fetch them with `scripts/aws/ssm.sh` in gzip+base64
   chunks (SSM truncates output at about 24 KB), keep only a compact JSON
   summary, and terminate the node.
+- The bench node terminates itself: `DIVE_BENCH_HOURS` (default 24) after
+  boot, and when the run ends, `DIVE_BENCH_LINGER_MINUTES` later. The linger
+  is 60 minutes, the window for fetching results, or none after a successful
+  upload of `out/` to a presigned PUT URL in `DIVE_BENCH_UPLOAD_URL`. See the
+  script header.
 
 **Linux gate node.** `scripts/aws/gate-node.sh` starts a c7i.16xlarge that
 runs `cargo xtask gate --fast|--full` for pushed revisions, one at a time in
