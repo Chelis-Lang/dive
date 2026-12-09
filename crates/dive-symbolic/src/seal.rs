@@ -22,7 +22,7 @@
 //!
 //! Ported from `scripts/symbolic/obligation_receipt.py` and
 //! `verified_obligations.py`. The content identities are
-//! [`Identities`](crate::count::Identities).
+//! [`Identities`].
 
 use std::collections::{BTreeSet, HashSet};
 use std::fmt::{self, Write as _};
