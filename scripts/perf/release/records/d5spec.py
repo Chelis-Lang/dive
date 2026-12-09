@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """D5 spec for mkrecord.py from drecords d5a/d5b output and the raw rows.
 
-d5spec.py <a.jsonl> <b.jsonl> <golden-dir> <raw-sha256> <out-spec.json>
+DIVE_CAMPAIGN=<version|file> d5spec.py <a.jsonl> <b.jsonl> <golden-dir> <raw-sha256> <out-spec.json>
 """
 import json
+import statistics
 import subprocess
 import sys
+
+import campaign
+
+c = campaign.load()
 
 A, Bp, G, RAWSHA, OUT = sys.argv[1:6]
 T = __file__.rsplit("/", 1)[0]
@@ -28,14 +33,21 @@ sim["specifications/lamport_mutex/MCLamportMutex.cfg"].update({
     "note": "Every successor of the trace's last state is pruned by the state constraint, which dive reports as a "
             "deadlock (docs/user/simulation.md). The run stops after one trace, so it is not a throughput figure."})
 bos = sim["specifications/bosco/bosco.cfg"]
-el = sorted(r["stopped"]["elapsed_ms"] for r in bos["reps"])[1]
-bos.update({
-    "result": "stopped at the 16 GiB memory budget in every repetition", "traces_started": 9901,
-    "generated": 2049127, "stopped_elapsed_ms": el,
-    "traces_per_second": round(9901 / (el / 1000), 2), "states_per_second": round(2049127 / (el / 1000), 0),
-    "note": "Rates use stopped.elapsed_ms (the budget clock). The budget observed 17.18 GB at the stop, but peak RSS "
-            "from time -v is 30.9 GB, about 1.8x the --max-memory limit, and the process exits about 17 s after the "
-            "stop. Tracked in the D5 perf issue."})
+# What the bosco runs did this campaign, read from the raw rows before the record is built: the result, the traces
+# started and generated (identical in every repetition), and which clock the rates use.
+b5 = c.get("d5.bosco")
+traces, generated = b5["traces_started"], b5["generated"]
+if b5["rates"] == "stopped_elapsed":
+    ms = sorted(r["stopped"]["elapsed_ms"] for r in bos["reps"])[1]
+    clock = {"stopped_elapsed_ms": ms}
+elif b5["rates"] == "wall_median":
+    ms = statistics.median(r["wall_ms"] for r in bos["reps"])
+    clock = {"wall_ms_median": ms}
+else:
+    sys.exit(f"d5.bosco.rates: expected stopped_elapsed or wall_median, got {b5['rates']}")
+bos.update({"result": b5["result"], "traces_started": traces, "generated": generated, **clock,
+            "traces_per_second": round(traces / (ms / 1000), 2), "states_per_second": round(generated / (ms / 1000), 0),
+            "note": b5["note"]})
 lens = {"specifications/DieHard/DieHard.cfg": 7, "specifications/SlidingPuzzles/SlidingPuzzles.cfg": 117,
         "specifications/SpecifyingSystems/RealTime/MCRealTimeHourClock.cfg": 2, "specifications/bosco/bosco.cfg": 101}
 val = {}
@@ -53,13 +65,8 @@ spec = {
         "validation": "dive validate-trace <module.tla> --config <model.cfg> --trace trace.json --seed 0 --fp 0 --output json "
                       "(10 each); --sample for 100 bosco simulation traces (simulate --traces 100 --depth 100 --seed 0)"},
     "timing": "perf_counter around subprocess.run; check, simulate and validate-trace under GNU /usr/bin/time -v for peak RSS",
-    "raw": {"location": "dive evidence archive bucket (us-east-1), prefix release-perf/2026-11-18/small-node-raw.tar.gz",
-            "sha256": RAWSHA},
-    "deviations": [
-        "The 100 --sample traces come from bosco's simulation, not MCLamportMutex's: MCLamportMutex simulation stops at "
-        "its first trace with a reported deadlock, so it yields one trace.",
-        "Release binary built on one bench node and copied to the others, because independent builds of the same "
-        "source were not byte-identical; dive_binary_sha256 names the copied binary."],
+    "raw": {"location": c.raw_location("small-node-raw.tar.gz"), "sha256": RAWSHA},
+    "deviations": c.text("d5.deviations"),
     "rows": {"startup": startup, "simulation": sim, "trace_validation": val},
 }
 json.dump(spec, open(OUT, "w"), indent=1)

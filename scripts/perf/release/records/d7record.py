@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """D7 Mac spot-check record from a local dive-bench runs.jsonl and startup.json.
 
-d7record.py <runs.jsonl> <startup.json> <sha.txt> <raw-sha256> <out.json>
+DIVE_CAMPAIGN=<version|file> d7record.py <runs.jsonl> <startup.json> <sha.txt> <raw-sha256> <out.json>
 """
 import json
 import statistics
 import sys
+
+import campaign
+
+c = campaign.load()
 
 runs_p, start_p, sha_p, raw_sha, out = sys.argv[1:6]
 rows = [json.loads(l) for l in open(runs_p)]
@@ -35,34 +39,22 @@ p0 = rows[0]["provenance"]
 rec = {
     "measurement": "D7", "informational": True,
     "plan": "docs/developer/release-performance-plan.md#d7-macos-arm64-spot-check",
-    "date": "2026-11-18",
-    "source": "08a14fbac83ff71a3247623fb10bf0584bc83be5",
+    "date": c.get("d7.date"),
+    "source": c.get("d7.source"),
     "dive_binary_sha256": shas["target/release/dive"],
     "dive_bench_sha256": shas["target/release/dive-bench"],
     "oracle": p0["oracle"]["id"], "corpus": "examples@" + p0["corpus_commit"],
-    "host": {"machine": "MacBook Air (Mac15,13), owner's shared laptop", "chip": "Apple M3, 8 cores (4 performance, 4 efficiency)",
-             "memory": "24 GB", "os": "macOS 26.5 (25F71), arm64", "java": p0["oracle_runtime"]["java"]["version_line"],
-             "quiet": False, "binding": "none (macOS has no NUMA binding); one measured process at a time",
+    # The campaign's Mac host facts, with the run's JRE after "os" as in earlier records.
+    "host": {**{k: v for k, v in c.get("d7.host").items() if k in ("machine", "chip", "memory", "os")},
+             "java": p0["oracle_runtime"]["java"]["version_line"],
+             **{k: v for k, v in c.get("d7.host").items() if k not in ("machine", "chip", "memory", "os")},
              "load_average_1m_range": [min(float(l.strip('{} ').split()[0]) for l in loads),
                                        max(float(l.strip('{} ').split()[0]) for l in loads)]},
-    "command": {
-        "benchmark_set": "dive-bench --dive-bin target/release/dive --dive-revision 08a14fbac83ff71a3247623fb10bf0584bc83be5 "
-                         "--profile default --workers 1,4 --reps 3 --tlc --xmx 3g --timeout 300 --filter MCDisruptor_MPMC "
-                         "--filter SimpleRegular --filter MCbtree --filter MCBakery --filter MCLamportMutex "
-                         "--filter CoffeeCan1000BeansSafety (crates/dive-bench/benchmarks.toml), under env -i",
-        "startup": "50 fresh runs each of dive --version, dive parse docs/user/examples/Counter.tla and dive check "
-                   "docs/user/examples/Counter.tla --config docs/user/examples/Counter.cfg --workers 1 --seed 0 --fp 0 "
-                   "--output json, timed with perf_counter around subprocess.run",
-        "build": "cargo build --release --locked -p dive-cli --bins and -p dive-bench, CARGO_BUILD_JOBS=4, no RUSTFLAGS"},
+    "command": {"benchmark_set": c.text("d7.benchmark_set", source=c.get("d7.source")),
+                "startup": c.get("d7.startup"), "build": c.get("d7.build")},
     "benchmark_set_sha256": p0["benchmark_set_sha256"],
-    "raw": {"location": "dive evidence archive bucket (us-east-1), prefix release-perf/2026-11-18/mac-local-raw.tar.gz",
-            "sha256": raw_sha},
-    "deviations": [
-        "AWS mac capacity was unavailable, so D7 ran on the owner's laptop instead of the Sail mac-m4.metal host; the laptop "
-        "was in use by other work (see load averages), so timings are indicative only.",
-        "A reduced selection by owner direction: six of the ten benchmark-set models at 1 and 4 workers (the laptop has 4 "
-        "performance cores), default profile only, three repetitions.",
-        "Peak RSS from /usr/bin/time -l (macOS)."],
+    "raw": {"location": c.raw_location(c.get("d7.raw_archive")), "sha256": raw_sha},
+    "deviations": c.text("d7.deviations"),
     "summary": {"models": len(models), "all_correct": all(v["all_correct"] for m in models.values() for k, v in m.items() if isinstance(v, dict)),
                 "geomean_dive_over_tlc_w1": geo(ratios[1]), "geomean_dive_over_tlc_w4": geo(ratios[4]),
                 "max_dive_over_tlc_w1": max(ratios[1]), "max_dive_over_tlc_w4": max(ratios[4])},

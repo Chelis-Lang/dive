@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Print Markdown tables from the release records (for the results doc).
 
-mktables.py <records-dir> <source8>
+DIVE_CAMPAIGN=<version|file> mktables.py <records-dir> <source8>
 """
 import json
 import os
 import sys
 
+import campaign
+
 R, S8 = sys.argv[1:3]
-DATE = "2026-11-18"
+DATE = campaign.load().get("date")
 
 
 def load(name):

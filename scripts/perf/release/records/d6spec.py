@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""D6 spec for mkrecord.py.  d6spec.py <rows.jsonl> <raw-sha256> <out-spec.json>"""
+"""D6 spec for mkrecord.py.  DIVE_CAMPAIGN=<version|file> d6spec.py <rows.jsonl> <raw-sha256> <out-spec.json>"""
 import json
 import statistics
 import sys
+
+import campaign
+
+c = campaign.load()
 
 rows_p, raw, out = sys.argv[1:4]
 rows = [json.loads(l) for l in open(rows_p)]
@@ -83,10 +87,8 @@ spec = {
                     "and the computed latency is negative. wall_minus_limit_ms, which includes load, is the upper bound "
                     "for that model.",
     "not_measured": ["Time from the last progress report to exit: the runs used --output json without progress output."],
-    "raw": {"location": "dive evidence archive bucket (us-east-1), prefix release-perf/2026-11-18/small-node-raw.tar.gz",
-            "sha256": raw},
-    "deviations": ["Release binary built on one bench node and copied to the others (independent builds were not "
-                   "byte-identical); dive_binary_sha256 names the copied binary."],
+    "raw": {"location": c.raw_location("small-node-raw.tar.gz"), "sha256": raw},
+    "deviations": c.text("d6.deviations"),
     "rows": {"time_budget": summarise(time_rows), "state_depth_ceilings": summarise(ceil_rows),
              "temporal_ceilings": summarise(temp_rows)},
 }

@@ -4,8 +4,8 @@ The scripts that produced the 0.1.0 release performance records in
 `conformance/reports/perf/` (D1 to D7 and S7; the data set is described in
 `conformance/reports/perf/README.md`). They are kept so that the next release
 can repeat the campaign and compare. They are working tools, not a product:
-they are accurate to what ran, runnable in principle, and still carry some
-0.1.0 constants (listed below). Nothing here runs in CI.
+they are accurate to what ran and take each campaign's constants from a
+campaign file (below). Nothing here runs in CI.
 
 The method is `docs/developer/release-performance-plan.md`; the R2 procedure
 is `docs/developer/performance.md#r2-measurement-procedure`. Read both first.
@@ -161,7 +161,8 @@ outside the repository. Terminate every node when its data is archived.
 ### 7. Build the records
 
 From a dive checkout, with the pulled files in a scratch directory and the
-golden directory `conformance/golden/tlc-2026.10.06.014338/examples`:
+golden directory `conformance/golden/tlc-2026.10.06.014338/examples`, and
+`DIVE_CAMPAIGN` set (see "Campaign files"):
 
 | Record | Commands |
 |---|---|
@@ -179,11 +180,60 @@ of the results page (its D4 branch predates the D4 record's shape; use
 `runs.jsonl` and `records/closure.py` prints a module's closure, both for
 inspection.
 
-**0.1.0 constants to edit for the next campaign:** `mkrecord.py` (date,
-source, binary digest, oracle, corpus, the host block), `d2spec.py`,
-`d4spec.py` and `d7record.py` (revision in the command strings, `dive-bench`
-digest, D1's SlushLarge time), `d5spec.py` (the bosco and trace figures quoted
-in notes), `d4record.py` (the #1020 refusal text) and `mktables.py` (date).
+### Campaign files
+
+The builders take a campaign's constants from `campaign-<version>.toml`, named
+by `DIVE_CAMPAIGN` (`0.3`, or a path): the date, source, binary and
+`dive-bench` digests, oracle and corpus, the host block, the archive prefix,
+the command strings, D1's SlushLarge time, the D4 refusals, the bosco figures
+and each measurement's deviations. `campaign-0.1.toml` and `campaign-0.2.toml`
+hold the values of the committed 2026-11-18 and 2026-11-27 records, so either
+campaign rebuilds from its archives. `campaign-0.3.toml` has the pins filled
+and the rest empty; a builder that reads an empty value stops and names it.
+Fill each value as the campaign learns it.
+
+## Gate Y2: the symbolic scale ladder
+
+`y2-manifest.json` lists each headline scale result of
+`docs/developer/large-models.md` that the Python worker produced: its command,
+the inputs it derives from the pinned sources (each checked against a recorded
+SHA-256), the expected distinct, generated and depth (or proof result) taken
+from the committed record it names, the recorded Python figure and a timeout of
+about twice that figure. A run whose counts differ is a soundness failure, never
+a slower number. `tier` is `long` for rows whose Python run took 20 minutes or
+more.
+
+From a dive checkout on the node (release `dive`, plus for the Python engine the
+worker that `scripts/symbolic/package-worker.sh` puts in `libexec/dive-symbolic`
+beside it):
+
+```sh
+scripts/perf/release/node/y2-chain.sh --engine python ~/m/y2-python          # short tier, one thread
+scripts/perf/release/node/y2-chain.sh --engine rust --tier all ~/m/y2-rust   # 1, 4 and 8 threads
+DIVE_CAMPAIGN=0.3 scripts/perf/release/records/y2record.py \
+  --out conformance/reports/perf/<date>-y2-<engine>-<source8>.json ~/m/y2-<engine>
+scripts/perf/release/records/gains.py y2 <rust-record> --python <python-record>
+```
+
+`--engine rust` sets `DIVE_SYMBOLIC_ENGINE=rust` and refuses to start while a
+Python worker sits beside `dive`. `--only ID,...` selects rows, `--threads`
+overrides the thread counts and `--wait FILE` starts after another chain. The
+AsyncRaft rows need `Y2_Z3_PYTHON` (a Python with `z3-solver==5.4.1.0`); the
+EmergencyCall, I3DP and Scimitar sources are cloned at their pinned commits on
+first use. `node/y2run.py` documents the statuses and the rest of the
+environment. `y2record.py` writes the record even when a run failed, and exits 1
+unless every run is ok or skipped.
+
+`records/gains.py` renders the ledger tables of
+`docs/developer/release-0.3-gains.md` from records: `replay` for the dive-bdd
+against CUDD replay record, `y2` for the ladder. It prints to stdout; `--write
+LEDGER` replaces the table between `<!-- gains:replay -->` (or `gains:y2`) and
+its closing marker, on a branch for a reviewed PR. It refuses records with a
+count mismatch.
+
+`python3 scripts/test-perf-release.py` checks the campaign files against the
+committed records, every manifest count against its record and the independent
+KVS and TCommit formulas, and the failure paths of the runner and builders.
 
 ## Sail (S1 to S7)
 

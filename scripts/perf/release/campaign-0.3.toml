@@ -1,0 +1,104 @@
+# The 0.3.0 release campaign. Fill each empty value as the campaign learns it:
+# the record builders stop on an empty value they need, naming it, instead of
+# writing a record with a blank field. Oracle and corpus pins are frozen until
+# 0.3.0 ships (the cached TLC timings depend on them).
+
+date = ""
+source = ""
+dive_binary_sha256 = ""
+oracle = "tlc-2026.10.06.014338"
+corpus = "examples@6a7b26a31c1a6aeec789b455e9bbfa3b3ad2728f"
+
+[host]
+instance = "c7i.metal-24xl, us-east-1"
+cpu = "Intel Xeon Platinum 8488C"
+smt = "off"
+turbo = "off"
+frequency_khz = 2400000
+governor = "performance"
+numa_nodes = 1
+cpus = 48
+binding = "numactl --cpunodebind=0 --membind=0 (all 48 CPUs of the single NUMA node)"
+storage = "gp3, 16000 IOPS, 1000 MiB/s"
+thp = "madvise"
+kernel = ""
+ami = "Ubuntu 24.04.5 LTS (Canonical, x86_64)"
+
+[raw]
+bucket = "dive evidence archive bucket (us-east-1)"
+prefix = ""
+
+[d2]
+benchmark_set = "dive-bench --dive-bin ~/bins/dive --dive-revision {source} --profile both --workers 1,8 --reps 5 --tlc --timeout 900 --xmx 3g (crates/dive-bench/benchmarks.toml)"
+liveness = "dive check <module.tla> --config <model.cfg> --workers 1 --seed 0 --fp 0 --time-limit <max(60s, 2.5 x D1 TLC time)> --max-memory 64g --output json under GNU /usr/bin/time -v; 3 repetitions"
+deviations = [
+    "Release binary built on one bench node and copied to the others (independent builds were not byte-identical); dive_binary_sha256 names the copied binary.",
+]
+
+[d3]
+deviations = [
+    "Release binary built on one bench node and copied to the others (independent builds were not byte-identical); dive_binary_sha256 names the copied binary.",
+]
+
+[d4]
+dive_bench_sha256 = ""
+# D1's one-worker SlushLarge time in ms on this campaign's binary; D4's own
+# one-worker runs stop at dive-bench's limit.
+d1_slush_large_ms = ""
+host_binding = "numactl --cpunodebind=0 --membind=0 (all 48 CPUs of the single NUMA node), so 8 workers have 48 CPUs"
+command = ""
+selection = "The large class of the D1 record, less specifications/CheckpointCoordination/MCCheckpointCoordinationFailure.cfg: dive-bench needs a success golden, and that model's golden is a violation."
+deviations = [
+    "Release binary built on one bench node and copied to the others (independent builds were not byte-identical); dive_binary_sha256 names the copied binary.",
+]
+
+[d4.nodes]
+
+# model = refusal text, for models whose multi-worker cells are refused
+[d4.unsupported]
+
+[d5]
+deviations = [
+    "The 100 --sample traces come from bosco's simulation, not MCLamportMutex's: MCLamportMutex simulation stops at its first trace with a reported deadlock, so it yields one trace.",
+    "Release binary built on one bench node and copied to the others, because independent builds of the same source were not byte-identical; dive_binary_sha256 names the copied binary.",
+]
+
+[d5.bosco]
+# stopped_elapsed (rates on stopped.elapsed_ms) or wall_median (rates on the median wall time)
+rates = ""
+result = ""
+traces_started = ""
+generated = ""
+note = ""
+
+[d6]
+deviations = [
+    "Release binary built on one bench node and copied to the others (independent builds were not byte-identical); dive_binary_sha256 names the copied binary.",
+]
+
+[d7]
+date = ""
+source = ""
+raw_archive = "mac-local-raw.tar.gz"
+benchmark_set = "dive-bench --dive-bin target/release/dive --dive-revision {source} --profile default --workers 1,4 --reps 3 --tlc --xmx 3g --timeout 300 --filter MCDisruptor_MPMC --filter SimpleRegular --filter MCbtree --filter MCBakery --filter MCLamportMutex --filter CoffeeCan1000BeansSafety (crates/dive-bench/benchmarks.toml), under env -i"
+startup = "50 fresh runs each of dive --version, dive parse docs/user/examples/Counter.tla and dive check docs/user/examples/Counter.tla --config docs/user/examples/Counter.cfg --workers 1 --seed 0 --fp 0 --output json, timed with perf_counter around subprocess.run"
+build = "cargo build --release --locked -p dive-cli --bins and -p dive-bench, CARGO_BUILD_JOBS=4, no RUSTFLAGS"
+deviations = []
+
+[d7.host]
+machine = ""
+chip = ""
+memory = ""
+os = ""
+quiet = true
+binding = "none (macOS has no NUMA binding); one measured process at a time"
+
+# Gate Y2: the symbolic scale ladder (y2-manifest.json, node/y2-chain.sh,
+# records/y2record.py). The Python/CUDD baseline and the Rust run use the same
+# host, binding and thread counts.
+[y2]
+manifest = "scripts/perf/release/y2-manifest.json"
+threads = [1, 4, 8]
+python_threads = [1]
+binding = "numactl --cpunodebind=0 --membind=0, then taskset to the first N CPUs of node 0 for an N-thread run"
+cudd = "dd 0.6.0 with CUDD 3.0.0 as bundled by scripts/symbolic/package-worker.sh, dynamic reordering off"

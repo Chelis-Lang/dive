@@ -1,0 +1,1775 @@
+{
+ "schema": "dive-y2-manifest-v1",
+ "about": "Gate Y2 (docs/RELEASE.md): each headline scale result of docs/developer/large-models.md that the Python worker produced, with its command, the counts the committed record holds and a timeout. node/y2-chain.sh runs the rows and records/y2record.py builds the record; a count that differs from expect is a failure, never a slower number. counts_from names where each expected value comes from, python_baseline the best recorded Python figure (reference_host is false when it was not measured on the R2 reference host, so the quiet-node session measures it again). timeout_s is about twice that figure, at least 120 s; tier long marks rows whose recorded Python run took 20 minutes or more.",
+ "placeholders": {
+  "dive": "the dive binary under test",
+  "repo": "the dive checkout the chain runs from",
+  "work": "a new directory for this row's derived inputs and outputs",
+  "exporter": "the symbolic_input exporter (libexec/dive-symbolic/symbolic_input beside dive, or target/release/examples/symbolic_input)",
+  "worker_python": "the Python of the packaged worker (libexec/dive-symbolic/python/bin/python3.11), which has dd and CUDD",
+  "z3_python": "a Python 3.12 with z3-solver==5.4.1.0 (Y2_Z3_PYTHON)",
+  "ewd998_ring": "the dive-symbolic ewd998_ring example (target/release/examples/ewd998_ring)",
+  "threads": "the thread count of this run",
+  "thread_args": "the engine's thread arguments for this run (engines.*.thread_args), or nothing",
+  "time_limit_args": "--time-limit <timeout_s>s",
+  "max_memory": "max_memory below",
+  "examples": "sources.examples",
+  "modules": "sources.modules",
+  "emergency": "sources.emergency",
+  "i3dp": "sources.i3dp",
+  "scimitar": "sources.scimitar"
+ },
+ "engines": {
+  "python": {
+   "env": {},
+   "thread_args": [],
+   "threads": [
+    1
+   ],
+   "worker": "required: the Python/CUDD worker in libexec/dive-symbolic beside dive (scripts/symbolic/package-worker.sh)"
+  },
+  "rust": {
+   "env": {
+    "DIVE_SYMBOLIC_ENGINE": "rust"
+   },
+   "thread_args": [
+    "--workers",
+    "{threads}"
+   ],
+   "threads": [
+    1,
+    4,
+    8
+   ],
+   "worker": "forbidden: no libexec/dive-symbolic beside dive, so a run cannot reach the Python worker"
+  }
+ },
+ "max_memory": "24g",
+ "sources": {
+  "examples": {
+   "cache": "examples",
+   "commit": "6a7b26a31c1a6aeec789b455e9bbfa3b3ad2728f",
+   "subdir": "specifications"
+  },
+  "modules": {
+   "cache": "community-modules",
+   "commit": "78b98ae9939d2fe7a6615e9a4b21dd6c23ef8ff3",
+   "subdir": "modules"
+  },
+  "emergency": {
+   "repo": "https://github.com/FormalCellular/EmergencyCall",
+   "commit": "093684f1bb02d733cae95d50f1690f1cb792296a",
+   "subdir": "model",
+   "sha256": {
+    "EmergencyCall_Model_auto.tla": "76236976cf936bd81a8a30e57144ee9ed20b1a3498f9224a55e96147ab339a5e",
+    "config/f3.cfg": "90e80cd05411cd0108ec9f7314345df31b9c72213ce1314f37d3e054c8f2b160"
+   }
+  },
+  "i3dp": {
+   "repo": "https://github.com/SoftWiser-group/I3DP",
+   "commit": "7ce4948fda3d558bc690c68ef01e2b620fa975fe",
+   "subdir": "",
+   "sha256": {
+    "benchmarks/MongoLoglessDynamicRaft/MongoLoglessDynamicRaft.tla": "d4a0a219c734ae3ae08173ae05d2123dea8367c068f4bc42d5f9311bd9ebaed6",
+    "benchmarks/MongoLoglessDynamicRaft/MongoLoglessDynamicRaft.config.json": "71ffd5e063d553d2f9943e1541bbe7b596ffb93711c209d36a8eec238e435624"
+   }
+  },
+  "scimitar": {
+   "repo": "https://github.com/will62794/scimitar",
+   "commit": "f1b902dc0801cf435cb9dd6e6be495d5ed121787",
+   "subdir": "",
+   "sha256": {}
+  }
+ },
+ "rows": [
+  {
+   "id": "kvs-small",
+   "workload": "KVS Small: 2 keys, 2 values, 3 transactions",
+   "kind": "search",
+   "tier": "short",
+   "command": [
+    "{dive}",
+    "check",
+    "{examples}/KeyValueStore/MCKVS.tla",
+    "--config",
+    "{examples}/KeyValueStore/MCKVSSafetySmall.cfg",
+    "--strategy",
+    "symbolic",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 120,
+   "expect": {
+    "verdict": "success",
+    "distinct": "3409605",
+    "generated": "56349379",
+    "depth": 23
+   },
+   "counts_from": {
+    "record": "2026-11-20-symbolic-qualification.json",
+    "path": "trials.large-growth[0]"
+   },
+   "python_baseline": {
+    "record": "2026-11-20-symbolic-qualification.json",
+    "path": "trials.large-growth[0]",
+    "wall_key": "seconds",
+    "wall_s": 4.005876,
+    "host": "shared Ryzen AI MAX+ 395 workstation",
+    "threads": 1,
+    "reference_host": false,
+    "note": "checker seconds, not process wall"
+   }
+  },
+  {
+   "id": "kvs-medium",
+   "workload": "KVS Medium: 3 keys, 3 values, 2 transactions",
+   "kind": "search",
+   "tier": "short",
+   "command": [
+    "{dive}",
+    "check",
+    "{examples}/KeyValueStore/MCKVS.tla",
+    "--config",
+    "{examples}/KeyValueStore/MCKVSSafetyMedium.cfg",
+    "--strategy",
+    "symbolic",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 120,
+   "expect": {
+    "verdict": "success",
+    "distinct": "17220672",
+    "generated": "365609473",
+    "depth": 22
+   },
+   "counts_from": {
+    "record": "2026-11-20-symbolic-qualification.json",
+    "path": "trials.large-growth[8]"
+   },
+   "python_baseline": {
+    "record": "2026-11-20-symbolic-qualification.json",
+    "path": "trials.large-growth[8]",
+    "wall_key": "seconds",
+    "wall_s": 0.375925,
+    "host": "shared Ryzen AI MAX+ 395 workstation",
+    "threads": 1,
+    "reference_host": false,
+    "note": "checker seconds, not process wall"
+   }
+  },
+  {
+   "id": "kvs-large",
+   "workload": "KVS Large: 3 keys, 2 values, 3 transactions",
+   "kind": "search",
+   "tier": "short",
+   "command": [
+    "{dive}",
+    "check",
+    "{examples}/KeyValueStore/MCKVS.tla",
+    "--config",
+    "{examples}/KeyValueStore/MCKVSSafetyLarge.cfg",
+    "--strategy",
+    "symbolic",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 300,
+   "expect": {
+    "verdict": "success",
+    "distinct": "594616815",
+    "generated": "13385471536",
+    "depth": 30
+   },
+   "counts_from": {
+    "record": "2026-11-20-kvs-large-reference.json",
+    "path": "cells.symbolic-1"
+   },
+   "python_baseline": {
+    "record": "2026-11-20-kvs-large-reference.json",
+    "path": "cells.symbolic-1",
+    "wall_key": "wall_seconds",
+    "wall_s": 133.9,
+    "host": "c7i.metal-24xl",
+    "threads": 1,
+    "reference_host": true,
+    "peak_rss_kib": 621184
+   }
+  },
+  {
+   "id": "kvs-medium-k4",
+   "workload": "KVS Medium + one key: 4 keys, 3 values, 2 transactions",
+   "kind": "search",
+   "tier": "short",
+   "derive": [
+    {
+     "from": "{examples}/KeyValueStore/MCKVSSafetyMedium.cfg",
+     "to": "K4V3T2.cfg",
+     "replace": [
+      [
+       "Key = {k1, k2, k3}",
+       "Key = {k1, k2, k3, k4}"
+      ]
+     ],
+     "sha256": "7c573c1387d0b76a65f8786c9ca0cea62966e9b813140237a935162941c27d88"
+    }
+   ],
+   "command": [
+    "{dive}",
+    "check",
+    "{examples}/KeyValueStore/MCKVS.tla",
+    "--config",
+    "{work}/K4V3T2.cfg",
+    "--strategy",
+    "symbolic",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 120,
+   "expect": {
+    "verdict": "success",
+    "distinct": "4527151872",
+    "generated": "123139562753",
+    "depth": 27
+   },
+   "counts_from": {
+    "record": "2026-11-19-large-model-symbolic.json",
+    "path": "runs.growth-4.steps[1]"
+   },
+   "python_baseline": {
+    "record": "2026-11-19-large-model-symbolic.json",
+    "path": "runs.growth-4.steps[1]",
+    "wall_key": "seconds",
+    "wall_s": 3.68118,
+    "host": "shared Ryzen AI MAX+ 395 workstation",
+    "threads": 1,
+    "reference_host": false,
+    "note": "checker seconds of a two-step session, not process wall"
+   }
+  },
+  {
+   "id": "kvs-medium-k5",
+   "workload": "KVS Medium + two keys: 5 keys, 3 values, 2 transactions",
+   "kind": "search",
+   "tier": "short",
+   "derive": [
+    {
+     "from": "{examples}/KeyValueStore/MCKVSSafetyMedium.cfg",
+     "to": "K5V3T2.cfg",
+     "replace": [
+      [
+       "Key = {k1, k2, k3}",
+       "Key = {k1, k2, k3, k4, k5}"
+      ]
+     ],
+     "sha256": "37129132fe328856b437313612732b7d08bdcb418ae0deaa1e672cdfc0c835df"
+    }
+   ],
+   "command": [
+    "{dive}",
+    "check",
+    "{examples}/KeyValueStore/MCKVS.tla",
+    "--config",
+    "{work}/K5V3T2.cfg",
+    "--strategy",
+    "symbolic",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 120,
+   "expect": {
+    "verdict": "success",
+    "distinct": "1183519405056",
+    "generated": "39234075936769",
+    "depth": 32
+   },
+   "counts_from": {
+    "record": "2026-11-19-large-model-symbolic.json",
+    "path": "runs.growth-5.steps[1]"
+   },
+   "python_baseline": {
+    "record": "2026-11-19-large-model-symbolic.json",
+    "path": "runs.growth-5.steps[1]",
+    "wall_key": "seconds",
+    "wall_s": 13.974999,
+    "host": "shared Ryzen AI MAX+ 395 workstation",
+    "threads": 1,
+    "reference_host": false,
+    "note": "checker seconds of a two-step session, not process wall"
+   }
+  },
+  {
+   "id": "kvs-large-v3",
+   "workload": "KVS Large + one value: 3 keys, 3 values, 3 transactions",
+   "kind": "search",
+   "tier": "short",
+   "derive": [
+    {
+     "from": "{examples}/KeyValueStore/MCKVSSafetyLarge.cfg",
+     "to": "K3V3T3.cfg",
+     "replace": [
+      [
+       "Val = {v1, v2}",
+       "Val = {v1, v2, v3}"
+      ]
+     ],
+     "sha256": "2d777e7e45aaeea34fddddc1e0147933c0fc0a1c93feccd2f30975d8f6f50348"
+    }
+   ],
+   "command": [
+    "{dive}",
+    "check",
+    "{examples}/KeyValueStore/MCKVS.tla",
+    "--config",
+    "{work}/K3V3T3.cfg",
+    "--strategy",
+    "symbolic",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 540,
+   "expect": {
+    "verdict": "success",
+    "distinct": "13408088064",
+    "generated": "422642244865",
+    "depth": 30
+   },
+   "counts_from": {
+    "record": "2026-11-19-large-model-symbolic.json",
+    "path": "runs.growth-large3v.steps[0]"
+   },
+   "python_baseline": {
+    "record": "2026-11-19-large-model-symbolic.json",
+    "path": "runs.growth-large3v.steps[0]",
+    "wall_key": "seconds",
+    "wall_s": 248.437112,
+    "host": "shared Ryzen AI MAX+ 395 workstation",
+    "threads": 1,
+    "reference_host": false,
+    "note": "checker seconds, not process wall"
+   }
+  },
+  {
+   "id": "kvs-2tx-7",
+   "workload": "KVS Medium grown to 7 keys (2 transactions), with transaction symmetry",
+   "kind": "search",
+   "tier": "short",
+   "derive": [
+    {
+     "from": "{examples}/KeyValueStore/MCKVSSafetyMedium.cfg",
+     "to": "Seven.cfg",
+     "replace": [
+      [
+       "Key = {k1, k2, k3}",
+       "Key = {k1, k2, k3, k4, k5, k6, k7}"
+      ]
+     ],
+     "sha256": "faf40431465308881d8bdfea6ccb60b44311a225897863322849e85284438ce2"
+    }
+   ],
+   "command": [
+    "{dive}",
+    "check",
+    "{examples}/KeyValueStore/MCKVS.tla",
+    "--config",
+    "{work}/Seven.cfg",
+    "--strategy",
+    "symbolic",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 180,
+   "expect": {
+    "verdict": "success",
+    "distinct": "80269130471718912",
+    "generated": "3618160532973355009",
+    "depth": 42
+   },
+   "counts_from": {
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "rows[0]"
+   },
+   "python_baseline": {
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "rows[0].trials[2]",
+    "wall_key": "wall_seconds",
+    "wall_s": 85.6,
+    "host": "c7i.metal-24xl",
+    "threads": 1,
+    "reference_host": true,
+    "peak_rss_kib": 619892,
+    "note": "median of 3 (rows[0].trials)"
+   }
+  },
+  {
+   "id": "kvs-2tx-7-raw",
+   "workload": "KVS Medium grown to 7 keys (2 transactions), symmetry removed",
+   "kind": "search",
+   "tier": "short",
+   "derive": [
+    {
+     "from": "{examples}/KeyValueStore/MCKVSSafetyMedium.cfg",
+     "to": "SevenRaw.cfg",
+     "replace": [
+      [
+       "Key = {k1, k2, k3}",
+       "Key = {k1, k2, k3, k4, k5, k6, k7}"
+      ],
+      [
+       "SYMMETRY\n    TxIdSymmetric\n",
+       ""
+      ]
+     ],
+     "sha256": "e981a902569e30b976d092b47ed42700b5aca7b53aecfa56919dc6081526ea83"
+    }
+   ],
+   "command": [
+    "{dive}",
+    "check",
+    "{examples}/KeyValueStore/MCKVS.tla",
+    "--config",
+    "{work}/SevenRaw.cfg",
+    "--strategy",
+    "symbolic",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 240,
+   "expect": {
+    "verdict": "success",
+    "distinct": "160538259663421440",
+    "generated": "7236321007066677249",
+    "depth": 42
+   },
+   "counts_from": {
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "rows[1]"
+   },
+   "python_baseline": {
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "rows[1].trials[0]",
+    "wall_key": "wall_seconds",
+    "wall_s": 114.8,
+    "host": "c7i.metal-24xl",
+    "threads": 1,
+    "reference_host": true,
+    "peak_rss_kib": 609464,
+    "note": "median of 3 (rows[1].trials)"
+   }
+  },
+  {
+   "id": "kvs-3tx-4",
+   "workload": "KVS Large grown to 4 keys (3 transactions)",
+   "kind": "search",
+   "tier": "short",
+   "derive": [
+    {
+     "from": "{examples}/KeyValueStore/MCKVSSafetyLarge.cfg",
+     "to": "K4V2T3.cfg",
+     "replace": [
+      [
+       "Key = {k1, k2, k3}",
+       "Key = {k1, k2, k3, k4}"
+      ]
+     ],
+     "sha256": "0f998c45c65cb704efa99c7571662c4a634ce9fd26707969ded2c8de4561a751"
+    }
+   ],
+   "command": [
+    "{dive}",
+    "check",
+    "{examples}/KeyValueStore/MCKVS.tla",
+    "--config",
+    "{work}/K4V2T3.cfg",
+    "--strategy",
+    "symbolic",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 660,
+   "expect": {
+    "verdict": "success",
+    "distinct": "592287802857",
+    "generated": "16831060919470",
+    "depth": 37
+   },
+   "counts_from": {
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "three_transaction_growth.row"
+   },
+   "python_baseline": {
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "source_image_selection.product_host.four_key_three_transaction",
+    "wall_key": "wall_seconds",
+    "wall_s": 303.49,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "reference_host": false,
+    "peak_rss_kib": 629892
+   }
+  },
+  {
+   "id": "kvs-3tx-5",
+   "workload": "KVS Large grown to 5 keys (3 transactions)",
+   "kind": "search",
+   "tier": "long",
+   "derive": [
+    {
+     "from": "{examples}/KeyValueStore/MCKVSSafetyLarge.cfg",
+     "to": "K5V2T3.cfg",
+     "replace": [
+      [
+       "Key = {k1, k2, k3}",
+       "Key = {k1, k2, k3, k4, k5}"
+      ]
+     ],
+     "sha256": "47b6561fb3018ffe94f1a0e36956879dcc8fdd8fb32a24d73471cf12330b81b5"
+    }
+   ],
+   "command": [
+    "{dive}",
+    "check",
+    "{examples}/KeyValueStore/MCKVS.tla",
+    "--config",
+    "{work}/K5V2T3.cfg",
+    "--strategy",
+    "symbolic",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 2880,
+   "expect": {
+    "verdict": "success",
+    "distinct": "571514403867075",
+    "generated": "19613909230737652",
+    "depth": 44
+   },
+   "counts_from": {
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "source_image_selection.product_host.five_keys_three_transactions.report"
+   },
+   "python_baseline": {
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "source_image_selection.product_host.five_keys_three_transactions",
+    "wall_key": "wall_seconds",
+    "wall_s": 1431.39,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "reference_host": false,
+    "peak_rss_kib": 644548
+   }
+  },
+  {
+   "id": "kvs-3tx-6",
+   "workload": "KVS Large grown to 6 keys (3 transactions)",
+   "kind": "search",
+   "tier": "long",
+   "derive": [
+    {
+     "from": "{examples}/KeyValueStore/MCKVSSafetyLarge.cfg",
+     "to": "K6V2T3.cfg",
+     "replace": [
+      [
+       "Key = {k1, k2, k3}",
+       "Key = {k1, k2, k3, k4, k5, k6}"
+      ]
+     ],
+     "sha256": "f945c442e5c704980d710763f796601307aab1d7d486070f98390411c54b29fc"
+    }
+   ],
+   "command": [
+    "{dive}",
+    "check",
+    "{examples}/KeyValueStore/MCKVS.tla",
+    "--config",
+    "{work}/K6V2T3.cfg",
+    "--strategy",
+    "symbolic",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 9180,
+   "expect": {
+    "verdict": "success",
+    "distinct": "539910848473937721",
+    "generated": "21725268712106423230",
+    "depth": 51
+   },
+   "counts_from": {
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "six_key_three_transaction_growth.report"
+   },
+   "python_baseline": {
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "six_key_three_transaction_growth",
+    "wall_key": "wall_seconds",
+    "wall_s": 4578.19,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "reference_host": false,
+    "peak_rss_kib": 1148920
+   }
+  },
+  {
+   "id": "kvs-3tx-7",
+   "workload": "KVS Large grown to 7 keys (3 transactions)",
+   "kind": "search",
+   "tier": "long",
+   "derive": [
+    {
+     "from": "{examples}/KeyValueStore/MCKVSSafetyLarge.cfg",
+     "to": "K7V2T3.cfg",
+     "replace": [
+      [
+       "Key = {k1, k2, k3}",
+       "Key = {k1, k2, k3, k4, k5, k6, k7}"
+      ]
+     ],
+     "sha256": "d79c6296214d5462a6650995e5e8436e02ff63e1c68e408cb93ec85254274281"
+    }
+   ],
+   "command": [
+    "{dive}",
+    "check",
+    "{examples}/KeyValueStore/MCKVS.tla",
+    "--config",
+    "{work}/K7V2T3.cfg",
+    "--strategy",
+    "symbolic",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 23340,
+   "expect": {
+    "verdict": "success",
+    "distinct": "503442490368989477835",
+    "generated": "23247573192708514979356",
+    "depth": 58
+   },
+   "counts_from": {
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "seven_key_three_transaction_growth.observed"
+   },
+   "python_baseline": {
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "seven_key_three_transaction_growth.observed",
+    "wall_key": "wall_s",
+    "wall_s": 11650.37,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "reference_host": false,
+    "peak_rss_kib": 2320664
+   }
+  },
+  {
+   "id": "tcommit-3",
+   "workload": "TCommit, 3 managers",
+   "kind": "search",
+   "tier": "short",
+   "command": [
+    "{dive}",
+    "check",
+    "{examples}/transaction_commit/TCommit.tla",
+    "--config",
+    "{examples}/transaction_commit/TCommit.cfg",
+    "--strategy",
+    "symbolic",
+    "--type-invariant",
+    "TCTypeOK",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 120,
+   "expect": {
+    "verdict": "success",
+    "distinct": "34",
+    "generated": "94",
+    "depth": 7
+   },
+   "counts_from": {
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "rows[2]"
+   },
+   "python_baseline": {
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "rows[2].trials[2]",
+    "wall_key": "wall_seconds",
+    "wall_s": 0.25,
+    "host": "c7i.metal-24xl",
+    "threads": 1,
+    "reference_host": true,
+    "peak_rss_kib": 52804,
+    "note": "median of 3 (rows[2].trials)"
+   }
+  },
+  {
+   "id": "tcommit-32",
+   "workload": "TCommit, 32 managers",
+   "kind": "search",
+   "tier": "short",
+   "derive": [
+    {
+     "from": "{examples}/transaction_commit/TCommit.cfg",
+     "to": "R32.cfg",
+     "replace": [
+      [
+       "RM = {r1, r2, r3}",
+       "RM = {r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18, r19, r20, r21, r22, r23, r24, r25, r26, r27, r28, r29, r30, r31, r32}"
+      ]
+     ],
+     "sha256": "2471617a12a723c66fd16ff5f1885b336e375d97d60a94af6ee58dee74721445"
+    }
+   ],
+   "command": [
+    "{dive}",
+    "check",
+    "{examples}/transaction_commit/TCommit.tla",
+    "--config",
+    "{work}/R32.cfg",
+    "--strategy",
+    "symbolic",
+    "--type-invariant",
+    "TCTypeOK",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 120,
+   "expect": {
+    "verdict": "success",
+    "distinct": "1853024483819136",
+    "generated": "59296714762735649",
+    "depth": 65
+   },
+   "counts_from": {
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "rows[3]"
+   },
+   "python_baseline": {
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "rows[3].trials[2]",
+    "wall_key": "wall_seconds",
+    "wall_s": 0.75,
+    "host": "c7i.metal-24xl",
+    "threads": 1,
+    "reference_host": true,
+    "peak_rss_kib": 55408,
+    "note": "median of 3 (rows[3].trials)"
+   }
+  },
+  {
+   "id": "tcommit-64",
+   "workload": "TCommit, 64 managers",
+   "kind": "search",
+   "tier": "short",
+   "derive": [
+    {
+     "from": "{examples}/transaction_commit/TCommit.cfg",
+     "to": "R64.cfg",
+     "replace": [
+      [
+       "RM = {r1, r2, r3}",
+       "RM = {r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18, r19, r20, r21, r22, r23, r24, r25, r26, r27, r28, r29, r30, r31, r32, r33, r34, r35, r36, r37, r38, r39, r40, r41, r42, r43, r44, r45, r46, r47, r48, r49, r50, r51, r52, r53, r54, r55, r56, r57, r58, r59, r60, r61, r62, r63, r64}"
+      ]
+     ],
+     "sha256": "5f6e8888706016e281e60a4c6cb5ec54739982698f7a0c093180f68e358dbb85"
+    }
+   ],
+   "command": [
+    "{dive}",
+    "check",
+    "{examples}/transaction_commit/TCommit.tla",
+    "--config",
+    "{work}/R64.cfg",
+    "--strategy",
+    "symbolic",
+    "--type-invariant",
+    "TCTypeOK",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 120,
+   "expect": {
+    "verdict": "success",
+    "distinct": "3433683820310959228731558640896",
+    "generated": "219755764499311094828461047365697",
+    "depth": 129
+   },
+   "counts_from": {
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "rows[4]"
+   },
+   "python_baseline": {
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "rows[4].trials[2]",
+    "wall_key": "wall_seconds",
+    "wall_s": 7.11,
+    "host": "c7i.metal-24xl",
+    "threads": 1,
+    "reference_host": true,
+    "peak_rss_kib": 110428,
+    "note": "median of 3 (rows[4].trials)"
+   }
+  },
+  {
+   "id": "tcommit-128",
+   "workload": "TCommit, 128 managers",
+   "kind": "search",
+   "tier": "short",
+   "derive": [
+    {
+     "from": "{examples}/transaction_commit/TCommit.cfg",
+     "to": "R128.cfg",
+     "replace": [
+      [
+       "RM = {r1, r2, r3}",
+       "RM = {r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18, r19, r20, r21, r22, r23, r24, r25, r26, r27, r28, r29, r30, r31, r32, r33, r34, r35, r36, r37, r38, r39, r40, r41, r42, r43, r44, r45, r46, r47, r48, r49, r50, r51, r52, r53, r54, r55, r56, r57, r58, r59, r60, r61, r62, r63, r64, r65, r66, r67, r68, r69, r70, r71, r72, r73, r74, r75, r76, r77, r78, r79, r80, r81, r82, r83, r84, r85, r86, r87, r88, r89, r90, r91, r92, r93, r94, r95, r96, r97, r98, r99, r100, r101, r102, r103, r104, r105, r106, r107, r108, r109, r110, r111, r112, r113, r114, r115, r116, r117, r118, r119, r120, r121, r122, r123, r124, r125, r126, r127, r128}"
+      ]
+     ],
+     "sha256": "1bdc04130e27be9a1f78adb7e40c763fb6e13919e4a42e30ca2d4764a27aa4b4"
+    }
+   ],
+   "command": [
+    "{dive}",
+    "check",
+    "{examples}/transaction_commit/TCommit.tla",
+    "--config",
+    "{work}/R128.cfg",
+    "--strategy",
+    "symbolic",
+    "--type-invariant",
+    "TCTypeOK",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 360,
+   "expect": {
+    "verdict": "success",
+    "distinct": "11790184577738583171521213143779439604141674966883272877308416",
+    "generated": "1509143625950538645954693504332285329268472739786183295129944193",
+    "depth": 257
+   },
+   "counts_from": {
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "rows[5]"
+   },
+   "python_baseline": {
+    "record": "2026-11-20-isolated-symbolic-growth.json",
+    "path": "rows[5].trials[2]",
+    "wall_key": "wall_seconds",
+    "wall_s": 153.22,
+    "host": "c7i.metal-24xl",
+    "threads": 1,
+    "reference_host": true,
+    "peak_rss_kib": 323436,
+    "note": "median of 3 (rows[5].trials)"
+   }
+  },
+  {
+   "id": "tcommit-160",
+   "workload": "TCommit, 160 managers",
+   "kind": "search",
+   "tier": "short",
+   "derive": [
+    {
+     "from": "{examples}/transaction_commit/TCommit.cfg",
+     "to": "R160.cfg",
+     "replace": [
+      [
+       "RM = {r1, r2, r3}",
+       "RM = {r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18, r19, r20, r21, r22, r23, r24, r25, r26, r27, r28, r29, r30, r31, r32, r33, r34, r35, r36, r37, r38, r39, r40, r41, r42, r43, r44, r45, r46, r47, r48, r49, r50, r51, r52, r53, r54, r55, r56, r57, r58, r59, r60, r61, r62, r63, r64, r65, r66, r67, r68, r69, r70, r71, r72, r73, r74, r75, r76, r77, r78, r79, r80, r81, r82, r83, r84, r85, r86, r87, r88, r89, r90, r91, r92, r93, r94, r95, r96, r97, r98, r99, r100, r101, r102, r103, r104, r105, r106, r107, r108, r109, r110, r111, r112, r113, r114, r115, r116, r117, r118, r119, r120, r121, r122, r123, r124, r125, r126, r127, r128, r129, r130, r131, r132, r133, r134, r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152, r153, r154, r155, r156, r157, r158, r159, r160}"
+      ]
+     ],
+     "sha256": "02b35030c8d9776c3acf158fdfeca793a77dd9371277c70d2e509139d2e1f39d"
+    }
+   ],
+   "command": [
+    "{dive}",
+    "check",
+    "{examples}/transaction_commit/TCommit.tla",
+    "--config",
+    "{work}/R160.cfg",
+    "--strategy",
+    "symbolic",
+    "--type-invariant",
+    "TCTypeOK",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 1200,
+   "expect": {
+    "verdict": "success",
+    "distinct": "21847450052839212624230656504451736779897953023116436713529106968318864898176",
+    "generated": "3495592008454274019876905040595357753797200250242335087547354473358543780270241",
+    "depth": 321
+   },
+   "counts_from": {
+    "record": "2026-11-21-wide-source-induction.json",
+    "path": "full_original_160.observed"
+   },
+   "python_baseline": {
+    "record": "2026-11-21-wide-source-induction.json",
+    "path": "full_original_160.observed",
+    "wall_key": "wall_s",
+    "wall_s": 591.76,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "reference_host": false,
+    "peak_rss_kib": 645888
+   }
+  },
+  {
+   "id": "tcommit-256",
+   "workload": "TCommit, 256 managers",
+   "kind": "search",
+   "tier": "long",
+   "derive": [
+    {
+     "from": "{examples}/transaction_commit/TCommit.cfg",
+     "to": "R256.cfg",
+     "replace": [
+      [
+       "RM = {r1, r2, r3}",
+       "RM = {r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18, r19, r20, r21, r22, r23, r24, r25, r26, r27, r28, r29, r30, r31, r32, r33, r34, r35, r36, r37, r38, r39, r40, r41, r42, r43, r44, r45, r46, r47, r48, r49, r50, r51, r52, r53, r54, r55, r56, r57, r58, r59, r60, r61, r62, r63, r64, r65, r66, r67, r68, r69, r70, r71, r72, r73, r74, r75, r76, r77, r78, r79, r80, r81, r82, r83, r84, r85, r86, r87, r88, r89, r90, r91, r92, r93, r94, r95, r96, r97, r98, r99, r100, r101, r102, r103, r104, r105, r106, r107, r108, r109, r110, r111, r112, r113, r114, r115, r116, r117, r118, r119, r120, r121, r122, r123, r124, r125, r126, r127, r128, r129, r130, r131, r132, r133, r134, r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152, r153, r154, r155, r156, r157, r158, r159, r160, r161, r162, r163, r164, r165, r166, r167, r168, r169, r170, r171, r172, r173, r174, r175, r176, r177, r178, r179, r180, r181, r182, r183, r184, r185, r186, r187, r188, r189, r190, r191, r192, r193, r194, r195, r196, r197, r198, r199, r200, r201, r202, r203, r204, r205, r206, r207, r208, r209, r210, r211, r212, r213, r214, r215, r216, r217, r218, r219, r220, r221, r222, r223, r224, r225, r226, r227, r228, r229, r230, r231, r232, r233, r234, r235, r236, r237, r238, r239, r240, r241, r242, r243, r244, r245, r246, r247, r248, r249, r250, r251, r252, r253, r254, r255, r256}"
+      ]
+     ],
+     "sha256": "573c8f5a8bae6765b0dd4d594db1418bf491e21b21fe7afb6674a9dcff92bdb7"
+    }
+   ],
+   "command": [
+    "{dive}",
+    "check",
+    "{examples}/transaction_commit/TCommit.tla",
+    "--config",
+    "{work}/R256.cfg",
+    "--strategy",
+    "symbolic",
+    "--type-invariant",
+    "TCTypeOK",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 9120,
+   "expect": {
+    "verdict": "success",
+    "distinct": "139008452377144732764939786789661303114218850924321227228921019853607057638454343794271753819750173561269249548462029075456",
+    "generated": "35586163808549051587824585418153293597240025821804846748227308068306320674332259806115010940654052234634357131393398849405185",
+    "depth": 513
+   },
+   "counts_from": {
+    "record": "2026-11-21-wide-source-induction.json",
+    "path": "full_original_256_extended.observed"
+   },
+   "python_baseline": {
+    "record": "2026-11-21-wide-source-induction.json",
+    "path": "full_original_256_extended.observed",
+    "wall_key": "wall_s",
+    "wall_s": 4543.95,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "reference_host": false,
+    "peak_rss_kib": 596104
+   }
+  },
+  {
+   "id": "tcommit-1000-induction",
+   "workload": "TCommit, 1000 managers, inductive safety proof",
+   "kind": "induction",
+   "tier": "short",
+   "derive": [
+    {
+     "from": "{examples}/transaction_commit/TCommit.cfg",
+     "to": "R1000.cfg",
+     "replace": [
+      [
+       "RM = {r1, r2, r3}",
+       "RM = {r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18, r19, r20, r21, r22, r23, r24, r25, r26, r27, r28, r29, r30, r31, r32, r33, r34, r35, r36, r37, r38, r39, r40, r41, r42, r43, r44, r45, r46, r47, r48, r49, r50, r51, r52, r53, r54, r55, r56, r57, r58, r59, r60, r61, r62, r63, r64, r65, r66, r67, r68, r69, r70, r71, r72, r73, r74, r75, r76, r77, r78, r79, r80, r81, r82, r83, r84, r85, r86, r87, r88, r89, r90, r91, r92, r93, r94, r95, r96, r97, r98, r99, r100, r101, r102, r103, r104, r105, r106, r107, r108, r109, r110, r111, r112, r113, r114, r115, r116, r117, r118, r119, r120, r121, r122, r123, r124, r125, r126, r127, r128, r129, r130, r131, r132, r133, r134, r135, r136, r137, r138, r139, r140, r141, r142, r143, r144, r145, r146, r147, r148, r149, r150, r151, r152, r153, r154, r155, r156, r157, r158, r159, r160, r161, r162, r163, r164, r165, r166, r167, r168, r169, r170, r171, r172, r173, r174, r175, r176, r177, r178, r179, r180, r181, r182, r183, r184, r185, r186, r187, r188, r189, r190, r191, r192, r193, r194, r195, r196, r197, r198, r199, r200, r201, r202, r203, r204, r205, r206, r207, r208, r209, r210, r211, r212, r213, r214, r215, r216, r217, r218, r219, r220, r221, r222, r223, r224, r225, r226, r227, r228, r229, r230, r231, r232, r233, r234, r235, r236, r237, r238, r239, r240, r241, r242, r243, r244, r245, r246, r247, r248, r249, r250, r251, r252, r253, r254, r255, r256, r257, r258, r259, r260, r261, r262, r263, r264, r265, r266, r267, r268, r269, r270, r271, r272, r273, r274, r275, r276, r277, r278, r279, r280, r281, r282, r283, r284, r285, r286, r287, r288, r289, r290, r291, r292, r293, r294, r295, r296, r297, r298, r299, r300, r301, r302, r303, r304, r305, r306, r307, r308, r309, r310, r311, r312, r313, r314, r315, r316, r317, r318, r319, r320, r321, r322, r323, r324, r325, r326, r327, r328, r329, r330, r331, r332, r333, r334, r335, r336, r337, r338, r339, r340, r341, r342, r343, r344, r345, r346, r347, r348, r349, r350, r351, r352, r353, r354, r355, r356, r357, r358, r359, r360, r361, r362, r363, r364, r365, r366, r367, r368, r369, r370, r371, r372, r373, r374, r375, r376, r377, r378, r379, r380, r381, r382, r383, r384, r385, r386, r387, r388, r389, r390, r391, r392, r393, r394, r395, r396, r397, r398, r399, r400, r401, r402, r403, r404, r405, r406, r407, r408, r409, r410, r411, r412, r413, r414, r415, r416, r417, r418, r419, r420, r421, r422, r423, r424, r425, r426, r427, r428, r429, r430, r431, r432, r433, r434, r435, r436, r437, r438, r439, r440, r441, r442, r443, r444, r445, r446, r447, r448, r449, r450, r451, r452, r453, r454, r455, r456, r457, r458, r459, r460, r461, r462, r463, r464, r465, r466, r467, r468, r469, r470, r471, r472, r473, r474, r475, r476, r477, r478, r479, r480, r481, r482, r483, r484, r485, r486, r487, r488, r489, r490, r491, r492, r493, r494, r495, r496, r497, r498, r499, r500, r501, r502, r503, r504, r505, r506, r507, r508, r509, r510, r511, r512, r513, r514, r515, r516, r517, r518, r519, r520, r521, r522, r523, r524, r525, r526, r527, r528, r529, r530, r531, r532, r533, r534, r535, r536, r537, r538, r539, r540, r541, r542, r543, r544, r545, r546, r547, r548, r549, r550, r551, r552, r553, r554, r555, r556, r557, r558, r559, r560, r561, r562, r563, r564, r565, r566, r567, r568, r569, r570, r571, r572, r573, r574, r575, r576, r577, r578, r579, r580, r581, r582, r583, r584, r585, r586, r587, r588, r589, r590, r591, r592, r593, r594, r595, r596, r597, r598, r599, r600, r601, r602, r603, r604, r605, r606, r607, r608, r609, r610, r611, r612, r613, r614, r615, r616, r617, r618, r619, r620, r621, r622, r623, r624, r625, r626, r627, r628, r629, r630, r631, r632, r633, r634, r635, r636, r637, r638, r639, r640, r641, r642, r643, r644, r645, r646, r647, r648, r649, r650, r651, r652, r653, r654, r655, r656, r657, r658, r659, r660, r661, r662, r663, r664, r665, r666, r667, r668, r669, r670, r671, r672, r673, r674, r675, r676, r677, r678, r679, r680, r681, r682, r683, r684, r685, r686, r687, r688, r689, r690, r691, r692, r693, r694, r695, r696, r697, r698, r699, r700, r701, r702, r703, r704, r705, r706, r707, r708, r709, r710, r711, r712, r713, r714, r715, r716, r717, r718, r719, r720, r721, r722, r723, r724, r725, r726, r727, r728, r729, r730, r731, r732, r733, r734, r735, r736, r737, r738, r739, r740, r741, r742, r743, r744, r745, r746, r747, r748, r749, r750, r751, r752, r753, r754, r755, r756, r757, r758, r759, r760, r761, r762, r763, r764, r765, r766, r767, r768, r769, r770, r771, r772, r773, r774, r775, r776, r777, r778, r779, r780, r781, r782, r783, r784, r785, r786, r787, r788, r789, r790, r791, r792, r793, r794, r795, r796, r797, r798, r799, r800, r801, r802, r803, r804, r805, r806, r807, r808, r809, r810, r811, r812, r813, r814, r815, r816, r817, r818, r819, r820, r821, r822, r823, r824, r825, r826, r827, r828, r829, r830, r831, r832, r833, r834, r835, r836, r837, r838, r839, r840, r841, r842, r843, r844, r845, r846, r847, r848, r849, r850, r851, r852, r853, r854, r855, r856, r857, r858, r859, r860, r861, r862, r863, r864, r865, r866, r867, r868, r869, r870, r871, r872, r873, r874, r875, r876, r877, r878, r879, r880, r881, r882, r883, r884, r885, r886, r887, r888, r889, r890, r891, r892, r893, r894, r895, r896, r897, r898, r899, r900, r901, r902, r903, r904, r905, r906, r907, r908, r909, r910, r911, r912, r913, r914, r915, r916, r917, r918, r919, r920, r921, r922, r923, r924, r925, r926, r927, r928, r929, r930, r931, r932, r933, r934, r935, r936, r937, r938, r939, r940, r941, r942, r943, r944, r945, r946, r947, r948, r949, r950, r951, r952, r953, r954, r955, r956, r957, r958, r959, r960, r961, r962, r963, r964, r965, r966, r967, r968, r969, r970, r971, r972, r973, r974, r975, r976, r977, r978, r979, r980, r981, r982, r983, r984, r985, r986, r987, r988, r989, r990, r991, r992, r993, r994, r995, r996, r997, r998, r999, r1000}"
+      ]
+     ],
+     "sha256": "0a3d2e510938671d668e5c86ecde6b52d7a284d30c061970aa9b136d94dc7512"
+    }
+   ],
+   "command": [
+    "{dive}",
+    "check",
+    "{examples}/transaction_commit/TCommit.tla",
+    "--config",
+    "{work}/R1000.cfg",
+    "--strategy",
+    "symbolic",
+    "--type-invariant",
+    "TCTypeOK",
+    "--prove-inductive",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 240,
+   "expect": {
+    "proof": "inductive-safety"
+   },
+   "counts_from": {
+    "record": "2026-11-21-wide-source-induction.json",
+    "path": "final_original.T1000"
+   },
+   "python_baseline": {
+    "record": "2026-11-21-wide-source-induction.json",
+    "path": "final_original.T1000",
+    "wall_key": "wall_s",
+    "wall_s": 99.01,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "reference_host": false,
+    "peak_rss_kib": 598416
+   }
+  },
+  {
+   "id": "emergency-f3",
+   "workload": "EmergencyCall f3",
+   "kind": "search",
+   "tier": "short",
+   "command": [
+    "{dive}",
+    "check",
+    "{emergency}/EmergencyCall_Model_auto.tla",
+    "--config",
+    "{emergency}/config/f3.cfg",
+    "--strategy",
+    "symbolic",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 120,
+   "expect": {
+    "verdict": "success",
+    "distinct": "21255936",
+    "generated": "135871232",
+    "depth": 27
+   },
+   "counts_from": {
+    "record": "2026-11-21-source-whole-values.json",
+    "path": "f3"
+   },
+   "python_baseline": {
+    "record": "2026-11-21-source-whole-values.json",
+    "path": "f3",
+    "wall_key": "wall_seconds",
+    "wall_s": 0.8,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "reference_host": false,
+    "peak_rss_kib": 83920
+   }
+  },
+  {
+   "id": "emergency-full",
+   "workload": "EmergencyCall full Init",
+   "kind": "search",
+   "tier": "short",
+   "derive": [
+    {
+     "write": "INIT Init\nNEXT Next\nINVARIANT TypeInvariant SetInvariant\n",
+     "to": "full.cfg",
+     "sha256": "b4f0307e37a400bac0ab0c289b9159ec5c8a4c5c01a59112c2fce1dd676bcc15"
+    }
+   ],
+   "command": [
+    "{dive}",
+    "check",
+    "{emergency}/EmergencyCall_Model_auto.tla",
+    "--config",
+    "{work}/full.cfg",
+    "--strategy",
+    "symbolic",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 240,
+   "expect": {
+    "verdict": "success",
+    "distinct": "49911672768",
+    "generated": "328063574184",
+    "depth": 44
+   },
+   "counts_from": {
+    "record": "2026-11-21-source-whole-values.json",
+    "path": "full"
+   },
+   "python_baseline": {
+    "record": "2026-11-21-source-whole-values.json",
+    "path": "full",
+    "wall_key": "wall_seconds",
+    "wall_s": 108.18,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "reference_host": false,
+    "peak_rss_kib": 898972
+   }
+  },
+  {
+   "id": "emergency-local-1",
+   "workload": "EmergencyCall, one extra local emergency number",
+   "kind": "search",
+   "tier": "short",
+   "derive": [
+    {
+     "write": "INIT Init\nNEXT Next\nINVARIANT TypeInvariant SetInvariant\n",
+     "to": "full.cfg",
+     "sha256": "b4f0307e37a400bac0ab0c289b9159ec5c8a4c5c01a59112c2fce1dd676bcc15"
+    },
+    {
+     "from": "{emergency}/EmergencyCall_Model_auto.tla",
+     "to": "EmergencyCall_Model_auto.tla",
+     "replace": [
+      [
+       "LOCAL_EMERGENCY_NUMBER_CANDIDATES_SET == {\"120\"}",
+       "LOCAL_EMERGENCY_NUMBER_CANDIDATES_SET == {\"120\", \"local-test-2\"}"
+      ]
+     ],
+     "sha256": "d6c2291f6747d4614e829b9282cdc18a406741399a4cf8fa420a9624647dba8e"
+    }
+   ],
+   "command": [
+    "{dive}",
+    "check",
+    "{work}/EmergencyCall_Model_auto.tla",
+    "--config",
+    "{work}/full.cfg",
+    "--strategy",
+    "symbolic",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 720,
+   "expect": {
+    "verdict": "success",
+    "distinct": "193953806512",
+    "generated": "1460900160048",
+    "depth": 44
+   },
+   "counts_from": {
+    "record": "2026-11-21-emergencycall-growth.json",
+    "path": "variants.local-1.full"
+   },
+   "python_baseline": {
+    "record": "2026-11-21-emergencycall-growth.json",
+    "path": "variants.local-1.full",
+    "wall_key": "wall_seconds",
+    "wall_s": 333.94,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "reference_host": false,
+    "peak_rss_kib": 1252880,
+    "note": "scripts/perf/scale/emergencycall.py on the same source, not dive check"
+   }
+  },
+  {
+   "id": "emergency-ordinary-1",
+   "workload": "EmergencyCall, one extra ordinary number",
+   "kind": "search",
+   "tier": "short",
+   "derive": [
+    {
+     "write": "INIT Init\nNEXT Next\nINVARIANT TypeInvariant SetInvariant\n",
+     "to": "full.cfg",
+     "sha256": "b4f0307e37a400bac0ab0c289b9159ec5c8a4c5c01a59112c2fce1dd676bcc15"
+    },
+    {
+     "from": "{emergency}/EmergencyCall_Model_auto.tla",
+     "to": "EmergencyCall_Model_auto.tla",
+     "replace": [
+      [
+       "NON_EMERGENCY_NUMBER_CANDIDATES_SET == {\"224\"}",
+       "NON_EMERGENCY_NUMBER_CANDIDATES_SET == {\"224\", \"ordinary-test-2\"}"
+      ]
+     ],
+     "sha256": "4f9be5695f4c713ca445ff765fe341d559cd70f350374252cd3e9d0b521d180a"
+    }
+   ],
+   "command": [
+    "{dive}",
+    "check",
+    "{work}/EmergencyCall_Model_auto.tla",
+    "--config",
+    "{work}/full.cfg",
+    "--strategy",
+    "symbolic",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 540,
+   "expect": {
+    "verdict": "success",
+    "distinct": "169479392600",
+    "generated": "1273101338520",
+    "depth": 44
+   },
+   "counts_from": {
+    "record": "2026-11-21-source-whole-growth.json",
+    "path": "rows[0]"
+   },
+   "python_baseline": {
+    "record": "2026-11-21-source-whole-growth.json",
+    "path": "rows[0]",
+    "wall_key": "wall_seconds",
+    "wall_s": 261.94,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "reference_host": false,
+    "peak_rss_kib": 1307400
+   }
+  },
+  {
+   "id": "emergency-local-2",
+   "workload": "EmergencyCall, two extra local emergency numbers",
+   "kind": "search",
+   "tier": "short",
+   "derive": [
+    {
+     "write": "INIT Init\nNEXT Next\nINVARIANT TypeInvariant SetInvariant\n",
+     "to": "full.cfg",
+     "sha256": "b4f0307e37a400bac0ab0c289b9159ec5c8a4c5c01a59112c2fce1dd676bcc15"
+    },
+    {
+     "from": "{emergency}/EmergencyCall_Model_auto.tla",
+     "to": "EmergencyCall_Model_auto.tla",
+     "replace": [
+      [
+       "LOCAL_EMERGENCY_NUMBER_CANDIDATES_SET == {\"120\"}",
+       "LOCAL_EMERGENCY_NUMBER_CANDIDATES_SET == {\"120\", \"local-test-2\", \"local-test-3\"}"
+      ]
+     ],
+     "sha256": "6a14b5eea015ac557b8267dab6eb02d10af410ce141aa64c3f9a85ae62232f77"
+    }
+   ],
+   "command": [
+    "{dive}",
+    "check",
+    "{work}/EmergencyCall_Model_auto.tla",
+    "--config",
+    "{work}/full.cfg",
+    "--strategy",
+    "symbolic",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 1380,
+   "expect": {
+    "verdict": "success",
+    "distinct": "570694082176",
+    "generated": "4847988282736",
+    "depth": 44
+   },
+   "counts_from": {
+    "record": "2026-11-21-source-whole-growth.json",
+    "path": "rows[1]"
+   },
+   "python_baseline": {
+    "record": "2026-11-21-source-whole-growth.json",
+    "path": "rows[1]",
+    "wall_key": "wall_seconds",
+    "wall_s": 683.73,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "reference_host": false,
+    "peak_rss_kib": 1432352
+   }
+  },
+  {
+   "id": "emergency-local-3",
+   "workload": "EmergencyCall, three extra local emergency numbers",
+   "kind": "search",
+   "tier": "long",
+   "derive": [
+    {
+     "write": "INIT Init\nNEXT Next\nINVARIANT TypeInvariant SetInvariant\n",
+     "to": "full.cfg",
+     "sha256": "b4f0307e37a400bac0ab0c289b9159ec5c8a4c5c01a59112c2fce1dd676bcc15"
+    },
+    {
+     "from": "{emergency}/EmergencyCall_Model_auto.tla",
+     "to": "EmergencyCall_Model_auto.tla",
+     "replace": [
+      [
+       "LOCAL_EMERGENCY_NUMBER_CANDIDATES_SET == {\"120\"}",
+       "LOCAL_EMERGENCY_NUMBER_CANDIDATES_SET == {\"120\", \"local-test-2\", \"local-test-3\", \"local-test-4\"}"
+      ]
+     ],
+     "sha256": "3bbf6587df410e5e66b35b0727b03281fff9fe6da4d1e13ad009d510a406f2c5"
+    }
+   ],
+   "command": [
+    "{dive}",
+    "check",
+    "{work}/EmergencyCall_Model_auto.tla",
+    "--config",
+    "{work}/full.cfg",
+    "--strategy",
+    "symbolic",
+    "{time_limit_args}",
+    "--max-memory",
+    "{max_memory}",
+    "--output",
+    "json",
+    "{thread_args}"
+   ],
+   "timeout_s": 2580,
+   "expect": {
+    "verdict": "success",
+    "distinct": "1400862255552",
+    "generated": "13256352435648",
+    "depth": 44
+   },
+   "counts_from": {
+    "record": "2026-11-21-source-whole-growth.json",
+    "path": "rows[2]"
+   },
+   "python_baseline": {
+    "record": "2026-11-21-source-whole-growth.json",
+    "path": "rows[2]",
+    "wall_key": "wall_seconds",
+    "wall_s": 1262.7,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "reference_host": false,
+    "peak_rss_kib": 2541140
+   }
+  },
+  {
+   "id": "ewd998-3",
+   "workload": "EWD998 ring, 3 nodes, invariants and both temporal properties",
+   "kind": "ring",
+   "tier": "short",
+   "commands": {
+    "python": [
+     "{worker_python}",
+     "{repo}/scripts/perf/scale/ewd998.py",
+     "{examples}/ewd998",
+     "--modules",
+     "{modules}",
+     "--nodes",
+     "3"
+    ],
+    "rust": [
+     "{ewd998_ring}",
+     "{examples}/ewd998",
+     "--modules",
+     "{modules}",
+     "--nodes",
+     "3",
+     "--image-threads",
+     "{threads}"
+    ]
+   },
+   "timeout_s": 120,
+   "expect": {
+    "initial": 192,
+    "distinct": "1520618",
+    "generated": "11238019",
+    "depth": 59,
+    "left_on_queue": 0,
+    "constraint_excluded_witnesses": 1607014,
+    "terminated": 8771,
+    "detected": 55,
+    "max_system_steps": 7,
+    "progress_paths_leaving_constraint": 0
+   },
+   "counts_from": {
+    "record": "2026-11-21-ewd998-fair-ring.json",
+    "path": "five_node_extension.runs[1]"
+   },
+   "python_baseline": {
+    "record": "2026-11-21-ewd998-fair-ring.json",
+    "path": "five_node_extension.runs[1]",
+    "wall_key": "wall_seconds",
+    "wall_s": 2.74,
+    "host": "r7i.4xlarge",
+    "threads": 1,
+    "reference_host": false,
+    "peak_rss_kib": 110936
+   }
+  },
+  {
+   "id": "ewd998-4",
+   "workload": "EWD998 ring, 4 nodes, invariants and both temporal properties",
+   "kind": "ring",
+   "tier": "short",
+   "commands": {
+    "python": [
+     "{worker_python}",
+     "{repo}/scripts/perf/scale/ewd998.py",
+     "{examples}/ewd998",
+     "--modules",
+     "{modules}",
+     "--nodes",
+     "4"
+    ],
+    "rust": [
+     "{ewd998_ring}",
+     "{examples}/ewd998",
+     "--modules",
+     "{modules}",
+     "--nodes",
+     "4",
+     "--image-threads",
+     "{threads}"
+    ]
+   },
+   "timeout_s": 300,
+   "expect": {
+    "initial": 1024,
+    "distinct": "248006200",
+    "generated": "2696907118",
+    "depth": 104,
+    "left_on_queue": 0,
+    "constraint_excluded_witnesses": 530283897,
+    "terminated": 315186,
+    "detected": 455,
+    "max_system_steps": 10,
+    "progress_paths_leaving_constraint": 0
+   },
+   "counts_from": {
+    "record": "2026-11-21-ewd998-fair-ring.json",
+    "path": "five_node_extension.runs[2]"
+   },
+   "python_baseline": {
+    "record": "2026-11-21-ewd998-fair-ring.json",
+    "path": "five_node_extension.runs[2]",
+    "wall_key": "wall_seconds",
+    "wall_s": 143.5,
+    "host": "r7i.4xlarge",
+    "threads": 1,
+    "reference_host": false,
+    "peak_rss_kib": 1204632
+   }
+  },
+  {
+   "id": "ewd998-5",
+   "workload": "EWD998 ring, 5 nodes, invariants and both temporal properties",
+   "kind": "ring",
+   "tier": "long",
+   "commands": {
+    "python": [
+     "{worker_python}",
+     "{repo}/scripts/perf/scale/ewd998.py",
+     "{examples}/ewd998",
+     "--modules",
+     "{modules}",
+     "--nodes",
+     "5"
+    ],
+    "rust": [
+     "{ewd998_ring}",
+     "{examples}/ewd998",
+     "--modules",
+     "{modules}",
+     "--nodes",
+     "5",
+     "--image-threads",
+     "{threads}"
+    ]
+   },
+   "timeout_s": 9240,
+   "expect": {
+    "initial": 5120,
+    "distinct": "34276406948",
+    "generated": "524532023972",
+    "depth": 161,
+    "left_on_queue": 0,
+    "constraint_excluded_witnesses": 123474422902,
+    "terminated": 9809531,
+    "detected": 3861,
+    "max_system_steps": 13,
+    "progress_paths_leaving_constraint": 129196
+   },
+   "counts_from": {
+    "record": "2026-11-21-ewd998-fair-ring.json",
+    "path": "five_node_extension.runs[3]"
+   },
+   "python_baseline": {
+    "record": "2026-11-21-ewd998-fair-ring.json",
+    "path": "five_node_extension.runs[3]",
+    "wall_key": "wall_seconds",
+    "wall_s": 4611.06,
+    "host": "r7i.4xlarge",
+    "threads": 1,
+    "reference_host": false,
+    "peak_rss_kib": 2294720
+   }
+  },
+  {
+   "id": "mongoraft-induction",
+   "workload": "MongoLoglessDynamicRaft Safety by named induction (IndAuto), 2 and 3 servers, with relocated verification and controls",
+   "kind": "induction",
+   "tier": "short",
+   "commands": {
+    "python": [
+     "{worker_python}",
+     "{repo}/scripts/perf/scale/certify_reconfiguration.py",
+     "{i3dp}/benchmarks/MongoLoglessDynamicRaft",
+     "--dive",
+     "{dive}",
+     "--exporter",
+     "{exporter}",
+     "--python",
+     "{worker_python}"
+    ],
+    "rust": null
+   },
+   "output": "jsonl",
+   "timeout_s": 240,
+   "expect": {
+    "0.servers": 2,
+    "0.proof.result": "proved",
+    "0.proof.property": "Safety",
+    "0.proof.candidate": "IndAuto",
+    "0.core.statistics.distinct": "623",
+    "0.core.statistics.generated": "2281",
+    "0.core.statistics.depth": 9,
+    "1.servers": 3,
+    "1.proof.result": "proved",
+    "1.original_path.validated": true,
+    "1.mutant.validated": true
+   },
+   "counts_from": {
+    "record": "2026-11-22-mongo-reconfiguration-induction.json",
+    "path": "rows"
+   },
+   "python_baseline": {
+    "record": "2026-11-22-mongo-reconfiguration-induction.json",
+    "path": "rows[1].checking",
+    "wall_key": "seconds",
+    "wall_s": 57.555209,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "reference_host": false,
+    "peak_rss_kib": 620308,
+    "note": "3-server checking seconds; the 2-server proof took 0.90 s"
+   },
+   "rust_pending": "certify_reconfiguration.py calls the Rust named_induction example after Q4b"
+  },
+  {
+   "id": "asyncraft-log-induction-s2-m2",
+   "workload": "AsyncRaft H_PrimaryHasEntriesItCreated by source induction, 2 servers, 2 messages per channel",
+   "kind": "induction",
+   "tier": "short",
+   "commands": {
+    "python": [
+     "{z3_python}",
+     "{repo}/scripts/perf/scale/raft_induction/check.py",
+     "{scimitar}/benchmarks",
+     "--exporter",
+     "{exporter}",
+     "--servers",
+     "2",
+     "--max-messages",
+     "2",
+     "--save",
+     "{work}/proof.json"
+    ],
+    "rust": null
+   },
+   "timeout_s": 120,
+   "expect": {
+    "result": "proved",
+    "property": "H_PrimaryHasEntriesItCreated",
+    "predicates": 30
+   },
+   "counts_from": {
+    "record": "2026-11-22-asyncraft-log-induction.json",
+    "path": "rows[0].proof"
+   },
+   "python_baseline": {
+    "record": "2026-11-22-asyncraft-log-induction.json",
+    "path": "rows[0].checking",
+    "wall_key": "seconds",
+    "wall_s": 5.106953,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "reference_host": false,
+    "peak_rss_kib": 78252
+   },
+   "rust_pending": "SMT obligations have no Rust backend in 0.3 (#1476); the row stays a Python/z3 figure"
+  },
+  {
+   "id": "asyncraft-log-induction-s3-m2",
+   "workload": "AsyncRaft H_PrimaryHasEntriesItCreated by source induction, 3 servers, 2 messages per channel",
+   "kind": "induction",
+   "tier": "short",
+   "commands": {
+    "python": [
+     "{z3_python}",
+     "{repo}/scripts/perf/scale/raft_induction/check.py",
+     "{scimitar}/benchmarks",
+     "--exporter",
+     "{exporter}",
+     "--servers",
+     "3",
+     "--max-messages",
+     "2",
+     "--save",
+     "{work}/proof.json"
+    ],
+    "rust": null
+   },
+   "timeout_s": 120,
+   "expect": {
+    "result": "proved",
+    "property": "H_PrimaryHasEntriesItCreated",
+    "predicates": 30
+   },
+   "counts_from": {
+    "record": "2026-11-22-asyncraft-log-induction.json",
+    "path": "rows[1].proof"
+   },
+   "python_baseline": {
+    "record": "2026-11-22-asyncraft-log-induction.json",
+    "path": "rows[1].checking",
+    "wall_key": "seconds",
+    "wall_s": 23.312166,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "reference_host": false,
+    "peak_rss_kib": 81768
+   },
+   "rust_pending": "SMT obligations have no Rust backend in 0.3 (#1476); the row stays a Python/z3 figure"
+  },
+  {
+   "id": "asyncraft-log-induction-s3-m3",
+   "workload": "AsyncRaft H_PrimaryHasEntriesItCreated by source induction, 3 servers, 3 messages per channel",
+   "kind": "induction",
+   "tier": "short",
+   "commands": {
+    "python": [
+     "{z3_python}",
+     "{repo}/scripts/perf/scale/raft_induction/check.py",
+     "{scimitar}/benchmarks",
+     "--exporter",
+     "{exporter}",
+     "--servers",
+     "3",
+     "--max-messages",
+     "3",
+     "--save",
+     "{work}/proof.json"
+    ],
+    "rust": null
+   },
+   "timeout_s": 120,
+   "expect": {
+    "result": "proved",
+    "property": "H_PrimaryHasEntriesItCreated",
+    "predicates": 30
+   },
+   "counts_from": {
+    "record": "2026-11-22-asyncraft-log-induction.json",
+    "path": "rows[2].proof"
+   },
+   "python_baseline": {
+    "record": "2026-11-22-asyncraft-log-induction.json",
+    "path": "rows[2].checking",
+    "wall_key": "seconds",
+    "wall_s": 38.169031,
+    "host": "c7i.4xlarge",
+    "threads": 1,
+    "reference_host": false,
+    "peak_rss_kib": 83660
+   },
+   "rust_pending": "SMT obligations have no Rust backend in 0.3 (#1476); the row stays a Python/z3 figure"
+  }
+ ]
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """D4 worker-scaling record from several dive-bench runs.jsonl files.
 
-d4record.py <out.json> <raw.json> <set-sha.json> <node>:<keep-reps|rep=N>:<runs.jsonl>...
+DIVE_CAMPAIGN=<version|file> d4record.py <out.json> <raw.json> <set-sha.json> <node>:<keep-reps|rep=N>:<runs.jsonl>...
   keep-reps "1,2" keeps rows whose dive-bench rep is listed; "rep=3" relabels every row of a --reps 1 file as rep 3.
 raw.json: {"location": ..., "files": {name: sha256}}; set-sha.json: {set-file: sha256}
 """
@@ -11,6 +11,8 @@ import sys
 import os
 import tomllib
 
+import campaign
+
 REPO = os.environ.get("DIVE_REPO", os.path.join(os.path.dirname(os.path.abspath(__file__)), *[".."] * 4))
 
 DIV = {}
@@ -19,8 +21,8 @@ for d in tomllib.load(open(os.path.join(REPO, "conformance", "expected-divergenc
         DIV.setdefault(d["pattern"], []).append(d)
 
 
-UNSUP = {m: "refused at more than one worker: temporal properties: concrete pool capture with effects or runtime names (core); #1020"
-         for m in ("specifications/KeyValueStore/MCKVsnap.cfg", "specifications/SpanningTree/SpanTreeRandom.cfg")}
+# The refusal each model's multi-worker cells gave, from the campaign's [d4.unsupported] table.
+UNSUP = campaign.load().get("d4.unsupported")
 
 
 def registered(model, r):
