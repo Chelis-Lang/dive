@@ -920,6 +920,13 @@ lists the left operand's members first, then the new members of the right
 operand. `test_hash_order` runs the checker under three `PYTHONHASHSEED`
 values and requires identical rows and the witness that order implies.
 
+`scripts/symbolic/differential/` holds the per-stage probe harness for the
+Rust port: `probe.py` prints one JSON event per pipeline checkpoint of a
+check, and `compare.py` reports the first event at which two such streams
+differ. Its `README.md` is the protocol, and `compare.py selftest` checks the
+Python engine against itself under two hash seeds and finds three planted
+mutations.
+
 CI's `Conformance gate` runs the fast tier on every ready PR. The nightly
 `symbolic` job of `conformance.yml` runs both tiers against the release
 layout that `package-worker.sh` builds ([CI](ci.md)).
