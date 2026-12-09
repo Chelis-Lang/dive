@@ -263,11 +263,7 @@ fn write(
 /// assignment order; the recipes are in state-variable order, as Python
 /// walks `self.names`.
 #[must_use]
-pub fn split(
-    counters: &Counters,
-    assigned: &crate::model::Assigned,
-    names: usize,
-) -> Updates {
+pub fn split(counters: &Counters, assigned: &crate::model::Assigned, names: usize) -> Updates {
     let mut recipes = Updates::new();
     for index in 0..names {
         let Ok(raw) = u32::try_from(index) else {

@@ -34,11 +34,11 @@
 //!   [`Property::layout_types`] (now [`Error::NotPorted`]), adds the
 //!   `layout_escape` hook to [`Property`] (it records
 //!   [`Property::escapes`]), and turns [`bind_property`] into the trial
-//!   loop: [`bind`] is one trial, taking the previous trial's layout as
+//!   loop: [`bind()`] is one trial, taking the previous trial's layout as
 //!   `inferred`; the caller calls [`Probe::trial`] before every trial after
 //!   the first.
 //! - **N1** (named induction) wraps a [`Property`] in a dialect of its own
-//!   and binds it with [`bind`]. Its `super()` calls are the hooks of the
+//!   and binds it with [`bind()`]. Its `super()` calls are the hooks of the
 //!   wrapped [`Property`] (each returns `None` or `false` where the property
 //!   model itself defers to the base body; call the base body then), and
 //!   every engine call goes through the context's outermost dialect.
@@ -323,7 +323,10 @@ impl Property {
         let total = components.iter().fold(1_u128, |product, component| {
             product.saturating_mul(u128::try_from(component.len()).unwrap_or(u128::MAX))
         });
-        require(total <= TUPLE_LIMIT, "tuple domain exceeds 16384 alternatives")?;
+        require(
+            total <= TUPLE_LIMIT,
+            "tuple domain exceeds 16384 alternatives",
+        )?;
         let mut result = OrderedMap::new();
         if total > 0 {
             let sizes: Vec<usize> = components.iter().map(|component| component.len()).collect();
@@ -333,7 +336,9 @@ impl Property {
                 let mut terms = Vec::with_capacity(sizes.len());
                 for (component, &position) in components.iter().zip(&positions) {
                     let Some((key, when)) = component.get_index(position) else {
-                        return Err(Error::Bug("a tuple choice outside its component".to_owned()));
+                        return Err(Error::Bug(
+                            "a tuple choice outside its component".to_owned(),
+                        ));
                     };
                     keys.push(key.clone());
                     terms.push(when.clone());
@@ -495,8 +500,7 @@ impl Dialect for Property {
             )));
         };
         let def = dive_ir::DefId(
-            u32::try_from(index)
-                .map_err(|_| Error::Bug("a definition beyond 2^32".to_owned()))?,
+            u32::try_from(index).map_err(|_| Error::Bug("a definition beyond 2^32".to_owned()))?,
         );
         let (body, _) = core::call(cx, def, &[], &Env::default(), &Assigned::new())?;
         Ok(Some(body))
@@ -528,7 +532,10 @@ impl Dialect for Property {
         // complete. Only the base, step and UNCHANGED rules assign it.
         let truth = cx.manager.constant(true);
         for &var in &counters {
-            found.insert(var, Members::from_iter([(Key::Int(0), truth.clone())]).into());
+            found.insert(
+                var,
+                Members::from_iter([(Key::Int(0), truth.clone())]).into(),
+            );
         }
         self.counters.borrow_mut().vars = counters;
         Ok(true)
@@ -569,10 +576,7 @@ impl Dialect for Property {
                 let truth = cx.manager.constant(true);
                 return Ok(Some(
                     Members::new(
-                        [
-                            (Key::Bool(false), truth.clone()),
-                            (Key::Bool(true), truth),
-                        ],
+                        [(Key::Bool(false), truth.clone()), (Key::Bool(true), truth)],
                         Enumeration::Reducible,
                     )
                     .into(),
@@ -745,9 +749,10 @@ impl Dialect for Property {
             ));
         };
         let domain = match binder.known_domains {
-            Some(known) => known.first().cloned().ok_or_else(|| {
-                Error::Bug("a tuple binder without its known domain".to_owned())
-            })?,
+            Some(known) => known
+                .first()
+                .cloned()
+                .ok_or_else(|| Error::Bug("a tuple binder without its known domain".to_owned()))?,
             None => eval::eval(cx, domain, env, assigned)?,
         };
         let members = match &domain {
@@ -981,12 +986,11 @@ pub fn bind(
     probe: &mut dyn Probe,
 ) -> Result<Bound, Error> {
     probe.begin(dialect.kind());
-    let result = trial(manager, input, layout, property, dialect, limits, probe).and_then(
-        |mut bound| {
+    let result =
+        trial(manager, input, layout, property, dialect, limits, probe).and_then(|mut bound| {
             bind::bound(manager, &mut bound, limits, probe)?;
             Ok(bound)
-        },
-    );
+        });
     if let Err(error) = &result {
         probe.failed(error);
     }
@@ -1045,7 +1049,7 @@ fn trial(
 ///
 /// # Errors
 ///
-/// As [`bind`].
+/// As [`bind()`].
 pub fn bind_property(
     manager: &mut Manager,
     input: &SymbolicInput,
