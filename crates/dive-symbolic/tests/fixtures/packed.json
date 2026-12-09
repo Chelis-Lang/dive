@@ -1,0 +1,1441 @@
+{
+ "models": [
+  {
+   "id": "receipts",
+   "module": "---- MODULE Receipts ----\nCONSTANT IDs\nVARIABLE got\nTypeInvariant == got \\subseteq IDs\nInit == got = {}\nReceive == \\E i \\in IDs \\ got : got' = got \\union {i}\nNext == \\/ Receive\n        \\/ Receive\n        \\/ UNCHANGED got\nEmpty == got = {}\nDeadEnd == Receive\nRestricted == got = {}\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "red",
+      "green",
+      "blue"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "constraints": [],
+   "symmetry": null,
+   "check_deadlock": true,
+   "bits": [
+    "b0",
+    "b1",
+    "b2"
+   ],
+   "metadata": {
+    "width": 3,
+    "membership_bits": 8,
+    "symmetry_lanes": 0,
+    "decision_nodes": 6,
+    "actions": 7
+   },
+   "values": {
+    "WIDTH": "3",
+    "WORD": "u32",
+    "RANKED": "false",
+    "FIXED": "3",
+    "ROLES": "0",
+    "LANE": "0",
+    "CHECK_DEADLOCK": "true",
+    "INITIAL_GENERATED": "1",
+    "INITIALS": "0",
+    "MEMBERSHIP_BITS": "8",
+    "FIXED_SPACE": "0",
+    "LANE_RANGE": "0",
+    "FIXED_RANKS": null,
+    "LANE_RANKS": null,
+    "EXPAND": "{\n            let bdd_0 = row & 0x4 != 0;\n            if !bdd_0 {\n                emit(row & 0xfffffffb | 0x4);\n            }\n        }\n        {\n            let bdd_0 = row & 0x4 != 0;\n            if !bdd_0 {\n                emit(row & 0xfffffffb | 0x4);\n            }\n        }\n        {\n            let bdd_0 = row & 0x2 != 0;\n            if !bdd_0 {\n                emit(row & 0xfffffffd | 0x2);\n            }\n        }\n        {\n            let bdd_0 = row & 0x2 != 0;\n            if !bdd_0 {\n                emit(row & 0xfffffffd | 0x2);\n            }\n        }\n        {\n            let bdd_0 = row & 0x1 != 0;\n            if !bdd_0 {\n                emit(row & 0xfffffffe | 0x1);\n            }\n        }\n        {\n            let bdd_0 = row & 0x1 != 0;\n            if !bdd_0 {\n                emit(row & 0xfffffffe | 0x1);\n            }\n        }\n        {\n            \n            if true {\n                emit(row & 0xffffffff);\n            }\n        }",
+    "PROPERTIES": ""
+   }
+  },
+  {
+   "id": "receipts-empty",
+   "module": "---- MODULE Receipts ----\nCONSTANT IDs\nVARIABLE got\nTypeInvariant == got \\subseteq IDs\nInit == got = {}\nReceive == \\E i \\in IDs \\ got : got' = got \\union {i}\nNext == \\/ Receive\n        \\/ Receive\n        \\/ UNCHANGED got\nEmpty == got = {}\nDeadEnd == Receive\nRestricted == got = {}\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "red",
+      "green",
+      "blue"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "Empty"
+   ],
+   "constraints": [],
+   "symmetry": null,
+   "check_deadlock": true,
+   "bits": [
+    "b0",
+    "b1",
+    "b2"
+   ],
+   "metadata": {
+    "width": 3,
+    "membership_bits": 8,
+    "symmetry_lanes": 0,
+    "decision_nodes": 9,
+    "actions": 7
+   },
+   "values": {
+    "WIDTH": "3",
+    "WORD": "u32",
+    "RANKED": "false",
+    "FIXED": "3",
+    "ROLES": "0",
+    "LANE": "0",
+    "CHECK_DEADLOCK": "true",
+    "INITIAL_GENERATED": "1",
+    "INITIALS": "0",
+    "MEMBERSHIP_BITS": "8",
+    "FIXED_SPACE": "0",
+    "LANE_RANGE": "0",
+    "FIXED_RANKS": null,
+    "LANE_RANKS": null,
+    "EXPAND": "{\n            let bdd_0 = row & 0x4 != 0;\n            if !bdd_0 {\n                emit(row & 0xfffffffb | 0x4);\n            }\n        }\n        {\n            let bdd_0 = row & 0x4 != 0;\n            if !bdd_0 {\n                emit(row & 0xfffffffb | 0x4);\n            }\n        }\n        {\n            let bdd_0 = row & 0x2 != 0;\n            if !bdd_0 {\n                emit(row & 0xfffffffd | 0x2);\n            }\n        }\n        {\n            let bdd_0 = row & 0x2 != 0;\n            if !bdd_0 {\n                emit(row & 0xfffffffd | 0x2);\n            }\n        }\n        {\n            let bdd_0 = row & 0x1 != 0;\n            if !bdd_0 {\n                emit(row & 0xfffffffe | 0x1);\n            }\n        }\n        {\n            let bdd_0 = row & 0x1 != 0;\n            if !bdd_0 {\n                emit(row & 0xfffffffe | 0x1);\n            }\n        }\n        {\n            \n            if true {\n                emit(row & 0xffffffff);\n            }\n        }",
+    "PROPERTIES": "if !({ let bdd_0 = row & 0x4 != 0; let bdd_1 = if row & 0x2 != 0 { true } else { bdd_0 }; let bdd_2 = if row & 0x1 != 0 { true } else { bdd_1 }; !bdd_2 }) { return Some(1); }"
+   }
+  },
+  {
+   "id": "receipts-deadend",
+   "module": "---- MODULE Receipts ----\nCONSTANT IDs\nVARIABLE got\nTypeInvariant == got \\subseteq IDs\nInit == got = {}\nReceive == \\E i \\in IDs \\ got : got' = got \\union {i}\nNext == \\/ Receive\n        \\/ Receive\n        \\/ UNCHANGED got\nEmpty == got = {}\nDeadEnd == Receive\nRestricted == got = {}\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "red",
+      "green",
+      "blue"
+     ]
+    ]
+   ],
+   "next": "DeadEnd",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "constraints": [],
+   "symmetry": null,
+   "check_deadlock": true,
+   "bits": [
+    "b0",
+    "b1",
+    "b2"
+   ],
+   "metadata": {
+    "width": 3,
+    "membership_bits": 8,
+    "symmetry_lanes": 0,
+    "decision_nodes": 3,
+    "actions": 3
+   },
+   "values": {
+    "WIDTH": "3",
+    "WORD": "u32",
+    "RANKED": "false",
+    "FIXED": "3",
+    "ROLES": "0",
+    "LANE": "0",
+    "CHECK_DEADLOCK": "true",
+    "INITIAL_GENERATED": "1",
+    "INITIALS": "0",
+    "MEMBERSHIP_BITS": "8",
+    "FIXED_SPACE": "0",
+    "LANE_RANGE": "0",
+    "FIXED_RANKS": null,
+    "LANE_RANKS": null,
+    "EXPAND": "{\n            let bdd_0 = row & 0x4 != 0;\n            if !bdd_0 {\n                emit(row & 0xfffffffb | 0x4);\n            }\n        }\n        {\n            let bdd_0 = row & 0x2 != 0;\n            if !bdd_0 {\n                emit(row & 0xfffffffd | 0x2);\n            }\n        }\n        {\n            let bdd_0 = row & 0x1 != 0;\n            if !bdd_0 {\n                emit(row & 0xfffffffe | 0x1);\n            }\n        }",
+    "PROPERTIES": ""
+   }
+  },
+  {
+   "id": "wide",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "OnlyRed"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": true,
+   "bits": [
+    "b0",
+    "b3",
+    "b6",
+    "b9",
+    "b12",
+    "b15",
+    "b18",
+    "b21",
+    "b24",
+    "b27",
+    "b30",
+    "b33",
+    "b1",
+    "b4",
+    "b7",
+    "b10",
+    "b13",
+    "b16",
+    "b19",
+    "b22",
+    "b25",
+    "b28",
+    "b31",
+    "b34",
+    "b2",
+    "b5",
+    "b8",
+    "b11",
+    "b14",
+    "b17",
+    "b20",
+    "b23",
+    "b26",
+    "b29",
+    "b32",
+    "b35"
+   ],
+   "metadata": {
+    "width": 36,
+    "membership_bits": 4,
+    "symmetry_lanes": 3,
+    "decision_nodes": 105,
+    "actions": 7
+   },
+   "values": {
+    "WIDTH": "36",
+    "WORD": "u64",
+    "RANKED": "true",
+    "FIXED": "0",
+    "ROLES": "3",
+    "LANE": "12",
+    "CHECK_DEADLOCK": "true",
+    "INITIAL_GENERATED": "1",
+    "INITIALS": "0",
+    "MEMBERSHIP_BITS": "4",
+    "FIXED_SPACE": "1",
+    "LANE_RANGE": "2",
+    "FIXED_RANKS": {
+     "size": 1,
+     "valid": [
+      [
+       0,
+       0
+      ]
+     ]
+    },
+    "LANE_RANKS": {
+     "size": 4096,
+     "valid": [
+      [
+       0,
+       0
+      ],
+      [
+       2048,
+       1
+      ]
+     ]
+    },
+    "EXPAND": {
+     "sha256": "ca8e6f2b6ba5b2e65af5a7f6acb376fee63270f34f0da94cc4d4de507c40815f",
+     "length": 5784
+    },
+    "PROPERTIES": "if !({ let bdd_0 = row & 0x400000000 != 0; let bdd_1 = if row & 0x400000 != 0 { true } else { bdd_0 }; let bdd_2 = if row & 0x400 != 0 { true } else { bdd_1 }; let bdd_3 = if row & 0x200000000 != 0 { true } else { bdd_2 }; let bdd_4 = if row & 0x200000 != 0 { true } else { bdd_3 }; let bdd_5 = if row & 0x200 != 0 { true } else { bdd_4 }; let bdd_6 = if row & 0x100000000 != 0 { true } else { bdd_5 }; let bdd_7 = if row & 0x100000 != 0 { true } else { bdd_6 }; let bdd_8 = if row & 0x100 != 0 { true } else { bdd_7 }; let bdd_9 = if row & 0x80000000 != 0 { true } else { bdd_8 }; let bdd_10 = if row & 0x80000 != 0 { true } else { bdd_9 }; let bdd_11 = if row & 0x80 != 0 { true } else { bdd_10 }; let bdd_12 = if row & 0x40000000 != 0 { true } else { bdd_11 }; let bdd_13 = if row & 0x40000 != 0 { true } else { bdd_12 }; let bdd_14 = if row & 0x40 != 0 { true } else { bdd_13 }; let bdd_15 = if row & 0x20000000 != 0 { true } else { bdd_14 }; let bdd_16 = if row & 0x20000 != 0 { true } else { bdd_15 }; let bdd_17 = if row & 0x20 != 0 { true } else { bdd_16 }; let bdd_18 = if row & 0x10000000 != 0 { true } else { bdd_17 }; let bdd_19 = if row & 0x10000 != 0 { true } else { bdd_18 }; let bdd_20 = if row & 0x10 != 0 { true } else { bdd_19 }; let bdd_21 = if row & 0x8000000 != 0 { true } else { bdd_20 }; let bdd_22 = if row & 0x8000 != 0 { true } else { bdd_21 }; let bdd_23 = if row & 0x8 != 0 { true } else { bdd_22 }; let bdd_24 = if row & 0x4000000 != 0 { true } else { bdd_23 }; let bdd_25 = if row & 0x4000 != 0 { true } else { bdd_24 }; let bdd_26 = if row & 0x4 != 0 { true } else { bdd_25 }; let bdd_27 = if row & 0x2000000 != 0 { true } else { bdd_26 }; let bdd_28 = if row & 0x2000 != 0 { true } else { bdd_27 }; let bdd_29 = if row & 0x2 != 0 { true } else { bdd_28 }; let bdd_30 = if row & 0x1000000 != 0 { true } else { bdd_29 }; let bdd_31 = if row & 0x1000 != 0 { true } else { bdd_30 }; let bdd_32 = if row & 0x1 != 0 { true } else { bdd_31 }; !bdd_32 }) { return Some(1); }"
+   }
+  },
+  {
+   "id": "wide-nextbad",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ]
+   ],
+   "next": "NextBad",
+   "invariants": [
+    "TypeInvariant",
+    "OnlyRed"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": true,
+   "bits": [
+    "b0",
+    "b3",
+    "b6",
+    "b9",
+    "b12",
+    "b15",
+    "b18",
+    "b21",
+    "b24",
+    "b27",
+    "b30",
+    "b33",
+    "b1",
+    "b4",
+    "b7",
+    "b10",
+    "b13",
+    "b16",
+    "b19",
+    "b22",
+    "b25",
+    "b28",
+    "b31",
+    "b34",
+    "b2",
+    "b5",
+    "b8",
+    "b11",
+    "b14",
+    "b17",
+    "b20",
+    "b23",
+    "b26",
+    "b29",
+    "b32",
+    "b35"
+   ],
+   "metadata": {
+    "width": 36,
+    "membership_bits": 4,
+    "symmetry_lanes": 3,
+    "decision_nodes": 141,
+    "actions": 10
+   },
+   "values": {
+    "WIDTH": "36",
+    "WORD": "u64",
+    "RANKED": "true",
+    "FIXED": "0",
+    "ROLES": "3",
+    "LANE": "12",
+    "CHECK_DEADLOCK": "true",
+    "INITIAL_GENERATED": "1",
+    "INITIALS": "0",
+    "MEMBERSHIP_BITS": "4",
+    "FIXED_SPACE": "1",
+    "LANE_RANGE": "2",
+    "FIXED_RANKS": {
+     "size": 1,
+     "valid": [
+      [
+       0,
+       0
+      ]
+     ]
+    },
+    "LANE_RANKS": {
+     "size": 4096,
+     "valid": [
+      [
+       0,
+       0
+      ],
+      [
+       2048,
+       1
+      ]
+     ]
+    },
+    "EXPAND": {
+     "sha256": "3a0196749caa7df6580ad4f92ce2b1b067939f239117fd2e5335def62a8633cb",
+     "length": 8616
+    },
+    "PROPERTIES": "if !({ let bdd_0 = row & 0x400000000 != 0; let bdd_1 = if row & 0x400000 != 0 { true } else { bdd_0 }; let bdd_2 = if row & 0x400 != 0 { true } else { bdd_1 }; let bdd_3 = if row & 0x200000000 != 0 { true } else { bdd_2 }; let bdd_4 = if row & 0x200000 != 0 { true } else { bdd_3 }; let bdd_5 = if row & 0x200 != 0 { true } else { bdd_4 }; let bdd_6 = if row & 0x100000000 != 0 { true } else { bdd_5 }; let bdd_7 = if row & 0x100000 != 0 { true } else { bdd_6 }; let bdd_8 = if row & 0x100 != 0 { true } else { bdd_7 }; let bdd_9 = if row & 0x80000000 != 0 { true } else { bdd_8 }; let bdd_10 = if row & 0x80000 != 0 { true } else { bdd_9 }; let bdd_11 = if row & 0x80 != 0 { true } else { bdd_10 }; let bdd_12 = if row & 0x40000000 != 0 { true } else { bdd_11 }; let bdd_13 = if row & 0x40000 != 0 { true } else { bdd_12 }; let bdd_14 = if row & 0x40 != 0 { true } else { bdd_13 }; let bdd_15 = if row & 0x20000000 != 0 { true } else { bdd_14 }; let bdd_16 = if row & 0x20000 != 0 { true } else { bdd_15 }; let bdd_17 = if row & 0x20 != 0 { true } else { bdd_16 }; let bdd_18 = if row & 0x10000000 != 0 { true } else { bdd_17 }; let bdd_19 = if row & 0x10000 != 0 { true } else { bdd_18 }; let bdd_20 = if row & 0x10 != 0 { true } else { bdd_19 }; let bdd_21 = if row & 0x8000000 != 0 { true } else { bdd_20 }; let bdd_22 = if row & 0x8000 != 0 { true } else { bdd_21 }; let bdd_23 = if row & 0x8 != 0 { true } else { bdd_22 }; let bdd_24 = if row & 0x4000000 != 0 { true } else { bdd_23 }; let bdd_25 = if row & 0x4000 != 0 { true } else { bdd_24 }; let bdd_26 = if row & 0x4 != 0 { true } else { bdd_25 }; let bdd_27 = if row & 0x2000000 != 0 { true } else { bdd_26 }; let bdd_28 = if row & 0x2000 != 0 { true } else { bdd_27 }; let bdd_29 = if row & 0x2 != 0 { true } else { bdd_28 }; let bdd_30 = if row & 0x1000000 != 0 { true } else { bdd_29 }; let bdd_31 = if row & 0x1000 != 0 { true } else { bdd_30 }; let bdd_32 = if row & 0x1 != 0 { true } else { bdd_31 }; !bdd_32 }) { return Some(1); }"
+   }
+  },
+  {
+   "id": "wide-only-blue",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "OnlyBlue"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": true,
+   "bits": [
+    "b0",
+    "b3",
+    "b6",
+    "b9",
+    "b12",
+    "b15",
+    "b18",
+    "b21",
+    "b24",
+    "b27",
+    "b30",
+    "b33",
+    "b1",
+    "b4",
+    "b7",
+    "b10",
+    "b13",
+    "b16",
+    "b19",
+    "b22",
+    "b25",
+    "b28",
+    "b31",
+    "b34",
+    "b2",
+    "b5",
+    "b8",
+    "b11",
+    "b14",
+    "b17",
+    "b20",
+    "b23",
+    "b26",
+    "b29",
+    "b32",
+    "b35"
+   ],
+   "metadata": {
+    "width": 36,
+    "membership_bits": 4,
+    "symmetry_lanes": 3,
+    "decision_nodes": 105,
+    "actions": 7
+   },
+   "values": {
+    "WIDTH": "36",
+    "WORD": "u64",
+    "RANKED": "true",
+    "FIXED": "0",
+    "ROLES": "3",
+    "LANE": "12",
+    "CHECK_DEADLOCK": "true",
+    "INITIAL_GENERATED": "1",
+    "INITIALS": "0",
+    "MEMBERSHIP_BITS": "4",
+    "FIXED_SPACE": "1",
+    "LANE_RANGE": "2",
+    "FIXED_RANKS": {
+     "size": 1,
+     "valid": [
+      [
+       0,
+       0
+      ]
+     ]
+    },
+    "LANE_RANKS": {
+     "size": 4096,
+     "valid": [
+      [
+       0,
+       0
+      ],
+      [
+       4,
+       1
+      ]
+     ]
+    },
+    "EXPAND": {
+     "sha256": "ca8e6f2b6ba5b2e65af5a7f6acb376fee63270f34f0da94cc4d4de507c40815f",
+     "length": 5784
+    },
+    "PROPERTIES": "if !({ let bdd_0 = row & 0x800000000 != 0; let bdd_1 = if row & 0x800000 != 0 { true } else { bdd_0 }; let bdd_2 = if row & 0x800 != 0 { true } else { bdd_1 }; let bdd_3 = if row & 0x400000000 != 0 { true } else { bdd_2 }; let bdd_4 = if row & 0x400000 != 0 { true } else { bdd_3 }; let bdd_5 = if row & 0x400 != 0 { true } else { bdd_4 }; let bdd_6 = if row & 0x200000000 != 0 { true } else { bdd_5 }; let bdd_7 = if row & 0x200000 != 0 { true } else { bdd_6 }; let bdd_8 = if row & 0x200 != 0 { true } else { bdd_7 }; let bdd_9 = if row & 0x100000000 != 0 { true } else { bdd_8 }; let bdd_10 = if row & 0x100000 != 0 { true } else { bdd_9 }; let bdd_11 = if row & 0x100 != 0 { true } else { bdd_10 }; let bdd_12 = if row & 0x80000000 != 0 { true } else { bdd_11 }; let bdd_13 = if row & 0x80000 != 0 { true } else { bdd_12 }; let bdd_14 = if row & 0x80 != 0 { true } else { bdd_13 }; let bdd_15 = if row & 0x40000000 != 0 { true } else { bdd_14 }; let bdd_16 = if row & 0x40000 != 0 { true } else { bdd_15 }; let bdd_17 = if row & 0x40 != 0 { true } else { bdd_16 }; let bdd_18 = if row & 0x20000000 != 0 { true } else { bdd_17 }; let bdd_19 = if row & 0x20000 != 0 { true } else { bdd_18 }; let bdd_20 = if row & 0x20 != 0 { true } else { bdd_19 }; let bdd_21 = if row & 0x10000000 != 0 { true } else { bdd_20 }; let bdd_22 = if row & 0x10000 != 0 { true } else { bdd_21 }; let bdd_23 = if row & 0x10 != 0 { true } else { bdd_22 }; let bdd_24 = if row & 0x8000000 != 0 { true } else { bdd_23 }; let bdd_25 = if row & 0x8000 != 0 { true } else { bdd_24 }; let bdd_26 = if row & 0x8 != 0 { true } else { bdd_25 }; let bdd_27 = if row & 0x2000000 != 0 { true } else { bdd_26 }; let bdd_28 = if row & 0x2000 != 0 { true } else { bdd_27 }; let bdd_29 = if row & 0x2 != 0 { true } else { bdd_28 }; let bdd_30 = if row & 0x1000000 != 0 { true } else { bdd_29 }; let bdd_31 = if row & 0x1000 != 0 { true } else { bdd_30 }; let bdd_32 = if row & 0x1 != 0 { true } else { bdd_31 }; !bdd_32 }) { return Some(1); }"
+   }
+  },
+  {
+   "id": "wide-never",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "Never"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": true,
+   "bits": [
+    "b0",
+    "b3",
+    "b6",
+    "b9",
+    "b12",
+    "b15",
+    "b18",
+    "b21",
+    "b24",
+    "b27",
+    "b30",
+    "b33",
+    "b1",
+    "b4",
+    "b7",
+    "b10",
+    "b13",
+    "b16",
+    "b19",
+    "b22",
+    "b25",
+    "b28",
+    "b31",
+    "b34",
+    "b2",
+    "b5",
+    "b8",
+    "b11",
+    "b14",
+    "b17",
+    "b20",
+    "b23",
+    "b26",
+    "b29",
+    "b32",
+    "b35"
+   ],
+   "metadata": {
+    "width": 36,
+    "membership_bits": 0,
+    "symmetry_lanes": 3,
+    "decision_nodes": 72,
+    "actions": 7
+   },
+   "values": {
+    "WIDTH": "36",
+    "WORD": "u64",
+    "RANKED": "true",
+    "FIXED": "0",
+    "ROLES": "3",
+    "LANE": "12",
+    "CHECK_DEADLOCK": "true",
+    "INITIAL_GENERATED": "1",
+    "INITIALS": "0",
+    "MEMBERSHIP_BITS": "0",
+    "FIXED_SPACE": "0",
+    "LANE_RANGE": "0",
+    "FIXED_RANKS": {
+     "size": 1,
+     "valid": []
+    },
+    "LANE_RANKS": {
+     "size": 4096,
+     "valid": []
+    },
+    "EXPAND": {
+     "sha256": "ca8e6f2b6ba5b2e65af5a7f6acb376fee63270f34f0da94cc4d4de507c40815f",
+     "length": 5784
+    },
+    "PROPERTIES": "if !({  false }) { return Some(1); }"
+   }
+  },
+  {
+   "id": "wide-some-empty",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "OnlyRed",
+    "SomeEmpty"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": true,
+   "bits": [
+    "b0",
+    "b3",
+    "b6",
+    "b9",
+    "b12",
+    "b15",
+    "b18",
+    "b21",
+    "b24",
+    "b27",
+    "b30",
+    "b33",
+    "b1",
+    "b4",
+    "b7",
+    "b10",
+    "b13",
+    "b16",
+    "b19",
+    "b22",
+    "b25",
+    "b28",
+    "b31",
+    "b34",
+    "b2",
+    "b5",
+    "b8",
+    "b11",
+    "b14",
+    "b17",
+    "b20",
+    "b23",
+    "b26",
+    "b29",
+    "b32",
+    "b35"
+   ],
+   "metadata": {
+    "width": 36,
+    "membership_bits": 4,
+    "symmetry_lanes": 3,
+    "decision_nodes": 239,
+    "actions": 7
+   },
+   "values": {
+    "WIDTH": "36",
+    "WORD": "u64",
+    "RANKED": "true",
+    "FIXED": "0",
+    "ROLES": "3",
+    "LANE": "12",
+    "CHECK_DEADLOCK": "true",
+    "INITIAL_GENERATED": "1",
+    "INITIALS": "0",
+    "MEMBERSHIP_BITS": "4",
+    "FIXED_SPACE": "1",
+    "LANE_RANGE": "2",
+    "FIXED_RANKS": {
+     "size": 1,
+     "valid": [
+      [
+       0,
+       0
+      ]
+     ]
+    },
+    "LANE_RANKS": {
+     "size": 4096,
+     "valid": [
+      [
+       0,
+       0
+      ],
+      [
+       2048,
+       1
+      ]
+     ]
+    },
+    "EXPAND": {
+     "sha256": "ca8e6f2b6ba5b2e65af5a7f6acb376fee63270f34f0da94cc4d4de507c40815f",
+     "length": 5784
+    },
+    "PROPERTIES": {
+     "sha256": "aa3cdf611be0608c15889e46c1a6a9cce19f2de7d951a48ede7e5c9099ea0f72",
+     "length": 10383
+    }
+   }
+  },
+  {
+   "id": "wide-two",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ]
+   ],
+   "next": "NextBad",
+   "invariants": [
+    "TypeInvariant",
+    "OnlyRed",
+    "OnlyBlue"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": true,
+   "bits": [
+    "b0",
+    "b3",
+    "b6",
+    "b9",
+    "b12",
+    "b15",
+    "b18",
+    "b21",
+    "b24",
+    "b27",
+    "b30",
+    "b33",
+    "b1",
+    "b4",
+    "b7",
+    "b10",
+    "b13",
+    "b16",
+    "b19",
+    "b22",
+    "b25",
+    "b28",
+    "b31",
+    "b34",
+    "b2",
+    "b5",
+    "b8",
+    "b11",
+    "b14",
+    "b17",
+    "b20",
+    "b23",
+    "b26",
+    "b29",
+    "b32",
+    "b35"
+   ],
+   "metadata": {
+    "width": 36,
+    "membership_bits": 1,
+    "symmetry_lanes": 3,
+    "decision_nodes": 174,
+    "actions": 10
+   },
+   "values": {
+    "WIDTH": "36",
+    "WORD": "u64",
+    "RANKED": "true",
+    "FIXED": "0",
+    "ROLES": "3",
+    "LANE": "12",
+    "CHECK_DEADLOCK": "true",
+    "INITIAL_GENERATED": "1",
+    "INITIALS": "0",
+    "MEMBERSHIP_BITS": "1",
+    "FIXED_SPACE": "1",
+    "LANE_RANGE": "1",
+    "FIXED_RANKS": {
+     "size": 1,
+     "valid": [
+      [
+       0,
+       0
+      ]
+     ]
+    },
+    "LANE_RANKS": {
+     "size": 4096,
+     "valid": [
+      [
+       0,
+       0
+      ]
+     ]
+    },
+    "EXPAND": {
+     "sha256": "3a0196749caa7df6580ad4f92ce2b1b067939f239117fd2e5335def62a8633cb",
+     "length": 8616
+    },
+    "PROPERTIES": "if !({ let bdd_0 = row & 0x400000000 != 0; let bdd_1 = if row & 0x400000 != 0 { true } else { bdd_0 }; let bdd_2 = if row & 0x400 != 0 { true } else { bdd_1 }; let bdd_3 = if row & 0x200000000 != 0 { true } else { bdd_2 }; let bdd_4 = if row & 0x200000 != 0 { true } else { bdd_3 }; let bdd_5 = if row & 0x200 != 0 { true } else { bdd_4 }; let bdd_6 = if row & 0x100000000 != 0 { true } else { bdd_5 }; let bdd_7 = if row & 0x100000 != 0 { true } else { bdd_6 }; let bdd_8 = if row & 0x100 != 0 { true } else { bdd_7 }; let bdd_9 = if row & 0x80000000 != 0 { true } else { bdd_8 }; let bdd_10 = if row & 0x80000 != 0 { true } else { bdd_9 }; let bdd_11 = if row & 0x80 != 0 { true } else { bdd_10 }; let bdd_12 = if row & 0x40000000 != 0 { true } else { bdd_11 }; let bdd_13 = if row & 0x40000 != 0 { true } else { bdd_12 }; let bdd_14 = if row & 0x40 != 0 { true } else { bdd_13 }; let bdd_15 = if row & 0x20000000 != 0 { true } else { bdd_14 }; let bdd_16 = if row & 0x20000 != 0 { true } else { bdd_15 }; let bdd_17 = if row & 0x20 != 0 { true } else { bdd_16 }; let bdd_18 = if row & 0x10000000 != 0 { true } else { bdd_17 }; let bdd_19 = if row & 0x10000 != 0 { true } else { bdd_18 }; let bdd_20 = if row & 0x10 != 0 { true } else { bdd_19 }; let bdd_21 = if row & 0x8000000 != 0 { true } else { bdd_20 }; let bdd_22 = if row & 0x8000 != 0 { true } else { bdd_21 }; let bdd_23 = if row & 0x8 != 0 { true } else { bdd_22 }; let bdd_24 = if row & 0x4000000 != 0 { true } else { bdd_23 }; let bdd_25 = if row & 0x4000 != 0 { true } else { bdd_24 }; let bdd_26 = if row & 0x4 != 0 { true } else { bdd_25 }; let bdd_27 = if row & 0x2000000 != 0 { true } else { bdd_26 }; let bdd_28 = if row & 0x2000 != 0 { true } else { bdd_27 }; let bdd_29 = if row & 0x2 != 0 { true } else { bdd_28 }; let bdd_30 = if row & 0x1000000 != 0 { true } else { bdd_29 }; let bdd_31 = if row & 0x1000 != 0 { true } else { bdd_30 }; let bdd_32 = if row & 0x1 != 0 { true } else { bdd_31 }; !bdd_32 }) { return Some(1); }\n    if !({ let bdd_0 = row & 0x800000000 != 0; let bdd_1 = if row & 0x800000 != 0 { true } else { bdd_0 }; let bdd_2 = if row & 0x800 != 0 { true } else { bdd_1 }; let bdd_3 = if row & 0x400000000 != 0 { true } else { bdd_2 }; let bdd_4 = if row & 0x400000 != 0 { true } else { bdd_3 }; let bdd_5 = if row & 0x400 != 0 { true } else { bdd_4 }; let bdd_6 = if row & 0x200000000 != 0 { true } else { bdd_5 }; let bdd_7 = if row & 0x200000 != 0 { true } else { bdd_6 }; let bdd_8 = if row & 0x200 != 0 { true } else { bdd_7 }; let bdd_9 = if row & 0x100000000 != 0 { true } else { bdd_8 }; let bdd_10 = if row & 0x100000 != 0 { true } else { bdd_9 }; let bdd_11 = if row & 0x100 != 0 { true } else { bdd_10 }; let bdd_12 = if row & 0x80000000 != 0 { true } else { bdd_11 }; let bdd_13 = if row & 0x80000 != 0 { true } else { bdd_12 }; let bdd_14 = if row & 0x80 != 0 { true } else { bdd_13 }; let bdd_15 = if row & 0x40000000 != 0 { true } else { bdd_14 }; let bdd_16 = if row & 0x40000 != 0 { true } else { bdd_15 }; let bdd_17 = if row & 0x40 != 0 { true } else { bdd_16 }; let bdd_18 = if row & 0x20000000 != 0 { true } else { bdd_17 }; let bdd_19 = if row & 0x20000 != 0 { true } else { bdd_18 }; let bdd_20 = if row & 0x20 != 0 { true } else { bdd_19 }; let bdd_21 = if row & 0x10000000 != 0 { true } else { bdd_20 }; let bdd_22 = if row & 0x10000 != 0 { true } else { bdd_21 }; let bdd_23 = if row & 0x10 != 0 { true } else { bdd_22 }; let bdd_24 = if row & 0x8000000 != 0 { true } else { bdd_23 }; let bdd_25 = if row & 0x8000 != 0 { true } else { bdd_24 }; let bdd_26 = if row & 0x8 != 0 { true } else { bdd_25 }; let bdd_27 = if row & 0x2000000 != 0 { true } else { bdd_26 }; let bdd_28 = if row & 0x2000 != 0 { true } else { bdd_27 }; let bdd_29 = if row & 0x2 != 0 { true } else { bdd_28 }; let bdd_30 = if row & 0x1000000 != 0 { true } else { bdd_29 }; let bdd_31 = if row & 0x1000 != 0 { true } else { bdd_30 }; let bdd_32 = if row & 0x1 != 0 { true } else { bdd_31 }; !bdd_32 }) { return Some(2); }"
+   }
+  },
+  {
+   "id": "wide-mixed",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ]
+   ],
+   "next": "Mixed",
+   "invariants": [
+    "TypeInvariant",
+    "OnlyColors"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": true,
+   "bits": [
+    "b0",
+    "b3",
+    "b6",
+    "b9",
+    "b12",
+    "b15",
+    "b18",
+    "b21",
+    "b24",
+    "b27",
+    "b30",
+    "b33",
+    "b1",
+    "b4",
+    "b7",
+    "b10",
+    "b13",
+    "b16",
+    "b19",
+    "b22",
+    "b25",
+    "b28",
+    "b31",
+    "b34",
+    "b2",
+    "b5",
+    "b8",
+    "b11",
+    "b14",
+    "b17",
+    "b20",
+    "b23",
+    "b26",
+    "b29",
+    "b32",
+    "b35"
+   ],
+   "metadata": {
+    "width": 36,
+    "membership_bits": 20,
+    "symmetry_lanes": 3,
+    "decision_nodes": 486,
+    "actions": 9
+   },
+   "values": {
+    "WIDTH": "36",
+    "WORD": "u64",
+    "RANKED": "true",
+    "FIXED": "0",
+    "ROLES": "3",
+    "LANE": "12",
+    "CHECK_DEADLOCK": "true",
+    "INITIAL_GENERATED": "1",
+    "INITIALS": "0",
+    "MEMBERSHIP_BITS": "20",
+    "FIXED_SPACE": "1",
+    "LANE_RANGE": "4",
+    "FIXED_RANKS": {
+     "size": 1,
+     "valid": [
+      [
+       0,
+       0
+      ]
+     ]
+    },
+    "LANE_RANKS": {
+     "size": 4096,
+     "valid": [
+      [
+       0,
+       0
+      ],
+      [
+       4,
+       1
+      ],
+      [
+       2048,
+       2
+      ],
+      [
+       2052,
+       3
+      ]
+     ]
+    },
+    "EXPAND": {
+     "sha256": "a65630e6c14f88d7ec786626910142d9f4fd6218f87f67bff3d5f934fc1fdb50",
+     "length": 33969
+    },
+    "PROPERTIES": "if !({ let bdd_0 = row & 0x400000000 != 0; let bdd_1 = if row & 0x400000 != 0 { true } else { bdd_0 }; let bdd_2 = if row & 0x400 != 0 { true } else { bdd_1 }; let bdd_3 = if row & 0x200000000 != 0 { true } else { bdd_2 }; let bdd_4 = if row & 0x200000 != 0 { true } else { bdd_3 }; let bdd_5 = if row & 0x200 != 0 { true } else { bdd_4 }; let bdd_6 = if row & 0x100000000 != 0 { true } else { bdd_5 }; let bdd_7 = if row & 0x100000 != 0 { true } else { bdd_6 }; let bdd_8 = if row & 0x100 != 0 { true } else { bdd_7 }; let bdd_9 = if row & 0x80000000 != 0 { true } else { bdd_8 }; let bdd_10 = if row & 0x80000 != 0 { true } else { bdd_9 }; let bdd_11 = if row & 0x80 != 0 { true } else { bdd_10 }; let bdd_12 = if row & 0x40000000 != 0 { true } else { bdd_11 }; let bdd_13 = if row & 0x40000 != 0 { true } else { bdd_12 }; let bdd_14 = if row & 0x40 != 0 { true } else { bdd_13 }; let bdd_15 = if row & 0x20000000 != 0 { true } else { bdd_14 }; let bdd_16 = if row & 0x20000 != 0 { true } else { bdd_15 }; let bdd_17 = if row & 0x20 != 0 { true } else { bdd_16 }; let bdd_18 = if row & 0x10000000 != 0 { true } else { bdd_17 }; let bdd_19 = if row & 0x10000 != 0 { true } else { bdd_18 }; let bdd_20 = if row & 0x10 != 0 { true } else { bdd_19 }; let bdd_21 = if row & 0x8000000 != 0 { true } else { bdd_20 }; let bdd_22 = if row & 0x8000 != 0 { true } else { bdd_21 }; let bdd_23 = if row & 0x8 != 0 { true } else { bdd_22 }; let bdd_24 = if row & 0x2000000 != 0 { true } else { bdd_23 }; let bdd_25 = if row & 0x2000 != 0 { true } else { bdd_24 }; let bdd_26 = if row & 0x2 != 0 { true } else { bdd_25 }; let bdd_27 = if row & 0x1000000 != 0 { true } else { bdd_26 }; let bdd_28 = if row & 0x1000 != 0 { true } else { bdd_27 }; let bdd_29 = if row & 0x1 != 0 { true } else { bdd_28 }; !bdd_29 }) { return Some(1); }"
+   }
+  },
+  {
+   "id": "cells",
+   "module": "---- MODULE Cells ----\nCONSTANT IDs\nVARIABLES got, flag\nLayout == got \\subseteq IDs /\\ flag \\in {0,1}\nInit == got = {} /\\ flag = 0\nSingle == \\E i \\in IDs : got' = got \\cup {i} /\\ UNCHANGED flag\nPair == \\E i \\in IDs : got = {} /\\ got' = {i} /\\ flag' = 1\nNext == Pair \\/ UNCHANGED <<got,flag>>\nEmpty == got = {}\n====\n",
+   "type_invariant": "Layout",
+   "constants": [
+    [
+     "IDs",
+     [
+      "i1",
+      "i2",
+      "i3",
+      "i4"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "Layout"
+   ],
+   "constraints": [],
+   "symmetry": null,
+   "check_deadlock": true,
+   "bits": [
+    "b0",
+    "b1",
+    "b2",
+    "b3",
+    "b4"
+   ],
+   "metadata": {
+    "width": 5,
+    "membership_bits": 32,
+    "symmetry_lanes": 0,
+    "decision_nodes": 16,
+    "actions": 5
+   },
+   "values": {
+    "WIDTH": "5",
+    "WORD": "u32",
+    "RANKED": "false",
+    "FIXED": "5",
+    "ROLES": "0",
+    "LANE": "0",
+    "CHECK_DEADLOCK": "true",
+    "INITIAL_GENERATED": "1",
+    "INITIALS": "0",
+    "MEMBERSHIP_BITS": "32",
+    "FIXED_SPACE": "0",
+    "LANE_RANGE": "0",
+    "FIXED_RANKS": null,
+    "LANE_RANKS": null,
+    "EXPAND": "{\n            let bdd_0 = row & 0x10 != 0;\n            let bdd_1 = if row & 0x8 != 0 { true } else { bdd_0 };\n            let bdd_2 = if row & 0x4 != 0 { true } else { bdd_1 };\n            let bdd_3 = if row & 0x2 != 0 { true } else { bdd_2 };\n            if !bdd_3 {\n                emit(row & 0xffffffe0 | 0x3);\n            }\n        }\n        {\n            let bdd_0 = row & 0x10 != 0;\n            let bdd_1 = if row & 0x8 != 0 { true } else { bdd_0 };\n            let bdd_2 = if row & 0x4 != 0 { true } else { bdd_1 };\n            let bdd_3 = if row & 0x2 != 0 { true } else { bdd_2 };\n            if !bdd_3 {\n                emit(row & 0xffffffe0 | 0x5);\n            }\n        }\n        {\n            let bdd_0 = row & 0x10 != 0;\n            let bdd_1 = if row & 0x8 != 0 { true } else { bdd_0 };\n            let bdd_2 = if row & 0x4 != 0 { true } else { bdd_1 };\n            let bdd_3 = if row & 0x2 != 0 { true } else { bdd_2 };\n            if !bdd_3 {\n                emit(row & 0xffffffe0 | 0x9);\n            }\n        }\n        {\n            let bdd_0 = row & 0x10 != 0;\n            let bdd_1 = if row & 0x8 != 0 { true } else { bdd_0 };\n            let bdd_2 = if row & 0x4 != 0 { true } else { bdd_1 };\n            let bdd_3 = if row & 0x2 != 0 { true } else { bdd_2 };\n            if !bdd_3 {\n                emit(row & 0xffffffe0 | 0x11);\n            }\n        }\n        {\n            \n            if true {\n                emit(row & 0xffffffff);\n            }\n        }",
+    "PROPERTIES": ""
+   }
+  },
+  {
+   "id": "fixed",
+   "module": "---- MODULE Fixed ----\nEXTENDS TLC\nCONSTANTS IDs, Marks\nVARIABLES got, seen\nTypeInvariant == got \\in [IDs -> SUBSET {\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\", \"k\", \"l\"}]\n                 /\\ seen \\subseteq Marks\nSmall == \\A id \\in IDs : got[id] \\subseteq {\"a\"}\nInit == got = [id \\in IDs |-> {}] /\\ seen = {}\nNext == \\/ \\E id \\in IDs : got[id] = {} /\\ got' = [got EXCEPT ![id] = {\"a\"}] /\\ UNCHANGED seen\n        \\/ \\E m \\in Marks : seen' = seen \\cup {m} /\\ UNCHANGED got\nSymmetric == Permutations(IDs)\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ],
+    [
+     "Marks",
+     [
+      "m1",
+      "m2",
+      "m3"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "Small"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": false,
+   "bits": [
+    "b0",
+    "b1",
+    "b2",
+    "b3",
+    "b6",
+    "b9",
+    "b12",
+    "b15",
+    "b18",
+    "b21",
+    "b24",
+    "b27",
+    "b30",
+    "b33",
+    "b36",
+    "b4",
+    "b7",
+    "b10",
+    "b13",
+    "b16",
+    "b19",
+    "b22",
+    "b25",
+    "b28",
+    "b31",
+    "b34",
+    "b37",
+    "b5",
+    "b8",
+    "b11",
+    "b14",
+    "b17",
+    "b20",
+    "b23",
+    "b26",
+    "b29",
+    "b32",
+    "b35",
+    "b38"
+   ],
+   "metadata": {
+    "width": 39,
+    "membership_bits": 32,
+    "symmetry_lanes": 3,
+    "decision_nodes": 69,
+    "actions": 6
+   },
+   "values": {
+    "WIDTH": "39",
+    "WORD": "u64",
+    "RANKED": "true",
+    "FIXED": "3",
+    "ROLES": "3",
+    "LANE": "12",
+    "CHECK_DEADLOCK": "false",
+    "INITIAL_GENERATED": "1",
+    "INITIALS": "0",
+    "MEMBERSHIP_BITS": "32",
+    "FIXED_SPACE": "8",
+    "LANE_RANGE": "2",
+    "FIXED_RANKS": {
+     "size": 8,
+     "valid": [
+      [
+       0,
+       0
+      ],
+      [
+       1,
+       1
+      ],
+      [
+       2,
+       2
+      ],
+      [
+       3,
+       3
+      ],
+      [
+       4,
+       4
+      ],
+      [
+       5,
+       5
+      ],
+      [
+       6,
+       6
+      ],
+      [
+       7,
+       7
+      ]
+     ]
+    },
+    "LANE_RANKS": {
+     "size": 4096,
+     "valid": [
+      [
+       0,
+       0
+      ],
+      [
+       1,
+       1
+      ]
+     ]
+    },
+    "EXPAND": "{\n            let bdd_0 = row & 0x4000 != 0;\n            let bdd_1 = if row & 0x2000 != 0 { true } else { bdd_0 };\n            let bdd_2 = if row & 0x1000 != 0 { true } else { bdd_1 };\n            let bdd_3 = if row & 0x800 != 0 { true } else { bdd_2 };\n            let bdd_4 = if row & 0x400 != 0 { true } else { bdd_3 };\n            let bdd_5 = if row & 0x200 != 0 { true } else { bdd_4 };\n            let bdd_6 = if row & 0x100 != 0 { true } else { bdd_5 };\n            let bdd_7 = if row & 0x80 != 0 { true } else { bdd_6 };\n            let bdd_8 = if row & 0x40 != 0 { true } else { bdd_7 };\n            let bdd_9 = if row & 0x20 != 0 { true } else { bdd_8 };\n            let bdd_10 = if row & 0x10 != 0 { true } else { bdd_9 };\n            let bdd_11 = if row & 0x8 != 0 { true } else { bdd_10 };\n            if !bdd_11 {\n                emit(row & 0xffffffffffff8007 | 0x8);\n            }\n        }\n        {\n            let bdd_0 = row & 0x4000000 != 0;\n            let bdd_1 = if row & 0x2000000 != 0 { true } else { bdd_0 };\n            let bdd_2 = if row & 0x1000000 != 0 { true } else { bdd_1 };\n            let bdd_3 = if row & 0x800000 != 0 { true } else { bdd_2 };\n            let bdd_4 = if row & 0x400000 != 0 { true } else { bdd_3 };\n            let bdd_5 = if row & 0x200000 != 0 { true } else { bdd_4 };\n            let bdd_6 = if row & 0x100000 != 0 { true } else { bdd_5 };\n            let bdd_7 = if row & 0x80000 != 0 { true } else { bdd_6 };\n            let bdd_8 = if row & 0x40000 != 0 { true } else { bdd_7 };\n            let bdd_9 = if row & 0x20000 != 0 { true } else { bdd_8 };\n            let bdd_10 = if row & 0x10000 != 0 { true } else { bdd_9 };\n            let bdd_11 = if row & 0x8000 != 0 { true } else { bdd_10 };\n            if !bdd_11 {\n                emit(row & 0xfffffffff8007fff | 0x8000);\n            }\n        }\n        {\n            let bdd_0 = row & 0x4000000000 != 0;\n            let bdd_1 = if row & 0x2000000000 != 0 { true } else { bdd_0 };\n            let bdd_2 = if row & 0x1000000000 != 0 { true } else { bdd_1 };\n            let bdd_3 = if row & 0x800000000 != 0 { true } else { bdd_2 };\n            let bdd_4 = if row & 0x400000000 != 0 { true } else { bdd_3 };\n            let bdd_5 = if row & 0x200000000 != 0 { true } else { bdd_4 };\n            let bdd_6 = if row & 0x100000000 != 0 { true } else { bdd_5 };\n            let bdd_7 = if row & 0x80000000 != 0 { true } else { bdd_6 };\n            let bdd_8 = if row & 0x40000000 != 0 { true } else { bdd_7 };\n            let bdd_9 = if row & 0x20000000 != 0 { true } else { bdd_8 };\n            let bdd_10 = if row & 0x10000000 != 0 { true } else { bdd_9 };\n            let bdd_11 = if row & 0x8000000 != 0 { true } else { bdd_10 };\n            if !bdd_11 {\n                emit(row & 0xffffff8007ffffff | 0x8000000);\n            }\n        }\n        {\n            \n            if true {\n                emit(row & 0xfffffffffffffffe | 0x1);\n            }\n        }\n        {\n            \n            if true {\n                emit(row & 0xfffffffffffffffd | 0x2);\n            }\n        }\n        {\n            \n            if true {\n                emit(row & 0xfffffffffffffffb | 0x4);\n            }\n        }",
+    "PROPERTIES": "if !({ let bdd_0 = row & 0x4000000000 != 0; let bdd_1 = if row & 0x4000000 != 0 { true } else { bdd_0 }; let bdd_2 = if row & 0x4000 != 0 { true } else { bdd_1 }; let bdd_3 = if row & 0x2000000000 != 0 { true } else { bdd_2 }; let bdd_4 = if row & 0x2000000 != 0 { true } else { bdd_3 }; let bdd_5 = if row & 0x2000 != 0 { true } else { bdd_4 }; let bdd_6 = if row & 0x1000000000 != 0 { true } else { bdd_5 }; let bdd_7 = if row & 0x1000000 != 0 { true } else { bdd_6 }; let bdd_8 = if row & 0x1000 != 0 { true } else { bdd_7 }; let bdd_9 = if row & 0x800000000 != 0 { true } else { bdd_8 }; let bdd_10 = if row & 0x800000 != 0 { true } else { bdd_9 }; let bdd_11 = if row & 0x800 != 0 { true } else { bdd_10 }; let bdd_12 = if row & 0x400000000 != 0 { true } else { bdd_11 }; let bdd_13 = if row & 0x400000 != 0 { true } else { bdd_12 }; let bdd_14 = if row & 0x400 != 0 { true } else { bdd_13 }; let bdd_15 = if row & 0x200000000 != 0 { true } else { bdd_14 }; let bdd_16 = if row & 0x200000 != 0 { true } else { bdd_15 }; let bdd_17 = if row & 0x200 != 0 { true } else { bdd_16 }; let bdd_18 = if row & 0x100000000 != 0 { true } else { bdd_17 }; let bdd_19 = if row & 0x100000 != 0 { true } else { bdd_18 }; let bdd_20 = if row & 0x100 != 0 { true } else { bdd_19 }; let bdd_21 = if row & 0x80000000 != 0 { true } else { bdd_20 }; let bdd_22 = if row & 0x80000 != 0 { true } else { bdd_21 }; let bdd_23 = if row & 0x80 != 0 { true } else { bdd_22 }; let bdd_24 = if row & 0x40000000 != 0 { true } else { bdd_23 }; let bdd_25 = if row & 0x40000 != 0 { true } else { bdd_24 }; let bdd_26 = if row & 0x40 != 0 { true } else { bdd_25 }; let bdd_27 = if row & 0x20000000 != 0 { true } else { bdd_26 }; let bdd_28 = if row & 0x20000 != 0 { true } else { bdd_27 }; let bdd_29 = if row & 0x20 != 0 { true } else { bdd_28 }; let bdd_30 = if row & 0x10000000 != 0 { true } else { bdd_29 }; let bdd_31 = if row & 0x10000 != 0 { true } else { bdd_30 }; let bdd_32 = if row & 0x10 != 0 { true } else { bdd_31 }; !bdd_32 }) { return Some(1); }"
+   }
+  },
+  {
+   "id": "many-512",
+   "module": "---- MODULE Many ----\nEXTENDS Naturals\nVARIABLE x\nTypeInvariant == x \\in 0..511\nInit == x = 0\nNext == \\E i \\in 0..511 : x' = i\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "constraints": [],
+   "symmetry": null,
+   "check_deadlock": true,
+   "bits": [
+    "b0",
+    "b1",
+    "b2",
+    "b3",
+    "b4",
+    "b5",
+    "b6",
+    "b7",
+    "b8"
+   ],
+   "metadata": {
+    "width": 9,
+    "membership_bits": 512,
+    "symmetry_lanes": 0,
+    "decision_nodes": 0,
+    "actions": 512
+   },
+   "values": {
+    "WIDTH": "9",
+    "WORD": "u32",
+    "RANKED": "false",
+    "FIXED": "9",
+    "ROLES": "0",
+    "LANE": "0",
+    "CHECK_DEADLOCK": "true",
+    "INITIAL_GENERATED": "1",
+    "INITIALS": "0",
+    "MEMBERSHIP_BITS": "512",
+    "FIXED_SPACE": "0",
+    "LANE_RANGE": "0",
+    "FIXED_RANKS": null,
+    "LANE_RANKS": null,
+    "EXPAND": {
+     "sha256": "d617eedd238d02e08220a8ca4e01c62812c25bf1a83ef033a9a59c862a415ae5",
+     "length": 59617
+    },
+    "PROPERTIES": ""
+   }
+  },
+  {
+   "id": "refuse-constraint",
+   "module": "---- MODULE Receipts ----\nCONSTANT IDs\nVARIABLE got\nTypeInvariant == got \\subseteq IDs\nInit == got = {}\nReceive == \\E i \\in IDs \\ got : got' = got \\union {i}\nNext == \\/ Receive\n        \\/ Receive\n        \\/ UNCHANGED got\nEmpty == got = {}\nDeadEnd == Receive\nRestricted == got = {}\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "red",
+      "green",
+      "blue"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "constraints": [
+    "Restricted"
+   ],
+   "symmetry": null,
+   "check_deadlock": true,
+   "refusal": "state constraints in compiled checking"
+  },
+  {
+   "id": "refuse-no-bits",
+   "module": "---- MODULE Still ----\nVARIABLE x\nTypeInvariant == x \\subseteq {}\nInit == x = {}\nNext == UNCHANGED x\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "constraints": [],
+   "symmetry": null,
+   "check_deadlock": true,
+   "refusal": "expected one to 63 state bits"
+  },
+  {
+   "id": "refuse-many-513",
+   "module": "---- MODULE Many ----\nEXTENDS Naturals\nVARIABLE x\nTypeInvariant == x \\in 0..512\nInit == x = 0\nNext == \\E i \\in 0..512 : x' = i\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "constraints": [],
+   "symmetry": null,
+   "check_deadlock": true,
+   "refusal": "generated worker exceeds 512 action witnesses"
+  },
+  {
+   "id": "refuse-nodes",
+   "module": "---- MODULE Nodes ----\nEXTENDS Naturals\nVARIABLES x, y\nTypeInvariant == x \\in 0..1023 /\\ y \\in 0..1023\nInit == x = 0 /\\ y = 0\nNext == \\E i \\in 0..499 : x = i /\\ y = 1023 - i /\\ x' = 1023 - i /\\ y' = i\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "constraints": [],
+   "symmetry": null,
+   "check_deadlock": true,
+   "refusal": "generated decision DAG exceeds 8192 nodes"
+  },
+  {
+   "id": "refuse-actions-before-nodes",
+   "module": "---- MODULE Nodes ----\nEXTENDS Naturals\nVARIABLES x, y\nTypeInvariant == x \\in 0..1023 /\\ y \\in 0..1023\nInit == x = 0 /\\ y = 0\nNext == \\E i \\in 0..600 : x = i /\\ y = 1023 - i /\\ x' = 1023 - i /\\ y' = i\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "constraints": [],
+   "symmetry": null,
+   "check_deadlock": true,
+   "refusal": "generated worker exceeds 512 action witnesses"
+  },
+  {
+   "id": "refuse-constraint-before-ranks",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "OnlyRed"
+   ],
+   "constraints": [
+    "Restricted"
+   ],
+   "symmetry": null,
+   "check_deadlock": true,
+   "refusal": "state constraints in compiled checking"
+  },
+  {
+   "id": "refuse-no-symmetry",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "OnlyRed"
+   ],
+   "constraints": [],
+   "symmetry": null,
+   "check_deadlock": true,
+   "refusal": "wide compiled states require proved index symmetry"
+  },
+  {
+   "id": "refuse-wide-lane",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\", \"k\", \"l\", \"m\", \"n\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "OnlyRed"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": true,
+   "refusal": "wide compiled states require fixed fields and symmetry lanes narrower than 16 bits"
+  },
+  {
+   "id": "refuse-two-wide-lanes",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\", \"k\", \"l\", \"m\", \"n\", \"o\", \"p\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "OnlyRed"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": true,
+   "refusal": "wide compiled states require fixed fields and symmetry lanes narrower than 16 bits"
+  },
+  {
+   "id": "refuse-wide-fixed",
+   "module": "---- MODULE Fixed ----\nEXTENDS TLC\nCONSTANTS IDs, Marks\nVARIABLES got, seen\nTypeInvariant == got \\in [IDs -> SUBSET {\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\", \"k\", \"l\"}]\n                 /\\ seen \\subseteq Marks\nSmall == \\A id \\in IDs : got[id] \\subseteq {\"a\"}\nInit == got = [id \\in IDs |-> {}] /\\ seen = {}\nNext == \\/ \\E id \\in IDs : got[id] = {} /\\ got' = [got EXCEPT ![id] = {\"a\"}] /\\ UNCHANGED seen\n        \\/ \\E m \\in Marks : seen' = seen \\cup {m} /\\ UNCHANGED got\nSymmetric == Permutations(IDs)\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ],
+    [
+     "Marks",
+     [
+      "m0",
+      "m1",
+      "m2",
+      "m3",
+      "m4",
+      "m5",
+      "m6",
+      "m7",
+      "m8",
+      "m9",
+      "m10",
+      "m11",
+      "m12",
+      "m13",
+      "m14",
+      "m15"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "Small"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": false,
+   "refusal": "wide compiled states require fixed fields and symmetry lanes narrower than 16 bits"
+  },
+  {
+   "id": "refuse-capacity",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\", \"k\", \"l\", \"m\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": true,
+   "refusal": "exact dense orbit membership exceeds 8 GiB"
+  },
+  {
+   "id": "refuse-bits",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\", \"k\", \"l\", \"m\", \"n\", \"o\", \"p\", \"q\", \"r\", \"s\", \"t\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "OnlyRed"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": true,
+   "refusal": "finite layout exceeds 63 state bits at got (66 bits so far)"
+  }
+ ]
+}
