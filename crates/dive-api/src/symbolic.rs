@@ -49,11 +49,45 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use dive_eval::ConstBinding;
-use serde::{Deserialize, Serialize};
 
 pub use dive_ir::{DefId, ExprId, Ir};
+use dive_symbolic::input::sorted_ir;
+pub use dive_symbolic::input::{Constant, InputFormat, NamedExpr, SymbolicInput, Symmetry};
+pub use dive_symbolic::{Json, Row};
 
+mod budget;
+mod check;
+mod core_search;
+mod files;
 pub mod finite;
+mod keyfile;
+mod obligations;
+mod request;
+mod select;
+mod strategy;
+mod usage;
+mod validate;
+
+pub use check::{check, check_input};
+pub use obligations::source_obligations;
+pub use request::{
+    Ablation, Budget, CheckOptions, CheckRequest, Mode, ObligationRequest, Outcome, PathReceipt,
+    ProofKey, Replay, Revision, Status, Strategy, Unsupported, UsageError,
+};
+pub use select::{Selection, select};
+pub use usage::{Flags, StrategyKind, usage};
+pub use validate::validate_trace;
+
+/// What the engine of this build can do, for a caller that must agree with it
+/// on a feature before using it.
+///
+/// ```
+/// assert!(dive_api::symbolic::capabilities().contains(&"named-predicate-repair-v1"));
+/// ```
+#[must_use]
+pub fn capabilities() -> &'static [&'static str] {
+    dive_symbolic::formats::CAPABILITIES
+}
 
 /// Why no document or report was produced.
 ///
@@ -212,212 +246,6 @@ fn limit(message: impl Into<String>) -> ExportError {
 fn internal(message: impl Into<String>) -> ExportError {
     ExportError::Internal {
         message: message.into(),
-    }
-}
-
-/// Which document to build. The JSON form is the document's `format` string.
-///
-/// ```
-/// use dive_api::symbolic::InputFormat;
-///
-/// assert_eq!(
-///     serde_json::to_string(&InputFormat::Safety)?,
-///     "\"dive-symbolic-input-v2\""
-/// );
-/// # Ok::<(), serde_json::Error>(())
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum InputFormat {
-    /// Invariants and deadlock of a fully bound model.
-    #[serde(rename = "dive-symbolic-input-v2")]
-    Safety,
-    /// The orbit-proof question: constants may stay unbound and the
-    /// configured `[][A]_v` properties are exported as
-    /// [`SymbolicInput::step_properties`].
-    #[serde(rename = "dive-orbit-proof-input-v1")]
-    OrbitProof,
-}
-
-/// A configured name and the expression it denotes, written `[name, expr]`.
-///
-/// ```
-/// use dive_api::symbolic::{ExprId, NamedExpr};
-///
-/// let named = NamedExpr { name: "TypeOK".into(), expr: ExprId(7) };
-/// assert_eq!(serde_json::to_string(&named)?, "[\"TypeOK\",7]");
-/// # Ok::<(), serde_json::Error>(())
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "(String, ExprId)", into = "(String, ExprId)")]
-pub struct NamedExpr {
-    /// The name. An unnamed `ASSUME` has the empty name.
-    pub name: String,
-    /// The expression in [`SymbolicInput::ir`].
-    pub expr: ExprId,
-}
-
-impl From<(String, ExprId)> for NamedExpr {
-    fn from((name, expr): (String, ExprId)) -> Self {
-        Self { name, expr }
-    }
-}
-
-impl From<NamedExpr> for (String, ExprId) {
-    fn from(named: NamedExpr) -> Self {
-        (named.name, named.expr)
-    }
-}
-
-/// The value of one declared constant.
-///
-/// ```
-/// use dive_api::symbolic::Constant;
-///
-/// let unbound: Constant = serde_json::from_str("{\"unbound\":\"N\"}")?;
-/// assert_eq!(unbound, Constant::Unbound { unbound: "N".into() });
-/// let set: Constant = serde_json::from_str("{\"set\":[1,2]}")?;
-/// assert!(matches!(set, Constant::Value(_)));
-/// # Ok::<(), serde_json::Error>(())
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum Constant {
-    /// The configuration leaves the constant unassigned
-    /// ([`InputFormat::OrbitProof`] only).
-    Unbound {
-        /// The constant's name.
-        unbound: String,
-    },
-    /// The assigned value, in the trace value form
-    /// ([`crate::trace`], `{"set": [...]}`, `{"model": "a"}` and so on).
-    Value(serde_json::Value),
-}
-
-/// The configured `SYMMETRY` as explicit permutations of model values.
-///
-/// ```
-/// use dive_api::symbolic::Symmetry;
-///
-/// let swap = Symmetry { atoms: vec!["a".into(), "b".into()], maps: vec![vec![1, 0]] };
-/// assert_eq!(
-///     serde_json::to_string(&swap)?,
-///     "{\"atoms\":[\"a\",\"b\"],\"maps\":[[1,0]]}"
-/// );
-/// # Ok::<(), serde_json::Error>(())
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Symmetry {
-    /// The model values the permutations move.
-    pub atoms: Vec<String>,
-    /// Every non-identity permutation of the group: `maps[k][i]` is the
-    /// index in `atoms` of the image of `atoms[i]`.
-    pub maps: Vec<Vec<usize>>,
-}
-
-/// One bound finite safety question for the symbolic engine.
-///
-/// Expression and definition ids index [`SymbolicInput::ir`]. Every role is a
-/// plain definition body: the exporter refuses roles that capture
-/// substitutions or bound parameters.
-///
-/// ```
-/// use dive_api::symbolic::{self, InputFormat};
-///
-/// let analysis = dive_api::dive_sema::analyze_source(
-///     "Flag.tla",
-///     "---- MODULE Flag ----\nVARIABLE on\nInit == on = FALSE\nNext == on' = ~on\n====\n",
-///     &dive_api::dive_sema::Options::default(),
-/// );
-/// let input = symbolic::export(&analysis, "INIT Init\nNEXT Next\n", InputFormat::Safety)?;
-/// assert_eq!(input.format, InputFormat::Safety);
-/// assert!(input.invariants.is_empty() && input.symmetry.is_none());
-/// assert!(serde_json::to_string(&input)?.starts_with("{\"assumptions\":[]"));
-/// # Ok::<(), Box<dyn std::error::Error>>(())
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SymbolicInput {
-    /// The `ASSUME`s of the bound model, in declaration order.
-    pub assumptions: Vec<NamedExpr>,
-    /// Whether deadlock is checked, after defaults.
-    pub check_deadlock: bool,
-    /// One entry per declared constant, in [`Ir::consts`] order.
-    pub constants: Vec<Constant>,
-    /// The `CONSTRAINT` predicates.
-    pub constraints: Vec<ExprId>,
-    /// Whether the configuration itself says `CHECK_DEADLOCK TRUE`.
-    pub explicit_deadlock: bool,
-    /// Which document this is.
-    pub format: InputFormat,
-    /// The initial predicate.
-    pub init: ExprId,
-    /// The `INVARIANT`s, in configuration order.
-    pub invariants: Vec<NamedExpr>,
-    /// The lowered specification, standard modules included.
-    #[serde(with = "sorted_ir")]
-    pub ir: Arc<Ir>,
-    /// The next-state action.
-    pub next: ExprId,
-    /// Definitions the configuration replaces by a value, in the trace value
-    /// form. JSON keys are the decimal definition ids.
-    #[serde(with = "overrides")]
-    pub overrides: BTreeMap<DefId, serde_json::Value>,
-    /// The `SPECIFICATION` name, when the configuration uses one.
-    pub specification: Option<String>,
-    /// The configured `[][A]_v` properties as step predicates
-    /// ([`InputFormat::OrbitProof`] only).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub step_properties: Option<Vec<NamedExpr>>,
-    /// The configured `SYMMETRY`, when there is one.
-    pub symmetry: Option<Symmetry>,
-}
-
-/// Writes the specification with sorted object keys, the worker's form.
-mod sorted_ir {
-    use super::{Arc, Ir};
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    pub(super) fn serialize<S: Serializer>(ir: &Arc<Ir>, serializer: S) -> Result<S::Ok, S::Error> {
-        serde_json::to_value(&**ir)
-            .map_err(serde::ser::Error::custom)?
-            .serialize(serializer)
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Arc<Ir>, D::Error> {
-        Ir::deserialize(deserializer).map(Arc::new)
-    }
-}
-
-/// Writes the overrides as an object keyed by decimal definition id, in the
-/// string order of those keys.
-mod overrides {
-    use super::{BTreeMap, DefId};
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    pub(super) fn serialize<S: Serializer>(
-        overrides: &BTreeMap<DefId, serde_json::Value>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        overrides
-            .iter()
-            .map(|(id, value)| (id.0.to_string(), value))
-            .collect::<BTreeMap<_, _>>()
-            .serialize(serializer)
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<BTreeMap<DefId, serde_json::Value>, D::Error> {
-        BTreeMap::<String, serde_json::Value>::deserialize(deserializer)?
-            .into_iter()
-            .map(|(key, value)| {
-                let id = key.parse().map_err(|_| {
-                    serde::de::Error::custom(format!("override key {key:?} is not a definition id"))
-                })?;
-                Ok((DefId(id), value))
-            })
-            .collect()
     }
 }
 

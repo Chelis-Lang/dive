@@ -289,6 +289,11 @@ fn workspace_steps(g: &mut Gate, mode: Mode) {
         .arg("--target-dir")
         .arg(g.target.join("standalone-trace"));
     g.run("standalone trace build", trace);
+    let mut symbolic = g.cargo(&["build", "-p", "dive-symbolic", "--locked"]);
+    symbolic
+        .arg("--target-dir")
+        .arg(g.target.join("standalone-symbolic"));
+    g.run("standalone symbolic build", symbolic);
     let mut consumer = Command::new("bash");
     consumer
         .current_dir(&g.root)
