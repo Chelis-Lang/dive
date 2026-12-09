@@ -26,10 +26,10 @@ kind = "permuted"
 through = "witness"
 
 # A session: the fresh check of revision 0 agrees to its result; revision 1
-# binds the permuted model again and stops at the recheck, which is E6's.
+# binds the permuted model again and, with E6's recheck, agrees to the end.
 [[gate]]
 entries = ["packet-roles"]
-through = "permutations"
+through = "end"
 revision = 1
 
 # E2's record under symmetry: the source model asks for value permutation
