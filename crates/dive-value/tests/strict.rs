@@ -1,6 +1,7 @@
 //! `Value::is_strict` over every kind of value: a value is strict exactly
 //! when no deferred set sits anywhere inside it, and the check never calls
 //! the deferred set's provider.
+#![allow(clippy::expect_used, reason = "test construction")]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
