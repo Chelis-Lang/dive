@@ -48,7 +48,12 @@ def row_faults(row, corpus):
 
 
 def rule_faults(rule):
+    """What is wrong with a `[[rule]]` table. A rule drops fields of rows, never a whole side of the comparison."""
     faults = [f"no {key}" for key in ("id", "rows", "drop", "reason") if not rule.get(key)]
+    for pattern in rule.get("drop", []):
+        hit = [key for key in ("exit", "rows", "artifacts") if fnmatchcase(key, pattern)]
+        if hit:
+            faults.append(f"drop pattern {pattern!r} would drop {', '.join(hit)}")
     return faults
 
 
@@ -174,6 +179,12 @@ def cases():
     yield "a row the base compares that is no longer compared", lowered({"r": loose}, {"r"}) == ["r"]
     yield "a row the base compares that is gone", lowered({}, {"r"}) == ["r"]
     yield "a row without argv", bool(row_faults(dict(id="r", entry="e"), {"e": {}}))
+    rule = dict(id="n", rows=["*"], reason="declared")
+    yield "a rule that drops a row field loads", not rule_faults({**rule, "drop": ["reason", "*_digest"]})
+    yield "a rule that drops everything", bool(rule_faults({**rule, "drop": ["*"]}))
+    yield "a rule that drops the exit code", bool(rule_faults({**rule, "drop": ["exit"]}))
+    yield "a rule that drops the rows", bool(rule_faults({**rule, "drop": ["row?"]}))
+    yield "a rule that drops the artifacts", bool(rule_faults({**rule, "drop": ["art*"]}))
 
 
 def diff_row(row, corpus, roots, python, rust, rules, work):

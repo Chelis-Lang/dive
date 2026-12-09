@@ -936,7 +936,8 @@ corpus entry. Each entry must agree on exactly as many events as the gate
 files say and then show where the port stops; an entry that falls behind its
 gate, or gets ahead of it without a gate file saying so, fails, and so does a
 gate that is lower than on the base commit (`--base`, by default where the
-branch left `origin/main`). `checker_rows` compares the rows both checkers
+branch left `origin/main`). With `--allow-ahead`, which CI passes on a push to
+`main`, an entry ahead of its gate is reported without failing. `checker_rows` compares the rows both checkers
 print for the invocations of `rows/*.toml`, with
 `target/release/examples/symbolic_worker` as the Rust checker when it is
 built.

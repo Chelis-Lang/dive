@@ -322,7 +322,8 @@ given inline as `text`.
 `gates/<slice>.toml` may hold
 
 - `order = [...]`: stage names in rank order (H1 declares the base list);
-- `[[stage]]` with `name` and `after`, to insert a new stage;
+- `[[stage]]` with `name` and `after`, to insert a new stage (`after` may
+  name a stage any gate file declares);
 - `[[gate]]` with `entries` (glob patterns over entry ids), optional `kinds`
   (the entry kinds it applies to), a position and `mode` (`port` by default;
   `self` gates apply to the oracle against itself);
@@ -338,8 +339,9 @@ In `port` mode every event the Rust probe emits must agree with the oracle's
 up to its `unported` event. A stream that is empty, stops without `end`, or
 ends early without `unported` fails. The `unported` event must be located
 where the port stopped: its `at` is not past the stage of the oracle's next
-event and not before the stage of the last agreeing one, and only `end`
-follows it.
+event, and not before the stage of the last agreeing event when that is a
+stage event of the same segment. "Before" follows the sequences above, so a
+port may stop at `certify` after the sweeps. Only `end` follows it.
 
 A port gate names a position in the oracle's stream of an entry:
 
@@ -378,7 +380,15 @@ also reads the gate files of a base commit and fails an entry whose position
 is behind the one the base gives it, or whose corpus entry is gone. The base
 is `--base REF`, by default the commit where the branch left `origin/main`;
 CI passes the commit the change is merged onto. A base that cannot be read is
-a harness failure.
+a harness failure. The base binds only the entries its corpus had: a new
+entry starts at whatever gate its own slice gives it.
+
+Two changes that each pass can together move an entry past the gate either
+recorded, because a pull request is tested against `main` as it was. So CI
+passes `--allow-ahead` on a push to `main`: an entry ahead of its gate is
+reported there and does not fail, while behind, diverged and lowered still
+do. A pull request keeps failing on it, so the next change to run the ladder
+adds the gate line the report prints.
 
 `--slice NAME` runs only the entries that slice's gates name; every gate file
 still applies to them.
@@ -400,7 +410,8 @@ exit = 1                            # optional: what the Python checker must exi
 Each engine runs the row in its own copy of the entry's files. Their exit
 codes, JSON rows and artifacts must be equal without the `[row]` fields of
 `volatile.toml`. A difference the port keeps on purpose is declared in
-`normalize/<slice>.toml`:
+`normalize/<slice>.toml`. A rule drops fields of the rows; a pattern that
+would drop `exit`, `rows` or `artifacts` themselves, such as `*`, is rejected:
 
 ```toml
 [[rule]]

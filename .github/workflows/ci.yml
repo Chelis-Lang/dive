@@ -221,8 +221,12 @@ jobs:
       # Python probe on every corpus entry, each held to its gate, and the
       # rows of both checkers once the Rust worker exists
       # (scripts/symbolic/differential/README.md). No gate or compared row
-      # may be lower than on the commit the change lands on.
+      # may be lower than on the commit the change lands on. Two changes that
+      # each passed can leave main ahead of a gate neither recorded; a push
+      # run reports that without failing, and the next change records it.
       - name: Symbolic differential suite (fast tier)
+        env:
+          ALLOW_AHEAD: ${{ github.event_name == 'push' && '--allow-ahead' || '' }}
         run: |
           cargo build --release --locked -p dive-api --example symbolic_input
           cargo build --release --locked -p dive-symbolic --example probe
@@ -231,5 +235,6 @@ jobs:
           fi
           python -m venv "$RUNNER_TEMP/dive-symbolic"
           "$RUNNER_TEMP/dive-symbolic/bin/pip" install --only-binary=dd -r scripts/symbolic/requirements.txt
-          scripts/symbolic/run-differential.sh --tier fast --impl both --base 'HEAD^1' \
+          # shellcheck disable=SC2086  # ALLOW_AHEAD is one flag or nothing
+          scripts/symbolic/run-differential.sh --tier fast --impl both --base 'HEAD^1' $ALLOW_AHEAD \
             --python "$RUNNER_TEMP/dive-symbolic/bin/python" --logs "$RUNNER_TEMP/symbolic-differential"

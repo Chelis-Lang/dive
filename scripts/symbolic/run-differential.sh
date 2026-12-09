@@ -19,6 +19,8 @@
 #                          it is built); without one a compared row fails
 #   --base REF             the commit whose port gates and compared rows may not be
 #                          lowered (default: where the branch left origin/main)
+#   --allow-ahead          report a probe entry that is ahead of its gate without
+#                          failing; for the merged result of two changes (CI on push)
 #   --install DIR          a ready installation (DIR/dive, DIR/libexec/dive-symbolic)
 #                          for the `cli` tests, instead of one staged from the checkout
 #   --checker 'CMD ARGS'   command the `worker` tests run in place of
@@ -42,7 +44,7 @@ target=${CARGO_TARGET_DIR:-$repo/target}
 [[ $target == /* ]] || target=$repo/$target
 
 tier=fast impl=python dive=$target/release/dive exporter=$target/release/examples/symbolic_input
-probe=$target/release/examples/probe rust_checker='' base=''
+probe=$target/release/examples/probe rust_checker='' base='' allow_ahead=''
 install='' checker='' python=${DIVE_SYMBOLIC_PYTHON:-} logs=$target/symbolic-differential list=''
 selected=()
 while (($#)); do
@@ -54,12 +56,13 @@ while (($#)); do
         --probe) probe=$(realpath "$2"); shift 2 ;;
         --rust-checker) rust_checker=$2; shift 2 ;;
         --base) base=$2; shift 2 ;;
+        --allow-ahead) allow_ahead=1; shift ;;
         --install) install=$(realpath "$2"); shift 2 ;;
         --checker) checker=$2; shift 2 ;;
         --python) python=$(realpath -s "$2"); shift 2 ;;
         --logs) logs=$(realpath -m "$2"); shift 2 ;;
         --list) list=1; shift ;;
-        -h|--help) sed -n '3,36p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '3,38p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "unknown option: $1" >&2; exit 2 ;;
         *) selected+=("$1"); shift ;;
     esac
@@ -69,8 +72,8 @@ case $impl in python|rust|both) ;; *) echo "unknown implementation: $impl" >&2; 
 
 # name | tier | entry | command. The command is evaluated with the variables
 # set up below: $py, $dive, $exporter, $installed, $examples, $recomp, $probe,
-# $rust_checker, $base. Entry `port` tests belong to --impl rust, the others to
-# python.
+# $rust_checker, $base, $allow_ahead. Entry `port` tests belong to --impl rust,
+# the others to python.
 tests=(
     'check_source|fast|worker|"$py" "$here/check_source.py" "$examples/KeyValueStore" --dive "$dive" --exporter "$exporter"'
     'check_occupancy|fast|worker|"$py" "$here/check_occupancy.py" "$examples/transaction_commit" --dive "$dive" --exporter "$exporter"'
@@ -92,7 +95,7 @@ tests=(
     'test_whole_value_predicate|fast|cli|"$py" "$here/test_whole_value_predicate.py" "$installed"'
     'test_installed|fast|cli|"$here/test-installed.sh" "$installed"'
     'probe_selftest|fast|python|"$py" "$here/differential/compare.py" selftest --exporter "$exporter" --examples "$examples" --recomp "$recomp"'
-    'probe_ladder|fast|port|"$py" "$here/differential/compare.py" run --mode port --right "$probe" --exporter "$exporter" --examples "$examples" --recomp "$recomp" ${base:+--base "$base"}'
+    'probe_ladder|fast|port|"$py" "$here/differential/compare.py" run --mode port --right "$probe" --exporter "$exporter" --examples "$examples" --recomp "$recomp" ${base:+--base "$base"} ${allow_ahead:+--allow-ahead}'
     'checker_rows|fast|port|"$py" "$here/differential/rowdiff.py" --dive "$dive" --exporter "$exporter" --examples "$examples" --recomp "$recomp" ${rust_checker:+--rust "$rust_checker"} ${base:+--base "$base"}'
     'check_source_large|slow|worker|"$py" "$here/check_source.py" "$examples/KeyValueStore" --large --growth --dive "$dive" --exporter "$exporter"'
 )
