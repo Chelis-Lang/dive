@@ -1,0 +1,369 @@
+# Slice E2: records, record sets and field selection.
+#
+# ASSUME-only modules, gated at `assume[i]` and `spec` as K2's are. The
+# refused entries set `order_by_path`, which keeps the refusal off the
+# whole-value fallback.
+
+# Records and record sets over constant fields: construction, selection,
+# equality, membership, binders and functions over record sets.
+[[entry]]
+id = "assume-records"
+kind = "source"
+revisions = [["M.tla", "M.cfg"]]
+[entry.files."M.tla"]
+text = '''
+---- MODULE M ----
+CONSTANTS Procs, Limit, p1, p2
+VARIABLE x
+Rec == [b |-> "x", a |-> 1]
+Msgs == [type : {"req", "ack"}, from : Procs]
+Status == [p \in Procs |-> [state |-> "idle", n |-> 0]]
+ASSUME Rec.b = "x" /\ Rec.a = 1
+ASSUME Rec = [a |-> 1, b |-> "x"]
+ASSUME Rec /= [a |-> 1, b |-> "y"]
+ASSUME Rec \in [a : {1, 2}, b : {"x", "y"}]
+ASSUME [type |-> "req", from |-> p1] \in Msgs
+ASSUME [type |-> "nak", from |-> p1] \notin Msgs
+ASSUME \A m \in Msgs : m.from \in Procs
+ASSUME \E m \in Msgs : m.type = "ack" /\ m.from = p2
+ASSUME Status[p1].state = "idle" /\ Status[p2].n = 0
+ASSUME [Status EXCEPT ![p2] = [state |-> "busy", n |-> 1]][p2].n = 1
+ASSUME [a : {1}, b : {}] = {}
+ASSUME [ok : {TRUE, FALSE}] = [ok : {FALSE, TRUE}]
+ASSUME [r \in Msgs |-> r.from][[type |-> "ack", from |-> p2]] = p2
+ASSUME [k |-> [j |-> Limit]].k.j = 2
+ASSUME [a : [b : {1, 2}]] = {[a |-> [b |-> 2]], [a |-> [b |-> 1]]}
+ASSUME [a |-> IF Limit = 2 THEN p1 ELSE p2].a = p1
+ASSUME {[a |-> 1], [a |-> 1]} = {[a |-> 1]}
+ASSUME {[a |-> 1]} \in SUBSET [a : {1, 2}]
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE 0
+====
+'''
+[entry.files."M.cfg"]
+text = '''
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# A record set with exactly 16384 alternatives.
+[[entry]]
+id = "assume-record-at-limit"
+kind = "source"
+revisions = [["M.tla", "M.cfg"]]
+[entry.files."M.tla"]
+text = '''
+---- MODULE M ----
+CONSTANTS Procs, Limit, p1, p2
+VARIABLE x
+S == {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127}
+ASSUME [a : S, b : S] /= {}
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE 0
+====
+'''
+[entry.files."M.cfg"]
+text = '''
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# A record set as an ASSUME's value: the probe reports its members and
+# enumeration, then the bind refuses it.
+[[entry]]
+id = "assume-record-set-value"
+kind = "source"
+revisions = [["M.tla", "M.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."M.tla"]
+text = '''
+---- MODULE M ----
+CONSTANTS Procs, Limit, p1, p2
+VARIABLE x
+ASSUME [b : {"x", "y"}, a : {1, 2}, c : Procs]
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE 0
+====
+'''
+[entry.files."M.cfg"]
+text = '''
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# A record as an ASSUME's value, with a field chosen by IF.
+[[entry]]
+id = "assume-record-value"
+kind = "source"
+revisions = [["M.tla", "M.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."M.tla"]
+text = '''
+---- MODULE M ----
+CONSTANTS Procs, Limit, p1, p2
+VARIABLE x
+ASSUME [to |-> p2, body |-> "it's", seq |-> IF Limit = 2 THEN 0 ELSE 1, inner |-> [k |-> p1]]
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE 0
+====
+'''
+[entry.files."M.cfg"]
+text = '''
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Selecting a field a record does not have.
+[[entry]]
+id = "assume-record-lacks"
+kind = "source"
+revisions = [["M.tla", "M.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."M.tla"]
+text = '''
+---- MODULE M ----
+CONSTANTS Procs, Limit, p1, p2
+VARIABLE x
+ASSUME [a |-> 1].a = 1
+ASSUME [a |-> 1, b |-> 2].c = 1
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE 0
+====
+'''
+[entry.files."M.cfg"]
+text = '''
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Selecting a field of a set.
+[[entry]]
+id = "assume-record-nonrecord"
+kind = "source"
+revisions = [["M.tla", "M.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."M.tla"]
+text = '''
+---- MODULE M ----
+CONSTANTS Procs, Limit, p1, p2
+VARIABLE x
+ASSUME Procs.a = p1
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE 0
+====
+'''
+[entry.files."M.cfg"]
+text = '''
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Selecting a field of a model value.
+[[entry]]
+id = "assume-record-outside"
+kind = "source"
+revisions = [["M.tla", "M.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."M.tla"]
+text = '''
+---- MODULE M ----
+CONSTANTS Procs, Limit, p1, p2
+VARIABLE x
+ASSUME p1.a = p1
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE 0
+====
+'''
+[entry.files."M.cfg"]
+text = '''
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# A set-valued record field.
+[[entry]]
+id = "assume-record-kind"
+kind = "source"
+revisions = [["M.tla", "M.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."M.tla"]
+text = '''
+---- MODULE M ----
+CONSTANTS Procs, Limit, p1, p2
+VARIABLE x
+ASSUME [a |-> Procs] = [a |-> Procs]
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE 0
+====
+'''
+[entry.files."M.cfg"]
+text = '''
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# A Boolean record field: a diagram, not a scalar.
+[[entry]]
+id = "assume-record-boolean"
+kind = "source"
+revisions = [["M.tla", "M.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."M.tla"]
+text = '''
+---- MODULE M ----
+CONSTANTS Procs, Limit, p1, p2
+VARIABLE x
+ASSUME [ok |-> TRUE] = [ok |-> TRUE]
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE 0
+====
+'''
+[entry.files."M.cfg"]
+text = '''
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# A record set field that is a scalar.
+[[entry]]
+id = "assume-record-set-kind"
+kind = "source"
+revisions = [["M.tla", "M.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."M.tla"]
+text = '''
+---- MODULE M ----
+CONSTANTS Procs, Limit, p1, p2
+VARIABLE x
+ASSUME [a : Procs, b : p1] = {}
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE 0
+====
+'''
+[entry.files."M.cfg"]
+text = '''
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# One alternative over the limit: 129 * 128 = 16512.
+[[entry]]
+id = "assume-record-limit"
+kind = "source"
+revisions = [["M.tla", "M.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."M.tla"]
+text = '''
+---- MODULE M ----
+CONSTANTS Procs, Limit, p1, p2
+VARIABLE x
+S == {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127}
+ASSUME [a : S, b : S \cup {128}] = {}
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE 0
+====
+'''
+[entry.files."M.cfg"]
+text = '''
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Fields are read in name order, all before their kinds are checked: the
+# refusal is field `a`'s.
+[[entry]]
+id = "assume-record-order"
+kind = "source"
+revisions = [["M.tla", "M.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."M.tla"]
+text = '''
+---- MODULE M ----
+CONSTANTS Procs, Limit, p1, p2
+VARIABLE x
+ASSUME [c |-> Procs, b |-> Procs.x, a |-> [k |-> 1].z] = [a |-> 1]
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE 0
+====
+'''
+[entry.files."M.cfg"]
+text = '''
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# A record under SYMMETRY: the source model asks for value permutation, and
+# the permuted model binds without the symmetry.
+[[entry]]
+id = "assume-record-symmetry"
+kind = "permuted"
+revisions = [["M.tla", "M.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."M.tla"]
+text = '''
+---- MODULE M ----
+EXTENDS TLC
+CONSTANTS Procs, Limit, p1, p2
+VARIABLE x
+ASSUME [a |-> p1].a = p1
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE 0
+Sym == Permutations(Procs)
+====
+'''
+[entry.files."M.cfg"]
+text = '''
+CONSTANTS Procs = {p1, p2} Limit = 2 p1 = p1 p2 = p2
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Sym
+'''
