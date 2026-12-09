@@ -635,8 +635,8 @@ fn pairs<M: BddManager>(
     Ok(all)
 }
 
-/// An image that fits the node budget on one thread fits it on several,
-/// although the threads need every quantification cube from the start: a
+/// On this image, whatever fits the node budget on one thread fits it on
+/// several, although the threads need every quantification cube from the start: a
 /// heavy first action, then sixteen light ones with a cube of their own each.
 /// An image that fails leaves the same nodes behind at every thread count.
 fn image_fits_as_on_one_thread<M: BddManager>() -> Result<(), BddError> {

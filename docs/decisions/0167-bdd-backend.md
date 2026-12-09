@@ -270,9 +270,11 @@ compare-and-swap on the bucket head and share the computed cache, and their
 images are joined in the order one thread joins them. An image runs on
 threads only when the last one of the same actions was large enough to
 repay them. The node budget and the memory plan are the manager's own
-again. An image that fits the node budget on one thread fits it on any
-number, because an attempt that runs out on several threads is decided again
-on one; several threads may fit a budget that one thread does not. The thread rows above were measured with the worker managers; the
+again. An attempt that runs out of budget on several threads is decided again
+on one. Within a few nodes of the smallest budget a one-thread manager fits,
+the retry can still run out, because its computed cache is the one the
+threads left; that is a budget error, never a different function. Several
+threads may fit a budget that one thread does not. The thread rows above were measured with the worker managers; the
 evidence campaign measures the shared store on a quiet host and refreshes
 the record.
 

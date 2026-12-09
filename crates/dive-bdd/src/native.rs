@@ -3356,13 +3356,13 @@ impl BddManager for NativeManager {
             let outcome = self.image_shared(states, actions, threads, &mut deal);
             let new_cubes = self.new_cubes.take().unwrap_or_default();
             match outcome {
-                // An image that fits the budget on one thread fits it on
-                // any number; several threads fitting where one does not
-                // is allowed. The threads hold their partial unions at
-                // once and every quantification cube from the start, which
-                // one thread does not, so when they run out of budget this
-                // thread starts again from what it would have had: without
-                // the cubes this image added, and after a collection.
+                // The threads hold their partial unions at once and every
+                // quantification cube from the start, which one thread does
+                // not, so when they run out of budget this thread starts
+                // again from what it would have had: without the cubes this
+                // image added, and after a collection. The computed cache
+                // is the one the threads left, so near the budget the
+                // retry can still run out where a one-thread manager fits.
                 Err(BddError::NodeBudgetExceeded { .. }) => {
                     for levels in &new_cubes {
                         self.cubes.remove(levels);

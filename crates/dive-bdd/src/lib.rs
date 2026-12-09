@@ -645,9 +645,12 @@ pub trait BddManager: Sized {
     /// thread count. The provided implementation is the loop above on the
     /// calling thread.
     ///
-    /// An image that fits the node budget on one thread fits it on any
-    /// number of threads, and leaves the manager holding the same nodes. The
-    /// converse is not promised: several threads may fit a budget that one
+    /// An image whose threads run out of node budget is computed again on
+    /// the calling thread. Within a few nodes of the smallest budget a
+    /// one-thread manager fits, a threaded manager can still run out, and
+    /// whether it does can vary from run to run: its computed cache differs
+    /// from the one-thread manager's. That is a budget error, never a
+    /// different function. Several threads may also fit a budget that one
     /// thread does not.
     ///
     /// Threads pay only for an image that is large enough; see
