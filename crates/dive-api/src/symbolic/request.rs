@@ -177,8 +177,14 @@ pub struct Budget {
 }
 
 /// Where the local proof key comes from. Seals and receipts are made and
-/// trusted only with a key.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// trusted only with a key. `Debug` never prints the key.
+///
+/// ```
+/// use dive_api::symbolic::ProofKey;
+///
+/// assert_eq!(format!("{:?}", ProofKey::Bytes([7; 32])), "Bytes(..)");
+/// ```
+#[derive(Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ProofKey {
     /// The file `DIVE_SYMBOLIC_PROOF_KEY` names, when it is set and the file
@@ -189,6 +195,16 @@ pub enum ProofKey {
     None,
     /// This key.
     Bytes([u8; 32]),
+}
+
+impl std::fmt::Debug for ProofKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::FromEnv => "FromEnv",
+            Self::None => "None",
+            Self::Bytes(_) => "Bytes(..)",
+        })
+    }
 }
 
 /// Ablation switches of the symbolic engine. They change cost, never a

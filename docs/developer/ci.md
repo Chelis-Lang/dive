@@ -22,9 +22,9 @@ xtask protect-main`:
   agree with the TLC goldens or match a registered expected divergence),
   the bare-use smoke (`scripts/bare-use-smoke.py`), whose every report must
   name `engine: core`, and the fast tier of the symbolic differential suite
-  (`scripts/symbolic/run-differential.sh --tier fast`; see
+  (`scripts/symbolic/run-differential.sh --tier fast --impl both`; see
   [Run the differential tests](symbolic-preview.md#run-the-differential-tests)).
-  That step builds `symbolic_input`, installs the `dd` wheel (which bundles
+  That step builds `symbolic_input` and the Rust port's `probe` example, installs the `dd` wheel (which bundles
   CUDD) from the pip cache, and fetches the pinned Recomp-Verify inputs into
   their own cache. A test that takes more than a couple of minutes on a
   hosted runner belongs in the slow tier, not here.
