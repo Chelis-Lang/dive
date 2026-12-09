@@ -1,0 +1,677 @@
+//! The layered search against the Python engine and the TLC goldens, driven
+//! from `dive-symbolic-replay-v1` fixtures.
+//!
+//! A replay fixture holds the diagrams the Python engine bound (initial
+//! states, constraint, invariants, action guards and partitions) and what
+//! its own `check` did with them: the source and node counts of every
+//! expansion, the counts, the depth and the reachable nodes. The loader here
+//! hangs those diagrams on a [`Model`] and runs [`search::step`] on it, so
+//! the search, its strict-smaller source rule and its counts are checked
+//! before the real bind (slice K4) exists.
+//!
+//! - `scripts/symbolic/fixtures/replay-tiny.json`: `ReplayTiny`, with index
+//!   symmetry over three processes.
+//! - `fixtures/replay-kvs-small.json`, `fixtures/replay-kvs-medium.json` and
+//!   `fixtures/replay-tcommit-3.json`: `KeyValueStore` Small and Medium and
+//!   `TCommit` with three managers, written by
+//!   `scripts/perf/scale/replay-fixtures.sh` (`export_replay.py`) on
+//!   2026-12-08. Their SHA-256 digests are in
+//!   `conformance/reports/perf/2026-12-08-symbolic-replay-race.json`.
+
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a failed expectation is a test failure"
+)]
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use dive_bdd::{BddManager, ImagePart, PredicateNode, PredicateNodes, Var};
+use dive_symbolic::bdd::{Bdd, Bit, Manager};
+use dive_symbolic::dialect::Base;
+use dive_symbolic::error::Coord;
+use dive_symbolic::input::{InputFormat, SymbolicInput};
+use dive_symbolic::model::{Cx, Effect, Model, Parts};
+use dive_symbolic::ordered::OrderedMap;
+use dive_symbolic::probe::Silent;
+use dive_symbolic::pyjson::Json;
+use dive_symbolic::pyrepr::Key;
+use dive_symbolic::report::{Ending, Row};
+use dive_symbolic::search::{self, Outcome};
+use dive_symbolic::witness::Trace;
+use dive_symbolic::{Error, Limits};
+use serde::Deserialize;
+use serde_json::Value;
+
+const TINY: &str = include_str!("../../../scripts/symbolic/fixtures/replay-tiny.json");
+const KVS_SMALL: &str = include_str!("fixtures/replay-kvs-small.json");
+const KVS_MEDIUM: &str = include_str!("fixtures/replay-kvs-medium.json");
+const TCOMMIT_3: &str = include_str!("fixtures/replay-tcommit-3.json");
+
+const KVS_SMALL_GOLDEN: &str = include_str!(
+    "../../../conformance/golden/tlc-2026.10.06.014338/examples/specifications/KeyValueStore/MCKVSSafetySmall.cfg.json"
+);
+const KVS_MEDIUM_GOLDEN: &str = include_str!(
+    "../../../conformance/golden/tlc-2026.10.06.014338/examples/specifications/KeyValueStore/MCKVSSafetyMedium.cfg.json"
+);
+const TCOMMIT_GOLDEN: &str = include_str!(
+    "../../../conformance/golden/tlc-2026.10.06.014338/examples/specifications/transaction_commit/TCommit.cfg.json"
+);
+
+#[derive(Deserialize)]
+struct Replay {
+    format: String,
+    model: ModelDoc,
+    levels: u32,
+    variables: Vec<VariableDoc>,
+    nodes: Vec<(u32, i64, i64)>,
+    initial: i64,
+    constraint: i64,
+    initial_generated: String,
+    actions: Vec<ActionDoc>,
+    checks: Vec<CheckDoc>,
+    count: CountDoc,
+    partitions: Vec<PartDoc>,
+    expected: Expected,
+}
+
+#[derive(Deserialize)]
+struct ModelDoc {
+    encoding: String,
+}
+
+#[derive(Deserialize)]
+struct VariableDoc {
+    name: String,
+    current: u32,
+    next: u32,
+}
+
+#[derive(Deserialize)]
+struct ActionDoc {
+    guard: i64,
+    count_guard: i64,
+    partitions: Vec<u32>,
+}
+
+#[derive(Deserialize)]
+struct CheckDoc {
+    name: String,
+    kind: String,
+    when: String,
+    holds: i64,
+}
+
+#[derive(Deserialize)]
+struct CountDoc {
+    permutations: Vec<Vec<i64>>,
+}
+
+#[derive(Deserialize)]
+struct PartDoc {
+    relation: i64,
+    quantify: Vec<u32>,
+    rename: Vec<(u32, u32)>,
+}
+
+#[derive(Deserialize)]
+struct Expected {
+    verdict: String,
+    distinct: String,
+    generated: String,
+    depth: usize,
+    reachable_bdd_nodes: usize,
+    iterations: Vec<Iteration>,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+struct Iteration {
+    frontier_nodes: usize,
+    reached_nodes: usize,
+    source: String,
+    source_nodes: usize,
+}
+
+/// A document to hang a model on: the search reads the model's diagrams
+/// and `check_deadlock`, not its specification.
+fn document(check_deadlock: bool) -> SymbolicInput {
+    let analysis = dive_sema::analyze_source(
+        "Flag.tla",
+        "---- MODULE Flag ----\n\
+         VARIABLE on\n\
+         Init == on = FALSE\n\
+         Next == on' = ~on\n\
+         ====\n",
+        &dive_sema::Options::default(),
+    );
+    let ir = Arc::new(dive_ir::lower(&analysis).expect("lowering"));
+    let body = |name: &str| ir.def(ir.root_def(name).expect("a definition")).body;
+    SymbolicInput {
+        assumptions: Vec::new(),
+        check_deadlock,
+        constants: Vec::new(),
+        constraints: Vec::new(),
+        explicit_deadlock: false,
+        format: InputFormat::Safety,
+        init: body("Init"),
+        invariants: Vec::new(),
+        next: body("Next"),
+        overrides: BTreeMap::new(),
+        specification: None,
+        step_properties: None,
+        symmetry: None,
+        ir,
+    }
+}
+
+/// The permutations of `0..n` in `itertools.permutations` order.
+fn permutations(n: usize) -> Vec<Vec<usize>> {
+    if n == 0 {
+        return vec![Vec::new()];
+    }
+    let mut all = Vec::new();
+    for first in 0..n {
+        for rest in permutations(n - 1) {
+            let mut perm = vec![first];
+            perm.extend(rest.into_iter().map(|i| if i >= first { i + 1 } else { i }));
+            all.push(perm);
+        }
+    }
+    all
+}
+
+/// A loaded fixture: the bound model, ready for the search.
+struct Loaded {
+    replay: Replay,
+    model: Model,
+    doc: SymbolicInput,
+}
+
+/// Rebuilds every diagram of `text` in `m` and binds a model of them, as
+/// `SourceModel` holds them. `roles` gives the index symmetry of a fixture
+/// with more than two permutations; with two, it is read off the exported
+/// fixed-point set.
+fn load(m: &mut Manager, text: &str, roles: Option<Vec<Vec<Bit>>>) -> Result<Loaded, Error> {
+    let replay: Replay = serde_json::from_str(text).expect("fixture");
+    assert_eq!(replay.format, "dive-symbolic-replay-v1");
+    assert_eq!(replay.model.encoding, "bits");
+    for (index, variable) in replay.variables.iter().enumerate() {
+        let bit = Bit(u32::try_from(index).expect("a bit"));
+        assert_eq!(m.name(bit.current()), Some(variable.name.as_str()));
+        assert_eq!(bit.current().index(), variable.current);
+        assert_eq!(bit.next().index(), variable.next);
+    }
+
+    let mut wanted = vec![replay.initial, replay.constraint];
+    for action in &replay.actions {
+        wanted.extend([action.guard, action.count_guard]);
+    }
+    wanted.extend(replay.partitions.iter().map(|part| part.relation));
+    wanted.extend(replay.checks.iter().map(|check| check.holds));
+    wanted.extend(replay.count.permutations.iter().flatten());
+    let all: Vec<Var> = (0..replay.levels).map(Var::new).collect();
+    let nodes = PredicateNodes {
+        nodes: replay
+            .nodes
+            .iter()
+            .map(|&(bit, low, high)| PredicateNode { bit, low, high })
+            .collect(),
+        roots: wanted.clone(),
+    };
+    let imported = m.native_mut().import_nodes(&all, &nodes)?;
+    let diagrams: BTreeMap<i64, Bdd> = wanted.into_iter().zip(imported).collect();
+
+    let doc = document(replay.checks.iter().any(|check| check.kind == "deadlock"));
+    let mut model = Model::new(doc.clone(), m);
+    model.width = u32::try_from(replay.variables.len()).expect("a width");
+    model.initial = diagrams[&replay.initial].clone();
+    model.constraint = diagrams[&replay.constraint].clone();
+    model.initial_generated = replay.initial_generated.parse().expect("a count");
+
+    // One effect per distinct partition list; the key only has to tell
+    // effects apart.
+    let mut parts: OrderedMap<Effect, Parts> = OrderedMap::new();
+    for action in &replay.actions {
+        assert_eq!(action.guard, action.count_guard);
+        let truth = m.constant(true);
+        let effect: Effect = action
+            .partitions
+            .iter()
+            .map(|&index| (Bit(index), truth.clone()))
+            .collect();
+        let relations: Parts = action
+            .partitions
+            .iter()
+            .map(|&index| {
+                let part = &replay.partitions[usize::try_from(index).expect("an index")];
+                ImagePart {
+                    relation: diagrams[&part.relation].clone(),
+                    quantify: part.quantify.iter().copied().map(Var::new).collect(),
+                    rename: part
+                        .rename
+                        .iter()
+                        .map(|&(from, to)| (Var::new(from), Var::new(to)))
+                        .collect(),
+                }
+            })
+            .collect();
+        parts.insert(effect.clone(), relations);
+        model
+            .action_effects
+            .push((diagrams[&action.guard].clone(), effect));
+    }
+    model.effect_parts = Some(parts);
+
+    for check in &replay.checks {
+        assert_eq!(check.when, "layer", "{}", check.name);
+        let holds = &diagrams[&check.holds];
+        match check.kind.as_str() {
+            "invariant" => model.properties.push((check.name.clone(), holds.clone())),
+            "deadlock" => {
+                // `~constraint | any(guards)`: the guards are the model's.
+                let guards: Vec<&Bdd> = model.action_effects.iter().map(|(g, _)| g).collect();
+                let enabled = m.any(guards)?;
+                let outside = m.not(&model.constraint)?;
+                assert_eq!(&m.or(&outside, &enabled)?, holds);
+            }
+            other => panic!("check kind {other} is not in these fixtures"),
+        }
+    }
+
+    let equations = &replay.count.permutations;
+    if equations.len() > 1 {
+        let roles = roles.unwrap_or_else(|| pairs(m, &diagrams[&equations[1][0]]));
+        // The roles give back every exported fixed-point set, permutation
+        // by permutation.
+        for (perm, exported) in permutations(roles.len()).iter().zip(equations) {
+            let mut fixed = m.constant(true);
+            for (t, &u) in perm.iter().enumerate() {
+                for (&x, &y) in roles[t].iter().zip(&roles[u]) {
+                    let (x, y) = (m.current(x)?, m.current(y)?);
+                    let equal = m.equiv(&x, &y)?;
+                    fixed = m.and(&fixed, &equal)?;
+                }
+            }
+            let exported: Vec<&Bdd> = exported.iter().map(|e| &diagrams[e]).collect();
+            assert_eq!(m.conjunction(exported)?, fixed, "{perm:?}");
+        }
+        model.symmetry = true;
+        model.roles = roles;
+    }
+    Ok(Loaded { replay, model, doc })
+}
+
+/// The two roles of a transposition's fixed-point set `x1 = y1 /\ ...`,
+/// paired in support order.
+fn pairs(m: &mut Manager, equation: &Bdd) -> Vec<Vec<Bit>> {
+    let support: Vec<Bit> = m
+        .support(equation)
+        .expect("support")
+        .into_iter()
+        .map(|var| Bit::of(var).0)
+        .collect();
+    let mut roles = vec![Vec::new(), Vec::new()];
+    let mut paired = Vec::new();
+    for (i, &x) in support.iter().enumerate() {
+        if paired.contains(&x) {
+            continue;
+        }
+        let partner = support[i + 1..].iter().copied().find(|&y| {
+            let (a, b) = (m.current(x).expect("bit"), m.current(y).expect("bit"));
+            let differ = m.xor(&a, &b).expect("xor");
+            let both = m.and(equation, &differ).expect("and");
+            !paired.contains(&y) && m.is_false(&both)
+        });
+        let y = partner.expect("every bit of a transposition has a partner");
+        paired.extend([x, y]);
+        roles[0].push(x);
+        roles[1].push(y);
+    }
+    roles
+}
+
+/// `ReplayTiny`'s index symmetry: `state[p]` takes two bits and `done` one,
+/// process after process.
+fn tiny_roles() -> Vec<Vec<Bit>> {
+    (0..3)
+        .map(|process| (0..3).map(|slot| Bit(3 * process + slot)).collect())
+        .collect()
+}
+
+/// Runs the search on `loaded` and returns its row and its expansions.
+fn run(m: &mut Manager, loaded: &mut Loaded) -> Result<(Row, Vec<Iteration>), Error> {
+    let limits = Limits::default();
+    let mut probe = Silent;
+    let ir = Arc::clone(&loaded.doc.ir);
+    let mut cx = Cx::new(&ir, m, &mut loaded.model, &Base, &limits, &mut probe);
+    let mut iterations = Vec::new();
+    let (row, trace) = search::step_observed(&mut cx, &mut |m, expansion| {
+        assert_eq!(expansion.depth, iterations.len() + 1);
+        iterations.push(Iteration {
+            frontier_nodes: m.dag_size(expansion.frontier)?,
+            reached_nodes: m.dag_size(expansion.reached)?,
+            source: expansion.source.as_str().to_owned(),
+            source_nodes: expansion.source_nodes,
+        });
+        Ok(())
+    })?;
+    assert!(trace.is_none());
+    Ok((row, iterations))
+}
+
+fn int(row: &Row, key: &str) -> String {
+    match row.get(key) {
+        Some(Json::Int(value)) => value.to_string(),
+        other => panic!("{key}: {other:?}"),
+    }
+}
+
+/// The search equals the Python engine's run, expansion by expansion, and
+/// its row has the Python key order.
+fn replays(text: &str, roles: Option<Vec<Vec<Bit>>>) -> Result<Row, Error> {
+    let mut m = Manager::new(&Limits::default())?;
+    let mut loaded = load(&mut m, text, roles)?;
+    let (row, iterations) = run(&mut m, &mut loaded)?;
+    let expected = &loaded.replay.expected;
+    assert_eq!(iterations, expected.iterations);
+    assert_eq!(
+        row.get("verdict").and_then(Json::as_str),
+        Some(expected.verdict.as_str())
+    );
+    assert_eq!(int(&row, "distinct"), expected.distinct);
+    assert_eq!(int(&row, "generated"), expected.generated);
+    assert_eq!(int(&row, "depth"), expected.depth.to_string());
+    assert_eq!(
+        int(&row, "reachable_bdd_nodes"),
+        expected.reachable_bdd_nodes.to_string()
+    );
+    let keys: Vec<&str> = row.iter().map(|(key, _)| key).collect();
+    assert_eq!(
+        keys,
+        [
+            "verdict",
+            "distinct",
+            "generated",
+            "depth",
+            "reused",
+            "reachable_bdd_nodes",
+            "invariants"
+        ]
+    );
+    assert_eq!(row.get("reused"), Some(&Json::Bool(false)));
+    let names: Vec<Json> = loaded
+        .replay
+        .checks
+        .iter()
+        .filter(|check| check.kind == "invariant")
+        .map(|check| Json::from(check.name.as_str()))
+        .collect();
+    assert_eq!(row.get("invariants"), Some(&Json::Array(names)));
+
+    // The model keeps the finished search for the next revision.
+    let complete = loaded.model.complete.as_ref().expect("a complete search");
+    assert_eq!(complete.layers.len(), expected.iterations.len());
+    assert_eq!(complete.counts.distinct.to_string(), expected.distinct);
+    Ok(row)
+}
+
+/// The row agrees with TLC's golden on verdict, distinct, generated and
+/// depth.
+fn agrees_with_golden(row: &Row, golden: &str) {
+    let golden: Value = serde_json::from_str(golden).expect("golden");
+    let result = &golden["result"];
+    assert_eq!(result["verdict"], "success");
+    let counts = &result["counts"];
+    assert_eq!(row.get("verdict").and_then(Json::as_str), Some("success"));
+    assert_eq!(int(row, "distinct"), counts["distinct_states"].to_string());
+    assert_eq!(
+        int(row, "generated"),
+        counts["states_generated"].to_string()
+    );
+    assert_eq!(int(row, "depth"), counts["depth"].to_string());
+}
+
+#[test]
+fn replay_tiny_matches_the_python_engine() -> Result<(), Error> {
+    let row = replays(TINY, Some(tiny_roles()))?;
+    assert_eq!(
+        row.dumps()?,
+        r#"{"verdict": "success", "distinct": 7, "generated": 19, "depth": 5, "reused": false, "reachable_bdd_nodes": 15, "invariants": ["TypeInvariant"]}"#
+    );
+    Ok(())
+}
+
+#[test]
+fn kvs_small_matches_the_python_engine_and_tlc() -> Result<(), Error> {
+    let row = replays(KVS_SMALL, None)?;
+    agrees_with_golden(&row, KVS_SMALL_GOLDEN);
+    Ok(())
+}
+
+#[test]
+fn kvs_medium_matches_the_python_engine_and_tlc() -> Result<(), Error> {
+    let row = replays(KVS_MEDIUM, None)?;
+    agrees_with_golden(&row, KVS_MEDIUM_GOLDEN);
+    Ok(())
+}
+
+#[test]
+fn tcommit_3_matches_the_python_engine_and_tlc() -> Result<(), Error> {
+    let row = replays(TCOMMIT_3, None)?;
+    agrees_with_golden(&row, TCOMMIT_GOLDEN);
+    Ok(())
+}
+
+/// What [`search::layered`] and then [`search::step`] give on a loaded
+/// model with `edit` applied first.
+struct Edited {
+    m: Manager,
+    model: Model,
+    outcome: Result<Outcome, Error>,
+    stepped: Result<(Row, Option<Trace>), Error>,
+}
+
+fn search_edited(
+    text: &str,
+    roles: Option<Vec<Vec<Bit>>>,
+    edit: impl FnOnce(&mut Model),
+) -> Result<Edited, Error> {
+    let mut m = Manager::new(&Limits::default())?;
+    let mut loaded = load(&mut m, text, roles)?;
+    edit(&mut loaded.model);
+    let limits = Limits::default();
+    let mut probe = Silent;
+    let ir = Arc::clone(&loaded.doc.ir);
+    let mut cx = Cx::new(&ir, &mut m, &mut loaded.model, &Base, &limits, &mut probe);
+    let outcome = search::layered(&mut cx, &mut |_, _| Ok(()));
+    let stepped = search::step(&mut cx);
+    Ok(Edited {
+        m,
+        model: loaded.model,
+        outcome,
+        stepped,
+    })
+}
+
+/// An invariant that only the initial states satisfy fails on the second
+/// layer. The counterexample's witness is slice K6b's and not ported yet.
+#[test]
+fn an_invariant_fails_on_its_first_layer() -> Result<(), Error> {
+    let mut run = search_edited(TINY, Some(tiny_roles()), |model| {
+        let initial = model.initial.clone();
+        model.properties.push(("StillInitial".to_owned(), initial));
+    })?;
+    let Outcome::Violation {
+        layers,
+        target,
+        ending,
+    } = run.outcome?
+    else {
+        panic!("expected a violation");
+    };
+    assert_eq!(layers.len(), 2);
+    assert_eq!(layers[0], run.model.initial);
+    assert_eq!(
+        ending,
+        Ending::Invariant {
+            name: "StillInitial".to_owned()
+        }
+    );
+    let outside = run.m.not(&run.model.initial)?;
+    assert_eq!(target, run.m.and(&layers[1], &outside)?);
+    assert!(run.model.complete.is_none());
+    assert_eq!(
+        run.stepped,
+        Err(Error::not_ported(dive_symbolic::witness::AREA))
+    );
+    Ok(())
+}
+
+/// The first violation in report order wins: invariants in configuration
+/// order, then deadlock. `violations` lists them all.
+#[test]
+fn violations_come_in_report_order() -> Result<(), Error> {
+    let mut m = Manager::new(&Limits::default())?;
+    let mut loaded = load(&mut m, TCOMMIT_3, None)?;
+    let nowhere = m.constant(false);
+    loaded.model.properties = vec![
+        ("Holds".to_owned(), m.constant(true)),
+        ("First".to_owned(), nowhere.clone()),
+        ("Second".to_owned(), nowhere),
+    ];
+    loaded.model.doc.check_deadlock = true;
+    // Every guard false: every admitted state is a deadlock.
+    for (guard, _) in &mut loaded.model.action_effects {
+        *guard = m.constant(false);
+    }
+    let limits = Limits::default();
+    let mut probe = Silent;
+    let ir = Arc::clone(&loaded.doc.ir);
+    let mut cx = Cx::new(&ir, &mut m, &mut loaded.model, &Base, &limits, &mut probe);
+    let initial = cx.model.initial.clone();
+    let all = search::violations(&mut cx, &initial)?;
+    let endings: Vec<&Ending> = all.iter().map(|(ending, _)| ending).collect();
+    assert_eq!(
+        endings,
+        [
+            &Ending::Invariant {
+                name: "First".to_owned()
+            },
+            &Ending::Invariant {
+                name: "Second".to_owned()
+            },
+            &Ending::Deadlock
+        ]
+    );
+    let constraint = cx.model.constraint.clone();
+    assert_eq!(all[2].1, constraint);
+    let first = search::first_violation(&mut cx, &initial)?;
+    assert_eq!(first.as_ref(), all.first());
+    Ok(())
+}
+
+/// `TCommit` stops once every manager has decided. With deadlock checked,
+/// the search stops at the first layer that holds such a state, which a
+/// plain breadth-first loop over the same diagrams finds independently.
+#[test]
+fn a_deadlock_is_reported_at_its_first_layer() -> Result<(), Error> {
+    let mut run = search_edited(TCOMMIT_3, None, |model| {
+        model.doc.check_deadlock = true;
+    })?;
+    let (m, model) = (&mut run.m, &run.model);
+    let guards: Vec<&Bdd> = model.action_effects.iter().map(|(g, _)| g).collect();
+    let enabled = m.any(guards)?;
+    let disabled = m.not(&enabled)?;
+    let stuck = m.and(&model.constraint, &disabled)?;
+    let parts = model.effect_parts.as_ref().expect("parts");
+    let mut reached = model.initial.clone();
+    let mut frontier = reached.clone();
+    let mut layer = 1;
+    loop {
+        let shown = m.and(&frontier, &stuck)?;
+        if !m.is_false(&shown) {
+            break;
+        }
+        let sources = m.and(&frontier, &model.constraint)?;
+        let mut successors = m.constant(false);
+        for (guard, effect) in &model.action_effects {
+            let mut image = m.and(&sources, guard)?;
+            for part in parts.get(effect).expect("an effect").iter() {
+                let quantified = m.and_exists(&image, &part.relation, &part.quantify)?;
+                image = m.rename(&quantified, &part.rename)?;
+            }
+            successors = m.or(&successors, &image)?;
+        }
+        let unseen = m.not(&reached)?;
+        frontier = m.and(&successors, &unseen)?;
+        reached = m.or(&reached, &frontier)?;
+        assert!(!m.is_false(&frontier), "TCommit deadlocks");
+        layer += 1;
+    }
+
+    let Outcome::Violation {
+        layers,
+        target,
+        ending,
+    } = run.outcome?
+    else {
+        panic!("expected a deadlock");
+    };
+    assert_eq!(ending, Ending::Deadlock);
+    assert_eq!(layers.len(), layer);
+    assert_eq!(layers.last(), Some(&frontier));
+    assert_eq!(target, m.and(&frontier, &stuck)?);
+    Ok(())
+}
+
+/// `raise Grow(missing)`: an admitted state emits a member outside a
+/// narrowed field.
+#[test]
+fn a_member_outside_a_narrowed_field_grows_the_domain() -> Result<(), Error> {
+    let coord = Coord {
+        path: vec![Key::Model("done".to_owned())],
+        key: Key::Model("p1".to_owned()),
+    };
+    let wanted = vec![coord.clone()];
+    let run = search_edited(TINY, Some(tiny_roles()), move |model| {
+        let initial = model.initial.clone();
+        model.missing.insert(coord, initial);
+    })?;
+    assert_eq!(run.outcome, Err(Error::Grow(wanted.clone())));
+    assert_eq!(run.stepped.map(|_| ()), Err(Error::Grow(wanted)));
+    Ok(())
+}
+
+/// `require(admitted & self.invalid_sources == self.b.false, ...)`.
+#[test]
+fn a_reachable_invalid_source_is_refused() -> Result<(), Error> {
+    let run = search_edited(TCOMMIT_3, None, |model| {
+        model.invalid_sources = model.initial.clone();
+    })?;
+    let refusal = Error::refusal("reachable source emits an assignment outside finite layout");
+    assert_eq!(run.outcome, Err(refusal.clone()));
+    assert_eq!(
+        refusal.to_string(),
+        "reachable source emits an assignment outside finite layout"
+    );
+    Ok(())
+}
+
+/// An excluded emission stays in the layers and is never expanded: with a
+/// constraint that admits only the initial state, the second layer holds
+/// only excluded states and the depth is 1.
+#[test]
+fn excluded_emissions_are_kept_but_not_expanded() -> Result<(), Error> {
+    let run = search_edited(TCOMMIT_3, None, |model| {
+        model.constraint = model.initial.clone();
+    })?;
+    assert_eq!(run.outcome?, Outcome::Closed);
+    let complete = run.model.complete.as_ref().expect("a complete search");
+    assert_eq!(complete.layers.len(), 2);
+    let (row, trace) = run.stepped?;
+    assert!(trace.is_none());
+    assert_eq!(int(&row, "depth"), "1");
+    assert_eq!(int(&row, "distinct"), "1");
+    Ok(())
+}
