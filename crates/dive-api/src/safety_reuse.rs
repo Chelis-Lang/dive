@@ -250,6 +250,7 @@ impl Program {
             witnesses: Vec::new(),
             draws: Vec::new(),
             startup_draws: Vec::new(),
+            ending_draws: Vec::new(),
             run: None,
         };
 

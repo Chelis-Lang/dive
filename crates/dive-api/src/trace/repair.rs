@@ -112,6 +112,7 @@ impl SpecModel {
             || doc.witnesses.iter().any(|row| !row.is_empty())
             || doc.draws.iter().any(|row| !row.is_empty())
             || !doc.startup_draws.is_empty()
+            || !doc.ending_draws.is_empty()
             || doc.run.is_some()
         {
             return Err("repair requires a named, unlabeled native periodic word within 4096 states and without recorded draws or witnesses".into());

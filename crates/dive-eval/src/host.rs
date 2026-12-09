@@ -280,6 +280,20 @@ pub trait Host: Send + Sync + std::fmt::Debug {
         None
     }
 
+    /// [`Self::random`] with the application being evaluated: `site` is the
+    /// expression `Op(..)` in the model's IR. A host that must tell one
+    /// place of the specification from another overrides this; the default
+    /// ignores the place.
+    fn random_at(
+        &self,
+        _site: dive_ir::ExprId,
+        op: StdOp,
+        args: &[Value],
+        ctx: Ctx,
+    ) -> Option<Result<Value, HostError>> {
+        self.random(op, args, ctx)
+    }
+
     /// Members a sampled trace records for the existentials of the step
     /// being checked (simulation's draws from unbounded sets, D-040). A
     /// boolean `\E v \in S : P` over an infinite `S` tries each recorded
@@ -821,14 +835,14 @@ impl Core {
     }
 
     /// `RandomElement` and the `Randomization` operators, through the host.
-    pub(crate) fn call_random(&self, op: StdOp, args: &[Value]) -> Result<Value> {
+    pub(crate) fn call_random(&self, op: StdOp, args: &[Value], site: ExprId) -> Result<Value> {
         let Some(host) = self.host.get() else {
             return Err(EvalError::unsupported(format!(
                 "{} without a random stream (the evaluator runs outside a model checker that seeds one)",
                 op.qualified_name()
             )));
         };
-        match host.random(op, args, self.ctx) {
+        match host.random_at(site, op, args, self.ctx) {
             Some(r) => r.map_err(host_error),
             None => Err(EvalError::unsupported(format!(
                 "{} (this run provides no random stream)",
