@@ -27,21 +27,18 @@
 //! next would prove nothing: a draw shared by two branches would get both.
 //! So the last state's successors are generated once, by the evaluator's
 //! own generator. Between [`Search::begin_ending`] and
-//! [`Search::finish_ending`] a call takes no choice: the first call an
-//! action makes at a place of the specification is given the next value
-//! the trace records for that action ([`crate::TraceDoc::ending_draws`])
-//! when [`crate::draws::admits`] shows the operator can return it, every
-//! later call of the action at that place is given the same value, and the
-//! generation fails otherwise. The reference generator evaluates a
-//! `LET`-bound draw again at each use where the checker draws it once, so
-//! the place, not the evaluation, identifies a draw within an action. Two
-//! actions draw apart, so a helper operator both call takes a value in
-//! each, but only when every entry of every action's context is proved
-//! unable to run a side effect later (`Evaluator::scope_is_strict`): a
-//! draw may be bound outside the disjunction the actions were split from,
-//! in a lazy value or inside a deferred set. Otherwise a place has one
-//! value in the whole expansion. One admitted value
-//! per place is a possible outcome however the calls share draws; no
+//! [`Search::finish_ending`] a call takes no choice: the first call at a
+//! place of the specification is given the next value the trace records
+//! for the action being generated ([`crate::TraceDoc::ending_draws`]) when
+//! [`crate::draws::admits`] shows the operator can return it, every later
+//! call at that place is given the same value, and the generation fails
+//! otherwise. The reference generator evaluates a `LET`-bound draw again
+//! at each use where the checker draws it once, so the place, not the
+//! evaluation, identifies a draw. A place has one value in the whole
+//! expansion, not one per action: a draw two actions read may be one draw,
+//! bound outside the disjunction they were split from, in a lazy value, a
+//! deferred set or a definition. One admitted value per place is a
+//! possible outcome of the expansion however its calls share draws; no
 //! successor under it is the deadlock the checker reports.
 //!
 //! **A draw nothing announced.** Each check says beforehand whether the
@@ -108,11 +105,8 @@ struct Replay {
     leftover: bool,
     /// Why a call had no usable recorded value.
     failure: Option<String>,
-    /// The value given to each place of the specification that drew, with
-    /// the action that drew it (`None` when places are shared by actions).
-    assigned: Vec<((Option<usize>, dive_ir::ExprId), Value)>,
-    /// A place has one value in the whole expansion, not one per action.
-    shared: bool,
+    /// The value given to each place of the specification that drew.
+    assigned: Vec<(dive_ir::ExprId, Value)>,
 }
 
 /// The reason given when a random operator is applied by a check whose
@@ -174,16 +168,13 @@ impl Search {
 
     /// Starts the single generation of the last state's successors: from
     /// here each random call is given its recorded value and nothing else.
-    /// `shared`: some action's context holds a lazy value with side effects,
-    /// so a place takes one value in the whole expansion.
-    pub(crate) fn begin_ending(&self, shared: bool) {
+    pub(crate) fn begin_ending(&self) {
         let mut choices = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let records = std::mem::take(&mut choices.ending_draws);
         choices.binding = false;
         choices.sealed = false;
         choices.ending = Some(Replay {
             records,
-            shared,
             ..Replay::default()
         });
     }
@@ -517,14 +508,14 @@ impl Search {
 }
 
 impl Replay {
-    /// The value of a call at `site`. The first call the current action
-    /// makes at a place takes the action's next recorded value, when the
-    /// operator can return it. A later call of the action at the same place
-    /// is given the same value again, which its own arguments must admit
-    /// too: whether the two are one draw (a `LET`-bound draw used on two
-    /// branches) or two is then immaterial, since equal results of two draws
-    /// are a possible outcome. It consumes the next recorded value only when
-    /// that is the same value. Anything else fails the generation.
+    /// The value of a call at `site`. The first call at a place takes the
+    /// next recorded value of the current action, when the operator can
+    /// return it. A later call at the same place, by any action, is given
+    /// the same value again, which its own arguments must admit too: whether
+    /// the two are one draw (a `LET`-bound draw used on two branches) or two
+    /// is then immaterial, since equal results of two draws are a possible
+    /// outcome. It consumes the next recorded value only when that is the
+    /// same value. Anything else fails the generation.
     fn draw(
         &mut self,
         site: Option<dive_ir::ExprId>,
@@ -536,11 +527,10 @@ impl Replay {
         self.calls += 1;
         let name = op.qualified_name();
         let recorded = self.records.get(action).and_then(|record| record.get(call));
-        let owner = (!self.shared).then_some(action);
         let earlier = site.and_then(|site| {
             self.assigned
                 .iter()
-                .find_map(|(place, value)| (*place == (owner, site)).then_some(value))
+                .find_map(|(place, value)| (*place == site).then_some(value))
         });
         let failure = match (site, earlier, recorded) {
             (None, ..) => format!("the place of a {name} call is unknown"),
@@ -555,7 +545,7 @@ impl Replay {
             }
             (Some(site), None, Some(value)) if crate::draws::admits(op, args, value, ctx) => {
                 self.next += 1;
-                self.assigned.push(((owner, site), value.clone()));
+                self.assigned.push((site, value.clone()));
                 return Ok(value.clone());
             }
             (Some(_), None, Some(_)) => {

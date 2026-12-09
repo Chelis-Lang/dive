@@ -66,7 +66,6 @@ mod stability;
 mod startup_calls;
 mod startup_fixed;
 mod std;
-mod strict;
 mod svg;
 mod table_quantifier;
 mod tla_cmp;
@@ -368,21 +367,6 @@ impl Evaluator {
             env::OpVal::Builtin(_) => false,
             env::OpVal::Unbound(_) => true,
         })
-    }
-
-    /// Whether nothing `scope` binds can run an expression with a side
-    /// effect later. Every entry must be proved so: a fully evaluated value
-    /// ([`dive_value::Value::is_strict`]), or a lazy value whose expression
-    /// uses only literals, variables, value constants and standard or
-    /// built-in operators the model does not replace. A deferred set, a
-    /// lazy function, a captured operator, a reference to a definition and
-    /// anything not recognised make the scope not strict, as does a foreign
-    /// scope. Unlike [`Self::scope_has_effects`] this asks nothing of the
-    /// effects analysis, so a caller that must not miss a deferred side
-    /// effect can rely on it.
-    #[must_use]
-    pub fn scope_is_strict(&self, scope: &Scope) -> bool {
-        self.validate_scope(scope).is_ok() && strict::scope_is_strict(&self.core, &scope.env)
     }
 
     /// An evaluator with its own `Print` sink, admitted before any sink call.

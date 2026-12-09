@@ -950,12 +950,13 @@ fn a_draw_behind_a_substitution_is_replayed() {
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
 
-/// Two actions draw apart: a helper operator both call takes a value in
-/// each, so the deadlock of the common shape validates. A draw bound outside
-/// the disjunction the actions were split from is one draw in all of them,
-/// and no record gives it a value per action.
+/// A place has one value in the whole expansion: a helper operator two
+/// actions call validates when both draw the same result, and is unsupported,
+/// never valid, when the record gives the place a value per action. A draw
+/// bound outside the disjunction the actions were split from is one draw in
+/// all of them, and no record validates its deadlock.
 #[test]
-fn a_drawing_helper_shared_by_two_actions_draws_in_each() {
+fn a_drawing_helper_shared_by_two_actions_has_one_value_per_place() {
     use dive_api::trace::Validation;
     use serde_json::json;
     let dir = std::env::temp_dir().join(format!("dive-core-random-helper-{}", std::process::id()));
@@ -974,11 +975,17 @@ fn a_drawing_helper_shared_by_two_actions_draws_in_each() {
     );
     let sets = [json!({"set": [1]}), json!({"set": [2]})];
     for compat in [false, true] {
+        // The two calls cannot return one value: the honest record gives the
+        // place two.
         let report = run(&never, compat, 0, 1);
         assert_eq!(report["verdict"], "deadlock", "Never: {report:#}");
         let document = report["counterexample"]["trace"].clone();
         assert_eq!(ending_draws(&document), 2, "Never: {document:#}");
-        assert_eq!(validation(&never, compat, &document), Validation::Valid);
+        let outcome = validation(&never, compat, &document);
+        assert!(
+            matches!(outcome, Validation::Unsupported(_)),
+            "Never: {outcome:?}"
+        );
 
         let document = SEEDS
             .iter()
@@ -988,10 +995,14 @@ fn a_drawing_helper_shared_by_two_actions_draws_in_each() {
             .expect("a seed that deadlocks");
         let honest = json!([[{"set": [2]}], [{"set": [1]}]]);
         assert_eq!(document["ending_draws"], honest, "Split: {document:#}");
-        assert_eq!(validation(&split, compat, &document), Validation::Valid);
+        let outcome = validation(&split, compat, &document);
+        assert!(
+            matches!(outcome, Validation::Unsupported(_)),
+            "Split: {outcome:?}"
+        );
         for record in forged_records(&sets) {
             let outcome = validation(&split, compat, &claimed_deadlock(&record));
-            assert_eq!(outcome.is_valid(), record == honest, "Split with {record}");
+            assert!(!outcome.is_valid(), "Split with {record}: {outcome:?}");
         }
 
         // One draw used by both actions: a `LET` around the disjunction or
@@ -1343,12 +1354,12 @@ fn a_shared_draw_inside_a_bound_value_is_one_draw() {
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
 
-/// A `LET` around the disjuncts whose values cannot draw (arithmetic on a
-/// constant and on the state, a record of such) leaves the actions drawing
-/// apart: the honest deadlock of a helper drawn by both validates, also
-/// when the two actions draw different results.
+/// Two actions drawing through one helper, under a `LET` whose values cannot
+/// draw: the honest deadlock validates when both drew the same result and is
+/// unsupported when they drew different ones, since a place has one value in
+/// the whole expansion. It is never invalid.
 #[test]
-fn a_pure_let_around_the_disjuncts_keeps_actions_apart() {
+fn actions_drawing_different_results_at_one_place_are_unsupported() {
     use dive_api::trace::Validation;
     let dir = std::env::temp_dir().join(format!("dive-core-random-let-{}", std::process::id()));
     let pick = "Pick(T) == RandomElement(T)\n";
@@ -1370,7 +1381,7 @@ fn a_pure_let_around_the_disjuncts_keeps_actions_apart() {
     );
     for spec in [&constant, &state] {
         for compat in [false, true] {
-            let mut apart = false;
+            let (mut same, mut apart) = (false, false);
             for seed in 0..12 {
                 let report = run(spec, compat, seed, 1);
                 if report["verdict"] != "deadlock" {
@@ -1378,14 +1389,134 @@ fn a_pure_let_around_the_disjuncts_keeps_actions_apart() {
                 }
                 let document = report["counterexample"]["trace"].clone();
                 let draws = &document["ending_draws"];
-                apart |= draws[0][0] != draws[1][0];
-                assert_eq!(
-                    validation(spec, compat, &document),
-                    Validation::Valid,
-                    "{spec:?} at seed {seed}: {document:#}"
+                let outcome = validation(spec, compat, &document);
+                if draws[0][0] == draws[1][0] {
+                    same = true;
+                    assert_eq!(outcome, Validation::Valid, "{spec:?} at seed {seed}");
+                } else {
+                    apart = true;
+                    assert!(
+                        matches!(outcome, Validation::Unsupported(_)),
+                        "{spec:?} at seed {seed}: {outcome:?}"
+                    );
+                }
+            }
+            assert!(same && apart, "{spec:?}: same {same}, apart {apart}");
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// A definition can hold a draw that runs later without being bound in any
+/// action's context: a set filter over `Nat`, a function over `Nat`, alone or
+/// inside `SUBSET`, a function set, a record or a function's values, behind a
+/// helper, a substituted constant, an instance or an `\E`, at constant or
+/// state level. Two disjuncts reading it read one value, either answer gives
+/// a successor, and no record validates a deadlock.
+#[test]
+fn a_shared_draw_inside_a_definition_is_one_draw() {
+    let dir = std::env::temp_dir().join(format!("dive-core-random-def-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("private directory");
+    let f = "{i \\in Nat : RandomElement({1, 2}) = 1}";
+    std::fs::write(
+        dir.join("InstM.tla"),
+        format!("---- MODULE InstM ----\nEXTENDS Naturals, TLC\nS == {f}\n====\n"),
+    )
+    .expect("module");
+    let on = |test: &str| format!("({test} /\\ x' = 1) \\/ (~({test}) /\\ x' = 2)");
+    let member = on("1 \\in S");
+    let drawn = "(F[1] = 1 /\\ x' = 1) \\/ (F[1] = 2 /\\ x' = 2)";
+    let shapes: Vec<(&str, String, String, &str)> = vec![
+        ("DefFilter", format!("S == {f}\n"), member.clone(), ""),
+        (
+            "DefHelper",
+            "Pick(T) == RandomElement(T)\nS == {i \\in Nat : Pick({1, 2}) = 1}\n".to_owned(),
+            member.clone(),
+            "",
+        ),
+        (
+            "DefConstant",
+            format!("CONSTANT C\nS == {f}\n"),
+            on("1 \\in C"),
+            "CONSTANT C <- S\n",
+        ),
+        (
+            "DefInstance",
+            "I == INSTANCE InstM\n".to_owned(),
+            on("1 \\in I!S"),
+            "",
+        ),
+        (
+            "DefBound",
+            format!("S == {f}\nA(p) == p \\in S /\\ x' = 1\nB(p) == p \\notin S /\\ x' = 2\n"),
+            "\\E p \\in {1} : A(p) \\/ B(p)".to_owned(),
+            "",
+        ),
+        (
+            "DefSubset",
+            format!("S == SUBSET {f}\n"),
+            on("{1} \\in S"),
+            "",
+        ),
+        (
+            "DefFcnSet",
+            format!("S == [{{1}} -> {f}]\n"),
+            on("[i \\in {1} |-> 1] \\in S"),
+            "",
+        ),
+        (
+            "DefRecord",
+            format!("R == [a |-> {f}]\n"),
+            on("1 \\in R.a"),
+            "",
+        ),
+        (
+            "DefValues",
+            "F == [i \\in {1, 2} |-> {j \\in Nat : RandomElement({1, 2}) = 1}]\n".to_owned(),
+            on("1 \\in F[1]"),
+            "",
+        ),
+        (
+            "DefLazy",
+            "F == [i \\in Nat |-> RandomElement({1, 2})]\n".to_owned(),
+            drawn.to_owned(),
+            "",
+        ),
+        (
+            "DefMade",
+            "Mk(r) == [i \\in Nat |-> r]\nF == Mk(RandomElement({1, 2}))\n".to_owned(),
+            drawn.to_owned(),
+            "",
+        ),
+        (
+            "StateFilter",
+            "S == {i \\in Nat : RandomElement({x + 1, x + 2}) = 1}\n".to_owned(),
+            member.clone(),
+            "",
+        ),
+        (
+            "StateLazy",
+            "F == [i \\in Nat |-> RandomElement({x + 1, x + 2})]\n".to_owned(),
+            drawn.to_owned(),
+            "",
+        ),
+    ];
+    for (name, defs, next, cfg) in &shapes {
+        let body =
+            format!("{defs}Init == x = 0\nSt == x # 0 /\\ x' = x\nNext ==\n  \\/ {next}\n  \\/ St");
+        let spec = drawing_module(&dir, name, &body, cfg);
+        for compat in [false, true] {
+            for &seed in SEEDS {
+                let report = run(&spec, compat, seed, 1);
+                assert_ne!(report["verdict"], "deadlock", "{name}: {report:#}");
+            }
+            for record in integer_records() {
+                let outcome = validation(&spec, compat, &claimed_deadlock(&record));
+                assert!(
+                    matches!(outcome, dive_api::trace::Validation::Unsupported(_)),
+                    "{name} with {record}: {outcome:?}"
                 );
             }
-            assert!(apart, "{spec:?}: no deadlock with two different draws");
         }
     }
     std::fs::remove_dir_all(dir).expect("cleanup");

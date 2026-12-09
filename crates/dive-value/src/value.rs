@@ -80,57 +80,6 @@ impl Value {
         }
     }
 
-    /// Whether the value is fully evaluated: it holds no deferred set
-    /// (`{x \in S : P}`, `{e : x \in S}`) anywhere, in set elements, in the
-    /// operands of `SUBSET S`, `[S -> T]`, `[a : S]`, `S \X T` and `Seq(S)`,
-    /// or in function keys and values. Reading a strict value never calls
-    /// back into an evaluator. The walk reads stored structure only; a
-    /// representation it does not know counts as deferred.
-    ///
-    /// ```
-    /// use dive_value::{Ctx, Value};
-    /// let ctx = Ctx::dive();
-    /// let set = Value::set(vec![Value::Int(1), Value::Int(2)], ctx)?;
-    /// assert!(set.is_strict());
-    /// assert!(Value::nat(ctx).is_strict());
-    /// # Ok::<(), dive_value::ValueError>(())
-    /// ```
-    #[must_use]
-    pub fn is_strict(&self) -> bool {
-        let mut work: Vec<&Self> = vec![self];
-        while let Some(value) = work.pop() {
-            match value {
-                Self::Bool(_) | Self::Int(_) | Self::BigInt(_) | Self::Str(_) | Self::Model(_) => {}
-                Self::Set(set) => match &set.0.repr {
-                    SetRepr::Enum => match set.0.elems.get() {
-                        Some(elements) => work.extend(elements.iter()),
-                        None => return false,
-                    },
-                    SetRepr::Raw(elements) | SetRepr::Product(elements) => {
-                        work.extend(elements.iter());
-                    }
-                    SetRepr::Interval(..) | SetRepr::Nat | SetRepr::Int | SetRepr::Strings => {}
-                    SetRepr::Subset(base) | SetRepr::Seq(base) => work.push(base),
-                    SetRepr::FcnSet(domain, range) => {
-                        work.push(domain);
-                        work.push(range);
-                    }
-                    SetRepr::RcdSet(fields) => work.extend(fields.iter().map(|(_, set)| set)),
-                    SetRepr::Deferred(_) => return false,
-                },
-                Self::Fcn(function) => match &function.0.repr {
-                    FcnRepr::Tuple(values) => work.extend(values.iter()),
-                    FcnRepr::Record(fields) => work.extend(fields.iter().map(|(_, value)| value)),
-                    FcnRepr::General(general) => {
-                        work.extend(general.domain.keys.iter());
-                        work.extend(general.values.iter());
-                    }
-                },
-            }
-        }
-        true
-    }
-
     /// The integer, if this is one, in canonical form.
     #[must_use]
     pub fn as_int(&self) -> Option<Int> {
