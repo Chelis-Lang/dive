@@ -682,3 +682,40 @@ fn the_shortcut_is_not_tried_while_init_is_read() -> Outcome<()> {
         Ok(())
     })
 }
+
+/// The differences `normalize/E3.toml` declares from the Python engine.
+const DECLARED: &str = include_str!("../../../scripts/symbolic/differential/normalize/E3.toml");
+
+/// Declared difference `pair-exclusion-shape`: where Python's shortcut fails
+/// on a layout type it cannot read (a variable without a type, a function
+/// space whose domain has no keys), Rust leaves the quantifier to the
+/// general evaluation, which answers.
+#[test]
+fn an_unreadable_layout_type_leaves_the_quantifier_to_the_general_evaluation() -> Outcome<()> {
+    assert!(
+        DECLARED.contains("id = \"pair-exclusion-shape\""),
+        "normalize/E3.toml does not declare pair-exclusion-shape"
+    );
+    let doc = document(lower(PAIR_TRUTH)?)?;
+    let two = ids(2);
+    with_doc(&doc, &Base, 4, |cx| {
+        bind_tables(cx, &two, &two)?;
+        let expected = property(cx, "Separate")?;
+        // `f` without a type: Python's KeyError.
+        let typed = cx.model.types.remove(&VarId(0)).ok_or("no type for f")?;
+        assert!(!factored(cx, "Separate")?);
+        assert_eq!(property(cx, "Separate")?, expected);
+        // `f` over `SUBSET Ids`: Python's AttributeError on `.keys()`.
+        let Value::FunctionSpace(space) = typed else {
+            return Err("f is not typed by a function space".to_owned());
+        };
+        let unkeyed = Value::function_space(
+            Value::powerset(space.domain.clone()),
+            space.codomain.clone(),
+        );
+        cx.model.types.insert(VarId(0), unkeyed);
+        assert!(!factored(cx, "Separate")?);
+        assert_eq!(property(cx, "Separate")?, expected);
+        Ok(())
+    })
+}

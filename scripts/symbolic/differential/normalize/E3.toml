@@ -1,0 +1,17 @@
+# Slice E3: where the Rust evaluator answers inputs the Python engine
+# refuses by accident. Owner ruling (K2 review, 2026-12-09): Rust's answer is
+# correct, so it is kept and declared, and Rust never refuses what check.py
+# accepts.
+#
+# No corpus entry shows this one: the bit-level layout gives every state
+# variable a type, and a function-space type always has a set domain
+# (`allocate` reads it with `static_set`), so the source model never reaches
+# the lookup that fails. The declaration has no `entries` and matches nothing
+# on the ladder; `crates/dive-symbolic/tests/comprehension.rs` grades it by
+# its id.
+
+[[probe]]
+id = "pair-exclusion-shape"
+stage = "property"
+python = "refusal, verdict unsupported: engine.py pair_exclusion reads self.types[name] and self.types[name].domain.keys(); a state variable the layout types lack raises KeyError and a function-space domain without keys raises AttributeError, before the quantifier is evaluated"
+rust = "the shortcut does not apply (pair_exclusion returns None) and the general quantifier decides, so the value is the one the quantifier denotes, or the general evaluation's own refusal"
