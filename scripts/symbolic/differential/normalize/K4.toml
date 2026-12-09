@@ -1,0 +1,14 @@
+# Slice K4: where the Rust witness walk answers inputs the Python engine
+# refuses by accident, under the K2 ruling (Rust's answer is kept and
+# declared; Rust never refuses what check.py accepts).
+#
+# `rowdiff.py` reads only the `[[rule]]` tables of this directory. The probe
+# ladder has no declared-difference mechanism, so no corpus entry exercises
+# these; `crates/dive-symbolic/tests/branches.rs` grades each `[[probe]]`
+# below by its id.
+
+[[probe]]
+id = "long-conjunction"
+stage = "witness"
+python = "refusal at init or witness, verdict unsupported: RecursionError (`maximum recursion depth exceeded`) once a bulleted Init or Next conjunction has a few thousand items, since the walk nests one generator per conjunct"
+rust = "walks the conjunction while the stack holds: on limits::on_engine_stack 10000 conjuncts bind, and past its 56 MiB budget the walk refuses with limits::ENGINE_STACK_REFUSAL; off the engine stack it refuses with limits::CALLER_STACK_REFUSAL after 1 MiB. Operator calls, LET and \\E in the walk each count one level against limits::EVAL_DEPTH_LIMIT"

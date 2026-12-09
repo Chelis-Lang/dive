@@ -13,6 +13,7 @@
 
 use std::any::Any;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use dive_ir::{ExprId, Ir};
@@ -121,7 +122,16 @@ impl Probe for Record {
 
 /// Binds `doc` as a source model under a search plan.
 fn bind_with(doc: &SymbolicInput, probe: &mut dyn Probe) -> Result<Bound, Error> {
-    let limits = Limits::default();
+    bind_limited(doc, &Limits::default(), probe)
+}
+
+/// [`bind_with`] under `limits`.
+fn bind_limited(
+    doc: &SymbolicInput,
+    limits: &Limits,
+    probe: &mut dyn Probe,
+) -> Result<Bound, Error> {
+    let limits = limits.clone();
     let mut manager = Manager::new(&limits)?;
     let request = Request {
         input: doc,
@@ -584,5 +594,103 @@ fn initial_and_witness_limits() -> Outcome<()> {
         fed(feeder(1, 100_001, false, false))?,
         "transition exceeds 100000 expanded action witnesses"
     );
+    Ok(())
+}
+
+/// How a bind ended, in a form that crosses threads.
+fn outcome(result: Result<Bound, Error>) -> String {
+    match result {
+        Ok(bound) => format!("bound {} actions", bound.model.action_effects.len()),
+        Err(error) => format!("{error:?}"),
+    }
+}
+
+/// Binds `doc` under `limits` on a thread with `stack` bytes of stack.
+fn bind_on(doc: &SymbolicInput, limits: &Limits, stack: usize) -> Outcome<String> {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(stack)
+            .spawn_scoped(scope, || outcome(bind_limited(doc, limits, &mut Silent)))
+            .map_err(|error| error.to_string())?
+            .join()
+            .map_err(|_| "the bind thread panicked".to_owned())
+    })
+}
+
+/// Paint with `n` extra `/\ TRUE` conjuncts in `Init` or in `Next`.
+fn long_conjunction(n: usize, in_init: bool) -> String {
+    let tail = "\n        /\\ TRUE".repeat(n);
+    if in_init {
+        paint(KEEP).replace(
+            "Init == x = A /\\ got = {}",
+            &format!("Init == /\\ x = A\n        /\\ got = {{}}{tail}"),
+        )
+    } else {
+        paint(&format!("/\\ UNCHANGED <<x, got>>{tail}"))
+    }
+}
+
+const STACK_REFUSAL: &str = dive_symbolic::limits::CALLER_STACK_REFUSAL;
+
+/// The differences `normalize/K4.toml` declares from the Python engine.
+const DECLARED: &str = include_str!("../../../scripts/symbolic/differential/normalize/K4.toml");
+
+/// Declared difference `long-conjunction`: Python refuses a conjunction of a
+/// few thousand items with an accidental `RecursionError`; the walk binds it
+/// while the engine stack holds and refuses by name past it, never
+/// overflowing.
+#[test]
+fn long_conjunctions_bind_on_the_engine_stack_or_refuse_by_name() -> Outcome<()> {
+    assert!(DECLARED.contains("id = \"long-conjunction\""));
+    for (n, in_init) in [(10_000, false), (10_000, true), (50_000, false)] {
+        let doc = document(&long_conjunction(n, in_init), &paint_constants())?;
+        let got = dive_symbolic::limits::on_engine_stack(|| {
+            outcome(bind_limited(&doc, &Limits::default(), &mut Silent))
+        })
+        .map_err(text)?;
+        // A debug build reaches the engine stack's budget before 50000.
+        assert!(
+            got == "bound 1 actions" || got.contains(dive_symbolic::limits::ENGINE_STACK_REFUSAL),
+            "{n} conjuncts (Init {in_init}): {got}"
+        );
+        if n == 10_000 {
+            assert_eq!(got, "bound 1 actions", "{n} conjuncts (Init {in_init})");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn deep_walks_refuse_by_name_on_a_small_stack() -> Outcome<()> {
+    const SMALL: usize = 2 << 20;
+    // A flat conjunction off the engine stack stops at the caller's budget.
+    let doc = document(&long_conjunction(10_000, false), &paint_constants())?;
+    let got = bind_on(&doc, &Limits::default(), SMALL)?;
+    assert!(got.contains(STACK_REFUSAL), "{got}");
+    // Operator calls, LET and \E nest one level each: eight past the depth
+    // limit they stop at it.
+    let limit = 64;
+    let depth = limit + 8;
+    let mut calls = format!("D{depth} == UNCHANGED <<x, got>>\n");
+    let mut exists = String::new();
+    for level in (0..depth).rev() {
+        writeln!(calls, "D{level} == D{}", level + 1).map_err(|e| e.to_string())?;
+    }
+    for level in 0..depth {
+        write!(exists, "\\E e{level} \\in {{A}} : ").map_err(|e| e.to_string())?;
+    }
+    let calls = paint("D0").replace("Next ==", &format!("{calls}Next =="));
+    // LET goes through the same `recurse`; its scope (comprehension slice)
+    // is not ported yet.
+    let exists = paint(&format!("{exists}UNCHANGED <<x, got>>"));
+    let limits = Limits::default().with_depth_limit(limit);
+    for source in [calls, exists] {
+        let doc = document(&source, &paint_constants())?;
+        let got = bind_on(&doc, &limits, SMALL)?;
+        assert!(
+            got.contains("expression nesting exceeds the depth limit"),
+            "{got}"
+        );
+    }
     Ok(())
 }

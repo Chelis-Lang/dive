@@ -44,6 +44,10 @@ pub const CALLER_STACK_BUDGET: usize = 1 << 20;
 /// The refusal when the evaluator reaches [`CALLER_STACK_BUDGET`].
 pub const CALLER_STACK_REFUSAL: &str = "expression nesting exceeds the calling thread's stack; run the engine on limits::on_engine_stack";
 
+/// The refusal when the evaluator reaches the stack it may use on
+/// [`on_engine_stack`]'s thread.
+pub const ENGINE_STACK_REFUSAL: &str = "expression nesting exceeds the engine stack";
+
 /// The stack the evaluator may use on [`on_engine_stack`]'s thread: the
 /// whole of [`RECOMMENDED_STACK`] but a margin for its callers' frames.
 const ENGINE_STACK_BUDGET: usize = RECOMMENDED_STACK - (8 << 20);
@@ -66,13 +70,13 @@ pub(crate) fn enter_stack() -> Result<bool, Error> {
         STACK_BASE.set(Some(here));
         return Ok(true);
     };
-    let budget = if ON_ENGINE_STACK.get() {
-        ENGINE_STACK_BUDGET
+    let (budget, refusal) = if ON_ENGINE_STACK.get() {
+        (ENGINE_STACK_BUDGET, ENGINE_STACK_REFUSAL)
     } else {
-        CALLER_STACK_BUDGET
+        (CALLER_STACK_BUDGET, CALLER_STACK_REFUSAL)
     };
     if base.abs_diff(here) > budget {
-        return Err(Error::refusal(CALLER_STACK_REFUSAL));
+        return Err(Error::refusal(refusal));
     }
     Ok(false)
 }

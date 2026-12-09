@@ -102,7 +102,25 @@ fn extended(assigned: &Assigned, var: dive_ir::VarId, value: Value) -> Assigned 
     result
 }
 
-/// `self.branches(...)` on a sub-formula with the caller's bindings.
+/// Runs one step of a flat conjunction's walk, refusing by name once the
+/// walk has used the stack the evaluator may (the measure
+/// [`Cx::nested`](crate::model::Cx::nested) applies, without its depth
+/// count: a conjunction is one level of nesting however many items it has).
+///
+/// The walk follows Python's lazy generators, which reach the next item
+/// under each witness before the item's next witness, so it recurses per
+/// item rather than iterating; collecting an item's witnesses first would
+/// move its refusals and probe events ahead of the earlier witnesses'
+/// subtrees.
+fn stacked<T>(body: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+    let outermost = crate::limits::enter_stack()?;
+    let result = body();
+    crate::limits::leave_stack(outermost);
+    result
+}
+
+/// `self.branches(...)` on a sub-formula with the caller's bindings, one
+/// level of [`Cx::nested`](crate::model::Cx::nested) deeper.
 fn recurse(
     cx: &mut Cx<'_>,
     call: &Call<'_>,
@@ -119,7 +137,7 @@ fn recurse(
         assigned: call.assigned,
         action_conjunct,
     };
-    dialect::branches(cx, &next, emit)
+    cx.nested(|cx| dialect::branches(cx, &next, emit))
 }
 
 /// The witnesses of `call`. Base body of the
@@ -203,7 +221,7 @@ pub fn base(cx: &mut Cx<'_>, call: &Call<'_>, emit: &mut EmitBranch<'_>) -> Resu
                     assigned,
                     action_conjunct: false,
                 };
-                action_alternatives(cx, &arm, emit)
+                cx.nested(|cx| action_alternatives(cx, &arm, emit))
             });
         }
         Expr::Unchanged(operand) => return unchanged(cx, call, *operand, emit),
@@ -332,8 +350,10 @@ fn conjunction(
         assigned: values,
         action_conjunct,
     };
-    dialect::branches(cx, &item, &mut |cx, guard, assigned| {
-        conjunction(cx, call, rest, action_conjunct, guard, assigned, emit)
+    stacked(|| {
+        dialect::branches(cx, &item, &mut |cx, guard, assigned| {
+            conjunction(cx, call, rest, action_conjunct, guard, assigned, emit)
+        })
     })
 }
 
