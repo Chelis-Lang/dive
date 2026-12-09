@@ -42,8 +42,9 @@ Marking the PR ready for review runs all three jobs. Never use
 `workflow_dispatch` to exercise CI; `ci.yml` has no dispatch trigger.
 
 Hosted minutes are a bounded budget, not free capacity. Each required job has
-a wall-time budget on a hosted runner: the Workspace gate 12 minutes and the
-Conformance gate 8 minutes. A PR that takes either past its budget moves tests
+a wall-time budget on a typical hosted runner: the Workspace gate 12 minutes and
+the Conformance gate 8 minutes. Some hosted runners are about 1.8 times slower on
+the same tests; judge the budget on the typical runs, not those. A PR that takes either past its budget moves tests
 to the slow tier in the same PR (the nextest `ci` profile filter, or the
 differential suite's `slow` tier). Do not add a hosted job instead. The slow
 tier runs locally or on an AWS gate node (`scripts/aws/remote-gate.sh`) at
