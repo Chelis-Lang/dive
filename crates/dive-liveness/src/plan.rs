@@ -253,6 +253,9 @@ struct Lower<'a> {
     atoms: Vec<PredicateAtom>,
     steps: usize,
     root_expr: ExprId,
+    /// The first temporal-level `<=>` met, in conversion order. TLC's
+    /// `astToLive` has no case for it (error 2213); dive expands it.
+    equivalence: Option<ExprId>,
 }
 
 /// The atoms of one actual, fully bound behavior prefix, lowered once and
@@ -1901,6 +1904,9 @@ impl Lower<'_> {
                 }
             }
             Expr::Implies(a, b) | Expr::Equiv(a, b) | Expr::LeadsTo(a, b) => {
+                if matches!(node.expr, Expr::Equiv(..)) && level > Level::Action {
+                    self.equivalence.get_or_insert(expr);
+                }
                 let a = self.expr(*a, scope, depth)?;
                 let b = self.expr(*b, scope, depth)?;
                 let not_a = self.push(Node::Not(a))?;
@@ -2041,6 +2047,15 @@ impl Lower<'_> {
 /// Effects, nested opaque ENABLED, dynamic/opaque scopes, unsupported temporal
 /// constructors, constant evaluation failures and explicit construction bounds.
 pub fn lower(model: &Model, pred: &Pred, limits: Limits) -> Result<Plan, PlanningError> {
+    lower_role(model, pred, limits).map(|(plan, _)| plan)
+}
+
+/// [`lower`], with the first temporal-level `<=>` of the predicate.
+fn lower_role(
+    model: &Model,
+    pred: &Pred,
+    limits: Limits,
+) -> Result<(Plan, Option<ExprId>), PlanningError> {
     let mut cx = Lower {
         memo: memo::Memo::new(&model.evaluator),
         model,
@@ -2049,6 +2064,7 @@ pub fn lower(model: &Model, pred: &Pred, limits: Limits) -> Result<Plan, Plannin
         atoms: Vec::new(),
         steps: 0,
         root_expr: pred.expr,
+        equivalence: None,
     };
     model
         .evaluator
@@ -2061,10 +2077,36 @@ pub fn lower(model: &Model, pred: &Pred, limits: Limits) -> Result<Plan, Plannin
     let root = cx.expr(pred.expr, &pred.scope, 0)?;
     let formula =
         Formula::new(cx.nodes, root).map_err(|e| PlanningError::formula(model, pred.expr, e))?;
-    Ok(Plan {
-        formula,
-        atoms: cx.atoms,
-    })
+    Ok((
+        Plan {
+            formula,
+            atoms: cx.atoms,
+        },
+        cx.equivalence,
+    ))
+}
+
+/// Converts each fairness conjunct and then each temporal property on its
+/// own, in TLC's conversion order, for TLC's start-up formula classifier.
+/// The second value is the first temporal-level `<=>` met, if any.
+pub(crate) fn lower_roles(
+    model: &Model,
+    limits: Limits,
+) -> Result<(Vec<Plan>, Option<Source>), PlanningError> {
+    let mut equivalence = None;
+    let plans = model
+        .temporals
+        .iter()
+        .chain(&model.implied_temporals)
+        .map(|role| {
+            let (plan, found) = lower_role(model, &role.pred, limits)?;
+            if equivalence.is_none() {
+                equivalence = found;
+            }
+            Ok(plan)
+        })
+        .collect::<Result<Vec<_>, PlanningError>>()?;
+    Ok((plans, equivalence.map(|expr| Source::new(model, expr))))
 }
 
 /// Plans the behavior temporal conjuncts AND the negation of one property.
@@ -2088,6 +2130,7 @@ pub fn lower_violation(
         atoms: Vec::new(),
         steps: 0,
         root_expr: property.expr,
+        equivalence: None,
     };
     let mut conjuncts = Vec::new();
     for behavior in &model.temporals {
@@ -2143,6 +2186,7 @@ fn lower_frozen_claims(
         atoms: Vec::new(),
         steps: 0,
         root_expr: properties.first().map_or(ExprId(0), |p| p.expr),
+        equivalence: None,
     };
     let mut fairness = Vec::new();
     for behavior in &model.temporals {
@@ -2177,6 +2221,7 @@ fn lower_frozen_claims(
                 atoms: cx.atoms.clone(),
                 steps: cx.steps,
                 root_expr: property.expr,
+                equivalence: None,
             };
             let property = claim.expr(property.expr, &property.scope, 0)?;
             let mut conjuncts = fairness.clone();

@@ -1420,6 +1420,51 @@ pub fn startup_tautology(model: &Model, opts: &CheckOptions, limits: Limits) -> 
     )
 }
 
+/// TLC's start-up refusal of `model`'s temporal formulas, for `--compat=tlc`:
+/// a temporal-level `<=>` (2213, `TLC_LIVE_CANNOT_HANDLE_FORMULA`, which TLC
+/// raises while converting the formulas), or an action outside the `[]<>A`
+/// and `<>[]A` forms (2214, `TLC_LIVE_WRONG_FORMULA_FORMAT`). TLC decides
+/// both before it evaluates any ASSUME or computes a state. `None` means TLC
+/// goes on, or that dive cannot plan the formulas and reports that itself.
+/// dive's own analysis checks both shapes with their TLA+ meaning (D-048).
+///
+/// ```
+/// # fn ask(model: &dive_model::Model) {
+/// let options = dive_runtime::CheckOptions::tlc(0, 0);
+/// let limits = dive_liveness::analyze::Limits::default();
+/// if let Some(error) = dive_liveness::analyze::startup_formula_error(model, &options, limits) {
+///     // Report TLC's start-up error before any ASSUME.
+///     assert!(error.message.starts_with("T"));
+/// }
+/// # }
+/// ```
+#[must_use]
+pub fn startup_formula_error(
+    model: &Model,
+    opts: &CheckOptions,
+    limits: Limits,
+) -> Option<dive_model::BindError> {
+    if model.implied_temporals.is_empty() || validate_analysis_context(model).is_err() {
+        return None;
+    }
+    let control = evaluator_control(opts).ok()?;
+    let _entered = control.enter(&model.evaluator).ok()?;
+    let (plans, equivalence) = plan::lower_roles(model, limits.formula).ok()?;
+    if let Some(source) = equivalence {
+        return Some(dive_model::BindError::tlc(
+            dive_model::Ec::TlcLiveCannotHandleFormula,
+            &[&source.location],
+        ));
+    }
+    let formulas = plans.iter().map(|p| &p.formula).collect::<Vec<_>>();
+    let (fairness, properties) = formulas.split_at(model.temporals.len());
+    matches!(
+        crate::tlc_plan::classify(fairness, properties, limits.formula),
+        Err(crate::tlc_plan::ProjectionError::ActionInTemporal)
+    )
+    .then(|| dive_model::BindError::tlc(dive_model::Ec::TlcLiveWrongFormulaFormat, &[]))
+}
+
 fn prepare(
     model: &Model,
     limits: Limits,

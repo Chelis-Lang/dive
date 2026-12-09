@@ -5,6 +5,7 @@ are in git history.
 
 ## Unreleased
 
+- `dive check --compat=tlc` now reports TLC's start-up error for the two temporal formula shapes TLC cannot check, where it checked them: a `<=>` with a temporal side (2213, `TLC_LIVE_CANNOT_HANDLE_FORMULA`) and `<><<A>>_v` (2214, `TLC_LIVE_WRONG_FORMULA_FORMAT`), both with exit 255 and before any ASSUME. The default profile keeps checking both with their TLA+ meaning, registered as [D-048](docs/tlc-differences.md#d-048-temporal-formulas-tlc-refuses-at-start-up).
 - A multi-worker temporal `dive check` report gives the reason its serial phases use one thread: `core.temporal_workers.reason` in JSON, a `Reason:` line under the human header. The field is an optional addition to report schema 4. See [temporal checking](docs/user/temporal.md).
 - `--sequential` now applies to temporal checks. With more than one worker requested, a temporal `dive check` ignored the flag and reported the requested width; it now builds the behavior graph inline and reports `used: 1`, `sequential: true` and the reason, as a safety check does.
 - `dive check` draws `Randomization!RandomSubset` and `RandomSetOfSubsets` in `Init` and `Next`, where it refused them by name. `--seed` replays the run, and `--compat=tlc` gives TLC's draws and counts for a fixed `-seed` and `-fp`. A counterexample lists what each step drew, so `dive validate-trace` confirms it. See [D-002](docs/tlc-differences.md#d-002-randomness-is-always-replayable).

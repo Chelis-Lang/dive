@@ -512,3 +512,10 @@ id = "configured-boolean-action"
 path = "conformance/corpus/configured-boolean-action"
 license = "MIT"
 layout = "examples-manifest"
+
+# Temporal formula shapes TLC classifies at start-up: 2213, 2214 and the accepted fairness-like forms (#1484).
+[[corpus]]
+id = "temporal-startup-shapes"
+path = "conformance/corpus/temporal-startup-shapes"
+license = "MIT"
+layout = "examples-manifest"

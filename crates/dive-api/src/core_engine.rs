@@ -732,6 +732,23 @@ fn prepare_observed(
     if let Some(feature) = refusal(&model, temporal) {
         return Err(Box::new(result(unsupported(feature), options, ir)));
     }
+    // TLC refuses a temporal-level `<=>` (2213) and an action outside the
+    // `[]<>A` and `<>[]A` forms (2214) while it converts the formulas, before
+    // any ASSUME. The default profile checks both with their TLA+ meaning
+    // (D-048); `--compat=tlc` reports TLC's error.
+    if temporal
+        && profile_tlc
+        && let Some(error) = dive_liveness::analyze::startup_formula_error(
+            &model,
+            options,
+            crate::temporal::core_file_configuration().limits,
+        )
+    {
+        let mut r = dive_runtime::bare(Verdict::from(&error), options, ir);
+        r.binding_model_error = true;
+        dive_runtime::messages(&model.output, &mut r);
+        return Err(Box::new(r));
+    }
     // TLC normalizes the temporal properties before it evaluates any ASSUME,
     // and stops with its tautology error (2253) when the normalization has no
     // solutions. Core does not build that report; it refuses here, before an
