@@ -184,9 +184,11 @@ const SAFE: &[&str] = &["TypeInvariant", "Safe"];
 #[test]
 fn a_pass_grows_the_domain_until_the_closure_holds() -> Outcome<()> {
     let rows = session(&[mail("Next", TYPE)], false)?;
-    let [Checked {
-        row, keys, found, ..
-    }] = rows.as_slice()
+    let [
+        Checked {
+            row, keys, found, ..
+        },
+    ] = rows.as_slice()
     else {
         return Err("one row".to_owned());
     };
@@ -273,7 +275,10 @@ fn a_warm_revision_reuses_the_closure_and_a_witness_ends_the_worker() -> Outcome
 #[test]
 fn only_the_first_witness_goes_to_the_trace_file() -> Outcome<()> {
     let rows = session(
-        &[mail("Next", SAFE), mail("Next", &["TypeInvariant", "NoZero"])],
+        &[
+            mail("Next", SAFE),
+            mail("Next", &["TypeInvariant", "NoZero"]),
+        ],
         true,
     )?;
     let [first, second] = rows.as_slice() else {
@@ -282,7 +287,11 @@ fn only_the_first_witness_goes_to_the_trace_file() -> Outcome<()> {
     assert!(first.found && second.found);
     let head = ["verdict", "depth", "ending", "reused", "trace_validated"];
     let tail = ["format", "module", "config", "seconds"];
-    let refinement = ["refinement_rounds", "learned_members", "initial_hint_members"];
+    let refinement = [
+        "refinement_rounds",
+        "learned_members",
+        "initial_hint_members",
+    ];
     let to_file: Vec<&str> = head
         .into_iter()
         .chain(tail)
@@ -316,7 +325,13 @@ fn disjoint_hints_are_kept_and_unused() -> Outcome<()> {
     assert_eq!(
         fields(
             &rows[1].row,
-            &["verdict", "distinct", "generated", "learned_members", "initial_hint_members"]
+            &[
+                "verdict",
+                "distinct",
+                "generated",
+                "learned_members",
+                "initial_hint_members"
+            ]
         ),
         json!(["success", 2, 3, 3, 0])
     );
@@ -427,7 +442,12 @@ Stay == UNCHANGED <<x, mail>>
 ====
 ";
 
-fn edit<'a>(init: &'a str, next: &'a str, constraint: &'a str, invariants: &'a [&'a str]) -> Revision<'a> {
+fn edit<'a>(
+    init: &'a str,
+    next: &'a str,
+    constraint: &'a str,
+    invariants: &'a [&'a str],
+) -> Revision<'a> {
     Revision {
         module: REVISIONS,
         init,
@@ -439,7 +459,9 @@ fn edit<'a>(init: &'a str, next: &'a str, constraint: &'a str, invariants: &'a [
 }
 
 fn reused(rows: &[Checked]) -> Vec<Value> {
-    rows.iter().map(|checked| field(&checked.row, "reused").clone()).collect()
+    rows.iter()
+        .map(|checked| field(&checked.row, "reused").clone())
+        .collect()
 }
 
 #[test]
@@ -481,9 +503,18 @@ fn edits_with_the_same_closure_reuse_it_with_their_own_counts() -> Outcome<()> {
         json!(["deadlock", false])
     );
     // No admitted predecessor reaches the excluded initial x=1.
-    let rows = session(&[base, edit("Init", "Stay", "Keep", &["TypeInvariant", "OnlyZero"])], false)?;
+    let rows = session(
+        &[
+            base,
+            edit("Init", "Stay", "Keep", &["TypeInvariant", "OnlyZero"]),
+        ],
+        false,
+    )?;
     assert!(rows[1].found);
-    assert_eq!(fields(&rows[1].row, &["depth", "reused"]), json!([1, false]));
+    assert_eq!(
+        fields(&rows[1].row, &["depth", "reused"]),
+        json!([1, false])
+    );
     Ok(())
 }
 
@@ -501,7 +532,11 @@ fn deadlock_checking_turned_on_rechecks_the_closure() -> Outcome<()> {
         } else {
             json!(["success", true])
         };
-        assert_eq!(fields(&rows[1].row, &["verdict", "reused"]), expected, "{next}");
+        assert_eq!(
+            fields(&rows[1].row, &["verdict", "reused"]),
+            expected,
+            "{next}"
+        );
     }
     Ok(())
 }
@@ -509,10 +544,7 @@ fn deadlock_checking_turned_on_rechecks_the_closure() -> Outcome<()> {
 #[test]
 fn a_wider_domain_starts_from_the_hints_it_shares() -> Outcome<()> {
     let base = edit("Init", "Stay", "Keep", TYPE);
-    let rows = session(
-        &[base, edit("Init", "Escape", "Keep", TYPE), base],
-        false,
-    )?;
+    let rows = session(&[base, edit("Init", "Escape", "Keep", TYPE), base], false)?;
     assert_eq!(rows.len(), 2);
     assert_eq!(
         fields(&rows[1].row, &["verdict", "reason"]),

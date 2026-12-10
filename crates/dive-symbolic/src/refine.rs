@@ -195,7 +195,9 @@ pub fn kept(model: &Model) -> Result<Vec<Coord>, Error> {
             _ => None,
         };
         let Some(Value::PowerSet(set)) = bound else {
-            return Err(Error::Bug("a narrowed field without a set bound".to_owned()));
+            return Err(Error::Bug(
+                "a narrowed field without a set bound".to_owned(),
+            ));
         };
         let Value::Members(domain) = &set.domain else {
             return Err(Error::Bug("a narrowed field without members".to_owned()));
@@ -207,9 +209,7 @@ pub fn kept(model: &Model) -> Result<Vec<Coord>, Error> {
             });
         }
     }
-    pyrepr::sort_by_repr(members, |coord| {
-        pyrepr::coord_repr(&coord.path, &coord.key)
-    })
+    pyrepr::sort_by_repr(members, |coord| pyrepr::coord_repr(&coord.path, &coord.key))
 }
 
 /// Whether a refusal or a stop of a pass that started from hints or a
@@ -623,7 +623,8 @@ fn recheck_effects(
     reached: &Bdd,
     generated: &BigUint,
 ) -> Result<BigUint, Error> {
-    let mut total = BigInt::from(generated.clone()) + BigInt::from(cx.model.initial_generated.clone())
+    let mut total = BigInt::from(generated.clone())
+        + BigInt::from(cx.model.initial_generated.clone())
         - BigInt::from(previous.model.initial_generated.clone());
     if cx.model.effects == previous.model.effects {
         return unsigned(&total);
