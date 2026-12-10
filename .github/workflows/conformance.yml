@@ -247,6 +247,10 @@ jobs:
           scripts/symbolic/run-differential.sh --tier all --impl both --install "$RUNNER_TEMP/install" \
             --python "$RUNNER_TEMP/install/libexec/dive-symbolic/python/bin/python3.11" \
             --logs "$RUNNER_TEMP/symbolic-differential"
+      - name: Rust symbolic KVS growth controls
+        run: |
+          cargo test --release --locked -p dive-api --test symbolic_kvs \
+            widened_kvs_matches_two_transaction_history -- --ignored
       - name: Upload test output
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
