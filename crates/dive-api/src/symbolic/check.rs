@@ -25,7 +25,8 @@ const IN_MEMORY: &str = "in-memory check";
 /// flag is set, or when the process has grown by more than `max_memory`,
 /// the check ends at once as [`Status::Stopped`] with a `time limit`,
 /// `interrupted` or `memory exhausted` row, after the rows delivered
-/// before it.
+/// before it. The compiled strategy publishes its trace file after the
+/// supervisor accepts the terminal finding.
 ///
 /// Until the port of the engine lands (ADR 0168), a strategy not ported yet
 /// ends as [`Status::Unsupported`] with a row that names the part not ported.
@@ -52,25 +53,36 @@ const IN_MEMORY: &str = "in-memory check";
 pub fn check(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Outcome, UsageError> {
     request.validate()?;
     files::separate_paths(request)?;
-    let result = budget::supervise(request, rows, dispatch);
+    let result = budget::supervise(request, rows, dispatch).map(|finished| match finished {
+        Finished::Ordinary(outcome) => outcome,
+        Finished::Compiled(completion) => completion.deliver(rows),
+    });
     Ok(result.unwrap_or_else(|error| {
         rows(&Row::terminal(&error));
         Outcome::Done(error.status())
     }))
 }
 
+enum Finished {
+    Ordinary(Outcome),
+    Compiled(strategy::compiled::Completion),
+}
+
 /// The strategy of `request`, run on the thread [`budget::supervise`]
 /// starts.
-fn dispatch(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Outcome, Error> {
+fn dispatch(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Finished, Error> {
     match (&request.strategy, &request.mode) {
         (Strategy::Auto { .. }, _) => strategy::auto::run(request, rows),
         (Strategy::Symbolic, Mode::PropertyProof { .. }) => strategy::property::run(request, rows),
         (Strategy::Symbolic, _) => strategy::symbolic::run(request, rows),
         (Strategy::Occupancy { .. }, _) => strategy::occupancy::run(request, rows),
-        (Strategy::Compiled { .. }, _) => strategy::compiled::run(request, rows),
+        (Strategy::Compiled { .. }, _) => {
+            return strategy::compiled::run(request).map(Finished::Compiled);
+        }
         (Strategy::FiniteInduction, _) => strategy::finite_induction::run(request, rows),
         (Strategy::SymbolicPath { .. }, _) => strategy::path::run(request, rows),
     }
+    .map(Finished::Ordinary)
 }
 
 /// Checks a document that is already in memory, for Sail and for tests. No
