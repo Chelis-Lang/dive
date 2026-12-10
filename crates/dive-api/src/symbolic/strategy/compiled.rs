@@ -1,22 +1,753 @@
 //! Exact packed search: `--strategy compiled`.
 //!
-//! Lowers the bound model, searches it, rebuilds the witness, and asks
-//! Core for the word of a deadlock or of competing invariants.
+//! Exports the module, binds it on at most 63 state bits, lowers it to a
+//! packed program and searches that on a dense bitset, all in process: no
+//! compiler is needed at run time (#1411). A violation of one invariant on
+//! its first failing layer gets its word from the packed witness pass; a
+//! deadlock, or several invariants failing on one layer, asks Core for the
+//! word ([`core_search::core_witness`]). Every word is replayed with
+//! [`Replay::Tlc`] before it is reported.
 //!
-//! Slice P2 fills this file. Ported from `scripts/symbolic/compiled.py`.
+//! The whole check runs on the engine's stack ([`on_engine_stack`]) and
+//! delivers one row. A stop of the deadline or the cancel flag is the
+//! supervisor's bare row, as `check.py` prints it; any other refusal, stop
+//! or error is the worker's row, with the report's envelope.
+//!
+//! Ported from `scripts/symbolic/compiled.py`.
 
-use dive_symbolic::{Error, Row};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
 
-use super::super::request::{CheckRequest, Outcome};
+use dive_symbolic::bdd::Manager;
+use dive_symbolic::dialect;
+use dive_symbolic::limits::on_engine_stack;
+use dive_symbolic::model::{Cx, Point};
+use dive_symbolic::packed::lower;
+use dive_symbolic::packed::program::Program;
+use dive_symbolic::packed::search::{self, Failed, Outcome as Found, Violation};
+use dive_symbolic::packed::witness;
+use dive_symbolic::probe::Silent;
+use dive_symbolic::report::Ending;
+use dive_symbolic::session::DEFAULT_TYPE_INVARIANT;
+use dive_symbolic::witness::Trace;
+use dive_symbolic::{Error, InputFormat, Json, Row, Status, formats, pyjson};
 
-/// The area the refusal names until this strategy is ported.
-const AREA: &str = "packed search";
+use super::super::budget::{self, Watch};
+use super::super::request::{CheckRequest, Outcome, Replay, Revision, Strategy};
+use super::super::{core_search, export_file, files, validate};
+use super::symbolic::{FRONTEND, python_path};
 
-/// Runs the strategy, delivering its rows.
+/// The `strategy` of every row.
+const STRATEGY: &str = "compiled";
+
+/// `compiled.py`'s error when the validator rejects a word.
+const NOT_VALIDATED: &str =
+    "RuntimeError: independent trace replay did not validate the compiled finding";
+
+/// `compiled.py`'s error when the witness pass returns a path of another
+/// length than the layer the search reported.
+const OTHER_LAYER: &str =
+    "RuntimeError: compiled witness search returned a path at a different layer";
+
+/// Runs the strategy, delivering its row.
 pub(in crate::symbolic) fn run(
     request: &CheckRequest,
     rows: &mut dyn FnMut(&Row),
 ) -> Result<Outcome, Error> {
-    let _ = (request, rows);
-    Err(Error::not_ported(AREA))
+    let started = Instant::now();
+    let Strategy::Compiled { workers } = request.strategy else {
+        return Err(Error::Bug(
+            "the compiled strategy ran another strategy's request".to_owned(),
+        ));
+    };
+    let revision = request
+        .revisions
+        .first()
+        .ok_or_else(|| Error::Bug("a compiled check without a revision".to_owned()))?;
+    let watch = budget::limits(&request.budget)?;
+    let checked = on_engine_stack(|| check(request, revision, workers, &watch))
+        .and_then(|checked| checked)
+        .and_then(|checked| {
+            // The supervisor stops a worker that is still validating.
+            watch.limits().check()?;
+            Ok(checked)
+        });
+    let (mut row, status) = match checked {
+        Ok(checked) => checked,
+        Err(error) => {
+            if watch.limits().check().is_err() {
+                // check.py's supervisor kills the worker and prints
+                // `{"verdict": "stopped", "reason": ...}` alone.
+                let stop = watch.limits().check().err().unwrap_or(error);
+                return Err(watch.reason(stop));
+            }
+            let error = watch.reason(error);
+            (failure(&error), error.status())
+        }
+    };
+    row.insert("format", formats::REPORT)
+        .insert("strategy", STRATEGY)
+        .insert("module", python_path(&revision.module))
+        .insert("config", python_path(&revision.config))
+        .seconds(started.elapsed().as_secs_f64());
+    rows(&row);
+    Ok(Outcome::Done(status))
+}
+
+/// The worker's row of an exception: `unsupported`, `stopped` or `error`
+/// with its reason, before the envelope.
+fn failure(error: &Error) -> Row {
+    let verdict = match error.status() {
+        Status::Stopped => "stopped",
+        Status::Unsupported => "unsupported",
+        _ => "error",
+    };
+    let mut row = Row::new();
+    row.insert("verdict", verdict)
+        .insert("reason", error.to_string());
+    row
+}
+
+/// `compiled.py`'s `run` and `search`: the row before its envelope and the
+/// status it exits with.
+fn check(
+    request: &CheckRequest,
+    revision: &Revision,
+    workers: u8,
+    watch: &Watch,
+) -> Result<(Row, Status), Error> {
+    let limits = watch.limits();
+    let input = export_file(&revision.module, &revision.config, InputFormat::Safety)
+        .map_err(|error| Error::refusal(format!("{FRONTEND}{}", error.message())))?;
+    limits.check()?;
+    let type_invariant = request
+        .type_invariant
+        .as_deref()
+        .unwrap_or(DEFAULT_TYPE_INVARIANT);
+    let mut manager = Manager::new(limits)?;
+    let mut bound = lower::bind(&mut manager, &input, Some(type_invariant), limits)?;
+    let ir = Arc::clone(&bound.model.doc.ir);
+    let mut probe = Silent;
+    let mut cx = Cx::new(
+        &ir,
+        &mut manager,
+        &mut bound.model,
+        &*bound.dialect,
+        limits,
+        &mut probe,
+    );
+    let program = lower::lower(&mut cx)?;
+
+    let searched = Instant::now();
+    let found = search::search(&program, workers, limits)?;
+    let search_seconds = searched.elapsed().as_secs_f64();
+    let (mut row, status) = match found {
+        Found::Success(_) => {
+            let mut row = Row::new();
+            row.insert("verdict", "success")
+                .insert("left_on_queue", 0_u64);
+            for (key, value) in found.row().iter() {
+                row.insert(key, value.clone());
+            }
+            (row, Status::Success)
+        }
+        Found::Finding {
+            invariant,
+            deadlock,
+        } => {
+            let started = Instant::now();
+            let mut row = if let (
+                Some(Violation {
+                    depth,
+                    failed: Failed::One(property),
+                }),
+                None,
+            ) = (invariant, deadlock)
+            {
+                let trace = compiled_witness(&mut cx, &program, depth, property)?;
+                let replayed =
+                    validate::validate_trace(revision, &trace.to_json(), Replay::Tlc).is_ok();
+                let mut row = finding(
+                    trace.ending.verdict(),
+                    &trace.ending.to_json(),
+                    trace.states.len(),
+                    replayed,
+                )?;
+                publish(request, &mut row, trace.to_json())?;
+                row.insert("witness_strategy", "compiled");
+                row
+            } else {
+                let depths = [
+                    (
+                        "invariant-violation",
+                        layer(invariant.map(|found| found.depth))?,
+                    ),
+                    ("deadlock", layer(deadlock)?),
+                ];
+                let found = core_search::core_witness(revision, &depths)?;
+                let replayed = validate::replay_value(revision, &found.trace, Replay::Tlc).is_ok();
+                let trace = validate::from_value(&found.trace);
+                let states = found
+                    .trace
+                    .get("states")
+                    .and_then(serde_json::Value::as_array)
+                    .map_or(0, Vec::len);
+                let ending = trace.get("ending").cloned().unwrap_or(Json::Null);
+                let mut row = finding(&found.verdict, &ending, states, replayed)?;
+                publish(request, &mut row, trace)?;
+                row.insert("witness_strategy", "core");
+                row
+            };
+            row.insert("witness_seconds", rounded(started.elapsed().as_secs_f64()));
+            (row, Status::Violation)
+        }
+    };
+    // No compiler runs: the program is searched as soon as it is lowered.
+    row.insert("workers_requested", u64::from(workers))
+        .insert("state_bits", u64::from(program.width()))
+        .insert("membership_bits", program.membership_bits)
+        .insert("compile_seconds", rounded(0.0))
+        .insert("search_seconds", rounded(search_seconds));
+    Ok((row, status))
+}
+
+/// A depth of the search as Core's layer: 0 for none.
+fn layer(depth: Option<u64>) -> Result<usize, Error> {
+    usize::try_from(depth.unwrap_or(0))
+        .map_err(|_| Error::Bug("a compiled finding layer outside the address space".to_owned()))
+}
+
+/// `compiled_witness` and `decode_rows`: the packed witness of the
+/// invariant at index `property` on layer `depth`, decoded as the trace of
+/// the bound model.
+fn compiled_witness(
+    cx: &mut Cx<'_>,
+    program: &Program,
+    depth: u64,
+    property: usize,
+) -> Result<Trace, Error> {
+    let layer = layer(Some(depth))?;
+    let rows = witness::witness(program, layer, property, cx.limits)?;
+    let states = decode_rows(cx, program, &rows, layer)?;
+    let name = cx
+        .model
+        .properties
+        .get(property)
+        .map(|(name, _)| name.clone())
+        .ok_or_else(|| Error::Bug("a compiled finding of no checked invariant".to_owned()))?;
+    Ok(Trace {
+        variables: cx.model.names.clone(),
+        states,
+        ending: Ending::Invariant { name },
+    })
+}
+
+/// The values of each packed row, which must be `depth` rows.
+fn decode_rows(
+    cx: &mut Cx<'_>,
+    program: &Program,
+    rows: &[u64],
+    depth: usize,
+) -> Result<Vec<dive_symbolic::witness::StateValues>, Error> {
+    same_layer(rows, depth)?;
+    let width = usize::try_from(cx.model.width)
+        .map_err(|_| Error::Bug("a model wider than the address space".to_owned()))?;
+    let mut states = Vec::with_capacity(rows.len());
+    for &row in rows {
+        let mut point: Point = vec![false; width];
+        for (position, bit) in program.bits.iter().enumerate() {
+            let slot = usize::try_from(bit.0)
+                .ok()
+                .and_then(|index| point.get_mut(index))
+                .ok_or_else(|| Error::Bug(format!("b{} is not a state bit", bit.0)))?;
+            *slot = (row >> position) & 1 == 1;
+        }
+        states.push(dialect::decode(cx, &point)?);
+    }
+    Ok(states)
+}
+
+/// The witness pass's path must end on the layer the search reported.
+fn same_layer(rows: &[u64], depth: usize) -> Result<(), Error> {
+    if rows.len() == depth {
+        Ok(())
+    } else {
+        Err(Error::Bug(OTHER_LAYER.to_owned()))
+    }
+}
+
+/// `validate`'s row of a replayed word: verdict, depth and ending, or the
+/// error when the validator rejected it.
+fn finding(verdict: &str, ending: &Json, states: usize, replayed: bool) -> Result<Row, Error> {
+    if !replayed {
+        return Err(Error::Bug(NOT_VALIDATED.to_owned()));
+    }
+    let mut row = Row::new();
+    row.insert("verdict", verdict)
+        .insert("depth", states)
+        .insert("ending", ending.clone());
+    Ok(row)
+}
+
+/// Records the validated word in `row`: the request's trace file, written
+/// as `json.dumps(trace)` and a newline, or the trace itself.
+fn publish(request: &CheckRequest, row: &mut Row, trace: Json) -> Result<(), Error> {
+    match request.trace.as_deref() {
+        Some(path) => {
+            write_trace(path, &trace)?;
+            row.validated(Some(&python_path(path)), trace);
+        }
+        None => {
+            row.validated(None, trace);
+        }
+    }
+    Ok(())
+}
+
+/// Publishes `trace` at `path`.
+fn write_trace(path: &Path, trace: &Json) -> Result<(), Error> {
+    let mut raw = pyjson::dumps(trace)?;
+    raw.push('\n');
+    files::write_atomic(path, raw.as_bytes())
+        .map_err(|error| Error::Bug(format!("OSError: {error}")))
+}
+
+/// Seconds rounded to microseconds, as `round(seconds, 6)`.
+fn rounded(seconds: f64) -> Json {
+    Json::Float((seconds * 1e6).round() / 1e6)
+}
+
+#[cfg(test)]
+mod tests {
+    //! `test_compiled.py`'s model cases on the Rust engine, with Core's exact
+    //! search as the reference for the counts and the competing-invariant
+    //! ending. Nothing here starts a process.
+
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    use serde_json::Value;
+
+    use dive_symbolic::{Error, Json};
+
+    use super::super::super::request::{CheckRequest, Outcome, Replay, Revision, Status, Strategy};
+    use super::super::super::{check, core_search, validate};
+    use super::{NOT_VALIDATED, OTHER_LAYER, finding, same_layer};
+
+    type Checked = Result<(), Box<dyn std::error::Error>>;
+
+    const RECEIPTS: &str = r"---- MODULE Receipts ----
+CONSTANT IDs
+VARIABLE got
+TypeInvariant == got \subseteq IDs
+Init == got = {}
+Receive == \E i \in IDs \ got : got' = got \union {i}
+Next == \/ Receive
+        \/ Receive
+        \/ UNCHANGED got
+Empty == got = {}
+DeadEnd == Receive
+Restricted == got = {}
+====
+";
+
+    const RECEIPTS_BASE: &str =
+        "CONSTANT IDs = {red, green, blue}\nINIT Init\nINVARIANT TypeInvariant\n";
+
+    const WIDE: &str = r#"---- MODULE WideReceipts ----
+EXTENDS TLC
+CONSTANT IDs
+VARIABLE got
+Tokens == {"red", "blue", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j"}
+TypeInvariant == got \in [IDs -> SUBSET Tokens]
+OnlyRed == \A id \in IDs : got[id] \subseteq {"red"}
+OnlyBlue == \A id \in IDs : got[id] \subseteq {"blue"}
+OnlyColors == \A id \in IDs : got[id] \subseteq {"red", "blue"}
+SomeEmpty == \E id \in IDs : got[id] = {}
+Never == \E id \in IDs : got[id] = {"red"} /\ got[id] = {"blue"}
+Symmetric == Permutations(IDs)
+Init == got = [id \in IDs |-> {}]
+Receive(token) == \E id \in IDs :
+    /\ got[id] = {}
+    /\ got' = [got EXCEPT ![id] = {token}]
+Next == \/ Receive("red")
+        \/ Receive("red")
+        \/ UNCHANGED got
+NextBad == \/ Next
+           \/ Receive("blue")
+Mixed == \/ /\ \A id \in IDs : got[id] = {}
+            /\ Receive("red")
+         \/ /\ \A id \in IDs : got[id] = {}
+            /\ Receive("blue")
+         \/ /\ ~(\A id \in IDs : got[id] /= {"red"})
+            /\ Receive("a")
+====
+"#;
+
+    const WIDE_BASE: &str =
+        "CONSTANT IDs = {p1, p2, p3}\nINIT Init\nINVARIANT TypeInvariant\nSYMMETRY Symmetric\n";
+
+    /// A module in a fresh folder, removed on drop.
+    struct Model {
+        folder: PathBuf,
+        revision: Revision,
+    }
+
+    impl Model {
+        fn new(test: &str, name: &str, source: &str) -> std::io::Result<Self> {
+            let folder =
+                std::env::temp_dir().join(format!("dive-compiled-{test}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&folder);
+            std::fs::create_dir_all(&folder)?;
+            let module = folder.join(format!("{name}.tla"));
+            std::fs::write(&module, source)?;
+            let revision = Revision::new(module, folder.join(format!("{name}.cfg")));
+            Ok(Self { folder, revision })
+        }
+
+        fn configure(&self, text: &str) -> std::io::Result<()> {
+            std::fs::write(&self.revision.config, text)
+        }
+
+        fn request(&self, workers: u8) -> CheckRequest {
+            CheckRequest::new(
+                self.revision.module.clone(),
+                self.revision.config.clone(),
+                Strategy::compiled(workers),
+            )
+        }
+
+        /// The status and the one row of `request`.
+        fn run(request: &CheckRequest) -> Result<(Status, Value), Box<dyn std::error::Error>> {
+            let mut rows = Vec::new();
+            let outcome = check(request, &mut |row| {
+                rows.push(validate::to_value(&row.to_json()));
+            })?;
+            let Outcome::Done(status) = outcome else {
+                return Err("the compiled strategy asked for Core".into());
+            };
+            assert_eq!(rows.len(), 1, "one row");
+            Ok((status, rows.remove(0)?))
+        }
+
+        fn check(&self, workers: u8) -> Result<(Status, Value), Box<dyn std::error::Error>> {
+            Self::run(&self.request(workers))
+        }
+
+        /// Core's exact search in the TLC profile.
+        fn core(&self) -> Result<Value, Error> {
+            core_search::search(&self.revision, Replay::Tlc).map(|report| report.report)
+        }
+    }
+
+    impl Drop for Model {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    /// The counts `test_compiled.py` compares with Core's statistics.
+    fn counts(row: &Value) -> Vec<Value> {
+        [
+            "initial_generated",
+            "distinct",
+            "generated",
+            "depth",
+            "left_on_queue",
+        ]
+        .iter()
+        .map(|key| row[*key].clone())
+        .collect()
+    }
+
+    fn numbers(values: &[u64]) -> Vec<Value> {
+        values.iter().map(|&value| Value::from(value)).collect()
+    }
+
+    #[test]
+    fn receipts_succeed_with_cores_counts_at_one_and_eight_workers() -> Checked {
+        let model = Model::new("receipts-success", "Receipts", RECEIPTS)?;
+        model.configure(&format!("{RECEIPTS_BASE}NEXT Next\n"))?;
+        let ordinary = model.core()?;
+        assert_eq!(counts(&ordinary["statistics"]), numbers(&[1, 8, 33, 4, 0]));
+        for workers in [1, 8] {
+            let (status, row) = model.check(workers)?;
+            assert_eq!(status, Status::Success);
+            assert_eq!(row["verdict"], "success");
+            assert_eq!(row["workers_requested"], u64::from(workers));
+            assert_eq!(counts(&row), counts(&ordinary["statistics"]));
+            assert_eq!(row["strategy"], "compiled");
+            assert_eq!(row["format"], "dive-symbolic-report-v1");
+        }
+        // compiled.py's key order: the worker's counts, the program, the
+        // envelope. The row's JSON keeps it (pyjson); serde sorts it here,
+        // so the order is read from the row itself.
+        let mut order = Vec::new();
+        check(&model.request(1), &mut |row| {
+            order = row.iter().map(|(key, _)| key.to_owned()).collect();
+        })?;
+        assert_eq!(
+            order,
+            [
+                "verdict",
+                "left_on_queue",
+                "generated",
+                "distinct",
+                "depth",
+                "initial_generated",
+                "workers_used",
+                "workers_requested",
+                "state_bits",
+                "membership_bits",
+                "compile_seconds",
+                "search_seconds",
+                "format",
+                "strategy",
+                "module",
+                "config",
+                "seconds",
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_compiled_witness_is_published_and_replays() -> Checked {
+        let model = Model::new("receipts-witness", "Receipts", RECEIPTS)?;
+        model.configure(&format!("{RECEIPTS_BASE}NEXT Next\nINVARIANT Empty\n"))?;
+        let trace = model.folder.join("witness.json");
+        let mut request = model.request(1);
+        request.trace = Some(trace.clone());
+        let (status, row) = Model::run(&request)?;
+        assert_eq!(status, Status::Violation);
+        assert_eq!(row["trace_validated"], true);
+        assert_eq!(row["verdict"], "invariant-violation");
+        assert_eq!(
+            (row["depth"].as_u64(), row["ending"]["name"].as_str()),
+            (Some(2), Some("Empty"))
+        );
+        assert_eq!(row["witness_strategy"], "compiled");
+        assert_eq!(row["trace_file"], trace.to_string_lossy().as_ref());
+        assert!(row.get("trace").is_none());
+        let text = std::fs::read_to_string(&trace)?;
+        assert!(text.ends_with("}\n"), "{text}");
+        let mut written: Value = serde_json::from_str(&text)?;
+        assert_eq!(
+            validate::replay_value(&model.revision, &written, Replay::Tlc),
+            Ok(())
+        );
+        if let Some(states) = written["states"].as_array_mut() {
+            states.remove(0);
+        }
+        assert!(validate::replay_value(&model.revision, &written, Replay::Tlc).is_err());
+
+        let mut order = Vec::new();
+        check(&request, &mut |row| {
+            order = row.iter().map(|(key, _)| key.to_owned()).collect();
+        })?;
+        assert_eq!(
+            order.get(..7),
+            Some(
+                &[
+                    "verdict",
+                    "depth",
+                    "ending",
+                    "trace_validated",
+                    "trace_file",
+                    "witness_strategy",
+                    "witness_seconds",
+                ]
+                .map(str::to_owned)[..]
+            )
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_deadlock_gets_cores_word() -> Checked {
+        let model = Model::new("receipts-deadlock", "Receipts", RECEIPTS)?;
+        model.configure(&format!("{RECEIPTS_BASE}NEXT DeadEnd\n"))?;
+        let (status, row) = model.check(8)?;
+        assert_eq!(status, Status::Violation);
+        assert_eq!(
+            (row["verdict"].as_str(), row["depth"].as_u64()),
+            (Some("deadlock"), Some(4))
+        );
+        assert_eq!(row["trace_validated"], true);
+        assert_eq!(row["witness_strategy"], "core");
+        assert_eq!(row["trace"]["ending"], row["ending"]);
+        assert_eq!(row["trace"]["states"].as_array().map(Vec::len), Some(4));
+        Ok(())
+    }
+
+    #[test]
+    fn refusals_and_stops_keep_the_workers_rows() -> Checked {
+        let model = Model::new("receipts-refusals", "Receipts", RECEIPTS)?;
+        model.configure(&format!(
+            "{RECEIPTS_BASE}NEXT Next\nCONSTRAINT Restricted\n"
+        ))?;
+        let (status, row) = model.check(1)?;
+        assert_eq!(status, Status::Unsupported);
+        assert_eq!(
+            (row["verdict"].as_str(), row["reason"].as_str()),
+            (
+                Some("unsupported"),
+                Some("state constraints in compiled checking")
+            )
+        );
+        for key in ["format", "strategy", "module", "config", "seconds"] {
+            assert!(row.get(key).is_some(), "{key}");
+        }
+        assert!(row.get("distinct").is_none());
+
+        // The supervisor's deadline: the bare row, no counts.
+        model.configure(&format!("{RECEIPTS_BASE}NEXT Next\n"))?;
+        let mut request = model.request(1);
+        request.budget.time_limit = Some(Duration::ZERO);
+        let (status, row) = Model::run(&request)?;
+        assert_eq!(status, Status::Stopped);
+        assert_eq!(
+            row,
+            serde_json::json!({"verdict": "stopped", "reason": "time limit"})
+        );
+
+        // An exporter refusal is the worker's row.
+        std::fs::remove_file(&model.revision.module)?;
+        let (status, row) = model.check(1)?;
+        assert_eq!(status, Status::Unsupported);
+        let reason = row["reason"].as_str().unwrap_or_default();
+        assert!(reason.starts_with("Dive frontend: "), "{reason}");
+        assert_eq!(row["strategy"], "compiled");
+        Ok(())
+    }
+
+    #[test]
+    fn wide_receipts_rank_their_lanes_and_keep_cores_counts() -> Checked {
+        let model = Model::new("wide-success", "WideReceipts", WIDE)?;
+        model.configure(&format!("{WIDE_BASE}NEXT Next\nINVARIANT OnlyRed\n"))?;
+        let (status, row) = model.check(8)?;
+        assert_eq!(status, Status::Success);
+        assert_eq!(
+            (row["state_bits"].as_u64(), row["membership_bits"].as_u64()),
+            (Some(36), Some(4))
+        );
+        let ordinary = model.core()?;
+        assert_eq!(counts(&row), counts(&ordinary["statistics"]));
+        assert_eq!(counts(&row), numbers(&[1, 4, 17, 4, 0]));
+        Ok(())
+    }
+
+    #[test]
+    fn wide_findings_survive_ranking() -> Checked {
+        let model = Model::new("wide-findings", "WideReceipts", WIDE)?;
+        // Blue is excluded by the lane projection, as is the initial row if
+        // the invariant is identically false.
+        for (next, invariant, depth, ranks) in [
+            ("NextBad", "OnlyRed", 2, 4),
+            ("Next", "OnlyBlue", 2, 4),
+            ("Next", "Never", 1, 0),
+        ] {
+            model.configure(&format!("{WIDE_BASE}NEXT {next}\nINVARIANT {invariant}\n"))?;
+            let (status, row) = model.check(1)?;
+            assert_eq!(status, Status::Violation, "{next} {invariant}");
+            assert_eq!(row["trace_validated"], true);
+            assert_eq!(row["ending"]["name"], invariant);
+            assert_eq!(row["witness_strategy"], "compiled");
+            assert_eq!(
+                (row["depth"].as_u64(), row["membership_bits"].as_u64()),
+                (Some(depth), Some(ranks))
+            );
+        }
+
+        // Each lane of the final row has a rank, but the combination still
+        // violates the cross-lane predicate; the word does not depend on
+        // the worker count.
+        model.configure(&format!(
+            "{WIDE_BASE}NEXT Next\nINVARIANT OnlyRed\nINVARIANT SomeEmpty\n"
+        ))?;
+        let (status, row) = model.check(1)?;
+        assert_eq!(status, Status::Violation);
+        assert_eq!(
+            (row["ending"]["name"].as_str(), row["depth"].as_u64()),
+            (Some("SomeEmpty"), Some(4))
+        );
+        assert_eq!(row["witness_strategy"], "compiled");
+        let (_, parallel) = model.check(8)?;
+        assert_eq!(row["trace"], parallel["trace"]);
+        Ok(())
+    }
+
+    #[test]
+    fn competing_findings_get_cores_word() -> Checked {
+        let model = Model::new("wide-competing", "WideReceipts", WIDE)?;
+        // Two different invariants fail first on the same layer.
+        model.configure(&format!(
+            "{WIDE_BASE}NEXT NextBad\nINVARIANT OnlyRed\nINVARIANT OnlyBlue\n"
+        ))?;
+        let (status, row) = model.check(1)?;
+        assert_eq!(status, Status::Violation);
+        assert_eq!(row["trace_validated"], true);
+        assert_eq!(
+            (row["witness_strategy"].as_str(), row["depth"].as_u64()),
+            (Some("core"), Some(2))
+        );
+        let ordinary = core_search::search(&model.revision, Replay::Tlc)?;
+        assert_eq!(ordinary.status, 10);
+        assert_eq!(
+            row["ending"],
+            ordinary.report["counterexample"]["trace"]["ending"]
+        );
+
+        // The same expansion wave exposes a deadlock and a bad successor.
+        model.configure(&format!("{WIDE_BASE}NEXT Mixed\nINVARIANT OnlyColors\n"))?;
+        let (status, row) = model.check(1)?;
+        assert_eq!(status, Status::Violation);
+        assert_eq!(row["trace_validated"], true);
+        assert_eq!(row["witness_strategy"], "core");
+        let found = (row["verdict"].as_str(), row["depth"].as_u64());
+        assert!(
+            [
+                (Some("deadlock"), Some(2)),
+                (Some("invariant-violation"), Some(3))
+            ]
+            .contains(&found),
+            "{found:?}"
+        );
+
+        // Without the symmetry a 64-bit program has no orbit ranks.
+        model.configure(&format!(
+            "{}NEXT Next\nINVARIANT OnlyRed\n",
+            WIDE_BASE.replace("SYMMETRY Symmetric\n", "")
+        ))?;
+        let (status, row) = model.check(1)?;
+        assert_eq!(status, Status::Unsupported);
+        let reason = row["reason"].as_str().unwrap_or_default();
+        assert!(reason.contains("proved index symmetry"), "{reason}");
+        Ok(())
+    }
+
+    #[test]
+    fn compiled_py_errors_keep_their_text() {
+        assert_eq!(
+            finding("deadlock", &Json::Null, 1, false)
+                .err()
+                .map(|error| (error.status(), error.to_string())),
+            Some((
+                Status::Error,
+                "RuntimeError: independent trace replay did not validate the compiled finding"
+                    .to_owned()
+            ))
+        );
+        assert!(NOT_VALIDATED.starts_with("RuntimeError: "));
+        assert_eq!(
+            same_layer(&[0, 1], 3).err().map(|error| error.to_string()),
+            Some(
+                "RuntimeError: compiled witness search returned a path at a different layer"
+                    .to_owned()
+            )
+        );
+        assert_eq!(same_layer(&[0, 1], 2).ok(), Some(()));
+        assert!(OTHER_LAYER.starts_with("RuntimeError: "));
+    }
 }

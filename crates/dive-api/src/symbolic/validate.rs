@@ -127,10 +127,6 @@ pub(super) fn to_value(json: &Json) -> Result<Value, String> {
 }
 
 /// `value` as the engine's JSON. Object members keep `serde_json`'s order.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "strategies put a Core trace in a row with it")
-)]
 pub(super) fn from_value(value: &Value) -> Json {
     match value {
         Value::Null => Json::Null,
