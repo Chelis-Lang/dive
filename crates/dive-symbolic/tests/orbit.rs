@@ -24,8 +24,7 @@ Step == [][x' \in Actors]_x
 type Test<T> = Result<T, Box<dyn std::error::Error>>;
 
 fn prove(source: &str) -> Test<Result<Value, Error>> {
-    let analysis =
-        dive_sema::analyze_source("Carrier.tla", source, &dive_sema::Options::default());
+    let analysis = dive_sema::analyze_source("Carrier.tla", source, &dive_sema::Options::default());
     let ir = Arc::new(dive_ir::lower(&analysis).map_err(|error| format!("{error:?}"))?);
     let role = |name: &str| {
         ir.root_def(name)
@@ -44,7 +43,9 @@ fn prove(source: &str) -> Test<Result<Value, Error>> {
         constants: vec![
             Constant::Value(json!({"set": [{"model": "A"}, {"model": "B"}, {"model": "C"}]})),
             Constant::Value(json!({"model": "X"})),
-            Constant::Unbound { unbound: "Inactive".to_owned() },
+            Constant::Unbound {
+                unbound: "Inactive".to_owned(),
+            },
             Constant::Value(json!({"model": "A"})),
         ],
         constraints: Vec::new(),
@@ -63,7 +64,15 @@ fn prove(source: &str) -> Test<Result<Value, Error>> {
         let limits = Limits::default();
         let mut manager = Manager::new(&limits)?;
         let atoms = ["A", "B", "C"].map(str::to_owned);
-        orbit::prove(&mut manager, &input, Some("TypeOK"), &atoms, &limits, &mut Silent)?.dumps()
+        orbit::prove(
+            &mut manager,
+            &input,
+            Some("TypeOK"),
+            &atoms,
+            &limits,
+            &mut Silent,
+        )?
+        .dumps()
     })?;
     Ok(match row {
         Ok(row) => Ok(serde_json::from_str(&row)?),
@@ -94,7 +103,9 @@ fn refuses_a_read_of_an_inactive_declaration() -> Test<()> {
     let input = BODY.replace("x = x", "x = Inactive");
     assert_eq!(
         prove(&input)?,
-        Err(Error::refusal("unbound constant in a configured proof role"))
+        Err(Error::refusal(
+            "unbound constant in a configured proof role"
+        ))
     );
     Ok(())
 }

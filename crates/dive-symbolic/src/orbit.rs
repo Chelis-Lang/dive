@@ -109,7 +109,10 @@ fn admit_expr(cx: &Cx<'_>, expr: ExprId) -> Result<(), Error> {
             "unbound constant in a configured proof role",
         ),
         Expr::Apply { callee, .. } => {
-            if matches!(callee, OpRef::Def(_) | OpRef::Std(StdOp::FiniteSetsCardinality)) {
+            if matches!(
+                callee,
+                OpRef::Def(_) | OpRef::Std(StdOp::FiniteSetsCardinality)
+            ) {
                 return Ok(());
             }
             let callee = serde_json::to_value(callee)
@@ -158,13 +161,16 @@ fn python_repr(value: &serde_json::Value) -> Result<String, Error> {
         Wire::Number(number) => Ok(number.to_string()),
         Wire::String(text) => str_repr(text),
         Wire::Array(items) => {
-            let items = items.iter().map(python_repr).collect::<Result<Vec<_>, _>>()?;
+            let items = items
+                .iter()
+                .map(python_repr)
+                .collect::<Result<Vec<_>, _>>()?;
             Ok(format!("[{}]", items.join(", ")))
         }
         Wire::Object(items) => {
-            let fields = items.iter().map(|(key, item)| {
-                Ok(format!("{}: {}", str_repr(key)?, python_repr(item)?))
-            });
+            let fields = items
+                .iter()
+                .map(|(key, item)| Ok(format!("{}: {}", str_repr(key)?, python_repr(item)?)));
             let fields = fields.collect::<Result<Vec<_>, Error>>()?;
             Ok(format!("{{{}}}", fields.join(", ")))
         }
@@ -211,13 +217,6 @@ pub fn prove(
 }
 
 fn full_group(atoms: &[String]) -> Result<group::Group, Error> {
-    // Check the carrier before expanding its permutations.
-    let mut declaration = Symmetry {
-        atoms: atoms.to_vec(),
-        maps: Vec::new(),
-    };
-    group::finite_group(&declaration)?;
-    let mut order: Vec<_> = (0..atoms.len()).collect();
     fn permutations(order: &mut [usize], at: usize, out: &mut Vec<Vec<usize>>) {
         if at == order.len() {
             out.push(order.to_vec());
@@ -229,6 +228,14 @@ fn full_group(atoms: &[String]) -> Result<group::Group, Error> {
             }
         }
     }
+
+    // Check the carrier before expanding its permutations.
+    let mut declaration = Symmetry {
+        atoms: atoms.to_vec(),
+        maps: Vec::new(),
+    };
+    group::finite_group(&declaration)?;
+    let mut order: Vec<_> = (0..atoms.len()).collect();
     permutations(&mut order, 0, &mut declaration.maps);
     group::finite_group(&declaration)
 }
@@ -284,7 +291,6 @@ fn prove_roles(
         .as_any()
         .downcast_ref::<Orbit>()
         .ok_or_else(|| Error::Bug("orbit binder lost its dialect".to_owned()))?;
-    let initial = orbit.initial.borrow();
     let ir = Arc::clone(&bound.model.doc.ir);
     let mut cx = Cx::new(&ir, manager, &mut bound.model, orbit, limits, probe);
     let bits = cx.model.variables().collect::<Vec<_>>();
@@ -293,7 +299,7 @@ fn prove_roles(
         let rename = permutations
             .get(generator)
             .ok_or_else(|| Error::Bug("orbit generator outside its group".to_owned()))?;
-        verify_roles(&mut cx, &initial, &steps, &bits, rename)?;
+        verify_roles(&mut cx, &orbit.initial.borrow(), &steps, &bits, rename)?;
     }
     let mut row = Row::new();
     row.insert("method", "finite-role-conjugacy")
@@ -306,7 +312,13 @@ fn prove_roles(
         .insert("generators", group.generators.len())
         .insert(
             "invariants",
-            Json::Array(cx.model.properties.iter().map(|(name, _)| Json::from(name.as_str())).collect()),
+            Json::Array(
+                cx.model
+                    .properties
+                    .iter()
+                    .map(|(name, _)| Json::from(name.as_str()))
+                    .collect(),
+            ),
         )
         .insert(
             "step_properties",
@@ -351,24 +363,29 @@ fn prime_value(cx: &mut Cx<'_>, value: &Value, bits: &[Bit]) -> Result<Value, Er
     cx.nested(|cx| match value {
         Value::Bool(node) => Ok(cx.manager.prime(node, bits)?.into()),
         Value::Atom(atom) => {
-            let items = atom.0.iter().map(|(key, node)| {
-                Ok((key.clone(), cx.manager.prime(node, bits)?))
-            });
+            let items = atom
+                .0
+                .iter()
+                .map(|(key, node)| Ok((key.clone(), cx.manager.prime(node, bits)?)));
             Ok(items.collect::<Result<Atom, Error>>()?.into())
         }
         Value::Members(set) => {
-            let items = set.items.iter().map(|(key, node)| {
-                Ok((key.clone(), cx.manager.prime(node, bits)?))
-            });
+            let items = set
+                .items
+                .iter()
+                .map(|(key, node)| Ok((key.clone(), cx.manager.prime(node, bits)?)));
             Ok(items.collect::<Result<Members, Error>>()?.into())
         }
         Value::Function(function) => {
-            let cells = function.0.iter().map(|(key, cell)| {
-                Ok((key.clone(), prime_value(cx, cell, bits)?))
-            });
+            let cells = function
+                .0
+                .iter()
+                .map(|(key, cell)| Ok((key.clone(), prime_value(cx, cell, bits)?)));
             Ok(cells.collect::<Result<Function, Error>>()?.into())
         }
-        _ => Err(Error::Bug("unencoded state value in orbit proof".to_owned())),
+        _ => Err(Error::Bug(
+            "unencoded state value in orbit proof".to_owned(),
+        )),
     })
 }
 
@@ -403,13 +420,19 @@ fn verify_roles(
     bits: &[Bit],
     rename: &crate::model::Bits,
 ) -> Result<(), Error> {
-    let current = rename.iter().map(|(bit, node)| (*bit, node.clone())).collect::<Vec<_>>();
+    let current = rename
+        .iter()
+        .map(|(bit, node)| (*bit, node.clone()))
+        .collect::<Vec<_>>();
     let mut permuted = Occurrences::new();
     for (cube, count) in initial {
         let image = cx.manager.compose(cube, &current)?;
         *permuted.entry(image).or_default() += count;
     }
-    require(&permuted == initial, "asymmetric initial occurrence multiset")?;
+    require(
+        &permuted == initial,
+        "asymmetric initial occurrence multiset",
+    )?;
     let mut both = Vec::with_capacity(current.len() * 2);
     for (bit, value) in current {
         let next = cx.manager.prime(&value, bits)?;
@@ -418,7 +441,10 @@ fn verify_roles(
     }
     for (name, predicate) in steps {
         let image = cx.manager.native_mut().compose(predicate, &both)?;
-        require(image == *predicate, &format!("asymmetric step property {name}"))?;
+        require(
+            image == *predicate,
+            &format!("asymmetric step property {name}"),
+        )?;
     }
     Ok(())
 }

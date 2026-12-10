@@ -2836,3 +2836,13 @@ port keeps the Python engine's observable order (dictionary insertion order,
 `repr` sort keys, JSON text) so that rows, variable orders and node counts can
 be compared with it; the structure is its own: one model with a table of
 dialect hooks where Python subclasses `SourceModel`.
+
+### Finite-role orbit proofs
+
+The orbit proof in `crates/dive-symbolic/src/orbit.rs` ports
+`FiniteProof` from `scripts/symbolic/orbit_proof.py`. It reuses the
+value-permutation binder's checks of the domains, initial predicate,
+invariants and guarded update multiset. The orbit dialect preserves
+definedness restrictions and checks initial occurrence multiplicities and
+boxed step properties under the same carrier permutation on both states.
+The certificate driver binds the staged Rust verifier's binary digest.

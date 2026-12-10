@@ -45,7 +45,9 @@ impl Args {
                     break;
                 }
                 "--layout" | "--memory-mib" => {
-                    let value = value.map(str::to_owned).or_else(|| words.next()?.into_string().ok())
+                    let value = value
+                        .map(str::to_owned)
+                        .or_else(|| words.next()?.into_string().ok())
                         .ok_or_else(|| format!("{option} requires a value"))?;
                     if option == "--layout" {
                         args.layout = Some(value);
@@ -62,7 +64,10 @@ impl Args {
 }
 
 fn check(args: &Args) -> Result<Row, String> {
-    let memory = args.memory_mib.checked_mul(1 << 20).ok_or("memory budget overflows")?;
+    let memory = args
+        .memory_mib
+        .checked_mul(1 << 20)
+        .ok_or("memory budget overflows")?;
     let mut input = Vec::new();
     let limit = memory.min(64 << 20) as u64;
     io::stdin()
@@ -73,6 +78,9 @@ fn check(args: &Args) -> Result<Row, String> {
         return Err("bound orbit input exceeds the read budget".to_owned());
     }
     let input: SymbolicInput = serde_json::from_slice(&input).map_err(|error| error.to_string())?;
+    if let Some(error) = dive_ir::validate::check(&input.ir).into_iter().next() {
+        return Err(format!("invalid bound orbit IR: {error}"));
+    }
     let limits = Limits::default().with_memory_estimate(memory);
     let mut manager = Manager::new(&limits).map_err(|error| error.to_string())?;
     orbit::prove(
