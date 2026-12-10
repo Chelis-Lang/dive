@@ -10,14 +10,6 @@
 //! `finite_certificate.py` (`reachable_failure`). Those run `dive check` as a
 //! child and read its JSON report; this builds the same request in process.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the compiled (P3) and finite-induction (I1) drivers call this"
-    )
-)]
-
 use std::time::Duration;
 
 use serde_json::Value;
