@@ -21,8 +21,6 @@ independent trace validator before it is reported.
 | `--strategy finite-induction` | A portable certificate that a finite predicate is inductive | `dive-finite-induction-report-v1` |
 | `--strategy symbolic-path` | Exact-depth path queries and k-induction over one relation | `strategy: "symbolic-path"` rows |
 
-<!-- sync with K7b/A1 help goldens: X3 format goldens (symbolic-path rows have no format field today) -->
-
 Named inductive predicates and source obligations are checked from Rust
 ([below](#named-induction-and-source-obligations)).
 
@@ -63,8 +61,9 @@ states including the initial state, and depth 4: the same counts as
 
 The configuration defaults to the module name with a `.cfg` extension;
 `--config FILE` names another. Each strategy prints one JSON object per line,
-one line per check, and exits with the [codes below](#exit-codes).
-<!-- sync with K7b/A1 help goldens: whether an explicit strategy accepts --output human -->
+one line per check, and exits with the [codes below](#exit-codes). Use
+`--output json` to specify the format explicitly. Core fallback under `auto`
+can also use Core's human report.
 
 ## The finite layout
 
@@ -224,9 +223,9 @@ searches it breadth first over a membership bitset, with `--workers` from 1 to
 when the model has proved index symmetry with two to six interchangeable
 lanes. It needs complete `Init` and `Next`, supports configured invariants and
 deadlock, and refuses state constraints. No compiler or toolchain is used.
-<!-- sync with K7b/A1 help goldens: P3 row fields (compile_seconds dropped?) -->
 
-The row adds `state_bits`, `membership_bits` and `workers_requested`. A
+The row adds `state_bits`, `membership_bits` and `workers_requested`. Its
+`compile_seconds` field is zero. A
 counterexample is rebuilt by the compiled search when one invariant fails
 first, or found by an exact Core search for a deadlock or several failing
 invariants; `witness_strategy` says which, and the trace is validated either
@@ -277,8 +276,8 @@ current model.
 The row has format `dive-finite-induction-report-v1` and reports
 `transition_obligations`, `reused_obligations`, `action_inventory` and
 `freshly_checked`. Finite induction uses the default profile and refuses
-`--compat=tlc`. It refuses modules whose operators depend on how values are
-represented.
+`DIVE_COMPAT=tlc`. It also refuses modules whose operators depend on how
+values are represented.
 
 ## Bounded paths and k-induction
 
@@ -352,7 +351,6 @@ The report has format `dive-source-obligations-v1` and `result: "proved"` or
 later check reuses the obligations of actions whose bound premises did not
 change. Sail runs the same check as
 `sail runtime symbolic-check --strategy source-obligations`.
-<!-- sync with K7b/A1 help goldens: Sail S1 flag names; whether dive CLI exposes named induction -->
 
 ## Proof key
 
@@ -378,12 +376,11 @@ A signature binds the bound model, the finite encoding and the dive release
 that made it. After an upgrade, older signatures no longer match and the next
 check proves every obligation again. Predicates written by an earlier release
 still verify; they are just not trusted to skip work.
-<!-- sync with K7b/A1 help goldens: X3a identity epoch wording -->
 
 ## Reports
 
-Every row is one JSON object. Rows of a check carry `format`, `module`,
-`config` and `seconds`. A refusal, error or stop is a row with `verdict` and
+Every row is one JSON object. Strategy reports include the format and
+module and configuration paths where defined by the strategy. A refusal, error or stop is a row with `verdict` and
 `reason`.
 
 | Field | Meaning |
@@ -391,10 +388,11 @@ Every row is one JSON object. Rows of a check carry `format`, `module`,
 | `verdict` | `success`, `invariant-violation`, `deadlock`, `unsupported`, `error`, `stopped`; path rows also `bounded-safe`, `executions-too-short`, `inductive-safety`, `induction-inconclusive` |
 | `proof` | `inductive-safety` or `inconclusive` on induction, predicate and property-proof rows |
 | `failed_obligation` | The obligation an inconclusive proof could not discharge |
-| `distinct`, `generated`, `depth` | Exact counts of a completed search; absent on proofs and violations |
+| `distinct`, `generated` | Exact counts of a completed search |
+| `depth` | Depth of a completed search or validated counterexample |
 | `invariants` | The configured invariants a search checked |
 | `ending`, `trace` or `trace_file`, `trace_validated` | The counterexample, always validated |
-| `strategy` | The strategy that ran (`auto`, `compiled`, `symbolic-path`) |
+| `strategy` | The route that ran. `auto` reports its selected finite strategy |
 | `reused`, `reused_layer_images` | Reuse across `--recheck` revisions |
 | `reused_obligations`, `transition_obligations` | Obligations reused under the proof key, and checked in all |
 | `model_proved` | `true` only when a path row proved safety by k-induction |
@@ -416,17 +414,15 @@ configured constants, established without enumerating its states. See
 
 A refused, inconclusive or stopped check proves nothing about the model.
 These codes differ from Core's: a stopped Core check exits 5.
-<!-- sync with K7b/A1 help goldens: exit codes after cutover -->
 
 ## Budgets
 
 `--time-limit DURATION` bounds the whole invocation, including binding,
 every `--recheck` revision and counterexample validation. `--max-memory SIZE`
-bounds the decision-diagram and bitset memory of the check and must be at
-least 1 MiB; `none` removes either limit. A check that runs out ends with
+bounds the check's growth in resident memory and must be at least 1 MiB.
+The decision diagrams or packed bitset use at most half of that budget. `none` removes either limit. A check that runs out ends with
 `verdict: "stopped"` and exit 4, and carries no counts. `SIGINT`, `SIGTERM`
 and `SIGHUP` stop a check the same way, with reason `interrupted`.
-<!-- sync with K7b/A1 help goldens: X1 budget semantics -->
 
 ## Limits
 
@@ -456,12 +452,12 @@ feature:
   Init choice whose duplicates TLC's enumeration would count differently;
 - a configuration the selected strategy does not admit, such as constraints
   for `compiled` or symmetry for `symbolic-path`;
-- `--compat=tlc` with `--strategy finite-induction`;
+- `DIVE_COMPAT=tlc` with `--strategy finite-induction`;
 - option combinations that ask for two different checks, such as
   `--prove-inductive` with `--write-predicate`, or `--workers` without
   `compiled` or `auto`. These print the reason and exit 2 before any check.
 
-A refusal reached while binding the model starts with `Dive frontend:`.
+An exporter refusal starts with `Dive frontend:`.
 
 ## Rust API
 
