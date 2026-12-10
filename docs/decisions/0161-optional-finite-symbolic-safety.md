@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-11-20
-- **Amendment:** 0.3 release contract ([#1413](https://github.com/jeffreykentjr/dive/issues/1413))
+- **Amendment:** 0.3 release contract
 
 ## Context
 
@@ -16,7 +16,7 @@ validator already supply cross-checks. [Measurements](../developer/large-models.
 
 Ship finite symbolic safety in the dive 0.3 checker on every supported
 install route. The CLI and Rust API run the Rust engine in process
-([ADR 0167](0167-bdd-backend.md), [ADR 0168](0168-symbolic-engine-crate.md)).
+([BDD backend](0167-bdd-backend.md), [symbolic engine crate](0168-symbolic-engine-crate.md)).
 Admission checks total Init and updates against the proposed finite layout.
 Symmetry counting requires equivariance and a complete supported group.
 
@@ -39,7 +39,7 @@ are checked against the current model.
 
 The proof cache also binds the Rust implementation identity, which combines
 the crate version and the source epoch defined in
-[ADR 0169](0169-symbolic-format-compatibility.md). If the key is absent or the
+[symbolic format compatibility](0169-symbolic-format-compatibility.md). If the key is absent or the
 cache cannot authenticate, the checker discharges the obligations afresh.
 This includes receipts and cache files from the Python preview.
 
