@@ -477,30 +477,41 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
+    use crate::Limits;
     use crate::bind;
     use crate::input::{InputFormat, NamedExpr, SymbolicInput};
     use crate::probe::Silent;
-    use crate::Limits;
 
     use super::{Cx, Manager, Walk, failure, replay_layers, schedule, walk};
 
     #[test]
-    fn discarding_history_keeps_the_first_witness_reproducible() -> Result<(), Box<dyn std::error::Error>> {
+    fn discarding_history_keeps_the_first_witness_reproducible()
+    -> Result<(), Box<dyn std::error::Error>> {
         let analysis = dive_sema::analyze_source(
             "Flag.tla",
-            "---- MODULE Flag ----\nVARIABLE on\nInit == on = FALSE\nNext == on' = ~on\nTypeInvariant == on \\in BOOLEAN\nSafe == ~on\n====\n",
+            "---- MODULE Flag ----\nVARIABLE on\nInit == on = FALSE\nNext == on' = ~on\nTypeInvariant == on \\in {FALSE, TRUE}\nSafe == ~on\n====\n",
             &dive_sema::Options::default(),
         );
         let ir = Arc::new(dive_ir::lower(&analysis).map_err(|error| format!("{error:?}"))?);
-        let expr = |name: &str| ir.root_def(name).map(|id| ir.def(id).body).ok_or("missing definition");
+        let expr = |name: &str| {
+            ir.root_def(name)
+                .map(|id| ir.def(id).body)
+                .ok_or("missing definition")
+        };
         let input = SymbolicInput {
             format: InputFormat::Safety,
             ir: Arc::clone(&ir),
             init: expr("Init")?,
             next: expr("Next")?,
             invariants: vec![
-                NamedExpr { name: "TypeInvariant".to_owned(), expr: expr("TypeInvariant")? },
-                NamedExpr { name: "Safe".to_owned(), expr: expr("Safe")? },
+                NamedExpr {
+                    name: "TypeInvariant".to_owned(),
+                    expr: expr("TypeInvariant")?,
+                },
+                NamedExpr {
+                    name: "Safe".to_owned(),
+                    expr: expr("Safe")?,
+                },
             ],
             assumptions: Vec::new(),
             check_deadlock: true,
@@ -524,10 +535,21 @@ mod tests {
             direct_induction: false,
         };
         let mut bound = bind::step(&mut manager, &request, &limits, &mut probe)?;
-        let mut cx = Cx::new(&ir, &mut manager, &mut bound.model, &*bound.dialect, &limits, &mut probe);
+        let mut cx = Cx::new(
+            &ir,
+            &mut manager,
+            &mut bound.model,
+            &*bound.dialect,
+            &limits,
+            &mut probe,
+        );
         let mut forward = schedule::Forward::default();
-        let Walk::Violation { layers: None, depth, target, ending } =
-            walk(&mut cx, &mut forward, &mut |_, _| Ok(()), Some(0), None)?
+        let Walk::Violation {
+            layers: None,
+            depth,
+            target,
+            ending,
+        } = walk(&mut cx, &mut forward, &mut |_, _| Ok(()), Some(0), None)?
         else {
             return Err("expected a finding after releasing the first layer".into());
         };

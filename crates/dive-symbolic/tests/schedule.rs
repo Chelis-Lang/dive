@@ -16,7 +16,7 @@ TypeInvariant == /\ x \in 0..31 /\ marks \subseteq 0..4
 Init == /\ x = 0 /\ marks = {}
 Next == \/ \E i \in 0..4 :
               /\ x # 31
-              /\ x' = x + 1
+              /\ x' = (x + 1) % 32
               /\ marks' = marks \cup {i}
         \/ UNCHANGED <<x, marks>>
 Keep == x < 21
