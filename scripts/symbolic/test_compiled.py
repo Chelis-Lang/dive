@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Run the packaged compiled CLI through success, refusal, replay and budget stops."""
 
+import argparse
 import json
 from pathlib import Path
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 
 
@@ -96,7 +96,7 @@ Mixed == \/ /\ \A id \in IDs : got[id] = {}
     assert row["verdict"] == "unsupported" and "proved index symmetry" in row["reason"]
 
 
-def run(root, dive):
+def run(root, dive, native):
     check_wide(root, dive)
     module = root / "Receipts.tla"
     module.write_text(r'''---- MODULE Receipts ----
@@ -151,10 +151,14 @@ Restricted == got = {}
     cfg.write_text(base.replace("red, green, blue", domain) + 'NEXT Next\n')
     row = check([*compiled, "--time-limit", "1ms"], 4)
     assert row["verdict"] == "stopped" and row["reason"] == "time limit" and "distinct" not in row
-    row = check([*compiled, "--max-memory", "32m"], 4)
+    row = check([*compiled, "--max-memory", "1m" if native else "32m"], 4)
     assert row["verdict"] == "stopped" and "distinct" not in row
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("dive", type=Path)
+    parser.add_argument("--native", action="store_true")
+    args = parser.parse_args()
     with TemporaryDirectory() as tmp:
-        run(Path(tmp), Path(sys.argv[1]).resolve())
+        run(Path(tmp), args.dive.resolve(), args.native)
