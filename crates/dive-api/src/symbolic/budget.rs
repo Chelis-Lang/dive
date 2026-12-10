@@ -254,10 +254,10 @@ pub(super) fn supervise<T: Send + 'static>(
     }
     supervise_job(budget, rows, || {
         let mut request = request.clone();
-        move |budget, rows: &mut dyn FnMut(&Row)| {
+        Ok(move |budget, rows: &mut dyn FnMut(&Row)| {
             request.budget = budget;
             run(&request, rows)
-        }
+        })
     })
 }
 
@@ -266,7 +266,7 @@ pub(super) fn supervise<T: Send + 'static>(
 pub(super) fn supervise_job<T: Send + 'static, F>(
     mut budget: Budget,
     rows: &mut dyn FnMut(&Row),
-    prepare: impl FnOnce() -> F,
+    prepare: impl FnOnce() -> Result<F, Error>,
 ) -> Result<T, Error>
 where
     F: FnOnce(Budget, &mut dyn FnMut(&Row)) -> Result<T, Error> + Send + 'static,
@@ -284,6 +284,7 @@ where
     monitor.check()?;
     let run = prepare();
     monitor.check()?;
+    let run = run?;
     let stop = Arc::new(AtomicBool::new(false));
     budget.cancel = Some(Arc::clone(&stop));
     let (sender, receiver) = mpsc::channel();
