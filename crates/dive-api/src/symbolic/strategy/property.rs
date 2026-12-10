@@ -68,7 +68,9 @@ fn session(request: &CheckRequest, rows: &mpsc::Sender<Row>) -> Result<Outcome, 
                 // after the bind, and as a failed candidate when the proof
                 // also writes a predicate.
                 let bytes = read_predicate(path).unwrap_or_else(|error| {
-                    engine.property_state().unreadable_predicate(error.to_string());
+                    engine
+                        .property_state()
+                        .unreadable_predicate(error.to_string());
                     Vec::new()
                 });
                 options.verify_predicate = Some(bytes);

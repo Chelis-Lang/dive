@@ -137,8 +137,8 @@ pub fn step(
     let unreadable = state.unreadable.take();
     let layout = options.type_invariant.as_deref();
     let mut bound = model::bind_property(manager, input, layout, property, limits, probe)?;
-    let dialect_state =
-        Property::of(&bound).ok_or_else(|| Error::Bug("a property proof without its dialect".to_owned()))?;
+    let dialect_state = Property::of(&bound)
+        .ok_or_else(|| Error::Bug("a property proof without its dialect".to_owned()))?;
     let infer_layout = dialect_state.infer_layout();
     let mut counters = Vec::new();
     for var in dialect_state.counters() {
@@ -168,14 +168,21 @@ pub fn step(
     row.insert("support_bits", relevant.len());
     let mut variables = BTreeSet::new();
     for (path, leaf) in cx.model.layout.iter() {
-        if leaf.bits.iter().any(|bit| relevant.contains(&bit.current())) {
+        if leaf
+            .bits
+            .iter()
+            .any(|bit| relevant.contains(&bit.current()))
+        {
             let Some(crate::pyrepr::Key::Model(name)) = path.first() else {
                 return Err(Error::Bug("a layout path without its variable".to_owned()));
             };
             variables.insert(name.clone());
         }
     }
-    row.insert("support_variables", variables.into_iter().collect::<Vec<_>>());
+    row.insert(
+        "support_variables",
+        variables.into_iter().collect::<Vec<_>>(),
+    );
 
     // The previous revision's proved set and the obligations it discharged.
     let (mut states, mut checked) = match &state.previous {
@@ -237,7 +244,9 @@ pub fn step(
             .insert("closure_sweeps", 0_u64)
             .insert(
                 "reused_obligations",
-                actions.as_deref().map_or(0, |actions| reused(actions, &checked)),
+                actions
+                    .as_deref()
+                    .map_or(0, |actions| reused(actions, &checked)),
             )
             .insert("transition_obligations", actions.as_ref().map(Vec::len))
             .reserve("seconds");
@@ -446,19 +455,22 @@ fn for_candidate(
             .map(str::to_owned)
             .ok_or_else(|| Error::Bug("a layout bit has no name".to_owned()))
     };
-    let names = Json::Array(cx.model.names.iter().map(|name| Json::from(name.as_str())).collect());
+    let names = Json::Array(
+        cx.model
+            .names
+            .iter()
+            .map(|name| Json::from(name.as_str()))
+            .collect(),
+    );
     let mut layout = Vec::with_capacity(cx.model.layout.len());
     for (path, leaf) in cx.model.layout.iter() {
         let mut bits = Vec::with_capacity(leaf.bits.len());
         for bit in &leaf.bits {
             bits.push(Json::from(bit_name(cx.manager, *bit)?));
         }
-        let choices = leaf
-            .choices
-            .as_ref()
-            .map_or(Json::Null, |choices| {
-                Json::Array(choices.iter().map(crate::pyrepr::Key::to_json).collect())
-            });
+        let choices = leaf.choices.as_ref().map_or(Json::Null, |choices| {
+            Json::Array(choices.iter().map(crate::pyrepr::Key::to_json).collect())
+        });
         layout.push(Json::Array(vec![
             Json::Array(path.iter().map(crate::pyrepr::Key::to_json).collect()),
             Json::Array(bits),
@@ -469,7 +481,12 @@ fn for_candidate(
     let bindings = Json::Array(vec![
         constants,
         overrides,
-        Json::Array(counters.iter().map(|name| Json::from(name.as_str())).collect()),
+        Json::Array(
+            counters
+                .iter()
+                .map(|name| Json::from(name.as_str()))
+                .collect(),
+        ),
     ]);
     let mut effects = Vec::with_capacity(cx.model.effects.len());
     for (guard, update) in cx.model.effects.keys() {

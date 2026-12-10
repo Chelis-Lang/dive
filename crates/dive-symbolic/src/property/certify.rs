@@ -73,9 +73,7 @@ pub fn certify(cx: &mut Cx<'_>, states: &Bdd, checked: &Checked) -> Result<Certi
     if let Some((ending, _)) = search::first_violation(cx, states)? {
         return match ending {
             Ending::Invariant { name } => Ok(failed(&name)),
-            Ending::Deadlock => Err(Error::Bug(
-                "a property proof checked deadlock".to_owned(),
-            )),
+            Ending::Deadlock => Err(Error::Bug("a property proof checked deadlock".to_owned())),
         };
     }
     let constraint = cx.model.constraint.clone();
@@ -120,7 +118,11 @@ pub fn certify(cx: &mut Cx<'_>, states: &Bdd, checked: &Checked) -> Result<Certi
 ///
 /// [`Error::Bug`] for a diagram of another manager.
 pub fn support(cx: &mut Cx<'_>) -> Result<BTreeSet<Var>, Error> {
-    let mut relevant: BTreeSet<Var> = cx.manager.support(&cx.model.constraint)?.into_iter().collect();
+    let mut relevant: BTreeSet<Var> = cx
+        .manager
+        .support(&cx.model.constraint)?
+        .into_iter()
+        .collect();
     for (_, predicate) in &cx.model.properties {
         relevant.extend(cx.manager.support(predicate)?);
     }

@@ -151,7 +151,10 @@ fn a_projected_violation_is_rebuilt_with_its_counters() -> Outcome<()> {
             "seconds"
         ]
     );
-    assert_eq!(found.row.get("projected_integers"), Some(&Json::from(vec!["n"])));
+    assert_eq!(
+        found.row.get("projected_integers"),
+        Some(&Json::from(vec!["n"]))
+    );
     assert_eq!(int(&found.row, "depth")?, 3);
     let finding = found.finding.ok_or("no finding")?;
     assert!(finding.first);
@@ -192,7 +195,10 @@ fn an_inductive_property_is_proved_and_written_then_verified() -> Outcome<()> {
             "seconds"
         ]
     );
-    assert_eq!(proved.row.get("proof"), Some(&Json::from("inductive-safety")));
+    assert_eq!(
+        proved.row.get("proof"),
+        Some(&Json::from("inductive-safety"))
+    );
     assert_eq!(int(&proved.row, "closure_sweeps")?, 0);
     let predicate = proved.predicate.ok_or("no predicate")?;
     assert!(!String::from_utf8_lossy(&predicate).contains("closure_receipt"));
@@ -221,14 +227,20 @@ fn an_inductive_property_is_proved_and_written_then_verified() -> Outcome<()> {
         ]
     );
     assert_eq!(failed.row.get("proof"), Some(&Json::from("inconclusive")));
-    assert_eq!(failed.row.get("failed_obligation"), Some(&Json::from("Safe")));
+    assert_eq!(
+        failed.row.get("failed_obligation"),
+        Some(&Json::from("Safe"))
+    );
     assert_eq!(failed.row.get("transition_obligations"), Some(&Json::Null));
 
     let mut again = options("WithinLayout");
     again.verify_predicate = Some(predicate);
     let checked = step(&mut Session::new(Limits::default()), &doc, &again)?;
     assert_eq!(checked.flow, Flow::Stop(Status::Success));
-    assert_eq!(checked.row.get("proof"), Some(&Json::from("inductive-safety")));
+    assert_eq!(
+        checked.row.get("proof"),
+        Some(&Json::from("inductive-safety"))
+    );
     assert_eq!(int(&checked.row, "reused_obligations")?, 0);
     Ok(())
 }
@@ -250,14 +262,20 @@ fn a_closure_takes_sweeps_and_a_receipt_authorizes_its_obligations() -> Outcome<
     verifying.verify_predicate = Some(predicate.clone());
     verifying.proof_key = Some(vec![7; 32]);
     let checked = step(&mut Session::new(Limits::default()), &doc, &verifying)?;
-    assert_eq!(checked.row.get("proof"), Some(&Json::from("inductive-safety")));
+    assert_eq!(
+        checked.row.get("proof"),
+        Some(&Json::from("inductive-safety"))
+    );
     assert_eq!(int(&checked.row, "reused_obligations")?, obligations);
 
     // Another key, or none, trusts nothing and discharges them all again.
     for key in [Some(vec![8; 32]), None] {
         verifying.proof_key = key;
         let checked = step(&mut Session::new(Limits::default()), &doc, &verifying)?;
-        assert_eq!(checked.row.get("proof"), Some(&Json::from("inductive-safety")));
+        assert_eq!(
+            checked.row.get("proof"),
+            Some(&Json::from("inductive-safety"))
+        );
         assert_eq!(int(&checked.row, "reused_obligations")?, 0);
     }
 
@@ -280,7 +298,9 @@ fn a_predicate_that_cannot_be_read_is_refused_or_repaired() -> Outcome<()> {
     let mut verifying = options("Safe");
     verifying.verify_predicate = Some(Vec::new());
     let mut session = Session::new(Limits::default());
-    session.property_state().unreadable_predicate(missing.to_owned());
+    session
+        .property_state()
+        .unreadable_predicate(missing.to_owned());
     let refused = session.step(&doc, &verifying, &mut Silent);
     assert_eq!(refused.err(), Some(Error::refusal(missing)));
 
@@ -298,10 +318,15 @@ fn a_predicate_that_cannot_be_read_is_refused_or_repaired() -> Outcome<()> {
     for unreadable in [true, false] {
         let mut session = Session::new(Limits::default());
         if unreadable {
-            session.property_state().unreadable_predicate(missing.to_owned());
+            session
+                .property_state()
+                .unreadable_predicate(missing.to_owned());
         }
         let repaired = step(&mut session, &doc, &verifying)?;
-        assert_eq!(repaired.row.get("proof"), Some(&Json::from("inductive-safety")));
+        assert_eq!(
+            repaired.row.get("proof"),
+            Some(&Json::from("inductive-safety"))
+        );
         assert!(int(&repaired.row, "closure_sweeps")? > 0);
         assert!(repaired.predicate.is_some());
     }
