@@ -8,6 +8,11 @@
 //!
 //! Ported from `scripts/symbolic/property_proof.py` (`certify`, `support`).
 
+#![allow(
+    clippy::mutable_key_type,
+    reason = "a diagram handle hashes by its node, which never changes; the interior mutability is the manager's root table"
+)]
+
 use std::collections::{BTreeSet, HashSet};
 
 use dive_bdd::Var;

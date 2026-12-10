@@ -61,7 +61,7 @@ pub fn closure(cx: &mut Cx<'_>, relevant: &BTreeSet<Var>) -> Result<Closure, Err
     let omitted: Vec<Var> = cx
         .model
         .variables()
-        .map(|bit| bit.current())
+        .map(crate::bdd::Bit::current)
         .filter(|var| !relevant.contains(var))
         .collect();
     let project = |cx: &mut Cx<'_>, states: &Bdd| -> Result<Bdd, Error> {

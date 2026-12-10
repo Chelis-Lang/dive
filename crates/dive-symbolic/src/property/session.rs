@@ -22,6 +22,11 @@
 //!
 //! Ported from `scripts/symbolic/property_proof.py` (`check_revisions`).
 
+#![allow(
+    clippy::mutable_key_type,
+    reason = "a diagram handle hashes by its node, which never changes; the interior mutability is the manager's root table"
+)]
+
 use std::collections::BTreeSet;
 
 use crate::bdd::{Bdd, Manager};
@@ -236,7 +241,7 @@ pub fn step(
             )
             .insert("transition_obligations", actions.as_ref().map(Vec::len))
             .reserve("seconds");
-            let status = if actions.is_some() {
+            let verdict = if actions.is_some() {
                 Status::Success
             } else {
                 Status::Unsupported
@@ -245,7 +250,7 @@ pub fn step(
                 row,
                 finding: None,
                 predicate: None,
-                flow: Flow::Stop(status),
+                flow: Flow::Stop(verdict),
             });
         }
     }
@@ -339,7 +344,6 @@ pub fn step(
         .insert("transition_obligations", proved.len())
         .insert("reused_obligations", reused_obligations)
         .reserve("seconds");
-    drop(cx);
     state.previous = Some(Previous {
         bound,
         states,
