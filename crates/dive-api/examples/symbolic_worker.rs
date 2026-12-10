@@ -374,6 +374,13 @@ pub fn request(parsed: &Parsed) -> Result<CheckRequest, String> {
         None if core_memory => Some(u64::MAX),
         None => None,
     };
+    // Differential runs exercise the same oracle argv at more than one
+    // image width without passing an unknown argument to Python.
+    request.budget.image_threads = std::env::var("DIVE_TEST_IMAGE_THREADS")
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .filter(|count| (1..=8).contains(count))
+        .unwrap_or(1);
     request.ablation.order_by_path = flags.order_by_path;
     request.ablation.single_partition = flags.single_partition;
     Ok(request)

@@ -113,8 +113,11 @@ pub struct Options {
     /// The local proof key, when the caller has a qualifying one. Seals and
     /// receipts are made and trusted only with it.
     pub proof_key: Option<Vec<u8>>,
-    /// Threads an image may use.
+    /// Threads an image may use. Zero uses the one-thread default.
     pub image_threads: usize,
+    /// Let a one-shot search drop its history under node pressure.
+    /// Leave off when later revisions may reuse its layers.
+    pub adaptive_layers: bool,
 }
 
 impl std::fmt::Debug for Options {
@@ -133,6 +136,7 @@ impl std::fmt::Debug for Options {
             keep_refined_layers,
             proof_key,
             image_threads,
+            adaptive_layers,
         } = self;
         let key = if proof_key.is_some() {
             "Some(..)"
@@ -152,6 +156,7 @@ impl std::fmt::Debug for Options {
             .field("keep_refined_layers", keep_refined_layers)
             .field("proof_key", &format_args!("{key}"))
             .field("image_threads", image_threads)
+            .field("adaptive_layers", adaptive_layers)
             .finish()
     }
 }
@@ -460,7 +465,13 @@ impl Session {
                     &self.limits,
                     probe,
                 );
+                cx.image_threads = options.image_threads;
                 let previous = self.previous.as_ref();
+                cx.adaptive_layers = options.adaptive_layers
+                    && previous.is_none()
+                    && !options.retain
+                    && !options.write_predicate
+                    && !options.refine_domains;
                 let (mut row, trace) = if options.refine_domains {
                     refine::recheck(&mut cx, previous, options.keep_refined_layers)?
                 } else if let Some(previous) = previous {
