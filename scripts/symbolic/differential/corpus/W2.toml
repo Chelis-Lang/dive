@@ -1,0 +1,320 @@
+# Slice W2: whole-values predicate files and the invariant recheck of a
+# kept whole-values closure (finite_values.py's recheck_invariants,
+# save_predicate, verify_predicate). The files are also the rows'
+# (rows/W2.toml).
+#
+# test_fragment.py's check_whole_values sessions: a revision that changes
+# only the invariants is answered from the previous closure (`reused`);
+# any other edit, or a failing invariant, is searched afresh.
+
+# The six-revision pattern: reused, reused, then a deadlock edit, a failing
+# invariant, and a revision after a violation.
+[[entry]]
+id = "whole-reuse"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"], ["Whole.tla", "reduced.cfg"], ["Whole.tla", "Whole.cfg"], ["Whole.tla", "no-deadlock.cfg"], ["Whole.tla", "fails.cfg"], ["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (\/ UNCHANGED <<r, x>> \/ /\ x' = 1 /\ UNCHANGED <<r>>) /\ UNCHANGED <<flag>>
+Safe == x = x
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+[entry.files."reduced.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+[entry.files."no-deadlock.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+CHECK_DEADLOCK FALSE
+'''
+[entry.files."fails.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+INVARIANT Bad
+'''
+
+# An edited definition is searched afresh and violates Safe.
+[[entry]]
+id = "whole-changed"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"], ["changed/Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (\/ UNCHANGED <<r, x>> \/ /\ x' = 1 /\ UNCHANGED <<r>>) /\ UNCHANGED <<flag>>
+Safe == x = x
+Bad == x = 0
+====
+'''
+[entry.files."changed/Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (\/ UNCHANGED <<r, x>> \/ /\ x' = 1 /\ UNCHANGED <<r>>) /\ UNCHANGED <<flag>>
+Safe == x = 0
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+
+# Moving between the bit-level and the whole-values encodings reuses nothing.
+[[entry]]
+id = "whole-encodings"
+kind = "whole"
+revisions = [["Whole.tla", "reduced.cfg"], ["Scalar.tla", "reduced.cfg"], ["Whole.tla", "reduced.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (\/ UNCHANGED <<r, x>> \/ /\ x' = 1 /\ UNCHANGED <<r>>) /\ UNCHANGED <<flag>>
+Safe == x = x
+Bad == x = 0
+====
+'''
+[entry.files."Scalar.tla"]
+text = '''
+---- MODULE Scalar ----
+VARIABLE x
+TypeInvariant == x \in {0,1}
+Init == x = 0
+Next == UNCHANGED x
+====
+'''
+[entry.files."reduced.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# The alphabet admits x = 1 but only x = 0 is reached: the added Bad holds
+# on the closure.
+[[entry]]
+id = "whole-strengthened"
+kind = "whole"
+revisions = [["Whole.tla", "reduced.cfg"], ["Whole.tla", "fails.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (x = 0 /\ TypeInvariant)
+Next == /\ (UNCHANGED <<r, x>>) /\ UNCHANGED <<flag>>
+Safe == x = x
+Bad == x = 0
+====
+'''
+[entry.files."reduced.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+[entry.files."fails.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+INVARIANT Bad
+'''
+
+# The same model with x' = 1 in Next: a fresh search violates Bad at depth 2.
+[[entry]]
+id = "whole-strengthened-moved"
+kind = "whole"
+revisions = [["Whole.tla", "fails.cfg"], ["changed/Whole.tla", "fails.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (x = 0 /\ TypeInvariant)
+Next == /\ (UNCHANGED <<r, x>>) /\ UNCHANGED <<flag>>
+Safe == x = x
+Bad == x = 0
+====
+'''
+[entry.files."changed/Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (x = 0 /\ TypeInvariant)
+Next == /\ (x' = 1 /\ UNCHANGED <<r>>) /\ UNCHANGED <<flag>>
+Safe == x = x
+Bad == x = 0
+====
+'''
+[entry.files."fails.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+INVARIANT Bad
+'''
+
+# A recheck whose invariant takes the name of an obligation is refused.
+[[entry]]
+id = "whole-ambiguous-recheck"
+kind = "whole"
+revisions = [["Whole.tla", "reduced.cfg"], ["Whole.tla", "named.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (\/ UNCHANGED <<r, x>> \/ /\ x' = 1 /\ UNCHANGED <<r>>) /\ UNCHANGED <<flag>>
+Safe == x = x
+Bad == x = 0
+deadlock == x = x
+====
+'''
+[entry.files."reduced.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+[entry.files."named.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+INVARIANT deadlock
+'''
+
+# test_whole_value_predicate.py's model. predicate.json is what check.py
+# --write-predicate wrote without a key; init.json, sealed.json and
+# edge.json are its edits.
+[[entry]]
+id = "whole-control"
+kind = "whole"
+revisions = [["WholeControl.tla", "WholeControl.cfg"]]
+[entry.files."WholeControl.tla"]
+text = '''
+---- MODULE WholeControl ----
+EXTENDS ControlInputs
+VARIABLE item
+TypeInvariant == item \in [members: SUBSET {"a","b","c"}, stage: {"set","empty"}]
+Init == /\ TypeInvariant
+        /\ item = [members |-> {}, stage |-> "empty"]
+Next == /\ item.stage = "empty"
+        /\ item' = [members |-> StepValue, stage |-> "set"]
+Bounded == item.members # {"a", "b", "c"}
+====
+'''
+[entry.files."ControlInputs.tla"]
+text = '''
+---- MODULE ControlInputs ----
+StepValue == {"a"}
+====
+'''
+[entry.files."WholeControl.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS TypeInvariant Bounded
+CHECK_DEADLOCK FALSE
+'''
+[entry.files."reduced.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS TypeInvariant
+CHECK_DEADLOCK FALSE
+'''
+[entry.files."deadlock.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS TypeInvariant Bounded
+CHECK_DEADLOCK TRUE
+'''
+[entry.files."step/WholeControl.tla"]
+text = '''
+---- MODULE WholeControl ----
+EXTENDS ControlInputs
+VARIABLE item
+TypeInvariant == item \in [members: SUBSET {"a","b","c"}, stage: {"set","empty"}]
+Init == /\ TypeInvariant
+        /\ item = [members |-> {}, stage |-> "empty"]
+Next == /\ item.stage = "empty"
+        /\ item' = [members |-> StepValue, stage |-> "set"]
+Bounded == item.members # {"a", "b", "c"}
+====
+'''
+[entry.files."step/ControlInputs.tla"]
+text = '''
+---- MODULE ControlInputs ----
+StepValue == {"b"}
+====
+'''
+[entry.files."members/WholeControl.tla"]
+text = '''
+---- MODULE WholeControl ----
+EXTENDS ControlInputs
+VARIABLE item
+TypeInvariant == item \in [members: SUBSET {"a","b","c"}, stage: {"set","empty"}]
+Init == /\ TypeInvariant
+        /\ item = [members |-> {}, stage |-> "empty"]
+Next == /\ item.stage = "empty"
+        /\ item' = [members |-> {"c"}, stage |-> "set"]
+Bounded == item.members # {"a", "b", "c"}
+====
+'''
+[entry.files."members/ControlInputs.tla"]
+text = '''
+---- MODULE ControlInputs ----
+StepValue == {"a"}
+====
+'''
+[entry.files."alphabet/WholeControl.tla"]
+text = '''
+---- MODULE WholeControl ----
+EXTENDS ControlInputs
+VARIABLE item
+TypeInvariant == item \in [members: SUBSET {"a","b","c","d"}, stage: {"set","empty"}]
+Init == /\ TypeInvariant
+        /\ item = [members |-> {}, stage |-> "empty"]
+Next == /\ item.stage = "empty"
+        /\ item' = [members |-> StepValue, stage |-> "set"]
+Bounded == item.members # {"a", "b", "c"}
+====
+'''
+[entry.files."alphabet/ControlInputs.tla"]
+text = '''
+---- MODULE ControlInputs ----
+StepValue == {"a"}
+====
+'''
