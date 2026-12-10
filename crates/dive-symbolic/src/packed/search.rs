@@ -42,9 +42,6 @@ use crate::limits::Limits;
 use crate::pyjson::Json;
 use crate::report::Row;
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "packed search";
-
 /// A layer of more rows than this is expanded on `workers` threads.
 pub const PARALLEL_ROWS: usize = 4096;
 

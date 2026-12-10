@@ -28,9 +28,6 @@ use crate::input::SymbolicInput;
 use crate::pyjson::Json;
 use crate::seal;
 
-/// The area this module covers.
-pub const AREA: &str = "whole-values predicates";
-
 /// The SHA-256, in lower-case hex, of the `serde` JSON of `input` without
 /// its `invariants`: what a seal binds of the relation.
 ///

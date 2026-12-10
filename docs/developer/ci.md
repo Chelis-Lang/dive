@@ -357,9 +357,20 @@ conditions. It packages the worker with `scripts/symbolic/package-worker.sh`
 (bundled CPython and CUDD built from source, cached by
 `DIVE_SYMBOLIC_RUNTIME_CACHE` on the hash of that script and
 `release-requirements.txt`) and runs
-`scripts/symbolic/run-differential.sh --tier all` against that release
-layout: the fast tier again, plus the slow tier that the required check
-leaves out.
+`scripts/symbolic/run-differential.sh --tier all --impl both` against that
+release layout. The same job runs the 17 CLI and worker regression drivers
+against Rust using a fresh Python 3.11 virtual environment. That run checks
+that `dd` is absent and uses `dive check` for the CLI drivers and the
+`symbolic_worker` example for the direct worker drivers. To repeat it with
+the release binaries and pinned corpora already built and fetched:
+
+```sh
+scripts/symbolic/run-differential.sh --tier all --impl native \
+  --python "$(command -v python3.11)"
+```
+
+Add `--list` to see the selected native drivers. `--impl rust` still runs the
+comparison between the Rust port and the Python oracle.
 
 ## Corpus baselines
 

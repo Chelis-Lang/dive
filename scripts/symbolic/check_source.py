@@ -11,7 +11,7 @@ import tomllib
 
 from checker_command import checker
 from check_property_proof import check_named_fragment
-from test_fragment import check_fragment, check_pair_truth
+from test_fragment import check_fragment
 
 SCRIPT = Path(__file__).resolve().with_name("check.py")
 ROOT = SCRIPT.parents[2]
@@ -77,31 +77,12 @@ def main():
             stats["depth"],
         )
 
-    # The wide model has free skipped levels, interleaved next-state bits,
-    # and a complemented edge. Its excluded singleton detects float rounding.
-    from dd import cudd
-    from finite_relation import FiniteRelation
-
-    relation = FiniteRelation()
-    relation.b = cudd.BDD()
-    relation.b.configure(reordering=False)
-    relation.variables = [f"s{i}" for i in range(90)]
-    for name in reversed(relation.variables):
-        relation.b.declare(name, name + "_next")
-    cube = relation.b.cube({name: False for name in relation.variables})
-    assert relation.state_count(~cube) == (1 << 90) - 1
-    a, b = (relation.b.var(name) for name in ("s1", "s87"))
-    assert relation.state_count(~a | b) == 3 << 88
-    assert relation.state_count(relation.b.true) == 1 << 90
-    assert relation.state_count(relation.b.false) == 0
-
     module = args.kvs / "MCKVS.tla"
     goldens = ROOT / "conformance/golden/tlc-2026.10.06.014338/examples/specifications/KeyValueStore"
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
         check_named_fragment(folder, runner)
         check_fragment(folder, run, explicit, compare)
-        check_pair_truth(folder, args.exporter)
         edited = folder / "MCKVS.tla"
         edited.write_text(
             module.read_text().replace(
@@ -222,7 +203,7 @@ OnlyOpenOrRollback == \E t \in TxId : OpenTx(t) \/ RollbackTx(t)
         assert omitted["verdict"] == "unsupported" and "subscript" in omitted["reason"]
 
         if args.growth:
-            from kvs_symbolic import transaction_history_counts
+            from kvs_history import transaction_history_counts
 
             for keys in (4, 5, 7):
                 wider = folder / f"keys-{keys}.cfg"

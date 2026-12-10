@@ -24,7 +24,7 @@ use dive_symbolic::bdd::Manager;
 use dive_symbolic::probe::Stream;
 use dive_symbolic::report::Row;
 use dive_symbolic::{
-    Error, Flow, Json, Limits, Mode, Options, Session, Status, SymbolicInput, formats, named, path,
+    Flow, Json, Limits, Mode, Options, Session, Status, SymbolicInput, formats, named, path,
 };
 use serde_json::Value;
 
@@ -248,11 +248,7 @@ fn induction<W: Write>(
         Err(error) => {
             // A candidate that is not inductive is inconclusive, not unsupported.
             stream.refuse("inconclusive", &error);
-            if matches!(error, Error::NotPorted(_)) {
-                error.status().exit_code()
-            } else {
-                Status::Unsupported.exit_code()
-            }
+            Status::Unsupported.exit_code()
         }
     })
 }

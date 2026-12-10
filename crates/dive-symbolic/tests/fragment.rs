@@ -69,8 +69,6 @@ const fn direct(hook: &'static str) -> Home {
 /// Every member a subclass of `SourceModel` overrides, by class.
 const OVERRIDES: &[(&str, &str, Home)] = &[
     // test_fragment.py's instrumented models.
-    ("Cartesian", "pair_exclusion", direct("pair_exclusion")),
-    ("Factored", "pair_exclusion", direct("pair_exclusion")),
     // orbit_proof.py
     (
         "FiniteProof",

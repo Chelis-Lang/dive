@@ -15,9 +15,6 @@ use dive_ir::{BuiltinOp, Expr, ExprId, JunctionKind};
 use crate::error::Error;
 use crate::input::{InputFormat, SymbolicInput};
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "whole-values model";
-
 /// Whether `input` is a safety document with no `SPECIFICATION`,
 /// `CONSTRAINT`, overridden definition, `ASSUME`, `SYMMETRY` or constant.
 #[must_use]

@@ -21,9 +21,6 @@ use crate::probe;
 use crate::search;
 use crate::witness::Trace;
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "property proof";
-
 /// Refusal: a sweep met a violation that the unprojected relation does not
 /// reach.
 pub const NO_WITNESS: &str = "projected violation has no reachable witness";
