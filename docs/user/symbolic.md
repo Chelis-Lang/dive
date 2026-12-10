@@ -397,9 +397,10 @@ module and configuration paths where defined by the strategy. A refusal, error o
 | `reused_obligations`, `transition_obligations` | Obligations reused under the proof key, and checked in all |
 | `model_proved` | `true` only when a path row proved safety by k-induction |
 
-`inductive-safety` is a verdict TLC never gives: the model is safe for its
-configured constants, established without enumerating its states. See
-[how symbolic results differ from TLC](../tlc-differences.md#d-049-inductive-safety-proofs).
+`inductive-safety` means the requested safety obligations hold for the
+configured constants, established without enumerating the reachable states.
+See [how symbolic results differ from TLC](../tlc-differences.md#d-049-inductive-safety-proofs).
+
 ### Exit codes
 
 | Exit | Meaning |
