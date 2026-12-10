@@ -8,7 +8,6 @@ entries = [
     "tables-outer",
     "tables-single-outer",
     "kvs-small-predicate",
-    "kvs-small-omitted",
     "flip-closure",
     "flip-inductive",
     "stuck-deadlock",

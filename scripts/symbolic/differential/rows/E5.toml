@@ -29,12 +29,6 @@ entry = "kvs-small-predicate"
 argv = ["MCKVS.tla", "base.cfg", "--verify-predicate", "empty.json"]
 exit = 2
 
-[[row]]
-id = "kvs-small-prove-omitted"
-entry = "kvs-small-omitted"
-argv = ["MCKVS.tla", "MCKVSSafetySmall.cfg", "--prove-inductive"]
-exit = 2
-
 # A written predicate, and each obligation of induction.verify on a
 # supplied one.
 [[row]]

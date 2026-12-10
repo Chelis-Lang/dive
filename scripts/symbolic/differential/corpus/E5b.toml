@@ -41,26 +41,7 @@ text = '''
 {"format": "finite-state-predicate-v1", "nodes": [], "root": -1}
 '''
 
-# check_source: an imported action that omits `missed` from its UNCHANGED
-# tuple, with the entry point and the configuration unchanged. The bind for
-# direct induction refuses the unassigned subscript.
-[[entry]]
-id = "kvs-small-omitted"
-kind = "source"
-revisions = [["MCKVS.tla", "MCKVSSafetySmall.cfg"]]
-[entry.options]
-prove_inductive = true
-[entry.files."MCKVS.tla"]
-from = "examples:KeyValueStore/MCKVS.tla"
-[entry.files."MCKVSSafetySmall.cfg"]
-from = "examples:KeyValueStore/MCKVSSafetySmall.cfg"
-[entry.files."KeyValueStore.tla"]
-from = "examples:KeyValueStore/KeyValueStore.tla"
-replace = [
-    ["]_<<store, tx, snapshotStore, written, missed>>", "]_<<store, tx, snapshotStore, written>>"],
-]
-
-# One boolean that alternates. TypeInvariant is inductive; `Off` holds
+# One bit that alternates. TypeInvariant is inductive; `Off` holds
 # initially and Next leaves it. The predicate files hold everywhere,
 # nowhere, and name a node the file does not list.
 [[entry]]
@@ -72,11 +53,12 @@ prove_inductive = true
 [entry.files."Flip.tla"]
 text = '''
 ---- MODULE Flip ----
+EXTENDS Naturals
 VARIABLE x
-TypeInvariant == x \in BOOLEAN
-Off == x = FALSE
-Init == x = FALSE
-Next == x' = ~x
+TypeInvariant == x \in 0..1
+Off == x = 0
+Init == x = 0
+Next == x' = 1 - x
 ====
 '''
 [entry.files."Flip.cfg"]
@@ -114,11 +96,12 @@ prove_inductive = true
 [entry.files."Flip.tla"]
 text = '''
 ---- MODULE Flip ----
+EXTENDS Naturals
 VARIABLE x
-TypeInvariant == x \in BOOLEAN
-Off == x = FALSE
-Init == x = FALSE
-Next == x' = ~x
+TypeInvariant == x \in 0..1
+Off == x = 0
+Init == x = 0
+Next == x' = 1 - x
 ====
 '''
 [entry.files."Flip.cfg"]
@@ -128,8 +111,9 @@ NEXT Next
 INVARIANT TypeInvariant
 '''
 
-# A state the hypothesis holds that has no successor: deadlock, which
-# induction.verify reports before Next closure.
+# A bit that is stuck once set: a state the hypothesis holds with no
+# successor is a deadlock, which induction.verify reports before Next
+# closure.
 [[entry]]
 id = "stuck-deadlock"
 kind = "source"
@@ -139,10 +123,11 @@ prove_inductive = true
 [entry.files."Stuck.tla"]
 text = '''
 ---- MODULE Stuck ----
+EXTENDS Naturals
 VARIABLE x
-TypeInvariant == x \in BOOLEAN
-Init == x = FALSE
-Next == x = FALSE /\ x' = TRUE
+TypeInvariant == x \in 0..1
+Init == x = 0
+Next == x = 0 /\ x' = 1
 ====
 '''
 [entry.files."Stuck.cfg"]

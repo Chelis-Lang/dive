@@ -596,22 +596,24 @@ fn document(
     }
 }
 
-/// One boolean that alternates.
+/// One bit that alternates.
 const FLIP: &str = r"---- MODULE Flip ----
+EXTENDS Naturals
 VARIABLE x
-TypeInvariant == x \in BOOLEAN
-Off == x = FALSE
-Init == x = FALSE
-Next == x' = ~x
+TypeInvariant == x \in 0..1
+Off == x = 0
+Init == x = 0
+Next == x' = 1 - x
 ====
 ";
 
-/// One boolean that is stuck once it is set.
+/// One bit that is stuck once it is set.
 const STUCK: &str = r"---- MODULE Stuck ----
+EXTENDS Naturals
 VARIABLE x
-TypeInvariant == x \in BOOLEAN
-Init == x = FALSE
-Next == x = FALSE /\ x' = TRUE
+TypeInvariant == x \in 0..1
+Init == x = 0
+Next == x = 0 /\ x' = 1
 ====
 ";
 
