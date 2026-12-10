@@ -65,6 +65,10 @@ jobs:
           cargo build --release --locked -p dive-cli --bins --target "$TARGET"
       - name: Package binaries and licenses
         run: scripts/package-release.sh "target/$TARGET/release" "$RELEASE_TAG" "$TARGET" dist
+      - name: Set up Python for archive qualification
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
       - name: Smoke the archive with an empty PATH
         run: scripts/smoke-release-archive.sh "dist/dive-$RELEASE_TAG-$TARGET.tar.gz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
