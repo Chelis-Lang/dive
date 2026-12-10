@@ -24,7 +24,7 @@
 //! revision kept, in the manager that revision left when it succeeded. A
 //! counterexample ends the pass's manager, as the Python worker exits.
 //!
-//! A pass ([`recheck`]) keeps only admitted states when it needs no layers
+//! A pass ([`recheck()`]) keeps only admitted states when it needs no layers
 //! (`refined_reachability`), reuses the previous closure when the
 //! edit changes no shortest distance (`recheck_effects`), and otherwise runs
 //! the layered search, so that a counterexample is a shortest one.
@@ -399,7 +399,7 @@ pub fn recheck(
     Ok(result)
 }
 
-/// The body of [`recheck`].
+/// The body of [`recheck()`].
 fn recheck_refined(
     cx: &mut Cx<'_>,
     previous: Option<&Bound>,
