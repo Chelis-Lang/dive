@@ -797,6 +797,11 @@ impl<'a> Run<'a> {
                 if let DrawnEnding::Decided(decided) = drawn {
                     decided
                 } else if let Some(next) = &m.next {
+                    if self.finite_scope == FiniteScope::Behavior && matches!(goal, Goal::Deadlock)
+                    {
+                        // BFS expands Next at the final state's one-based level.
+                        self.host.set_replay_level(last.saturating_add(1));
+                    }
                     self.seal(true);
                     let successor =
                         crate::enabled::deadlock_successor(m, next, &trace.states[last]);

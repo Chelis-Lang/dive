@@ -5,6 +5,14 @@ use serde_json::json;
 
 const SPEC: &str = include_str!("../../dive-trace/tests/fixtures/startup-level/Audit.tla");
 const CFG: &str = include_str!("../../dive-trace/tests/fixtures/startup-level/Audit.cfg");
+const DEADLOCK_SPEC: &str = r#"---- MODULE Lvl ----
+EXTENDS Naturals, TLC
+CONSTANT Limit
+VARIABLE x
+Init == x = 1
+Next == x < 3 /\ TLCGet("level") < Limit /\ x' = x + 1
+====
+"#;
 
 fn doc(word: &[i64], lossy: bool, ending: Ending) -> TraceDoc {
     if lossy {
@@ -79,6 +87,42 @@ fn primary_initial_invariant_and_implied_property_failures_are_level_one() {
                     Validation::Invalid(_)
                 ));
             }
+        }
+    }
+}
+
+#[test]
+fn bfs_deadlock_uses_the_expanded_states_level() {
+    for compat_tlc in [false, true] {
+        let opts = TraceOptions {
+            compat_tlc,
+            ..TraceOptions::default()
+        };
+        let first = SpecModel::from_source(
+            "Lvl.tla",
+            DEADLOCK_SPEC,
+            "INIT Init\nNEXT Next\nCONSTANT Limit = 1\n",
+            &opts,
+        )
+        .expect("model with an initial deadlock");
+        let later = SpecModel::from_source(
+            "Lvl.tla",
+            DEADLOCK_SPEC,
+            "INIT Init\nNEXT Next\nCONSTANT Limit = 2\n",
+            &opts,
+        )
+        .expect("model with a later deadlock");
+        for lossy in [false, true] {
+            let initial = doc(&[1], lossy, Ending::Deadlock);
+            assert_eq!(first.validate(&initial).validation, Validation::Valid);
+            assert_eq!(
+                later.validate(&doc(&[1, 2], lossy, Ending::Deadlock)).validation,
+                Validation::Valid
+            );
+            assert!(matches!(
+                later.validate(&initial).validation,
+                Validation::Invalid(failure) if failure.state == 0 && failure.check == Check::Ending
+            ));
         }
     }
 }
