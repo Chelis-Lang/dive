@@ -1,19 +1,17 @@
 """Count the finite reachable graph of the pinned EmergencyCall safety model.
 
-Run with the symbolic worker's Python and PYTHONPATH. The positional inputs are
-the original TLA+ module and a safety CFG. The exporter resolves both inputs.
+Run with Python's standard library and the Rust symbolic_input and whole_cells
+examples. The positional inputs are the original TLA+ module and a safety CFG.
 """
 
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
-
-from induction import write_atomic
-from engine import Unsupported, require
-from finite_values import FiniteValueModel
+from tempfile import NamedTemporaryFile
 
 SOURCE_SHA = "76236976cf936bd81a8a30e57144ee9ed20b1a3498f9224a55e96147ab339a5e"
 STANDARD_SOURCES = {
@@ -41,18 +39,43 @@ PARTITION = (
 )
 
 
-class PhoneModel(FiniteValueModel):
-    """Published reference with its six named partition dimensions."""
+def default_checker():
+    root = Path(__file__).resolve().parents[3]
+    target = Path(os.environ.get("CARGO_TARGET_DIR", root / "target"))
+    return target / "release" / "examples" / "whole_cells"
 
-    def __init__(self, document):
-        layout = next(d["body"] for d in document["ir"]["defs"] if d["name"] == "TypeInvariant")
-        super().__init__(document, layout)
 
-    def check(self, cell, keep_trace=False):
-        values = () if cell is None else [
-            (self.names.index(name), (cell >> bit) & 1) for bit, name in enumerate(PARTITION)
-        ]
-        return self.check_values(values, keep_trace) | {"cell": cell}
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def write_atomic(path, data):
+    """Publish only a complete, independently validated trace."""
+    output = NamedTemporaryFile(dir=path.parent, delete=False)
+    temporary = Path(output.name)
+    try:
+        with output:
+            output.write(data)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def check_cell(checker, bound, cell, keep_trace=False):
+    command = [checker.resolve()]
+    if keep_trace:
+        command.append("--trace")
+    if cell is not None:
+        command.extend(f"{name}={(cell >> bit) & 1}" for bit, name in enumerate(PARTITION))
+    checked = subprocess.run(command, input=bound, text=True, capture_output=True)
+    require(
+        checked.returncode == 0,
+        checked.stderr.strip() or f"whole_cells exited {checked.returncode}",
+    )
+    return json.loads(checked.stdout) | {"cell": cell}
 
 
 def main():
@@ -60,6 +83,7 @@ def main():
     parser.add_argument("module", type=Path)
     parser.add_argument("config", type=Path)
     parser.add_argument("--exporter", type=Path, required=True)
+    parser.add_argument("--checker", type=Path, default=default_checker())
     parser.add_argument("--variant", choices=VARIANTS, default="published")
     parser.add_argument("--cell", type=int, choices=range(64))
     parser.add_argument(
@@ -75,18 +99,16 @@ def main():
         parser.error("supply --trace and --validator together")
     if args.trace and any(
         args.trace.resolve() == source.resolve()
-        for source in (args.module, args.config, args.exporter, args.validator)
+        for source in (args.module, args.config, args.exporter, args.checker, args.validator)
     ):
         parser.error("the trace destination must be separate from the inputs")
     require(
         hashlib.sha256(args.module.read_bytes()).hexdigest() == VARIANTS[args.variant],
         "unrecognized EmergencyCall source",
     )
-    bound = json.loads(
-        subprocess.check_output([args.exporter.resolve(), args.module, args.config])
-    )
+    bound = subprocess.check_output([args.exporter.resolve(), args.module, args.config], text=True)
     expected = STANDARD_SOURCES | {"EmergencyCall_Model_auto": VARIANTS[args.variant]}
-    files = bound["ir"]["files"]
+    files = json.loads(bound)["ir"]["files"]
     require(
         len(files) == len(expected)
         and all(item["standard"] == (item["module"] in STANDARD_SOURCES) for item in files)
@@ -96,8 +118,7 @@ def main():
         } == expected,
         "unrecognized bound EmergencyCall module or import",
     )
-    model = PhoneModel(bound)
-    row = model.check(args.cell, keep_trace=args.trace is not None)
+    row = check_cell(args.checker, bound, args.cell, keep_trace=args.trace is not None)
     trace = row.pop("trace", None)
     if trace is not None:
         data = json.dumps(trace)
@@ -135,5 +156,5 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (Unsupported, KeyError, ValueError, subprocess.CalledProcessError) as error:
+    except (KeyError, ValueError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(f"unsupported: {error}")

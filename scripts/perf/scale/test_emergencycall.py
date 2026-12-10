@@ -7,20 +7,67 @@ import subprocess
 import sys
 import tempfile
 
-from emergencycall import PhoneModel, Unsupported
+from emergencycall import PARTITION, check_cell, default_checker
+
+
+def compare_cells(helper, module, exporter, checker, dive, scratch):
+    """Close four nonempty cells of the published Init1 with both checkers."""
+    reduced = "INIT Init1\nNEXT Next\nINVARIANTS TypeInvariant SetInvariant F1\n"
+    reduced_cfg = scratch / "reduced.cfg"
+    reduced_cfg.write_text(reduced)
+    core_dir = scratch / "core"
+    core_dir.mkdir()
+    core_module = core_dir / module.name
+    core_cfg = core_dir / "cell.cfg"
+    core_cfg.write_text(
+        reduced.replace("INIT Init1", "INIT CellInit").replace("F1\n", "F1 CellInvariant\n")
+    )
+    source, footer = module.read_text().rsplit("\n====", maxsplit=1)
+    for cell in range(4):
+        symbolic = json.loads(subprocess.check_output(
+            [sys.executable, helper, module, reduced_cfg, "--exporter", exporter,
+             "--checker", checker, "--cell", str(cell)],
+            text=True,
+        ))
+        policy = "\n        ".join(
+            f"/\\ {name} = {(cell >> bit) & 1}" for bit, name in enumerate(PARTITION)
+        )
+        core_module.write_text(
+            f"{source}\nCellInvariant == {policy}\n"
+            f"CellInit == /\\ Init1 /\\ CellInvariant\n===={footer}"
+        )
+        core = json.loads(subprocess.check_output(
+            [dive, "check", core_module, "--config", core_cfg, "--store", "exact",
+             "--compat=tlc", "--workers", "1", "--seed", "0", "--fp", "0", "--output", "json"],
+            text=True,
+        ))
+        stats = core["statistics"]
+        observed = tuple(symbolic[key] for key in ("initial", "distinct", "generated", "depth"))
+        expected = tuple(stats[key] for key in ("initial_generated", "distinct", "generated", "depth"))
+        if (
+            not symbolic["closed"] or symbolic["cell"] != cell or observed[0] == 0
+            or core["verdict"] != "success" or stats["left_on_queue"] != 0 or observed != expected
+        ):
+            raise AssertionError((cell, symbolic, core))
+        print(f"Init1 cell {cell}: exact Core and whole_cells agree {observed}", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("module", type=Path, help="published EmergencyCall module")
     parser.add_argument("--exporter", type=Path, required=True)
+    parser.add_argument("--checker", type=Path, default=default_checker())
+    parser.add_argument("--dive", type=Path, help="also compare four Init1 cells with exact Core")
     args = parser.parse_args()
     exporter = args.exporter.resolve()
+    checker = args.checker.resolve()
     helper = Path(__file__).with_name("emergencycall.py")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         module = root / args.module.name
         module.write_bytes(args.module.read_bytes())
+        if args.dive:
+            compare_cells(helper, module, exporter, checker, args.dive.resolve(), root)
         cfg = root / "check.cfg"
         cfg.write_text("INIT Init1\nNEXT Next\nINVARIANT F1\n")
         bound = json.loads(subprocess.check_output([exporter, module, cfg]))
@@ -31,7 +78,7 @@ def main():
         (root / "TLC.tla").write_text("".join(lines))
         cfg.write_text("INIT Init1\nNEXT Next\nINVARIANT AuditPartial\n")
         check = subprocess.run(
-            [sys.executable, helper, module, cfg, "--exporter", exporter],
+            [sys.executable, helper, module, cfg, "--exporter", exporter, "--checker", checker],
             capture_output=True,
             text=True,
         )
@@ -39,10 +86,10 @@ def main():
             1, "", "unsupported: unrecognized bound EmergencyCall module or import"
         ):
             raise AssertionError((check.returncode, check.stdout, check.stderr))
-        bound = json.loads(subprocess.check_output([exporter, module, cfg]))
+        bound = subprocess.check_output([exporter, module, cfg], text=True)
         try:
-            PhoneModel(bound).check(0)
-        except Unsupported as error:
+            check_cell(checker, bound, 0)
+        except ValueError as error:
             if str(error) != "partial finite value in predicate or quantifier domain":
                 raise
         else:
