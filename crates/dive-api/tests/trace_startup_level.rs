@@ -116,7 +116,9 @@ fn bfs_deadlock_uses_the_expanded_states_level() {
             let initial = doc(&[1], lossy, Ending::Deadlock);
             assert_eq!(first.validate(&initial).validation, Validation::Valid);
             assert_eq!(
-                later.validate(&doc(&[1, 2], lossy, Ending::Deadlock)).validation,
+                later
+                    .validate(&doc(&[1, 2], lossy, Ending::Deadlock))
+                    .validation,
                 Validation::Valid
             );
             assert!(matches!(
