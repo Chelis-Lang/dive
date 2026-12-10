@@ -394,11 +394,18 @@ fn an_accepted_command_reaches_the_engine() -> Checked {
             &missing.to_string_lossy(),
         ],
     );
-    assert_eq!(diagnostic, "dive: auto selected Core (semantic analysis: [])\n");
+    assert_eq!(
+        diagnostic,
+        "dive: auto selected Core (semantic analysis: [])\n"
+    );
     assert_eq!(status, 3);
     let row: serde_json::Value = serde_json::from_str(&rows)?;
     assert_eq!(row["verdict"], "error");
-    assert!(row["reason"].as_str().is_some_and(|reason| reason.starts_with("FileNotFoundError:")));
+    assert!(
+        row["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.starts_with("FileNotFoundError:"))
+    );
     Ok(())
 }
 
