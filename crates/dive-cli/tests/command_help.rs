@@ -153,7 +153,7 @@ fn human_header_names_actual_workers_and_no_engine() -> Result<(), Box<dyn std::
         assert!(output.stderr.is_empty(), "{engine:?}: {output:?}");
         let human = String::from_utf8(output.stdout)?;
         let header = human.lines().next().ok_or("missing human header")?;
-        // Core is the only engine, so the header does not name one.
+        // An ordinary check's header describes the profile and actual workers.
         assert!(header.contains(": profile dive, store fingerprint (fp 0), seed 7,"));
         assert!(!header.contains("engine"));
         assert!(header.contains("1 worker(s) requested, 1 used"));
@@ -363,14 +363,14 @@ fn hidden_options_still_parse_and_refuse_by_name() -> Result<(), Box<dyn std::er
         "--source-coverage",
         "coverage 0",
         "off|tlc|tla",
-        "--workers N]",
-        "--workers N ",
     ] {
         assert!(!help.contains(hidden), "help still shows {hidden}");
     }
     // `--symmetry-liveness tlc` runs whenever SYMMETRY and temporal
     // properties do not meet, so it stays listed.
     assert!(help.contains("--symmetry-liveness unreduced|refuse|tlc"));
+    let dfid = String::from_utf8(dive(&["dfid", "--help"])?.stdout)?;
+    assert!(!dfid.contains("--workers"), "DFID help advertises workers");
     for (arguments, feature) in HIDDEN {
         let (command, rest) = arguments.split_first().ok_or("empty case")?;
         let mut arguments = vec![*command, "--output", "json"];
