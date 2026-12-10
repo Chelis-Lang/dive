@@ -9,6 +9,7 @@
   "worker_python": "the Python of the packaged worker (libexec/dive-symbolic/python/bin/python3.11), which has dd and CUDD",
   "z3_python": "a Python 3.12 with z3-solver==5.4.1.0 (Y2_Z3_PYTHON)",
   "ewd998_ring": "the dive-symbolic ewd998_ring example (target/release/examples/ewd998_ring)",
+  "named_induction": "the dive-api named_induction example (target/release/examples/named_induction)",
   "threads": "the thread count of this run",
   "thread_args": "the engine's thread arguments for this run (engines.*.thread_args), or nothing",
   "time_limit_args": "--time-limit <timeout_s>s",
@@ -1617,7 +1618,9 @@
      "--dive",
      "{dive}",
      "--exporter",
-     "{exporter}"
+     "{exporter}",
+     "--named-induction",
+     "{named_induction}"
     ]
    },
    "output": "jsonl",

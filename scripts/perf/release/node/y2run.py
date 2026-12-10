@@ -24,7 +24,8 @@ Environment: DIVE_CACHE_DIR (pinned corpora, default ~/.cache/dive), Y2_SOURCES
 (clones of the non-corpus sources, default ~/.cache/dive/y2-sources), Y2_CPUS
 (comma list or ranges), Y2_TIMEOUT_FACTOR (multiplies timeout_s, default 1),
 Y2_Z3_PYTHON (a Python with z3-solver==5.4.1.0, for the AsyncRaft rows),
-Y2_EWD998_RING (the ewd998_ring example, default target/release/examples/ewd998_ring).
+Y2_EWD998_RING (the ewd998_ring example, default target/release/examples/ewd998_ring),
+Y2_NAMED_INDUCTION (the named_induction example, default target/release/examples/named_induction).
 """
 import argparse
 import hashlib
@@ -223,6 +224,8 @@ def main():
             "z3_python": os.environ.get("Y2_Z3_PYTHON", ""),
             "ewd998_ring": os.environ.get("Y2_EWD998_RING",
                                           os.path.join(REPO, "target", "release", "examples", "ewd998_ring")),
+            "named_induction": os.environ.get("Y2_NAMED_INDUCTION",
+                                              os.path.join(REPO, "target", "release", "examples", "named_induction")),
             "max_memory": manifest["max_memory"]}
     rows = manifest["rows"]
     if args.only:
@@ -244,6 +247,8 @@ def main():
     dirty = bool(subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=REPO,
                                 capture_output=True, text=True).stdout.strip())
     files = {"dive": dive}
+    if args.engine == "rust" and any(row["id"] == "mongoraft-induction" for row in rows):
+        files["named_induction"] = base["named_induction"]
     if args.engine == "python":
         files.update({f"libexec/dive-symbolic/{n}": os.path.join(worker, n)
                       for n in ("symbolic_input", "check.py", "engine.py", "finite_values.py", "induction.py")})
