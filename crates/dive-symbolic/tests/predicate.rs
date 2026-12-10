@@ -734,7 +734,10 @@ fn a_predicate_file_is_refused_by_name() {
             b"{\"format\":\"finite-state-predicate-v1\",\"nodes\":[[1,-1,1]],\"root\":2}",
             UNKNOWN_BIT,
         ),
-        (b"{\"format\":\"other\",\"nodes\":[],\"root\":1}", UNSUPPORTED),
+        (
+            b"{\"format\":\"other\",\"nodes\":[],\"root\":1}",
+            UNSUPPORTED,
+        ),
         (&oversized, FILE_LIMIT),
     ] {
         assert_eq!(
