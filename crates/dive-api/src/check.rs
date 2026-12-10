@@ -3,7 +3,7 @@
 
 use dive_explore::storage::InitialStates;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, atomic::AtomicBool};
 use std::time::Duration;
 
 use dive_eval::Profile;
@@ -262,6 +262,23 @@ pub struct CheckRequest {
     pub periodic: PeriodicSchedule,
     /// `--time-limit`: wall-clock time for the whole check.
     pub time_limit: BudgetSetting<std::time::Duration>,
+    /// Cooperative cancellation after loading. Share a flag with the caller
+    /// and set it to `true` until the check returns. The report records a
+    /// cancellation as `stopped` with no model verdict.
+    ///
+    /// ```no_run
+    /// use std::sync::{Arc, atomic::AtomicBool};
+    /// let cancelled = Arc::new(AtomicBool::new(false));
+    /// let request = dive_api::CheckRequest {
+    ///     file: "Counter.tla".into(),
+    ///     cancel: Some(cancelled.clone()),
+    ///     ..dive_api::CheckRequest::default()
+    /// };
+    /// // Another thread can set `cancelled` while `check_file` runs.
+    /// let report = dive_api::check_file(&request)?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub cancel: Option<Arc<AtomicBool>>,
     /// Test-only: the time limit counts from the first entry to temporal
     /// atom evaluation instead of from the start, so a phase-specific budget
     /// test cannot expire earlier when its runner is descheduled. Not part
@@ -677,7 +694,7 @@ pub(crate) fn check_file_in(
         BudgetSetting::Unlimited => "none",
     };
     let (memory, memory_source) = memory_resolution.unwrap_or((None, "unavailable"));
-    opts.budget = dive_runtime::budget::Budget::new(time, memory);
+    opts.budget = dive_runtime::budget::Budget::new(time, memory).with_cancel(req.cancel.clone());
     if req.hold_time_until_temporal_atoms {
         opts.budget = opts.budget.hold_time_until_released();
     }

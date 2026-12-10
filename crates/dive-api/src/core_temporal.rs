@@ -509,15 +509,27 @@ fn check_configured_inner(
     }
     if let Some(rows) =
         source_rows.filter(dive_liveness::analyze::owned::SourceRowDriver::has_error)
+        && !matches!(safety.verdict, Verdict::Stopped(_) | Verdict::BudgetMeasurement { .. })
     {
         if !matches!(&graph_error, Some(Verdict::Unsupported { feature }) if feature == crate::core_native_graph::SOURCE_ROW_STOP)
         {
             return internal("native source row lost its actual graph stop", options, ir);
         }
         let word = match source_trace {
-            Some(Ok(trace)) => match crate::core_engine::counterexample(&model, &store, &trace) {
+            Some(Ok(trace)) => match crate::core_engine::counterexample(&model, &store, &trace, budget) {
                 Ok(word) => word,
-                Err(error) => return internal(&error, options, ir),
+                Err(verdict @ (Verdict::Stopped(_) | Verdict::BudgetMeasurement { .. })) => {
+                    record_metrics(run, &graph, &values, &atoms);
+                    return CoreOutcome::TemporalFailure(Box::new(crate::temporal::core_capture_stop(
+                        verdict,
+                        &safety,
+                        false,
+                        started,
+                        graph_check.periodic_checks(),
+                    )));
+                }
+                Err(Verdict::InternalError { message }) => return internal(&message, options, ir),
+                Err(verdict) => return internal(&format!("unexpected trace verdict: {verdict:?}"), options, ir),
             },
             Some(Err(error)) => return internal(&error, options, ir),
             None => {
@@ -604,7 +616,9 @@ fn check_configured_inner(
             }
         }
     }
-    if let Verdict::Stopped(stopped) = &mut safety.verdict {
+    if let Verdict::Stopped(stopped) = &mut safety.verdict
+        && stopped.phase == Phase::Search
+    {
         stopped.phase = Phase::Capture;
     }
     dive_runtime::capture::refuse_unproved_temporal_next_error(&model, &mut safety);

@@ -10,6 +10,7 @@
 //! `finite_certificate.py` (`reachable_failure`). Those run `dive check` as a
 //! child and read its JSON report; this builds the same request in process.
 
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -46,15 +47,17 @@ pub(super) struct Finding {
 ///
 /// The reason Core gives when it cannot load or check the model, as a
 /// refusal.
+#[cfg(test)]
 pub(super) fn search(revision: &Revision, replay: Replay) -> Result<CoreReport, Error> {
-    search_within(revision, replay, None)
+    search_within(revision, replay, None, None)
 }
 
-/// [`search`] that stops at `time_limit`, when there is one.
+/// Runs the exact Core check under its caller's time and cancellation limits.
 fn search_within(
     revision: &Revision,
     replay: Replay,
     time_limit: Option<Duration>,
+    cancel: Option<Arc<AtomicBool>>,
 ) -> Result<CoreReport, Error> {
     let compat_tlc = replay == Replay::Tlc;
     let request = CheckRequest {
@@ -65,6 +68,7 @@ fn search_within(
         seed: Some(0),
         fp: Some(0),
         workers: Some(1),
+        cancel,
         // compiled.py lifts Core's own limits; its supervisor owns the budget.
         time_limit: if let Some(limit) = time_limit {
             BudgetSetting::Explicit(limit)
@@ -81,6 +85,9 @@ fn search_within(
         ..CheckRequest::default()
     };
     let report = check_file(&request).map_err(|error| Error::refusal(error.to_string()))?;
+    if request.cancel.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(Error::Stopped(StopReason::Cancelled));
+    }
     Ok(CoreReport {
         status: report.exit_code_for(ExitConvention::Native),
         report: report.to_json_with_exit_convention(ExitConvention::Native),
@@ -116,8 +123,9 @@ fn depth(trace: &Value) -> Option<usize> {
 pub(super) fn core_witness(
     revision: &Revision,
     depths: &[(&str, usize)],
+    cancel: Option<Arc<AtomicBool>>,
 ) -> Result<Finding, Error> {
-    let checked = search(revision, Replay::Tlc)?;
+    let checked = search_within(revision, Replay::Tlc, None, cancel)?;
     let (verdict, trace) = counterexample(&checked.report);
     if matches!(verdict, "stopped" | "resource-limit") {
         let message = checked
@@ -148,8 +156,8 @@ pub(super) fn core_witness(
 /// `finite_certificate.py`'s `reachable_failure`: the invariant violation
 /// Core finds from the original initial states in the default profile,
 /// replayed independently in the same profile. The search stops at
-/// `time_limit`, the time left of the check, when there is one, and
-/// `checkpoint` is asked before the replay, which has no budget of its own.
+/// `time_limit`, the time left of the check, or when `cancel` is set.
+/// `checkpoint` is asked before independent replay.
 ///
 /// # Errors
 ///
@@ -158,10 +166,12 @@ pub(super) fn core_witness(
 pub(super) fn reachable_failure(
     revision: &Revision,
     time_limit: Option<Duration>,
+    cancel: Option<Arc<AtomicBool>>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Finding, Error> {
-    let checked = search_within(revision, Replay::Default, time_limit)?;
+    let checked = search_within(revision, Replay::Default, time_limit, cancel);
     checkpoint()?;
+    let checked = checked?;
     let (verdict, trace) = counterexample(&checked.report);
     if verdict == "stopped" {
         let message = checked
@@ -263,7 +273,7 @@ pub(super) mod tests {
     #[test]
     fn the_compiled_route_gets_a_witness_at_its_layer_that_replays() -> Checked {
         let revision = kvs("compiled", Some(KEEPS_WRITES))?;
-        let found = core_witness(&revision, &[("invariant-violation", 4), ("deadlock", 0)])?;
+        let found = core_witness(&revision, &[("invariant-violation", 4), ("deadlock", 0)], None)?;
         assert_eq!(found.verdict, "invariant-violation");
         assert_eq!(states(&found.trace), 4);
         assert_eq!(found.trace["ending"]["name"], "TxLifecycle");
@@ -271,7 +281,7 @@ pub(super) mod tests {
 
         // Another layer than the compiled search reported is a bug.
         assert_eq!(
-            core_witness(&revision, &[("invariant-violation", 3)]),
+            core_witness(&revision, &[("invariant-violation", 3)], None),
             Err(Error::Bug(
                 "RuntimeError: Core did not reproduce the compiled finding at its layer \
                  (invariant-violation)"
@@ -281,7 +291,7 @@ pub(super) mod tests {
         remove(&revision);
 
         let revision = kvs("deadlock", Some(NEVER_OPENS))?;
-        let found = core_witness(&revision, &[("invariant-violation", 0), ("deadlock", 1)])?;
+        let found = core_witness(&revision, &[("invariant-violation", 0), ("deadlock", 1)], None)?;
         assert_eq!(
             (found.verdict.as_str(), states(&found.trace)),
             ("deadlock", 1)
@@ -294,7 +304,7 @@ pub(super) mod tests {
     #[test]
     fn finite_induction_gets_a_validated_reachable_failure() -> Checked {
         let revision = kvs("finite", Some(KEEPS_WRITES))?;
-        let found = reachable_failure(&revision, None, &|| Ok(()))?;
+        let found = reachable_failure(&revision, None, None, &|| Ok(()))?;
         assert_eq!(found.verdict, "invariant-violation");
         assert_eq!(states(&found.trace), 4);
         assert_eq!(
@@ -305,7 +315,7 @@ pub(super) mod tests {
 
         let revision = kvs("finite-safe", None)?;
         assert_eq!(
-            reachable_failure(&revision, None, &|| Ok(())),
+            reachable_failure(&revision, None, None, &|| Ok(())),
             Err(Error::refusal(
                 "no independently replayable reachable invariant failure"
             ))
@@ -317,7 +327,7 @@ pub(super) mod tests {
     #[test]
     fn a_rejected_candidate_gives_the_validators_report() -> Checked {
         let revision = kvs("rejected", Some(KEEPS_WRITES))?;
-        let mut found = reachable_failure(&revision, None, &|| Ok(()))?;
+        let mut found = reachable_failure(&revision, None, None, &|| Ok(()))?;
         found.trace["ending"]["name"] = "TypeInvariant".into();
         let report = replay_value(&revision, &found.trace, Replay::Default)
             .err()
