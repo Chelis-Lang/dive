@@ -66,6 +66,10 @@ entries = [
     "layer-edits-filtered-grow",
     "layer-edits-emit-six-filtered",
     "path-controls-search-refined",
+    "unicode-names",
+    "unicode-names-refined",
+    "unicode-escapes",
+    "unicode-escapes-pass",
 ]
 through = "end"
 

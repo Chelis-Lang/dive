@@ -48,7 +48,7 @@ pub const STAGES: &[&str] = &[
 ///
 /// # Errors
 ///
-/// A stop, or a name with a character above U+00FF.
+/// A stop.
 pub fn constants(cx: &mut Cx<'_>) -> Result<(), Error> {
     if !cx.probe.enabled() {
         return Ok(());
@@ -81,7 +81,7 @@ pub fn constants(cx: &mut Cx<'_>) -> Result<(), Error> {
 ///
 /// # Errors
 ///
-/// A stop, or a name with a character above U+00FF.
+/// A stop.
 pub fn assume(cx: &mut Cx<'_>, name: &str, value: &Value) -> Result<(), Error> {
     if !cx.probe.enabled() {
         return Ok(());
@@ -113,7 +113,7 @@ pub fn spec(cx: &mut Cx<'_>, name: Option<&str>) -> Result<(), Error> {
 ///
 /// # Errors
 ///
-/// A stop, a name with a character above U+00FF, or [`Error::Bug`] for a
+/// A stop, or [`Error::Bug`] for a
 /// variable outside the document.
 pub fn layout_types(cx: &mut Cx<'_>, types: &Types, atoms: &[String]) -> Result<(), Error> {
     if !cx.probe.enabled() {
@@ -182,7 +182,7 @@ fn lanes(cx: &Cx<'_>) -> HashMap<Bit, (usize, usize)> {
 ///
 /// # Errors
 ///
-/// A name with a character above U+00FF, or [`Error::Bug`] for a field
+/// [`Error::Bug`] for a field
 /// without bits.
 pub fn layout_leaves(cx: &mut Cx<'_>) -> Result<(), Error> {
     if !cx.probe.enabled() {
@@ -265,7 +265,7 @@ pub fn variables(cx: &mut Cx<'_>) -> Result<(), Error> {
 ///
 /// # Errors
 ///
-/// A stop, or a name with a character above U+00FF.
+/// A stop.
 pub fn init(cx: &mut Cx<'_>) -> Result<(), Error> {
     if !cx.probe.enabled() {
         return Ok(());

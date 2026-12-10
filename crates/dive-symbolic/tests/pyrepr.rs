@@ -147,10 +147,6 @@ fn float_input(number: f64) -> String {
     format!("{:016x}", number.to_bits())
 }
 
-fn is_name_refusal(result: &Result<String, Error>) -> bool {
-    matches!(result, Err(Error::Refusal(reason)) if reason.starts_with("finite scalar name with a character above U+00FF: "))
-}
-
 /// The positions of `items` in `sorted(items, key=repr)` order.
 fn order<T>(items: &[T], repr: impl Fn(&T) -> Result<String, Error>) -> Vec<usize> {
     pyrepr::sort_by_repr(items.iter().enumerate(), |(_, item)| repr(item))
@@ -167,12 +163,11 @@ fn dumps(value: &Json, style: Style) -> String {
 fn check_strings(case: &[Value]) {
     let subject = text(&case[0]);
     let model = pyrepr::repr(&Key::Model(subject.to_owned()));
+    // A live Python with another Unicode version answers null for a text
+    // above U+00FF; the committed vectors come from the pinned 3.11.
     if let Some(expected) = case[1].as_str() {
         assert_eq!(pyrepr::str_repr(subject).as_deref(), Ok(expected));
         assert_eq!(model.as_deref(), Ok(expected));
-    } else {
-        assert!(is_name_refusal(&pyrepr::str_repr(subject)), "{subject:?}");
-        assert!(is_name_refusal(&model), "{subject:?}");
     }
     assert_eq!(pyjson::string(subject), text(&case[2]));
     let subject = Json::from(subject);
@@ -345,19 +340,60 @@ fn three_to_the_256_is_exact() {
 }
 
 #[test]
-fn names_above_latin_1_are_refused_by_name() {
-    assert_eq!(
-        pyrepr::repr(&Key::Str("a\u{101}".to_owned())),
-        Err(Error::refusal(
-            r#"finite scalar name with a character above U+00FF: "a\u0101""#
-        ))
-    );
+fn names_above_latin_1_follow_python_3_11() {
+    // repr() on CPython 3.11 (Unicode 14.0.0).
+    for (text, expected) in [
+        ("a\u{101}", "'a\u{101}'"),
+        ("\u{20ac}", "'\u{20ac}'"),
+        ("\u{4e2d}\u{6587}", "'\u{4e2d}\u{6587}'"),
+        ("\u{ad}", r"'\xad'"),
+        ("\u{200b}", r"'\u200b'"),
+        ("\u{2028}\u{2029}", r"'\u2028\u2029'"),
+        ("\u{3000}", r"'\u3000'"),
+        ("\u{feff}", r"'\ufeff'"),
+        ("\u{378}", r"'\u0378'"),
+        ("\u{e000}", r"'\ue000'"),
+        ("\u{ffff}", r"'\uffff'"),
+        ("\u{1f600}", "'\u{1f600}'"),
+        ("\u{10000}", "'\u{10000}'"),
+        ("\u{e0001}", r"'\U000e0001'"),
+        ("\u{10ffff}", r"'\U0010ffff'"),
+        ("it's \u{200b}", r#""it's \u200b""#),
+    ] {
+        assert_eq!(pyrepr::str_repr(text).as_deref(), Ok(expected), "{text:?}");
+    }
     let nested = Key::Record(vec![("f".to_owned(), Key::Model("\u{1f600}".to_owned()))]);
-    assert!(is_name_refusal(&pyrepr::repr(&nested)));
-    assert!(pyrepr::compare(&nested, &Key::Int(1)).is_err());
+    assert_eq!(
+        pyrepr::repr(&nested).as_deref(),
+        Ok("('record', (('f', '\u{1f600}'),))")
+    );
+    // A printable character above U+00FF sorts by its code point, after
+    // every Latin-1 character; an escaped one sorts by its backslash.
+    let model = |name: &str| Key::Model(name.to_owned());
+    let keys = pyrepr::sorted([model("\u{101}"), model("\u{200b}"), model("\u{ff}"), model("a")]);
+    assert_eq!(
+        keys,
+        Ok(vec![model("\u{200b}"), model("a"), model("\u{ff}"), model("\u{101}")])
+    );
     let mut interner = Interner::new();
-    assert!(interner.intern(&nested).is_err());
-    assert!(interner.is_empty());
+    let id = interner.intern(&model("\u{e0001}")).expect("a repr");
+    assert_eq!(interner.repr(id), Some(r"'\U000e0001'"));
+}
+
+/// `src/pyrepr/printable.rs` is what `make_printable.py` writes on the
+/// pinned Python 3.11.
+#[test]
+#[ignore = "needs CPython 3.11 as python3 on PATH"]
+fn printable_table_is_current() {
+    let generator = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/make_printable.py"
+    );
+    let status = Command::new("python3")
+        .args(["-I", generator, "--check"])
+        .status()
+        .expect("python3 runs");
+    assert!(status.success());
 }
 
 fn latin_1() -> impl Strategy<Value = String> {

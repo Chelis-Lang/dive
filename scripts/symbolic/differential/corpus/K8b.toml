@@ -2137,3 +2137,100 @@ INVARIANTS TypeOK Safe
 CHECK_DEADLOCK FALSE
 '''
 
+# Strings above U+00FF: the layout sorts them by Python repr, so the
+# printable ones stay as they are and the others are escaped.
+
+# Python reports the violation at depth 2: x = "ā", then x = "€".
+[[entry]]
+id = "unicode-names"
+kind = "source"
+revisions = [["Names.tla", "Names.cfg"]]
+[entry.files."Names.tla"]
+text = '''
+---- MODULE Names ----
+VARIABLE x
+TypeInvariant == x \in {"ā", "a", "é", "€"}
+Init == x \in {"ā", "a"}
+Next == x' = IF x = "a" THEN "é" ELSE "€"
+Inv == x /= "€"
+====
+'''
+[entry.files."Names.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+INVARIANT Inv
+'''
+
+# The same model under set-domain refinement.
+[[entry]]
+id = "unicode-names-refined"
+kind = "source"
+revisions = [["Names.tla", "Names.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Names.tla"]
+text = '''
+---- MODULE Names ----
+VARIABLE x
+TypeInvariant == x \in {"ā", "a", "é", "€"}
+Init == x \in {"ā", "a"}
+Next == x' = IF x = "a" THEN "é" ELSE "€"
+Inv == x /= "€"
+====
+'''
+[entry.files."Names.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+INVARIANT Inv
+'''
+
+# A soft hyphen, a zero-width space, a line separator, an unprintable
+# and a printable astral character; the invariant fails at depth 5.
+[[entry]]
+id = "unicode-escapes"
+kind = "source"
+revisions = [["Escapes.tla", "Escapes.cfg"]]
+[entry.files."Escapes.tla"]
+text = '''
+---- MODULE Escapes ----
+VARIABLE x
+TypeInvariant == x \in {"a­", "b​", "c ", "d󠀁", "e😀"}
+Init == x = "a­"
+Next == x' = IF x = "a­" THEN "b​" ELSE IF x = "b​" THEN "c " ELSE IF x = "c " THEN "d󠀁" ELSE "e😀"
+Inv == x /= "e😀"
+====
+'''
+[entry.files."Escapes.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+INVARIANT Inv
+'''
+
+# The same strings without the invariant.
+[[entry]]
+id = "unicode-escapes-pass"
+kind = "source"
+revisions = [["Escapes.tla", "Escapes.cfg"]]
+[entry.files."Escapes.tla"]
+text = '''
+---- MODULE Escapes ----
+VARIABLE x
+TypeInvariant == x \in {"a­", "b​", "c ", "d󠀁", "e😀"}
+Init == x = "a­"
+Next == x' = IF x = "a­" THEN "b​" ELSE IF x = "b​" THEN "c " ELSE IF x = "c " THEN "d󠀁" ELSE "e😀"
+Inv == x /= "e😀"
+====
+'''
+[entry.files."Escapes.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
