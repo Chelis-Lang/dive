@@ -82,8 +82,11 @@ def run(dive, sail, root, native):
         # can reject this malformed predicate before the old worker starts.
         extra = "".join(f"Unused{i} == {i}\n" for i in range(4096))
         source.write_text(imported.removesuffix("====\n") + extra + "====\n")
-    assert checked([*base, "--verify-predicate", predicate, "--time-limit", "1ms"], 4, key)["verdict"] == "stopped"
+        assert verify(2)["verdict"] == "unsupported"
+    stopped = checked([*base, "--verify-predicate", predicate, "--time-limit", "1ms"], 4, key)
+    assert stopped["verdict"] == "stopped"
     if native:
+        assert stopped["reason"] == "time limit" and "distinct" not in stopped, stopped
         source.write_text(imported)
     if sail:
         session = root / "session"

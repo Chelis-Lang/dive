@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -153,6 +154,8 @@ Restricted == got = {}
     assert row["verdict"] == "stopped" and row["reason"] == "time limit" and "distinct" not in row
     row = check([*compiled, "--max-memory", "1m" if native else "32m"], 4)
     assert row["verdict"] == "stopped" and "distinct" not in row
+    if native:
+        assert row["reason"] == "memory exhausted", row
 
 
 if __name__ == "__main__":
@@ -160,5 +163,7 @@ if __name__ == "__main__":
     parser.add_argument("dive", type=Path)
     parser.add_argument("--native", action="store_true")
     args = parser.parse_args()
+    if args.native:
+        os.environ["PATH"] = "/nonexistent"
     with TemporaryDirectory() as tmp:
         run(Path(tmp), args.dive.resolve(), args.native)
