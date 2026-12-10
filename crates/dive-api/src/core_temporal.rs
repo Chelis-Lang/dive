@@ -514,6 +514,13 @@ fn check_configured_inner(
         {
             return internal("native source row lost its actual graph stop", options, ir);
         }
+        safety.stats = Some(dive_runtime::Stats {
+            generated: producer_stats.generated,
+            distinct: producer_stats.distinct,
+            depth: producer_stats.depth,
+            left_on_queue: producer_stats.left_on_queue,
+            initial_generated: producer_stats.initial_generated,
+        });
         // Trace reconstruction can stop after the native checker produced
         // its source row. Preserve the budget outcome before handling the
         // internal source-row marker below.
@@ -570,13 +577,6 @@ fn check_configured_inner(
         safety.verdict = Verdict::Unsupported {
             feature: crate::core_native_graph::SOURCE_ROW_STOP.into(),
         };
-        safety.stats = Some(dive_runtime::Stats {
-            generated: producer_stats.generated,
-            distinct: producer_stats.distinct,
-            depth: producer_stats.depth,
-            left_on_queue: producer_stats.left_on_queue,
-            initial_generated: producer_stats.initial_generated,
-        });
         safety.counterexample = Some(word);
         let state = match rows.finish(&safety) {
             Ok(Some(state)) => state,
