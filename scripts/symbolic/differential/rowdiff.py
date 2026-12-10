@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run declared checks through both engines and compare what they report.
 
-    rowdiff.py --dive PATH --exporter PATH [--rust 'CMD ARGS'] [--base REF] [--row ID]... [--work DIR]
+    rowdiff.py --dive PATH --exporter PATH [--rust 'CMD ARGS' | --installed PATH]
+               [--base REF] [--row ID]... [--work DIR]
 
 Each `[[row]]` of rows/*.toml is one checker invocation on the files of a
 corpus entry. The Python checker (`check.py`) and the Rust one (`--rust`) run
@@ -33,6 +34,43 @@ from compare import HERE, REPO, Harness
 
 NOT_PORTED = "not ported to the Rust engine: "
 FAILING = ("DIFFERENT", "NOT PORTED", "AHEAD", "LOWERED")
+
+# These worker rows have no equivalent public invocation. The installed
+# regressions cover Core fallback and millisecond budget stops separately.
+WORKER_ONLY = {
+    "auto-cells-core": "pins the nested Core command independently of the selector",
+    "budget-time-limit": "uses a one-microsecond budget",
+    "path-time-limit": "uses a one-microsecond budget",
+}
+STRATEGY_FLAGS = {
+    "--compiled": "compiled",
+    "--finite-induction": "finite-induction",
+    "--occupancy": "occupancy",
+    "--symbolic-path": "symbolic-path",
+}
+
+
+def installed_args(row):
+    module, config, *flags = row["argv"]
+    strategy = "symbolic"
+    args = [module, "--config", config, "--output", "json"]
+    words = iter(flags)
+    for flag in words:
+        if flag in STRATEGY_FLAGS:
+            strategy = STRATEGY_FLAGS[flag]
+        elif flag == "--auto-core-args":
+            core = json.loads(next(words))
+            if core != [module, "--config", config, "--output", "json", "--seed", "0"]:
+                raise Harness(f"{row['id']}: no equivalent installed arguments for the nested Core command")
+            strategy = "auto"
+        elif flag in ("--prove-inductive", "--refine-domains"):
+            args.append(flag)
+        elif flag == "--recheck":
+            args.extend([flag, next(words), next(words)])
+        else:
+            value = next(words)
+            args.extend([flag, f"{value}m" if flag == "--max-memory" else value])
+    return ["check", "--strategy", strategy, *args]
 
 
 def row_faults(row, corpus):
@@ -110,8 +148,8 @@ def patterns_for(row, rules):
     return drop, applied
 
 
-def run(command, row, folder):
-    done = subprocess.run([*command, *row["argv"]], cwd=folder, capture_output=True, text=True,
+def run(command, row, folder, argv):
+    done = subprocess.run([*command, *argv], cwd=folder, capture_output=True, text=True,
                           stdin=subprocess.DEVNULL)
     lines = []
     for line in done.stdout.splitlines():
@@ -182,6 +220,19 @@ def cases():
     yield "a row the base compares that is no longer compared", lowered({"r": loose}, {"r"}) == ["r"]
     yield "a row the base compares that is gone", lowered({}, {"r"}) == ["r"]
     yield "a row without argv", bool(row_faults(dict(id="r", entry="e"), {"e": {}}))
+
+    compiled = {
+        **row,
+        "argv": ["m.tla", "m.cfg", "--compiled", "--workers", "4", "--max-memory", "8"],
+    }
+    yield "installed rows use the public selector and memory units", installed_args(compiled) == [
+        "check", "--strategy", "compiled", "m.tla", "--config", "m.cfg", "--output", "json",
+        "--workers", "4", "--max-memory", "8m",
+    ]
+    recheck = {**row, "argv": ["m.tla", "m.cfg", "--recheck", "next.tla", "next.cfg"]}
+    yield "installed rows keep the complete revision pair", installed_args(recheck)[-3:] == [
+        "--recheck", "next.tla", "next.cfg",
+    ]
     rule = dict(id="n", rows=["*"], reason="declared")
     yield "a rule that drops a row field loads", not rule_faults({**rule, "drop": ["reason", "*_digest"]})
     yield "a rule that drops everything", bool(rule_faults({**rule, "drop": ["*"]}))
@@ -196,7 +247,7 @@ def covers(report, fields):
                for row in report["rows"] if isinstance(row, dict))
 
 
-def diff_row(row, corpus, roots, python, rust, rules, work, variant=None):
+def diff_row(row, corpus, roots, python, rust, rules, work, variant=None, installed=False):
     results = {}
     for side, command in (("python", python), ("rust", rust)):
         if command is None:
@@ -207,7 +258,8 @@ def diff_row(row, corpus, roots, python, rust, rules, work, variant=None):
             compare.materialize(corpus[row["entry"]], folder, roots)
         except OSError as error:
             raise Harness(f"{row['id']}: {error}") from error
-        results[side] = run(command, row, folder)
+        argv = installed_args(row) if side == "rust" and installed else row["argv"]
+        results[side] = run(command, row, folder, argv)
         if variant is not None and not covers(results[side], variant):
             raise Harness(f"{row['id']}: {side} did not exercise its report variant {variant}")
     return judge(row, results["python"], results.get("rust"), rules)
@@ -217,7 +269,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dive", required=True)
     parser.add_argument("--exporter", required=True)
-    parser.add_argument("--rust", help="the Rust checker command; the row's arguments are appended")
+    checker = parser.add_mutually_exclusive_group()
+    checker.add_argument("--rust", help="the Rust worker command; the row's arguments are appended")
+    checker.add_argument("--installed", help="compare the public Rust CLI against the Python worker")
     parser.add_argument("--base", help="the commit whose compared rows must stay compared "
                                        "(default: where this branch left origin/main)")
     parser.add_argument("--row", action="append", default=[])
@@ -238,11 +292,21 @@ def main():
                 if name not in rows or not rows[name].get("compared", True) or not fields:
                     raise Harness(f"report variant {name} requires a compared row and expected fields")
         chosen = [rows[name] for name in args.row] if args.row else list(rows.values())
+
+        if args.installed:
+            if args.row and (blocked := sorted(set(args.row) & WORKER_ONLY.keys())):
+                raise Harness(f"worker-only rows: {', '.join(blocked)}")
+            for row in chosen:
+                if row["id"] in WORKER_ONLY:
+                    print(f"{row['id']}: worker-only ({WORKER_ONLY[row['id']]})")
+            chosen = [row for row in chosen if row["id"] not in WORKER_ONLY]
         roots = dict(repo=REPO, examples=Path(args.examples) if args.examples else compare.examples_root(),
                      recomp=Path(args.recomp) if args.recomp else compare.recomp_root())
         tools = ["--dive", str(Path(args.dive).resolve()), "--exporter", str(Path(args.exporter).resolve())]
         python = [sys.executable, str(HERE.parent / "check.py"), *tools]
         rust = [*shlex.split(args.rust), *tools] if args.rust else None
+        if args.installed:
+            rust = [str(Path(args.installed).resolve())]
         status = compared = 0
         commit, base_rows = base_compared(args.base)
         for name in lowered(rows, base_rows):
@@ -252,7 +316,7 @@ def main():
             for row in chosen:
                 try:
                     result, detail = diff_row(row, corpus, roots, python, rust, rules, args.work or scratch,
-                                              variants.get(row["id"]))
+                                              variants.get(row["id"]), installed=bool(args.installed))
                 except Harness as error:
                     print(f"{row['id']}: FAILED: {error}", flush=True)
                     status = 2

@@ -31,6 +31,14 @@ The Rust emitter is `crates/dive-symbolic/examples/probe.rs`, built with
 `scripts/symbolic/run-differential.sh` runs the self-test and the ladder as
 its `probe_selftest` and `probe_ladder` tests.
 
+The full both-engine tier also runs `checker_cli_rows` against the installed
+`dive check`. It compares the existing worker cases with their public strategy
+and budget options, including output artifacts. The direct worker comparison
+still covers every row. Three of those rows exercise worker-only inputs: an
+independently pinned nested Core command and two one-microsecond deadlines.
+The installed regressions independently check Core fallback and millisecond
+budget stops through their public options.
+
 ## Running
 
 ```sh
