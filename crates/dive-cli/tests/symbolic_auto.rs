@@ -9,10 +9,7 @@ struct Model(PathBuf);
 
 impl Model {
     fn new(test: &str, module: &str, cfg: &str) -> io::Result<Self> {
-        let folder = std::env::temp_dir().join(format!(
-            "dive-auto-{test}-{}",
-            std::process::id()
-        ));
+        let folder = std::env::temp_dir().join(format!("dive-auto-{test}-{}", std::process::id()));
         fs::create_dir_all(&folder)?;
         let model = Self(folder);
         fs::write(model.0.join("Auto.tla"), module)?;
@@ -123,6 +120,10 @@ fn auto_core_fallback_keeps_the_normal_signal_exit() -> io::Result<()> {
     read?;
     assert!(line.starts_with("dive: auto selected Core ("), "{line}");
     assert!(signalled?.success(), "{status}");
-    assert_eq!(status.signal(), Some(signal_hook::consts::SIGTERM), "{status}");
+    assert_eq!(
+        status.signal(),
+        Some(signal_hook::consts::SIGTERM),
+        "{status}"
+    );
     Ok(())
 }

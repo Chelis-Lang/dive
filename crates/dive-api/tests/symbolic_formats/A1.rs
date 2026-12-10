@@ -14,7 +14,10 @@ fn auto_symbolic_report() -> Result<(), Box<dyn std::error::Error>> {
         &module,
         "---- MODULE Flag ----\nCONSTANT IDs\nVARIABLE got\nBounds == got \\subseteq IDs\nInit == got = {}\nNext == \\E id \\in IDs : got' = got \\cup {id}\n====",
     )?;
-    std::fs::write(&config, "CONSTANT IDs = {first, second}\nINIT Init NEXT Next INVARIANT Bounds")?;
+    std::fs::write(
+        &config,
+        "CONSTANT IDs = {first, second}\nINIT Init NEXT Next INVARIANT Bounds",
+    )?;
     let request = CheckRequest::new(module.clone(), config.clone(), Strategy::auto(1));
     let mut rows = Vec::new();
     let outcome = symbolic::check(&request, &mut |row| rows.push(row.dumps()))?;
