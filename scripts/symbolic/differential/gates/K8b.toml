@@ -1,10 +1,7 @@
 # Slice K8b: the full fragment through the result. Every entry of
-# corpus/K8b.toml is a fresh single-revision check and agrees with the
-# oracle through the whole stream, except where the plain search refuses
-# the model at the bit level: there the oracle retries with the
-# whole-values model (slice W1), and the entry stops where the retry
-# begins. Its variant under refinement or an ablation, which does not fall
-# back, carries the same refusal to the end.
+# corpus/K8b.toml is a fresh single-revision check that agrees with the
+# oracle through the whole stream, including the bit-level refusals the
+# oracle retries with the whole-values model.
 
 [[gate]]
 entries = [
@@ -26,25 +23,34 @@ entries = [
     "init-domain-08-refined",
     "init-domain-09",
     "init-domain-09-refined",
+    "init-domain-10",
     "init-domain-10-refined",
+    "init-domain-11",
     "init-domain-11-refined",
+    "init-domain-12",
     "init-domain-12-refined",
+    "init-domain-13",
     "init-domain-13-refined",
+    "init-domain-14",
     "init-domain-14-refined",
+    "init-domain-15",
     "init-domain-15-refined",
+    "init-domain-16",
     "init-domain-16-refined",
+    "init-domain-17",
     "init-domain-17-refined",
+    "init-domain-18",
     "init-domain-18-refined",
     "limits-pass",
     "limits-none-kept",
     "limits-below-two",
     "limits-bad-fresh",
     "limits-wider",
+    "limits-mixed",
+    "limits-cap",
     "limits-net",
     "limits-net-bad",
-    "limits-mixed-refined",
-    "limits-cap-refined",
-    "wide-2048-search-by-path",
+    "wide-2048-search",
     "wide-2048-prove",
     "wide-2048-grow",
     "wide-2049-grow",
@@ -55,9 +61,9 @@ entries = [
     "truth-pairs-1",
     "truth-pairs-2",
     "truth-pairs-3",
+    "truth-pairs-bad-type",
+    "truth-pairs-partial",
     "truth-pairs-unbound",
-    "truth-pairs-bad-type-refined",
-    "truth-pairs-partial-refined",
     "layer-edits-walk",
     "layer-edits-back",
     "layer-edits-jump",
@@ -65,6 +71,12 @@ entries = [
     "layer-edits-emit-six",
     "layer-edits-filtered-grow",
     "layer-edits-emit-six-filtered",
+    "path-controls-search",
+    "limits-mixed-refined",
+    "limits-cap-refined",
+    "wide-2048-search-by-path",
+    "truth-pairs-bad-type-refined",
+    "truth-pairs-partial-refined",
     "path-controls-search-refined",
     "unicode-names",
     "unicode-names-refined",
@@ -72,40 +84,3 @@ entries = [
     "unicode-escapes-pass",
 ]
 through = "end"
-
-# Refused in Init; the whole-values retry follows the variables.
-[[gate]]
-entries = [
-    "init-domain-10",
-    "init-domain-11",
-    "init-domain-12",
-    "init-domain-13",
-    "init-domain-14",
-    "init-domain-15",
-    "init-domain-16",
-    "init-domain-17",
-    "init-domain-18",
-]
-through = "variables"
-
-# Refused in an invariant.
-[[gate]]
-entries = ["limits-mixed", "truth-pairs-bad-type", "truth-pairs-partial"]
-through = "constraint"
-
-# The ASSUME is FALSE; the oracle's retry is located at assume, so the
-# position is input, constants and assume[0].
-[[gate]]
-entries = ["limits-cap"]
-events = 3
-
-# 2048 state bits exceed the search's 512.
-[[gate]]
-entries = ["wide-2048-search"]
-through = "layout.types"
-
-# Refused in the second witness of Next.
-[[gate]]
-entries = ["path-controls-search"]
-through = "witness"
-index = 0
