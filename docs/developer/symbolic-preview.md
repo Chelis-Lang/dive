@@ -26,6 +26,10 @@ reachable set, check a new invariant against that set, or prove safety by
 induction. It reads the original TLA+ module and configuration through Dive's
 binder.
 
+With `DIVE_SYMBOLIC_ENGINE=rust`, `dive check --strategy symbolic --workers N`
+uses up to N threads for each bit-level forward image. N may be 1 through 8
+and defaults to 1. Whole-values and direct-induction checks use one thread.
+
 ## Check the AsyncRaft log invariant
 
 The source-checkout command below checks whether a leader contains every entry

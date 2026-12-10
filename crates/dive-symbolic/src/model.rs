@@ -245,6 +245,8 @@ pub struct Cx<'a> {
     pub limits: &'a Limits,
     /// Where stage events go.
     pub probe: &'a mut dyn Probe,
+    pub(crate) image_threads: usize,
+    pub(crate) adaptive_layers: bool,
     depth: usize,
 }
 
@@ -265,6 +267,8 @@ impl<'a> Cx<'a> {
             dialect,
             limits,
             probe,
+            image_threads: 1,
+            adaptive_layers: false,
             depth: 0,
         }
     }

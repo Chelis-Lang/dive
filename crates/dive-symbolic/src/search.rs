@@ -18,7 +18,7 @@
 use crate::bdd::{Bdd, Manager};
 use crate::dialect;
 use crate::error::{Error, require};
-use crate::model::{Complete, Cx, Parts};
+use crate::model::{Complete, Counts, Cx, Parts};
 use crate::partition;
 use crate::pyjson::Json;
 use crate::report::{Count, Ending, Row};
@@ -206,21 +206,81 @@ pub fn layered(
     observe: &mut dyn FnMut(&Manager, &Expansion<'_>) -> Result<(), Error>,
 ) -> Result<Outcome, Error> {
     cx.model.complete = None;
+    match walk(cx, &mut schedule::Forward::default(), observe, None, None)? {
+        Walk::Violation {
+            layers,
+            target,
+            ending,
+            ..
+        } => Ok(Outcome::Violation {
+            layers: retained(layers)?,
+            target,
+            ending,
+        }),
+        Walk::Closed {
+            reached, layers, ..
+        } => {
+            let (_, counts) = closure_counts(cx, &reached)?;
+            cx.model.complete = Some(Complete {
+                reached,
+                layers: retained(layers)?,
+                counts,
+            });
+            Ok(Outcome::Closed)
+        }
+    }
+}
+
+enum Walk {
+    Violation {
+        layers: Option<Vec<Bdd>>,
+        depth: usize,
+        target: Bdd,
+        ending: Ending,
+    },
+    Closed {
+        layers: Option<Vec<Bdd>>,
+        depth: usize,
+        reached: Bdd,
+    },
+}
+
+fn retained(layers: Option<Vec<Bdd>>) -> Result<Vec<Bdd>, Error> {
+    layers.ok_or_else(|| Error::Bug("a retained search without its layers".to_owned()))
+}
+
+fn walk(
+    cx: &mut Cx<'_>,
+    forward: &mut schedule::Forward,
+    observe: &mut dyn FnMut(&Manager, &Expansion<'_>) -> Result<(), Error>,
+    history_budget: Option<usize>,
+    stop_at: Option<usize>,
+) -> Result<Walk, Error> {
     let constraint = cx.model.constraint.clone();
     let mut reached = cx.model.initial.clone();
     let mut frontier = reached.clone();
-    let mut layers = Vec::new();
+    let mut layers = Some(Vec::new());
+    let mut depth = 0;
+    let mut admitted_depth = 1;
     while !cx.manager.is_false(&frontier) {
-        layers.push(frontier.clone());
+        depth += 1;
+        if let Some(retained) = &mut layers {
+            retained.push(frontier.clone());
+        }
         if let Some((ending, bad)) = first_violation(cx, &frontier)? {
             let target = cx.manager.and(&frontier, &bad)?;
-            return Ok(Outcome::Violation {
+            return Ok(Walk::Violation {
                 layers,
+                depth,
                 target,
                 ending,
             });
         }
+        if stop_at == Some(depth) {
+            break;
+        }
         let mut sources = cx.manager.and(&frontier, &constraint)?;
+        admitted_depth = (depth - usize::from(cx.manager.is_false(&sources))).max(1);
         let admitted = cx.manager.and(&reached, &constraint)?;
         let mut source = Source::Frontier;
         let mut source_nodes = cx.manager.dag_size(&sources)?;
@@ -233,28 +293,41 @@ pub fn layered(
         observe(
             cx.manager,
             &Expansion {
-                depth: layers.len(),
+                depth,
                 frontier: &frontier,
                 reached: &reached,
                 source,
                 source_nodes,
             },
         )?;
-        let successors = schedule::forward(cx, &sources)?;
+        let successors = forward.image(cx, &sources)?;
         let unseen = cx.manager.not(&reached)?;
         frontier = cx.manager.and(&successors, &unseen)?;
         reached = cx.manager.or(&reached, &frontier)?;
+        if layers.is_some() && history_budget.is_some_and(|cap| cx.manager.stats().nodes >= cap) {
+            layers = None;
+            drop((sources, successors, unseen));
+            cx.manager.collect_garbage();
+        }
     }
-    let admitted = cx.manager.and(&reached, &constraint)?;
+    if stop_at.is_some() {
+        return Err(Error::Bug(
+            "the bounded rerun did not reproduce the finding".to_owned(),
+        ));
+    }
+    Ok(Walk::Closed {
+        layers,
+        depth: admitted_depth,
+        reached,
+    })
+}
+
+fn closure_counts(cx: &mut Cx<'_>, reached: &Bdd) -> Result<(Bdd, Counts), Error> {
+    let admitted = cx.manager.and(reached, &cx.model.constraint)?;
     let symmetry = cx.model.symmetry;
     let initial_generated = cx.model.initial_generated.clone();
     let counts = dialect::counts(cx, &admitted, symmetry, &initial_generated)?;
-    cx.model.complete = Some(Complete {
-        reached,
-        layers,
-        counts,
-    });
-    Ok(Outcome::Closed)
+    Ok((admitted, counts))
 }
 
 /// The row of a counterexample and its candidate trace.
@@ -331,32 +404,159 @@ pub fn step_observed(
 ) -> Result<(Row, Option<Trace>), Error> {
     // A probe sees the layers once the check returns, as the Python probe's
     // `check` reports them.
-    match layered(cx, observe)? {
-        Outcome::Violation {
+    cx.model.complete = None;
+    let mut forward = schedule::Forward::default();
+    let history_budget = schedule::history_budget(cx);
+    match walk(cx, &mut forward, observe, history_budget, None)? {
+        Walk::Violation {
             layers,
+            depth,
             target,
             ending,
         } => {
+            let layers = match layers {
+                Some(layers) => layers,
+                None => replay_layers(cx, &mut forward, depth, &target, &ending)?,
+            };
+            drop(forward);
             let result = failure(cx, &layers, &target, &ending, false)?;
             crate::probe::search::layers(cx, &layers)?;
             Ok(result)
         }
-        Outcome::Closed => {
-            let Some(complete) = cx.model.complete.clone() else {
-                return Err(Error::Bug("a closed search without a result".to_owned()));
-            };
-            let depth = depth(cx, &complete.layers)?;
-            let admitted = cx.manager.and(&complete.reached, &cx.model.constraint)?;
+        Walk::Closed {
+            layers,
+            depth,
+            reached,
+        } => {
+            drop(forward);
+            let (admitted, counts) = closure_counts(cx, &reached)?;
             let row = success(
                 cx,
                 depth,
                 &admitted,
-                Count(complete.counts.distinct),
-                Count(complete.counts.generated),
+                Count(counts.distinct.clone()),
+                Count(counts.generated.clone()),
                 false,
             )?;
-            crate::probe::search::layers(cx, &complete.layers)?;
+            if let Some(layers) = layers {
+                crate::probe::search::layers(cx, &layers)?;
+                cx.model.complete = Some(Complete {
+                    reached,
+                    layers,
+                    counts,
+                });
+            }
             Ok((row, None))
         }
+    }
+}
+
+fn replay_layers(
+    cx: &mut Cx<'_>,
+    forward: &mut schedule::Forward,
+    depth: usize,
+    target: &Bdd,
+    ending: &Ending,
+) -> Result<Vec<Bdd>, Error> {
+    cx.manager.collect_garbage();
+    match walk(cx, forward, &mut |_, _| Ok(()), None, Some(depth))? {
+        Walk::Violation {
+            layers,
+            depth: replayed,
+            target: found,
+            ending: property,
+        } if replayed == depth && &found == target && &property == ending => retained(layers),
+        _ => Err(Error::Bug(
+            "the bounded rerun found a different violation".to_owned(),
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    use crate::Limits;
+    use crate::bind;
+    use crate::input::{InputFormat, NamedExpr, SymbolicInput};
+    use crate::probe::Silent;
+
+    use super::{Cx, Manager, Walk, failure, replay_layers, schedule, walk};
+
+    #[test]
+    fn discarding_history_keeps_the_first_witness_reproducible()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let analysis = dive_sema::analyze_source(
+            "Flag.tla",
+            "---- MODULE Flag ----\nEXTENDS Integers\nVARIABLE x\nInit == x = 0\nNext == x' = (x + 1) % 2\nTypeInvariant == x \\in 0..1\nSafe == x = 0\n====\n",
+            &dive_sema::Options::default(),
+        );
+        let ir = Arc::new(dive_ir::lower(&analysis).map_err(|error| format!("{error:?}"))?);
+        let expr = |name: &str| {
+            ir.root_def(name)
+                .map(|id| ir.def(id).body)
+                .ok_or("missing definition")
+        };
+        let input = SymbolicInput {
+            format: InputFormat::Safety,
+            ir: Arc::clone(&ir),
+            init: expr("Init")?,
+            next: expr("Next")?,
+            invariants: vec![
+                NamedExpr {
+                    name: "TypeInvariant".to_owned(),
+                    expr: expr("TypeInvariant")?,
+                },
+                NamedExpr {
+                    name: "Safe".to_owned(),
+                    expr: expr("Safe")?,
+                },
+            ],
+            assumptions: Vec::new(),
+            check_deadlock: true,
+            constants: Vec::new(),
+            constraints: Vec::new(),
+            explicit_deadlock: false,
+            overrides: BTreeMap::new(),
+            specification: None,
+            step_properties: None,
+            symmetry: None,
+        };
+        let limits = Limits::default();
+        let mut manager = Manager::new(&limits)?;
+        let mut probe = Silent;
+        let request = bind::Request {
+            input: &input,
+            type_invariant: Some("TypeInvariant"),
+            order_by_path: false,
+            single_partition: false,
+            learned: None,
+            direct_induction: false,
+        };
+        let mut bound = bind::step(&mut manager, &request, &limits, &mut probe)?;
+        let mut cx = Cx::new(
+            &ir,
+            &mut manager,
+            &mut bound.model,
+            &*bound.dialect,
+            &limits,
+            &mut probe,
+        );
+        let mut forward = schedule::Forward::default();
+        let Walk::Violation {
+            layers: None,
+            depth,
+            target,
+            ending,
+        } = walk(&mut cx, &mut forward, &mut |_, _| Ok(()), Some(0), None)?
+        else {
+            return Err("expected a finding after releasing the first layer".into());
+        };
+        assert_eq!(depth, 2);
+        let retained = replay_layers(&mut cx, &mut forward, depth, &target, &ending)?;
+        let (_, trace) = failure(&mut cx, &retained, &target, &ending, false)?;
+        assert_eq!(trace.ok_or("expected a candidate trace")?.states.len(), 2);
+        Ok(())
     }
 }
