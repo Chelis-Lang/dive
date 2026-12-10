@@ -851,7 +851,8 @@ def selftest_scope(base, corpus):
     here = HERE.relative_to(REPO).as_posix()
     tables = (f"{here}/gates/", f"{here}/corpus/")
     for path in git("diff", "--name-only", commit, "--").split():
-        if path.startswith(tables) or path.startswith(f"{here}/normalize/"):
+        # Checker rows feed checker_rows, never the probe streams.
+        if path.startswith(tables) or path.startswith((f"{here}/normalize/", f"{here}/rows/")):
             continue
         inert = path.startswith(SELFTEST_INERT) or path.endswith(".md")
         if not inert or path == "crates/dive-symbolic/src/input.rs":
