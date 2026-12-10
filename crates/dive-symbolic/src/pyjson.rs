@@ -22,9 +22,6 @@ use num_traits::One as _;
 use crate::error::Error;
 use crate::ordered::OrderedMap;
 
-/// The area this module covers.
-pub const AREA: &str = "Python JSON text";
-
 /// A JSON value with ordered objects and exact integers.
 ///
 /// ```

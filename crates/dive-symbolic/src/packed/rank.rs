@@ -13,9 +13,6 @@
 use super::program::{INVALID, Program, Ranks};
 use crate::error::Error;
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "packed search";
-
 /// Sorted lanes of at most this many symmetry lanes.
 const MAX_ROLES: usize = 6;
 

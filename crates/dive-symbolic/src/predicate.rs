@@ -43,9 +43,6 @@ use crate::model::Cx;
 use crate::ordered::OrderedMap;
 use crate::pyjson::{self, Json, Style};
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "predicate files";
-
 /// The largest predicate file, in bytes.
 pub const MAX_BYTES: usize = 16 << 20;
 

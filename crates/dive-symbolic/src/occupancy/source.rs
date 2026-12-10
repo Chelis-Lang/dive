@@ -24,9 +24,6 @@ use crate::input::{Constant, InputFormat, SymbolicInput};
 use crate::limits::DEFAULT_DEPTH_LIMIT;
 use crate::report::Ending;
 
-/// The area this module covers.
-pub const AREA: &str = "occupancy";
-
 /// The bound expressions admission reads before it refuses.
 pub const EXPANSION_LIMIT: usize = 100_000;
 

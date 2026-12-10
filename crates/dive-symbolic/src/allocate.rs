@@ -17,9 +17,6 @@ use crate::ordered::OrderedMap;
 use crate::pyrepr::{self, Key};
 use crate::value::{Atom, Function, Members, Value};
 
-/// The area this module covers.
-pub const AREA: &str = "variable order";
-
 /// The most fields a layout may have before allocation gives up.
 pub const FIELD_LIMIT: usize = 16384;
 

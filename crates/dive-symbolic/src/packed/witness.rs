@@ -16,9 +16,6 @@ use super::search::{out_of_memory, outside, push, rank_missing};
 use crate::error::Error;
 use crate::limits::Limits;
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "packed search";
-
 /// The worker's error (exit 7) when no state of the layer violates the
 /// invariant.
 pub const NOT_REPRODUCED: &str = "compiled witness search did not reproduce its finding layer";

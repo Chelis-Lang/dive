@@ -28,9 +28,6 @@ use crate::report::Ending;
 use crate::search;
 use crate::value::Value;
 
-/// The area [`Error::NotPorted`] once named for this module.
-pub const AREA: &str = "witness reconstruction";
-
 /// The values of one state, by variable name in declaration order, in the
 /// trace value form.
 pub type StateValues = OrderedMap<String, Json>;

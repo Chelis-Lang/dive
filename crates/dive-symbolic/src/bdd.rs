@@ -44,9 +44,6 @@ use num_bigint::BigUint;
 use crate::error::{Error, StopReason};
 use crate::limits::{CancelHook, Limits};
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "BDD manager session";
-
 /// The bit pairs a session's manager declares: the largest layout any mode
 /// admits (direct induction, 2048 state bits; search admits 512).
 pub const PAIRS: u32 = 2048;

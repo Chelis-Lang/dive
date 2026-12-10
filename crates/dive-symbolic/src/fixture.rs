@@ -31,9 +31,6 @@ use crate::ordered::OrderedMap;
 use crate::partition;
 use crate::pyjson::Json;
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "replay fixture export";
-
 /// The shared node list of every diagram in a document.
 struct Encoder {
     ids: HashMap<Bdd, i64>,
@@ -269,7 +266,7 @@ fn partition_row((relation, quantify, rename): &PartitionKey) -> Json {
 ///
 /// # Errors
 ///
-/// A stop, or [`Error::NotPorted`] for a value-permutation model.
+/// A stop, or a refusal if the model's count equations cannot be exported.
 pub fn export(cx: &mut Cx<'_>) -> Result<Json, Error> {
     let actions = partition::actions(cx)?;
     let checks = checks(cx, &actions)?;

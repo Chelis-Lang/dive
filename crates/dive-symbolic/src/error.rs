@@ -13,10 +13,6 @@ use dive_bdd::BddError;
 use crate::pyrepr::Key;
 use crate::report::Status;
 
-/// The prefix of every refusal a part of the engine gives before its slice
-/// has landed.
-pub const NOT_PORTED: &str = "not ported to the Rust engine: ";
-
 /// A reachable set member missing from a refined set-valued field: the field's
 /// path and the member's key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -63,7 +59,6 @@ impl fmt::Display for StopReason {
 /// let refusal = Error::refusal("empty Init");
 /// assert_eq!(refusal.to_string(), "empty Init");
 /// assert_eq!(refusal.status(), Status::Unsupported);
-/// assert_eq!(Error::not_ported("records"), Error::NotPorted("records"));
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -83,10 +78,6 @@ pub enum Error {
     Stopped(StopReason),
     /// An internal invariant did not hold. This is a bug in dive.
     Bug(String),
-    /// This part of the engine has not been ported; the text names the area.
-    /// The variant is removed when the port is complete, so a stub left
-    /// behind does not compile.
-    NotPorted(&'static str),
 }
 
 impl Error {
@@ -102,24 +93,8 @@ impl Error {
         Self::Refusal(reason.into())
     }
 
-    /// The refusal of a part of the engine whose slice has not landed.
-    ///
-    /// ```
-    /// use dive_symbolic::Error;
-    ///
-    /// assert_eq!(
-    ///     Error::not_ported("records").to_string(),
-    ///     "not ported to the Rust engine: records"
-    /// );
-    /// ```
-    #[must_use]
-    pub fn not_ported(area: &'static str) -> Self {
-        Self::NotPorted(area)
-    }
-
     /// Whether the Python engine would raise `Unsupported` here: a refusal or
-    /// a request for value-permutation symmetry. An unported area is not one:
-    /// no fallback may hide which area is missing.
+    /// a request for value-permutation symmetry.
     ///
     /// ```
     /// use dive_symbolic::Error;
@@ -136,9 +111,7 @@ impl Error {
     #[must_use]
     pub fn status(&self) -> Status {
         match self {
-            Self::Refusal(_) | Self::NeedsValuePermutation(_) | Self::NotPorted(_) => {
-                Status::Unsupported
-            }
+            Self::Refusal(_) | Self::NeedsValuePermutation(_) => Status::Unsupported,
             Self::Stopped(_) => Status::Stopped,
             Self::Grow(_) | Self::ChangedRelation | Self::Bug(_) => Status::Error,
         }
@@ -154,7 +127,6 @@ impl fmt::Display for Error {
             Self::Grow(_) => f.write_str("set-domain growth outside refinement"),
             Self::ChangedRelation => f.write_str("changed relation outside refinement"),
             Self::Stopped(reason) => reason.fmt(f),
-            Self::NotPorted(area) => write!(f, "{NOT_PORTED}{area}"),
         }
     }
 }
@@ -232,7 +204,5 @@ mod tests {
     fn control_flow_that_escapes_is_an_error() {
         assert_eq!(Error::ChangedRelation.status(), Status::Error);
         assert_eq!(Error::Grow(Vec::new()).status(), Status::Error);
-        assert!(!Error::not_ported("records").is_unsupported());
-        assert_eq!(Error::not_ported("records").status(), Status::Unsupported);
     }
 }

@@ -254,8 +254,7 @@ fn construct(cx: &mut Cx<'_>, request: &Request<'_>, plan: Plan) -> Result<(), E
 ///
 /// # Errors
 ///
-/// A refusal of the model, a stop, [`Error::Grow`] under refinement, or
-/// [`Error::NotPorted`] from the first step whose slice has not landed.
+/// A refusal of the model, a stop, or [`Error::Grow`] under refinement.
 pub fn source_model(
     manager: &mut Manager,
     request: &Request<'_>,
@@ -281,8 +280,7 @@ pub fn source_model(
 ///
 /// # Errors
 ///
-/// A stop while the image relations are built, or [`Error::NotPorted`]
-/// under a probe from an emitter whose slice has not landed.
+/// A stop while the image relations are built, or an error while emitting the probe.
 pub fn bound(
     manager: &mut Manager,
     bound: &mut Bound,

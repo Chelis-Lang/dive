@@ -27,9 +27,6 @@ use crate::model::{Bound, Cx, Effect};
 use crate::ordered::OrderedMap;
 use crate::probe::Silent;
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "packed search";
-
 /// The most state bits the bind allocates for a packed program.
 pub const STATE_BIT_LIMIT: u32 = 63;
 
