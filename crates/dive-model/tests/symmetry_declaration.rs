@@ -121,7 +121,7 @@ fn oversized_permutation_declarations_stop_before_startup_allocates_their_maps()
     ] {
         let source = format!(
             "---- MODULE M ----\nEXTENDS TLC\nCONSTANT Owners\nVARIABLE x\n\
-             Init == x = TRUE\nNext == UNCHANGED x\nSmall == Permutations({1,2,3})\n\
+             Init == x = TRUE\nNext == UNCHANGED x\nSmall == Permutations({{1,2,3}})\n\
              {declaration}\n====\n"
         );
         let model = model("M", &source, config);
