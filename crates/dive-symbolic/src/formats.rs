@@ -20,8 +20,12 @@ pub const OCCUPANCY_SUPPORT: &str = "dive-occupancy-support-v1";
 pub const FINITE_INDUCTION_REPORT: &str = "dive-finite-induction-report-v1";
 /// The finite-induction certificate.
 pub const FINITE_INDUCTION_CERTIFICATE: &str = "dive-finite-induction-certificate-v1";
-/// The receipt of a symbolic-path query.
-pub const PATH_RECEIPT: &str = "dive-symbolic-path-receipt-v1";
+/// The receipt of a symbolic-path query, bound to the canonical digest of
+/// the document ([`path::input_digest`](crate::path::input_digest)).
+pub const PATH_RECEIPT: &str = "dive-symbolic-path-receipt-v2";
+/// The receipt the Python preview wrote, bound to its exporter's bytes and
+/// binary. Read, and verified by a full check ([`crate::path::bound_by`]).
+pub const PATH_RECEIPT_V1: &str = "dive-symbolic-path-receipt-v1";
 /// A transferred Boolean state predicate, as a node list.
 pub const PREDICATE: &str = dive_bdd::PREDICATE_FORMAT;
 /// The whole-values predicate.
@@ -44,7 +48,7 @@ pub const TRACE_VERSION: u32 = 1;
 /// The single source of [`EPOCH`], so that [`IMPLEMENTATION`] can spell it.
 macro_rules! epoch {
     () => {
-        15
+        16
     };
 }
 
