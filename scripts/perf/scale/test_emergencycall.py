@@ -29,12 +29,12 @@ def compare_cells(helper, module, exporter, checker, dive, scratch):
              "--checker", checker, "--cell", str(cell)],
             text=True,
         ))
-        policy = "\n        ".join(
-            f"/\\ {name} = {(cell >> bit) & 1}" for bit, name in enumerate(PARTITION)
+        policy = "\n".join(
+            f"    /\\ {name} = {(cell >> bit) & 1}" for bit, name in enumerate(PARTITION)
         )
         core_module.write_text(
-            f"{source}\nCellInvariant == {policy}\n"
-            f"CellInit == /\\ Init1 /\\ CellInvariant\n===={footer}"
+            f"{source}\nCellInvariant ==\n{policy}\n"
+            f"CellInit == Init1 /\\ CellInvariant\n===={footer}"
         )
         core = json.loads(subprocess.check_output(
             [dive, "check", core_module, "--config", core_cfg, "--store", "exact",
