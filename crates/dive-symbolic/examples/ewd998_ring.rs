@@ -1282,7 +1282,20 @@ fn capture_ring(
                 .ok_or_else(|| Error::Bug(format!("missing ring result {key}")))?;
             row.insert(target, value.clone());
         }
-        Some((bound.elapsed().as_secs_f64(), fixture::reference(&row)?))
+        let duration = bound.elapsed().as_secs_f64();
+        let reference = fixture::reference(&row)?;
+        let peak_rss_kib = std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|status| {
+                status
+                    .lines()
+                    .find_map(|line| line.strip_prefix("VmHWM:"))?
+                    .split_ascii_whitespace()
+                    .next()?
+                    .parse()
+                    .ok()
+            });
+        Some((duration, reference, peak_rss_kib))
     };
     let name = |path: &Path| {
         path.file_name()

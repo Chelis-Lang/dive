@@ -76,6 +76,17 @@ impl Args {
     }
 }
 
+fn peak_rss_kib() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmHWM:"))?
+        .split_ascii_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
 fn capture(args: &Args, started: Instant) -> Result<Json, Error> {
     let input = export_file(&args.module, &args.config, InputFormat::Safety)
         .map_err(|error| Error::refusal(format!("Dive frontend: {error}")))?;
@@ -106,7 +117,11 @@ fn capture(args: &Args, started: Instant) -> Result<Json, Error> {
                 None
             } else {
                 let (row, _) = search::step(&mut cx)?;
-                Some((bound_at.elapsed().as_secs_f64(), fixture::reference(&row)?))
+                Some((
+                    bound_at.elapsed().as_secs_f64(),
+                    fixture::reference(&row)?,
+                    peak_rss_kib(),
+                ))
             };
             let engine =
                 fixture::engine_metadata(BIT_MEMORY, (bound_at - started).as_secs_f64(), check);
@@ -138,7 +153,11 @@ fn capture(args: &Args, started: Instant) -> Result<Json, Error> {
                 None
             } else {
                 let (row, _) = whole::step(&mut model, false, &mut probe)?;
-                Some((bound_at.elapsed().as_secs_f64(), fixture::reference(&row)?))
+                Some((
+                    bound_at.elapsed().as_secs_f64(),
+                    fixture::reference(&row)?,
+                    peak_rss_kib(),
+                ))
             };
             let engine =
                 fixture::engine_metadata(WHOLE_MEMORY, (bound_at - started).as_secs_f64(), check);

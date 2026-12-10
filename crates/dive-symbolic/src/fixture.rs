@@ -468,32 +468,26 @@ pub fn reference(row: &Row) -> Result<Json, Error> {
     }
 }
 
-/// Writes the identity of the exporting engine and its measurements. Bounds
-/// and optional reference results are recorded separately from the capture.
+/// Writes the identity of the exporting engine and the caller's measurements.
+/// The optional check gives the elapsed seconds, reference result and peak RSS
+/// in KiB when the caller can measure it.
 #[must_use]
-pub fn engine_metadata(memory: usize, bind_seconds: f64, check: Option<(f64, Json)>) -> Json {
+pub fn engine_metadata(
+    memory: usize,
+    bind_seconds: f64,
+    check: Option<(f64, Json, Option<u64>)>,
+) -> Json {
     let mut engine = Row::new();
     engine
         .insert("package", "dive-bdd")
         .insert("memory_estimate", memory)
         .insert("reordering", false)
         .insert("bind_seconds", Json::Float(bind_seconds));
-    if let Some((duration, reference)) = check {
+    if let Some((duration, reference, peak_rss_kib)) = check {
         engine
             .insert("check_seconds", Json::Float(duration))
             .insert("reference", reference);
-        if let Some(rss) = std::fs::read_to_string("/proc/self/status")
-            .ok()
-            .and_then(|status| {
-                status.lines().find_map(|line| {
-                    line.strip_prefix("VmHWM:")?
-                        .split_ascii_whitespace()
-                        .next()?
-                        .parse::<u64>()
-                        .ok()
-                })
-            })
-        {
+        if let Some(rss) = peak_rss_kib {
             engine.insert("peak_rss_kib", rss);
         }
     }
