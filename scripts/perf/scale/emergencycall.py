@@ -64,18 +64,45 @@ def write_atomic(path, data):
         temporary.unlink(missing_ok=True)
 
 
+def fixed_values(cell):
+    return {name: (cell >> bit) & 1 for bit, name in enumerate(PARTITION)}
+
+
 def check_cell(checker, bound, cell, keep_trace=False):
     command = [checker.resolve()]
     if keep_trace:
         command.append("--trace")
     if cell is not None:
-        command.extend(f"{name}={(cell >> bit) & 1}" for bit, name in enumerate(PARTITION))
+        command.extend(f"{name}={value}" for name, value in fixed_values(cell).items())
     checked = subprocess.run(command, input=bound, text=True, capture_output=True)
     require(
         checked.returncode == 0,
         checked.stderr.strip() or f"whole_cells exited {checked.returncode}",
     )
     return json.loads(checked.stdout) | {"cell": cell}
+
+
+def verify_trace_claim(trace, row, cell):
+    states = trace["states"]
+    ending = trace["ending"]
+    require(
+        row["closed"] is False and row["ending"] == ending
+        and ending["kind"] in ("invariant", "deadlock"),
+        "trace ending does not match the violation report",
+    )
+    require(
+        type(row["depth"]) is int and 0 < len(states) == row["depth"],
+        "trace length does not match the reported depth",
+    )
+    if cell is not None:
+        fixed = fixed_values(cell)
+        require(
+            all(
+                type(state["values"][name]) is int and state["values"][name] == value
+                for state in states for name, value in fixed.items()
+            ),
+            "trace leaves the selected EmergencyCall cell",
+        )
 
 
 def main():
@@ -120,7 +147,11 @@ def main():
     )
     row = check_cell(args.checker, bound, args.cell, keep_trace=args.trace is not None)
     trace = row.pop("trace", None)
-    if trace is not None:
+    if trace is None:
+        require(row["closed"] is True, "checker supplied no trace for a violation")
+    else:
+        require(args.trace is not None, "checker supplied an unrequested trace")
+        verify_trace_claim(trace, row, args.cell)
         data = json.dumps(trace)
         checked = subprocess.run(
             [
@@ -143,10 +174,11 @@ def main():
             text=True,
             capture_output=True,
         )
-        require(
-            checked.returncode == 0 and json.loads(checked.stdout)["result"] == "valid",
-            "independent source trace validation failed",
-        )
+        validation_error = "independent source trace validation failed"
+        require(checked.returncode == 0, validation_error)
+        report = json.loads(checked.stdout)
+        require(report["result"] == "valid" and report["length"] == len(trace["states"]),
+                validation_error)
         write_atomic(args.trace, (data + "\n").encode())
         row.update(trace_validated=True, trace_file=str(args.trace))
     print(json.dumps(dict(variant=args.variant, **row)))
@@ -156,5 +188,5 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (KeyError, ValueError, OSError, subprocess.CalledProcessError) as error:
+    except (KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(f"unsupported: {error}")
