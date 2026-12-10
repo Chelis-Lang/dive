@@ -119,13 +119,16 @@ fn a_preview_path_receipt_verifies_by_a_full_check() {
     );
 }
 
+/// An edit of a receipt document.
+type Edit = fn(&mut serde_json::Value);
+
 #[test]
 fn an_edited_preview_receipt_is_refused() {
     let scratch = Scratch::new("edited");
     let original: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(preview()).expect("the preview receipt"))
             .expect("JSON");
-    let edits: [(&str, fn(&mut serde_json::Value), &str); 4] = [
+    let edits: [(&str, Edit, &str); 4] = [
         (
             "proved",
             |receipt| receipt["result"]["model_proved"] = true.into(),
