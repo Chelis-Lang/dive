@@ -26,11 +26,12 @@ use std::ffi::OsString;
 use std::fmt::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 
 use dive_bdd::{BddManager, ImageAction, ImagePart, Var};
 use dive_symbolic::bdd::{Bdd, Bit, Manager};
-use dive_symbolic::pyjson::{self, Json};
-use dive_symbolic::{Error, Limits, count};
+use dive_symbolic::pyjson::{self, Json, Style};
+use dive_symbolic::{Error, Limits, Row, count, fixture};
 use num_bigint::BigUint;
 use sha2::{Digest, Sha256};
 
@@ -71,6 +72,7 @@ const STANDARD: [&str; 7] = [
 
 const USAGE: &str =
     "usage: ewd998_ring SOURCE --modules DIRECTORY [--nodes {2,3,4,5}] [--image-threads N]
+                    [--replay-fixture [--skip-engine-check]]
        ewd998_ring --directed-probe [--image-threads N]
        ewd998_ring --graph DOT [--image-threads N]";
 
@@ -721,6 +723,35 @@ impl Ring {
         ]))
     }
 
+    fn replay_body(&mut self) -> Result<Json, Error> {
+        let observations: Vec<&Terms> = self.values.iter().collect();
+        let holds = invariant(&mut self.m, &self.keys, &observations)?;
+        let problem = fixture::Problem {
+            variables: self.variables.clone(),
+            initial: self.initial.clone(),
+            constraint: self.m.constant(true),
+            initial_generated: self.state_count(&self.initial)?,
+            actions: self
+                .actions
+                .iter()
+                .zip(&self.steps)
+                .map(|(action, steps)| fixture::Action {
+                    guard: steps.guard.clone(),
+                    count_guard: action.witness.clone(),
+                    partitions: steps.parts.clone().into(),
+                })
+                .collect(),
+            checks: vec![fixture::Check {
+                name: "invariant".to_owned(),
+                kind: "invariant",
+                final_only: true,
+                holds,
+            }],
+            count: vec![Vec::new()],
+        };
+        fixture::encode(&mut self.m, &problem)
+    }
+
     /// The generated occurrences the state constraint keeps off the queue,
     /// after checking the invariant on their destinations.
     fn boundary(&mut self, reached: &Bdd) -> Result<BigUint, Failure> {
@@ -1120,6 +1151,8 @@ enum Command {
         source: PathBuf,
         modules: PathBuf,
         nodes: usize,
+        capture: bool,
+        skip_engine_check: bool,
     },
     DirectedProbe,
     Graph(PathBuf),
@@ -1130,6 +1163,7 @@ fn parse(arguments: Vec<OsString>) -> Result<(Command, usize), Failure> {
     let usage = |text: &str| Failure::Usage(text.to_owned());
     let (mut source, mut modules, mut graph) = (None, None, None);
     let (mut nodes, mut threads, mut probe) = (4, 1, false);
+    let (mut capture, mut skip_engine_check) = (false, false);
     let mut arguments = arguments.into_iter();
     while let Some(argument) = arguments.next() {
         let Some(flag) = argument.to_str().filter(|text| text.starts_with("--")) else {
@@ -1142,9 +1176,17 @@ fn parse(arguments: Vec<OsString>) -> Result<(Command, usize), Failure> {
             Some((flag, value)) => (flag, Some(OsString::from(value))),
             None => (flag, None),
         };
-        if flag == "--directed-probe" && inline.is_none() {
-            probe = true;
-            continue;
+        if inline.is_none() {
+            let toggle = match flag {
+                "--directed-probe" => Some(&mut probe),
+                "--replay-fixture" => Some(&mut capture),
+                "--skip-engine-check" => Some(&mut skip_engine_check),
+                _ => None,
+            };
+            if let Some(toggle) = toggle {
+                *toggle = true;
+                continue;
+            }
         }
         let value = inline
             .or_else(|| arguments.next())
@@ -1163,14 +1205,19 @@ fn parse(arguments: Vec<OsString>) -> Result<(Command, usize), Failure> {
             _ => return Err(Failure::Usage(format!("unknown option {flag}"))),
         }
     }
+    if skip_engine_check && !capture {
+        return Err(usage("--skip-engine-check requires --replay-fixture"));
+    }
     let command = match (source, modules, graph, probe) {
         (Some(source), Some(modules), None, false) => Command::Row {
             source,
             modules,
             nodes,
+            capture,
+            skip_engine_check,
         },
-        (None, None, Some(dot), false) => Command::Graph(dot),
-        (None, None, None, true) => Command::DirectedProbe,
+        (None, None, Some(dot), false) if !capture => Command::Graph(dot),
+        (None, None, None, true) if !capture => Command::DirectedProbe,
         _ => {
             return Err(usage(
                 "give a source and --modules, --directed-probe or --graph",
@@ -1181,15 +1228,24 @@ fn parse(arguments: Vec<OsString>) -> Result<(Command, usize), Failure> {
 }
 
 fn run(arguments: Vec<OsString>) -> Result<String, Failure> {
+    let started = Instant::now();
     let (command, threads) = parse(arguments)?;
     let row = match command {
         Command::Row {
             source,
             modules,
             nodes,
+            capture,
+            skip_engine_check,
         } => {
             admit(&source, &modules)?;
-            Ring::new(nodes, threads)?.check()?
+            let mut ring = Ring::new(nodes, threads)?;
+            if capture {
+                let fixture =
+                    capture_ring(&mut ring, &source, &modules, started, skip_engine_check)?;
+                return Ok(pyjson::dumps_with(&fixture, Style::COMPACT)?);
+            }
+            ring.check()?
         }
         Command::DirectedProbe => directed_probe(threads)?,
         Command::Graph(path) => {
@@ -1199,6 +1255,51 @@ fn run(arguments: Vec<OsString>) -> Result<String, Failure> {
         }
     };
     Ok(pyjson::dumps(&row)?)
+}
+
+fn capture_ring(
+    ring: &mut Ring,
+    source: &Path,
+    modules: &Path,
+    started: Instant,
+    skip_engine_check: bool,
+) -> Result<Json, Failure> {
+    let bound = Instant::now();
+    let check = if skip_engine_check {
+        None
+    } else {
+        let checked = ring.check()?;
+        let mut row = Row::new();
+        row.insert("verdict", "success");
+        for (target, key) in [
+            ("distinct", "distinct"),
+            ("generated", "generated"),
+            ("depth", "depth"),
+            ("reachable_bdd_nodes", "final_bdd_nodes"),
+        ] {
+            let value = checked
+                .get(key)
+                .ok_or_else(|| Error::Bug(format!("missing ring result {key}")))?;
+            row.insert(target, value.clone());
+        }
+        Some((bound.elapsed().as_secs_f64(), fixture::reference(&row)?))
+    };
+    let name = |path: &Path| {
+        path.file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .into_owned()
+    };
+    let model = Json::object([
+        ("module", Json::from(name(source))),
+        ("config", Json::from(name(modules))),
+        ("encoding", Json::from("ewd998-ring")),
+        ("order_by_path", Json::from(false)),
+        ("single_partition", Json::from(false)),
+        ("ring_nodes", Json::from(ring.keys.n)),
+    ]);
+    let engine = fixture::engine_metadata(1 << 30, (bound - started).as_secs_f64(), check);
+    Ok(fixture::capture(ring.replay_body()?, model, engine, false)?)
 }
 
 fn main() -> ExitCode {

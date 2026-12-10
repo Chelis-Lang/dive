@@ -2289,6 +2289,24 @@ with the transaction-history formula. The separate receipt-family calculation
 checks 20 concrete paths and independently rejects a damaged path. Its counts
 cover the specified disjoint regions only.
 
+The replay fixture driver binds the original files using the Rust exporter.
+It records the reachable fixed point and checks it against the native
+engine. Set EXAMPLES to the pinned Examples checkout's specifications
+directory.
+
+~~~sh
+cargo build --release --locked -p dive-api --example export_replay --example named_induction
+cargo build --release --locked -p dive-bdd --example replay
+cargo build --release --locked -p dive-symbolic --example ewd998_ring
+scripts/perf/scale/replay-fixtures.sh kvs-small "$OUT/kvs-small"
+ln -s kvs-small/fixture.json "$OUT/kvs-small.json"
+RUNGS=kvs-small scripts/perf/scale/replay-race.sh "$OUT" "$OUT/kvs-race.json"
+~~~
+
+Set PY to a Python interpreter with dd 0.6.0 to replay the fixture with
+CUDD. For the race, select ENGINES="cudd native" to run both backends.
+The reconfiguration driver uses named_induction beside symbolic_input.
+
 Focused checks on the explicit storage/scheduling candidates included 59
 store and exploration unit tests, 31 Core frontier, spill and temporal tests
 and a five-model small-tier ratchet with zero regressions. Twenty CoffeeCan

@@ -9,7 +9,6 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 
 from certify_twophase import measured, replay
@@ -21,7 +20,6 @@ PINS = {
     MODEL + ".tla": "d4a0a219c734ae3ae08173ae05d2123dea8367c068f4bc42d5f9311bd9ebaed6",
     MODEL + "_IndProofs.tla": "adc1d11f90074815cdec5504400476caf604c2380297c6f255ed1650f3dc63e5",
 }
-CHECKER = Path(__file__).resolve().parents[2] / "symbolic/check_named_induction.py"
 
 
 def ensure(condition, explanation):
@@ -121,7 +119,7 @@ def original_path(dive, root, module, cfg):
 
 
 def proof_command(args, root):
-    return [args.python, CHECKER, root / "ProofTrial.tla", root / "ProofTrial.cfg", "--exporter", args.exporter,
+    return [*args.checker, root / "ProofTrial.tla", root / "ProofTrial.cfg", "--exporter", args.exporter,
             "--layout", "Layout", "--candidate", "IndAuto", "--property", "Safety"]
 
 
@@ -180,9 +178,14 @@ def main():
     parser.add_argument("source", type=Path)
     parser.add_argument("--exporter", type=Path, required=True)
     parser.add_argument("--dive", type=Path, required=True)
-    parser.add_argument("--python", default=sys.executable)
+    parser.add_argument("--named-induction", type=Path, help="checker (default: named_induction beside the exporter)")
+    parser.add_argument("--python", help="interpreter for an explicitly supplied Python checker")
     args = parser.parse_args()
     args.source, args.exporter, args.dive = (p.resolve() for p in (args.source, args.exporter, args.dive))
+    if args.python and args.named_induction is None:
+        parser.error("--python requires an explicit --named-induction checker")
+    checker = args.named_induction.resolve() if args.named_induction else args.exporter.with_name("named_induction")
+    args.checker = [args.python, checker] if args.python else [checker]
     with tempfile.TemporaryDirectory() as fresh:
         run(args, Path(fresh))
 

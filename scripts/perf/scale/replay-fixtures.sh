@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Export one symbolic replay fixture into a new directory and time the CUDD
-# reference replay of it. Run one rung at a time inside the host's memory cgroup.
+# Export one native symbolic replay fixture into a new directory and replay
+# it in a fresh process. Run one rung at a time inside the host's memory cgroup.
 #
 # Rungs: kvs-small kvs-medium kvs-large kvs-2tx-KEYS kvs-3tx-KEYS tcommit-MANAGERS
 #        emergency-f1..f4 emergency-full emergency-local-1..3 emergency-ordinary-1..2
 #        ewd998-NODES
 # Environment:
-#   PY         Python 3.11 with scripts/symbolic/requirements.txt (default target/symbolic-python/bin/python)
-#   EXPORTER   symbolic_input binary (default target/release/examples/symbolic_input)
+#   PY         Optional Python with dd==0.6.0 for a CUDD reference replay
+#   REPLAY_EXPORTER  export_replay binary (default target/release/examples/export_replay)
+#   REPLAY     replay binary (default target/release/examples/replay)
+#   RING       ewd998_ring binary (default target/release/examples/ewd998_ring)
 #   EXAMPLES   `specifications` directory of the pinned tlaplus/Examples checkout
 #   EMERGENCY  `model` directory of the pinned FormalCellular/EmergencyCall checkout
 #   MODULES    `modules` directory of the pinned CommunityModules checkout (ewd998 only)
@@ -19,8 +21,7 @@ if [[ $# -ne 2 ]]; then
 fi
 rung=$1
 root=$(cd "$(dirname "$0")/../../.." && pwd)
-py=$(realpath -s "${PY:-$root/target/symbolic-python/bin/python}")
-exporter=$(realpath "${EXPORTER:-$root/target/release/examples/symbolic_input}")
+replay=$(realpath "${REPLAY:-$root/target/release/examples/replay}")
 output=$(realpath -m "$2")
 mkdir "$output"
 
@@ -49,6 +50,7 @@ emergency_edit() {
 }
 
 options=()
+ring_nodes=
 case $rung in
     kvs-small|kvs-medium|kvs-large)
         size=${rung#kvs-}
@@ -88,19 +90,36 @@ case $rung in
     ewd998-[2-5])
         module=$EXAMPLES/ewd998
         config=$MODULES
-        options=(--ewd998-nodes "${rung#ewd998-}")
+        ring_nodes=${rung#ewd998-}
         ;;
     *) echo "unknown rung $rung" >&2; exit 2 ;;
 esac
 [[ ${SKIP_ENGINE_CHECK:-0} == 1 ]] && options+=(--skip-engine-check)
 
+module=$(realpath "$module")
+config=$(realpath "$config")
+if [[ -n $ring_nodes ]]; then
+    ring=$(realpath "${RING:-$root/target/release/examples/ewd998_ring}")
+    capture=("$ring" "$module" --modules "$config" --nodes "$ring_nodes" --replay-fixture "${options[@]}")
+else
+    exporter=$(realpath "${REPLAY_EXPORTER:-$root/target/release/examples/export_replay}")
+    capture=("$exporter" "$module" "$config" "${options[@]}")
+fi
+replay_cmd=("$replay" fixture.json --follow)
+if [[ -n ${PY:-} ]]; then
+    py=$(realpath -s "$(command -v "$PY")")
+    replay_cmd=("$py" "$root/scripts/perf/scale/replay_reference.py" fixture.json --follow)
+fi
+
 cd "$output"
+LC_ALL=C /usr/bin/time -f '%e %M' -o capture-time-and-rss \
+    "${capture[@]}" > capture.json
 LC_ALL=C /usr/bin/time -f '%e %M' -o export-time-and-rss \
-    "$py" "$root/scripts/symbolic/export_replay.py" "$module" "$config" --exporter "$exporter" \
-    "${options[@]}" --output fixture.json > export.json
+    "$replay" capture.json --record fixture.json > export.json
+rm capture.json
 LC_ALL=C /usr/bin/time -f '%e %M' -o replay-time-and-rss \
-    "$py" "$root/scripts/symbolic/replay_reference.py" fixture.json > replay.json
-"$py" - "$rung" <<'PYTHON'
+    "${replay_cmd[@]}" > replay.json
+python3 - "$rung" <<'PYTHON'
 import json
 import sys
 
