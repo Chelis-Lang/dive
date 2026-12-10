@@ -1824,7 +1824,7 @@ INVARIANT TypeInvariant
 '''
 
 [[entry]]
-id = "layer-edits-emitsix"
+id = "layer-edits-emit-six"
 kind = "source"
 revisions = [["LayerEdits.tla", "LayerEdits.cfg"]]
 [entry.files."LayerEdits.tla"]
@@ -1930,6 +1930,191 @@ kind = "source"
 revisions = [["PathControls.tla", "PathControls.cfg"]]
 [entry.options]
 type_invariant = "TypeOK"
+[entry.files."PathControls.tla"]
+text = '''
+---- MODULE PathControls ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == \/ /\ x = 0 /\ x' = 0
+        \/ /\ x \in 1..2 /\ x' = x + 1
+TypeOK == x \in 0..3
+Safe == x # 3
+Weaker == x \in 0..3
+Admitted == x # 3
+====
+'''
+[entry.files."PathControls.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS TypeOK Safe
+CHECK_DEADLOCK FALSE
+'''
+
+# The bit-level refusals above on routes that do not fall back to the
+# whole-values model, so the refusal itself ends the stream.
+
+[[entry]]
+id = "limits-mixed-refined"
+kind = "source"
+revisions = [["Limits.tla", "Limits.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Limits.tla"]
+text = '''
+---- MODULE Limits ----
+EXTENDS Integers, FiniteSets
+CONSTANT Cap
+VARIABLE x
+ASSUME Cap <= 2
+TypeInvariant == x \in 0..2
+Init == x \in {0, 1}
+Single == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE IF x = 1 THEN 2 ELSE x
+Keep == x = Cap
+Bad == x = 0
+BelowTwo == x < 2
+Wider == x <= 1
+NoneKept == x > 1
+Mixed == x # "zero"
+====
+'''
+[entry.files."Limits.cfg"]
+text = '''
+CONSTANT Cap = 0
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+CONSTRAINT Keep
+INVARIANT Mixed
+'''
+
+[[entry]]
+id = "limits-cap-refined"
+kind = "source"
+revisions = [["Limits.tla", "Limits.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Limits.tla"]
+text = '''
+---- MODULE Limits ----
+EXTENDS Integers, FiniteSets
+CONSTANT Cap
+VARIABLE x
+ASSUME Cap <= 2
+TypeInvariant == x \in 0..2
+Init == x \in {0, 1}
+Single == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE IF x = 1 THEN 2 ELSE x
+Keep == x = Cap
+Bad == x = 0
+BelowTwo == x < 2
+Wider == x <= 1
+NoneKept == x > 1
+Mixed == x # "zero"
+====
+'''
+[entry.files."Limits.cfg"]
+text = '''
+CONSTANT Cap = 3
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+CONSTRAINT Keep
+'''
+
+[[entry]]
+id = "wide-2048-search-by-path"
+kind = "source"
+revisions = [["Wide.tla", "Wide.cfg"]]
+[entry.options]
+order_by_path = true
+[entry.files."Wide.tla"]
+text = '''
+---- MODULE Wide ----
+EXTENDS Naturals
+CONSTANT Last
+VARIABLE got
+TypeInvariant == got \subseteq 1..Last
+Empty == got = {}
+Init == got = {}
+Next == UNCHANGED got
+====
+'''
+[entry.files."Wide.cfg"]
+text = '''
+CONSTANT Last = 2048
+INIT Init
+NEXT Next
+INVARIANTS TypeInvariant Empty
+'''
+
+[[entry]]
+id = "truth-pairs-bad-type-refined"
+kind = "source"
+revisions = [["PairTruth.tla", "PairTruth.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."PairTruth.tla"]
+text = '''
+---- MODULE PairTruth ----
+CONSTANTS Ids, Left
+VARIABLES f, g
+TypeInvariant == f \in [Left -> {0,1}] /\ g \in [Ids -> {0,1}]
+Init == f = [i \in Left |-> 0] /\ g = [i \in Ids |-> 0]
+Next == UNCHANGED <<f,g>>
+Separate == \A i,j \in Ids : ~(f[i]=1 /\ 1=g[j])
+Swapped == \A i,j \in Ids : ~(0=g[j] /\ f[i]=1)
+OneTable == \A i,j \in Ids : ~(f[j]=0 /\ f[i]=1)
+SameSlot == \A i,j \in Ids : ~(f[i]=1 /\ g[i]=1)
+UnequalSlots == \A i,j \in Ids : ~(i /= j /\ f[i]=1 /\ g[j]=1)
+BadType == \A i,j \in Ids : ~(f[i]=2 /\ g[j]="yes")
+====
+'''
+[entry.files."PairTruth.cfg"]
+text = '''
+CONSTANTS Ids={a,b} Left={a,b}
+INIT Init NEXT Next
+INVARIANTS TypeInvariant BadType
+'''
+
+[[entry]]
+id = "truth-pairs-partial-refined"
+kind = "source"
+revisions = [["PairTruth.tla", "PairTruth.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."PairTruth.tla"]
+text = '''
+---- MODULE PairTruth ----
+CONSTANTS Ids, Left
+VARIABLES f, g
+TypeInvariant == f \in [Left -> {0,1}] /\ g \in [Ids -> {0,1}]
+Init == f = [i \in Left |-> 0] /\ g = [i \in Ids |-> 0]
+Next == UNCHANGED <<f,g>>
+Separate == \A i,j \in Ids : ~(f[i]=1 /\ 1=g[j])
+Swapped == \A i,j \in Ids : ~(0=g[j] /\ f[i]=1)
+OneTable == \A i,j \in Ids : ~(f[j]=0 /\ f[i]=1)
+SameSlot == \A i,j \in Ids : ~(f[i]=1 /\ g[i]=1)
+UnequalSlots == \A i,j \in Ids : ~(i /= j /\ f[i]=1 /\ g[j]=1)
+BadType == \A i,j \in Ids : ~(f[i]=2 /\ g[j]="yes")
+====
+'''
+[entry.files."PairTruth.cfg"]
+text = '''
+CONSTANTS Ids={a,b} Left={a}
+INIT Init NEXT Next
+INVARIANTS TypeInvariant Separate
+'''
+
+[[entry]]
+id = "path-controls-search-refined"
+kind = "source"
+revisions = [["PathControls.tla", "PathControls.cfg"]]
+[entry.options]
+type_invariant = "TypeOK"
+refine_domains = true
 [entry.files."PathControls.tla"]
 text = '''
 ---- MODULE PathControls ----
