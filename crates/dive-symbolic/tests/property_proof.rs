@@ -93,7 +93,7 @@ WithinLayout == x \in {0,1,2}
 /// A model whose property needs closure sweeps: `x` walks 0, 1, 2 and the
 /// property excludes 3, which the layout has but `Init` cannot reach.
 const WALK: &str = r"---- MODULE Walk ----
-EXTENDS Integers
+EXTENDS Naturals
 VARIABLES x, y
 TypeOK == x \in {0,1,2,3} /\ y \in BOOLEAN
 Init == x = 0 /\ y = FALSE
