@@ -225,10 +225,11 @@ jobs:
         with:
           path: ${{ runner.temp }}/symbolic-runtime
           key: dive-symbolic-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/symbolic/package-worker.sh', 'scripts/symbolic/release-requirements.txt') }}
-      - name: Build harness, dive and the exporter
+      - name: Build the harness and both symbolic checkers
         run: |
           cargo build --release --locked -p dive-conformance -p dive-cli
-          cargo build --release --locked -p dive-api --example symbolic_input
+          cargo build --release --locked -p dive-api --example symbolic_input --example symbolic_worker
+          cargo build --release --locked -p dive-symbolic --example probe
       - name: Fetch and verify the examples corpus
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -243,7 +244,7 @@ jobs:
             "$RUNNER_TEMP/install/libexec/dive-symbolic"
       - name: Symbolic differential suite (fast and slow tiers)
         run: |
-          scripts/symbolic/run-differential.sh --tier all --install "$RUNNER_TEMP/install" \
+          scripts/symbolic/run-differential.sh --tier all --impl both --install "$RUNNER_TEMP/install" \
             --python "$RUNNER_TEMP/install/libexec/dive-symbolic/python/bin/python3.11" \
             --logs "$RUNNER_TEMP/symbolic-differential"
       - name: Upload test output
