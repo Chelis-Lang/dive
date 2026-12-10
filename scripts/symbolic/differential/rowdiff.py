@@ -170,6 +170,9 @@ def cases():
         except Harness:
             return "harness"
 
+    yield "a report variant is exercised by a matching row", covers(python, {"verdict": "success"})
+    yield "an empty result does not exercise a report variant", not covers({"rows": []}, {"verdict": "success"})
+    yield "a Boolean is not an integer in a variant", not covers({"rows": [{"x": True}]}, {"x": 1})
     yield "a compared row that agrees passes", result(row, python, same) == "agree"
     yield "a compared row with another count", result(row, python, other) == "DIFFERENT"
     yield "a compared row that comes back not ported", result(row, python, refused) == "NOT PORTED"
@@ -187,7 +190,13 @@ def cases():
     yield "a rule that drops the artifacts", bool(rule_faults({**rule, "drop": ["art*"]}))
 
 
-def diff_row(row, corpus, roots, python, rust, rules, work):
+def covers(report, fields):
+    """The expected shape must appear on a real row, including exact Boolean and numeric types."""
+    return any(fields.keys() <= row.keys() and compare.difference(fields, {k: row[k] for k in fields}) is None
+               for row in report["rows"] if isinstance(row, dict))
+
+
+def diff_row(row, corpus, roots, python, rust, rules, work, variant=None):
     results = {}
     for side, command in (("python", python), ("rust", rust)):
         if command is None:
@@ -199,6 +208,8 @@ def diff_row(row, corpus, roots, python, rust, rules, work):
         except OSError as error:
             raise Harness(f"{row['id']}: {error}") from error
         results[side] = run(command, row, folder)
+        if variant is not None and not covers(results[side], variant):
+            raise Harness(f"{row['id']}: {side} did not exercise its report variant {variant}")
     return judge(row, results["python"], results.get("rust"), rules)
 
 
@@ -210,6 +221,7 @@ def main():
     parser.add_argument("--base", help="the commit whose compared rows must stay compared "
                                        "(default: where this branch left origin/main)")
     parser.add_argument("--row", action="append", default=[])
+    parser.add_argument("--complete", action="store_true", help="require every report variant to have a compared row")
     parser.add_argument("--examples")
     parser.add_argument("--recomp")
     parser.add_argument("--work")
@@ -217,6 +229,14 @@ def main():
     try:
         corpus = compare.load_corpus()
         rows, rules = load_rows(corpus), load_rules()
+        variants = {}
+        if args.complete:
+            if args.row or not args.rust:
+                raise Harness("--complete requires both checkers and the full selection")
+            variants = tomllib.loads((HERE / "report-variants.toml").read_text())
+            for name, fields in variants.items():
+                if name not in rows or not rows[name].get("compared", True) or not fields:
+                    raise Harness(f"report variant {name} requires a compared row and expected fields")
         chosen = [rows[name] for name in args.row] if args.row else list(rows.values())
         roots = dict(repo=REPO, examples=Path(args.examples) if args.examples else compare.examples_root(),
                      recomp=Path(args.recomp) if args.recomp else compare.recomp_root())
@@ -231,7 +251,8 @@ def main():
         with tempfile.TemporaryDirectory(prefix="dive-rows-") as scratch:
             for row in chosen:
                 try:
-                    result, detail = diff_row(row, corpus, roots, python, rust, rules, args.work or scratch)
+                    result, detail = diff_row(row, corpus, roots, python, rust, rules, args.work or scratch,
+                                              variants.get(row["id"]))
                 except Harness as error:
                     print(f"{row['id']}: FAILED: {error}", flush=True)
                     status = 2

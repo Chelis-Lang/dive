@@ -165,15 +165,34 @@ fn validate_input(input: &SymbolicInput) -> Result<(), Error> {
     let predicates = [input.init, input.next]
         .into_iter()
         .chain(input.constraints.iter().copied())
-        .chain(input.assumptions.iter().chain(&input.invariants).map(|entry| entry.expr));
-    if predicates.into_iter().any(|id| id.index() >= input.ir.nodes().len()) {
-        return Err(Error::refusal("in-memory predicate does not belong to its IR"));
+        .chain(
+            input
+                .assumptions
+                .iter()
+                .chain(&input.invariants)
+                .map(|entry| entry.expr),
+        );
+    if predicates
+        .into_iter()
+        .any(|id| id.index() >= input.ir.nodes().len())
+    {
+        return Err(Error::refusal(
+            "in-memory predicate does not belong to its IR",
+        ));
     }
-    if input.overrides.keys().any(|id| id.index() >= input.ir.defs().len()) {
-        return Err(Error::refusal("in-memory override does not belong to its IR"));
+    if input
+        .overrides
+        .keys()
+        .any(|id| id.index() >= input.ir.defs().len())
+    {
+        return Err(Error::refusal(
+            "in-memory override does not belong to its IR",
+        ));
     }
     if input.constants.len() != input.ir.consts().len() || input.step_properties.is_some() {
-        return Err(Error::refusal("in-memory bindings do not describe a safety question"));
+        return Err(Error::refusal(
+            "in-memory bindings do not describe a safety question",
+        ));
     }
     Ok(())
 }

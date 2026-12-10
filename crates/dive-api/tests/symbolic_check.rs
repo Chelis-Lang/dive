@@ -545,9 +545,14 @@ fn bound_checks_refuse_an_unvalidated_finding_and_respect_pre_cancel() -> Checke
         Some("in-memory predicate does not belong to its IR")
     );
 
-    options.budget.cancel = Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)));
+    options.budget.cancel = Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+        true,
+    )));
     let (status, row) = symbolic::check_input(&input, &options);
     assert_eq!(status, symbolic::Status::Stopped);
-    assert_eq!(row.get("reason").and_then(Json::as_str), Some("interrupted"));
+    assert_eq!(
+        row.get("reason").and_then(Json::as_str),
+        Some("interrupted")
+    );
     Ok(())
 }
