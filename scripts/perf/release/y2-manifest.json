@@ -9,6 +9,7 @@
   "worker_python": "the Python of the packaged worker (libexec/dive-symbolic/python/bin/python3.11), which has dd and CUDD",
   "z3_python": "a Python 3.12 with z3-solver==5.4.1.0 (Y2_Z3_PYTHON)",
   "ewd998_ring": "the dive-symbolic ewd998_ring example (target/release/examples/ewd998_ring)",
+  "named_induction": "the dive-api named_induction example (target/release/examples/named_induction)",
   "threads": "the thread count of this run",
   "thread_args": "the engine's thread arguments for this run (engines.*.thread_args), or nothing",
   "time_limit_args": "--time-limit <timeout_s>s",
@@ -1605,10 +1606,22 @@
      "{dive}",
      "--exporter",
      "{exporter}",
+     "--named-induction",
+     "{repo}/scripts/symbolic/check_named_induction.py",
      "--python",
      "{worker_python}"
     ],
-    "rust": null
+    "rust": [
+     "python3",
+     "{repo}/scripts/perf/scale/certify_reconfiguration.py",
+     "{i3dp}/benchmarks/MongoLoglessDynamicRaft",
+     "--dive",
+     "{dive}",
+     "--exporter",
+     "{exporter}",
+     "--named-induction",
+     "{named_induction}"
+    ]
    },
    "output": "jsonl",
    "timeout_s": 240,
@@ -1639,8 +1652,7 @@
     "reference_host": false,
     "peak_rss_kib": 620308,
     "note": "3-server checking seconds; the 2-server proof took 0.90 s"
-   },
-   "rust_pending": "certify_reconfiguration.py calls the Rust named_induction example after Q4b"
+   }
   },
   {
    "id": "asyncraft-log-induction-s2-m2",

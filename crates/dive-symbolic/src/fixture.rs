@@ -23,6 +23,7 @@
 use std::collections::HashMap;
 
 use dive_bdd::BddNode;
+use num_bigint::BigUint;
 
 use crate::bdd::{Bdd, Bit, Manager};
 use crate::error::Error;
@@ -30,6 +31,7 @@ use crate::model::{Cx, Parts};
 use crate::ordered::OrderedMap;
 use crate::partition;
 use crate::pyjson::Json;
+use crate::report::Row;
 
 /// The shared node list of every diagram in a document.
 struct Encoder {
@@ -103,10 +105,43 @@ impl Encoder {
 
 /// One check of the fixture: what it is called, what kind it is and where
 /// it is checked, with the states that pass it.
-struct Check {
-    name: String,
-    kind: &'static str,
-    holds: Bdd,
+pub struct Check {
+    /// The configured property or generated obligation.
+    pub name: String,
+    /// The obligation's kind.
+    pub kind: &'static str,
+    /// Check the complete reached set instead of every layer.
+    pub final_only: bool,
+    /// States satisfying the obligation.
+    pub holds: Bdd,
+}
+
+/// An image and the sources at which it counts as a generated occurrence.
+pub struct Action {
+    /// The sources to expand.
+    pub guard: Bdd,
+    /// The sources to count, including clipped destinations.
+    pub count_guard: Bdd,
+    /// The image's relational steps.
+    pub partitions: Parts,
+}
+
+/// The diagrams and variable order of a replay fixture.
+pub struct Problem {
+    /// Current state bits in allocation order.
+    pub variables: Vec<Bit>,
+    /// Every initial state.
+    pub initial: Bdd,
+    /// States the search admits for expansion.
+    pub constraint: Bdd,
+    /// Initial occurrences before deduplication.
+    pub initial_generated: BigUint,
+    /// Actions in witness order.
+    pub actions: Vec<Action>,
+    /// Properties in checking order.
+    pub checks: Vec<Check>,
+    /// The fixed-point equations of each symmetry map, including identity.
+    pub count: Vec<Vec<Bdd>>,
 }
 
 /// The permutations of `0..size` in lexicographic order:
@@ -175,6 +210,7 @@ fn checks(cx: &mut Cx<'_>, actions: &[(Bdd, Parts)]) -> Result<Vec<Check>, Error
         checks.push(Check {
             name: "assignment outside finite layout".to_owned(),
             kind: "encoding",
+            final_only: false,
             holds: cx.manager.not(&emitted)?,
         });
     }
@@ -182,6 +218,7 @@ fn checks(cx: &mut Cx<'_>, actions: &[(Bdd, Parts)]) -> Result<Vec<Check>, Error
         checks.push(Check {
             name: name.clone(),
             kind: "invariant",
+            final_only: false,
             holds: property.clone(),
         });
     }
@@ -191,6 +228,7 @@ fn checks(cx: &mut Cx<'_>, actions: &[(Bdd, Parts)]) -> Result<Vec<Check>, Error
         checks.push(Check {
             name: "deadlock".to_owned(),
             kind: "deadlock",
+            final_only: false,
             holds: cx.manager.or(&excluded, &enabled)?,
         });
     }
@@ -207,15 +245,15 @@ type PartitionKey = (i64, Vec<u32>, Vec<(u32, u32)>);
 fn action_rows(
     manager: &mut Manager,
     encoder: &mut Encoder,
-    actions: &[(Bdd, Parts)],
+    actions: &[Action],
     partitions: &mut OrderedMap<PartitionKey, usize>,
 ) -> Result<Vec<Json>, Error> {
     let mut rows = Vec::with_capacity(actions.len());
-    for (guard, parts) in actions {
-        let guard = encoder.reference(manager, guard)?;
-        let count_guard = guard;
-        let mut ids = Vec::with_capacity(parts.len());
-        for part in parts.iter() {
+    for action in actions {
+        let guard = encoder.reference(manager, &action.guard)?;
+        let count_guard = encoder.reference(manager, &action.count_guard)?;
+        let mut ids = Vec::with_capacity(action.partitions.len());
+        for part in action.partitions.iter() {
             let relation = encoder.reference(manager, &part.relation)?;
             let mut quantify: Vec<u32> = part.quantify.iter().map(|var| var.index()).collect();
             quantify.sort_unstable();
@@ -271,38 +309,67 @@ pub fn export(cx: &mut Cx<'_>) -> Result<Json, Error> {
     let actions = partition::actions(cx)?;
     let checks = checks(cx, &actions)?;
     let count = count_equations(cx)?;
-    let width = cx.model.width;
-    let mut encoder = Encoder::new(cx.manager);
+    let problem = Problem {
+        variables: cx.model.variables().collect(),
+        initial: cx.model.initial.clone(),
+        constraint: cx.model.constraint.clone(),
+        initial_generated: cx.model.initial_generated.clone(),
+        actions: actions
+            .into_iter()
+            .map(|(guard, partitions)| Action {
+                count_guard: guard.clone(),
+                guard,
+                partitions,
+            })
+            .collect(),
+        checks,
+        count,
+    };
+    encode(cx.manager, &problem)
+}
 
-    let variables: Vec<Json> = (0..width)
-        .map(|index| {
-            let bit = Bit(index);
-            Json::object([
-                ("name", Json::from(format!("b{index}"))),
+/// Encodes the bound replay diagrams into one shared node list.
+///
+/// # Errors
+/// A stop or a diagram or variable outside the manager.
+pub fn encode(manager: &mut Manager, problem: &Problem) -> Result<Json, Error> {
+    let mut encoder = Encoder::new(manager);
+    let variables = problem
+        .variables
+        .iter()
+        .map(|bit| {
+            let name = manager
+                .name(bit.current())
+                .ok_or_else(|| Error::Bug("unknown replay fixture variable".to_owned()))?;
+            Ok(Json::object([
+                ("name", Json::from(name)),
                 ("current", Json::from(u64::from(bit.current().index()))),
                 ("next", Json::from(u64::from(bit.next().index()))),
-            ])
+            ]))
         })
-        .collect();
-    let initial = encoder.reference(cx.manager, &cx.model.initial)?;
-    let constraint = encoder.reference(cx.manager, &cx.model.constraint)?;
+        .collect::<Result<Vec<_>, Error>>()?;
+    let initial = encoder.reference(manager, &problem.initial)?;
+    let constraint = encoder.reference(manager, &problem.constraint)?;
     let mut partitions: OrderedMap<PartitionKey, usize> = OrderedMap::new();
-    let action_rows = action_rows(cx.manager, &mut encoder, &actions, &mut partitions)?;
-    let mut check_rows = Vec::with_capacity(checks.len());
-    for check in &checks {
-        let holds = encoder.reference(cx.manager, &check.holds)?;
+    let action_rows = action_rows(manager, &mut encoder, &problem.actions, &mut partitions)?;
+    let mut check_rows = Vec::with_capacity(problem.checks.len());
+    for check in &problem.checks {
+        let holds = encoder.reference(manager, &check.holds)?;
         check_rows.push(Json::object([
             ("name", Json::from(check.name.as_str())),
             ("kind", Json::from(check.kind)),
-            ("when", Json::from("layer")),
+            (
+                "when",
+                Json::from(if check.final_only { "final" } else { "layer" }),
+            ),
             ("holds", Json::from(holds)),
         ]));
     }
-    let mut permutations = Vec::with_capacity(count.len());
-    for equations in &count {
+    let mut permutations = Vec::with_capacity(problem.count.len());
+    for equations in &problem.count {
         let mut refs = Vec::with_capacity(equations.len());
         for equation in equations {
-            refs.push(Json::from(encoder.reference(cx.manager, equation)?));
+            refs.push(Json::from(encoder.reference(manager, equation)?));
         }
         permutations.push(Json::Array(refs));
     }
@@ -313,13 +380,13 @@ pub fn export(cx: &mut Cx<'_>) -> Result<Json, Error> {
         .map(|node| Json::Array(node.iter().map(|&value| Json::from(value)).collect()))
         .collect();
     Ok(Json::object([
-        ("levels", Json::from(u64::from(width) * 2)),
+        ("levels", Json::from(variables.len() * 2)),
         ("variables", Json::Array(variables)),
         ("initial", Json::from(initial)),
         ("constraint", Json::from(constraint)),
         (
             "initial_generated",
-            Json::from(cx.model.initial_generated.to_string()),
+            Json::from(problem.initial_generated.to_string()),
         ),
         ("actions", Json::Array(action_rows)),
         ("checks", Json::Array(check_rows)),
@@ -330,6 +397,101 @@ pub fn export(cx: &mut Cx<'_>) -> Result<Json, Error> {
         ("partitions", Json::Array(partition_rows)),
         ("nodes", Json::Array(nodes)),
     ]))
+}
+
+/// Adds the replay format, model identity, measurements and schedule to a
+/// bound fixture body. The replay runner records the expected result.
+///
+/// # Errors
+/// A body that is not an object.
+pub fn capture(body: Json, model: Json, engine: Json, retain_layers: bool) -> Result<Json, Error> {
+    let Json::Object(body) = body else {
+        return Err(Error::Bug(
+            "a replay fixture body is not an object".to_owned(),
+        ));
+    };
+    let fields = [
+        ("format".to_owned(), Json::from("dive-symbolic-replay-v1")),
+        ("model".to_owned(), model),
+        ("engine".to_owned(), engine),
+        (
+            "schedule".to_owned(),
+            Json::object([
+                ("layers", Json::from("breadth-first")),
+                ("source", Json::from("reached-if-fewer-nodes-else-frontier")),
+                ("image", Json::from("guard-then-partitions-in-order")),
+                ("union", Json::from("actions-in-order")),
+                ("retain_layers", Json::from(retain_layers)),
+            ]),
+        ),
+    ];
+    Ok(Json::object(fields.into_iter().chain(body)))
+}
+
+/// Records the independent native engine check and ignores search metrics
+/// that the replay schedule does not reproduce.
+///
+/// # Errors
+/// A missing result field.
+pub fn reference(row: &Row) -> Result<Json, Error> {
+    let field = |name: &str| {
+        row.get(name)
+            .ok_or_else(|| Error::Bug(format!("replay reference row lacks {name}")))
+    };
+    let depth = field("depth")?.clone();
+    if field("verdict")?.as_str() == Some("success") {
+        let count = |name| match field(name)? {
+            Json::Int(value) => Ok(Json::from(value.to_string())),
+            Json::Str(value) => Ok(Json::from(value.as_str())),
+            _ => Err(Error::Bug(format!(
+                "replay reference {name} is not a count"
+            ))),
+        };
+        Ok(Json::object([
+            ("verdict", Json::from("success")),
+            ("distinct", count("distinct")?),
+            ("generated", count("generated")?),
+            ("depth", depth),
+            ("reachable_bdd_nodes", field("reachable_bdd_nodes")?.clone()),
+        ]))
+    } else {
+        let ending = field("ending")?;
+        let name = ending
+            .get("name")
+            .or_else(|| ending.get("kind"))
+            .ok_or_else(|| Error::Bug("replay reference violation lacks a name".to_owned()))?;
+        Ok(Json::object([
+            ("verdict", Json::from("violation")),
+            ("check", name.clone()),
+            ("depth", depth),
+        ]))
+    }
+}
+
+/// Writes the identity of the exporting engine and the caller's measurements.
+/// The optional check gives the elapsed seconds, reference result and peak RSS
+/// in KiB when the caller can measure it.
+#[must_use]
+pub fn engine_metadata(
+    memory: usize,
+    bind_seconds: f64,
+    check: Option<(f64, Json, Option<u64>)>,
+) -> Json {
+    let mut engine = Row::new();
+    engine
+        .insert("package", "dive-bdd")
+        .insert("memory_estimate", memory)
+        .insert("reordering", false)
+        .insert("bind_seconds", Json::Float(bind_seconds));
+    if let Some((duration, reference, peak_rss_kib)) = check {
+        engine
+            .insert("check_seconds", Json::Float(duration))
+            .insert("reference", reference);
+        if let Some(rss) = peak_rss_kib {
+            engine.insert("peak_rss_kib", rss);
+        }
+    }
+    engine.to_json()
 }
 
 #[cfg(test)]
