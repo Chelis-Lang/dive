@@ -1,0 +1,43 @@
+# The three Cells routes from test_auto.py. Crew reuses the O2 corpus.
+[[entry]]
+id = "auto-cells"
+kind = "source"
+revisions = [["Cells.tla", "Cells.cfg"]]
+[entry.options]
+type_invariant = "Layout"
+[entry.files."Cells.tla"]
+text = '''
+---- MODULE Cells ----
+CONSTANT IDs
+VARIABLES got, flag
+Layout == got \subseteq IDs /\ flag \in {0,1}
+Init == got = {} /\ flag = 0
+Single == \E i \in IDs : got' = got \cup {i} /\ UNCHANGED flag
+Pair == \E i \in IDs : got = {} /\ got' = {i} /\ flag' = 1
+Next == Pair \/ UNCHANGED <<got,flag>>
+Empty == got = {}
+AlwaysEmpty == []Empty
+====
+'''
+[entry.files."Cells.cfg"]
+text = '''
+CONSTANT IDs = {a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10,a11,a12,a13,a14,a15,a16,a17,a18,a19,a20,a21}
+INIT Init
+NEXT Next
+INVARIANT Layout
+'''
+[entry.files."Single.cfg"]
+text = '''
+CONSTANT IDs = {a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10,a11,a12,a13,a14,a15,a16,a17,a18,a19,a20,a21}
+INIT Init
+NEXT Single
+INVARIANT Layout
+'''
+[entry.files."Temporal.cfg"]
+text = '''
+CONSTANT IDs = {a0,a1,a2,a3,a4,a5,a6,a7,a8,a9,a10,a11,a12,a13,a14,a15,a16,a17,a18,a19,a20,a21}
+INIT Init
+NEXT Next
+INVARIANT Layout
+PROPERTY AlwaysEmpty
+'''

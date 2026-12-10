@@ -6,9 +6,7 @@
 
 use dive_symbolic::{Error, Row, SymbolicInput};
 
-use super::request::{
-    CheckOptions, CheckRequest, Mode, Outcome, Status, Strategy, Unsupported, UsageError,
-};
+use super::request::{CheckOptions, CheckRequest, Mode, Outcome, Status, Strategy, UsageError};
 use super::{budget, files, strategy};
 
 /// The area the in-memory check is refused under until it is ported.
@@ -95,11 +93,4 @@ pub fn check_input(input: &SymbolicInput, options: &CheckOptions) -> (Status, Ro
     let _ = (input, options);
     let error = Error::not_ported(IN_MEMORY);
     (error.status(), Row::terminal(&error))
-}
-
-/// The refusal of a function that answers with [`Unsupported`].
-pub(super) fn not_ported(area: &'static str) -> Unsupported {
-    Unsupported {
-        reason: Error::not_ported(area).to_string(),
-    }
 }

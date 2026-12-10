@@ -371,7 +371,6 @@ fn an_accepted_command_reaches_the_engine() -> Checked {
         &["--time-limit", "1e20"][..],
         &["--time-limit", "18446744073709551615"][..],
         &["--symbolic-path", "--path-bound", "0", "--k-induction", "2"][..],
-        &["--auto-core-args", "[\"M.tla\"]"][..],
     ] {
         let args: Vec<&str> = ["M.tla", "M.cfg"].iter().chain(extra).copied().collect();
         let (_, rows, refusal) = worker(&folder.0, &args);
@@ -383,6 +382,30 @@ fn an_accepted_command_reaches_the_engine() -> Checked {
             "{extra:?}: {rows}"
         );
     }
+    let missing = folder.0.join("missing-dive");
+    let (status, rows, diagnostic) = worker(
+        &folder.0,
+        &[
+            "M.tla",
+            "M.cfg",
+            "--auto-core-args",
+            "[\"M.tla\"]",
+            "--dive",
+            &missing.to_string_lossy(),
+        ],
+    );
+    assert_eq!(
+        diagnostic,
+        "dive: auto selected Core (semantic analysis: [])\n"
+    );
+    assert_eq!(status, 3);
+    let row: serde_json::Value = serde_json::from_str(&rows)?;
+    assert_eq!(row["verdict"], "error");
+    assert!(
+        row["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.starts_with("FileNotFoundError:"))
+    );
     Ok(())
 }
 
