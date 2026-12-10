@@ -79,7 +79,7 @@ fn check(args: &Args) -> Result<Row, String> {
         .checked_mul(1 << 20)
         .ok_or("memory budget overflows")?;
     let mut input = Vec::new();
-    let limit = memory.min(64 << 20) as u64;
+    let limit = memory as u64;
     io::stdin()
         .take(limit + 1)
         .read_to_end(&mut input)
