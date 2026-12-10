@@ -1,6 +1,7 @@
 //! Source-bound carrier conjugacy preserves occurrences and both states of
 //! every boxed step property.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use dive_symbolic::bdd::Manager;
@@ -37,6 +38,10 @@ fn prove(source: &str) -> Test<Result<Value, Error>> {
             expr: role(name)?,
         })
     };
+    let mut step = named("Step")?;
+    if let dive_ir::Expr::Always(inner) = ir.expr(step.expr) {
+        step.expr = *inner;
+    }
     let input = SymbolicInput {
         assumptions: Vec::new(),
         check_deadlock: false,
@@ -54,9 +59,9 @@ fn prove(source: &str) -> Test<Result<Value, Error>> {
         init: role("Init")?,
         invariants: vec![named("TypeOK")?, named("Safe")?],
         next: role("Next")?,
-        overrides: Default::default(),
+        overrides: BTreeMap::new(),
         specification: None,
-        step_properties: Some(vec![named("Step")?]),
+        step_properties: Some(vec![step]),
         symmetry: None,
         ir,
     };
