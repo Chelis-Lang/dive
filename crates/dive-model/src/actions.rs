@@ -65,7 +65,7 @@ impl Binder<'_> {
     }
 
     /// `Tool.getActions(next)`.
-    pub(crate) fn expand_actions(&self) -> R<Vec<Action>> {
+    pub(crate) fn expand_actions(&self, limit: usize) -> R<Vec<Action>> {
         let Some(next) = self.next.clone() else {
             return Ok(Vec::new());
         };
@@ -118,7 +118,7 @@ impl Binder<'_> {
             }
         }
         self.ev()
-            .actions_in(&next.scope, &tree, first)
+            .actions_in_bounded(&next.scope, &tree, first, limit)
             .map_err(|e| {
                 self.eval_error(e, |e| match e.class() {
                     ErrorClass::Unsupported | ErrorClass::ResourceLimit => BindError::unsupported(

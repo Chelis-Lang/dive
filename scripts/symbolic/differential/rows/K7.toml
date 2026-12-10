@@ -101,3 +101,9 @@ id = "refused-refinement-after-violation"
 entry = "kvs-small-nowrites"
 argv = ["MCKVS.tla", "bad.cfg", "--refine-domains", "--recheck", "MCKVS.tla", "missing.cfg"]
 exit = 2
+
+[[row]]
+id = "frontend-action-expansion"
+entry = "frontend-action-expansion"
+argv = ["Choices.tla", "Wide.cfg"]
+exit = 2
