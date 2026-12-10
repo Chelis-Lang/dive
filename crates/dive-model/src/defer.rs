@@ -64,6 +64,15 @@ pub(crate) fn candidates(b: &Binder<'_>, mode: Mode) -> Option<Deferral> {
     Some(reachable_candidates(b, mode))
 }
 
+pub(crate) fn symmetry_startup_defs(b: &Binder<'_>, definition: DefId) -> HashSet<DefId> {
+    Walk {
+        include_local_definitions: true,
+        ..Walk::default()
+    }
+    .visit(b, &[definition], false, true)
+    .value
+}
+
 fn reachable_candidates(b: &Binder<'_>, mode: Mode) -> Deferral {
     let ir = &*b.t.ir;
     let cfg = b.cfg;
@@ -336,16 +345,20 @@ fn resolve(b: &Binder<'_>, name: &str, out: &mut Vec<DefId>, named: &mut HashSet
 struct Walk {
     position: HashSet<DefId>,
     value: HashSet<DefId>,
+    include_local_definitions: bool,
 }
 
 impl Walk {
     /// With `constant`, the roots are constant-level, and the walk does not
     /// follow an instance's substitutions for variables.
     fn run(b: &Binder<'_>, roots: &[DefId], position: bool, constant: bool) -> Walk {
-        let mut w = Walk::default();
+        Self::default().visit(b, roots, position, constant)
+    }
+
+    fn visit(mut self, b: &Binder<'_>, roots: &[DefId], position: bool, constant: bool) -> Self {
         let mut work: Vec<(ExprId, bool)> = Vec::new();
         for &d in roots {
-            w.def(b, d, position, &mut work);
+            self.def(b, d, position, &mut work);
         }
         let ir = &*b.t.ir;
         while let Some((e, pos)) = work.pop() {
@@ -362,27 +375,32 @@ impl Walk {
                         Arg::Expr { expr, .. } => work.push((*expr, inner)),
                         Arg::Op {
                             op: OpRef::Def(d), ..
-                        } => w.def(b, *d, inner, &mut work),
+                        } => self.def(b, *d, inner, &mut work),
                         Arg::Op { .. } => {}
                     }
                 }
                 continue;
             }
             match expr {
-                Expr::Def(d) => w.def(b, *d, pos, &mut work),
+                Expr::Def(d) => self.def(b, *d, pos, &mut work),
                 Expr::Const(c) => {
                     if let Some(Look::Def(d) | Look::Java(_, d)) = b.t.const_look(*c) {
-                        w.def(b, d, pos, &mut work);
+                        self.def(b, d, pos, &mut work);
+                    }
+                }
+                Expr::Let { defs, .. } if self.include_local_definitions => {
+                    for &d in defs {
+                        self.def(b, d, inner, &mut work);
                     }
                 }
                 _ => {}
             }
             for r in expr.op_refs() {
                 match r {
-                    OpRef::Def(d) => w.def(b, *d, inner, &mut work),
+                    OpRef::Def(d) => self.def(b, *d, inner, &mut work),
                     OpRef::Const(c) => {
                         if let Some(Look::Def(d) | Look::Java(_, d)) = b.t.const_look(*c) {
-                            w.def(b, d, inner, &mut work);
+                            self.def(b, d, inner, &mut work);
                         }
                     }
                     _ => {}
@@ -398,7 +416,7 @@ impl Walk {
                 expr.for_each_child(|child| work.push((child, inner)));
             }
         }
-        w
+        self
     }
 
     fn def(&mut self, b: &Binder<'_>, d: DefId, position: bool, work: &mut Vec<(ExprId, bool)>) {

@@ -177,7 +177,19 @@ impl Model {
         mode: Mode,
         limits: Limits,
     ) -> Result<Option<Prepared>, BindError> {
-        let Some(declaration) = self.symmetry_declaration()? else {
+        self.evaluator
+            .with_permutation_work_limit(limits.work, None, || {
+                self.prepare_symmetry_scoped(cfg, mode, limits)
+            })
+    }
+
+    fn prepare_symmetry_scoped(
+        &self,
+        cfg: &ModelConfig,
+        mode: Mode,
+        limits: Limits,
+    ) -> Result<Option<Prepared>, BindError> {
+        let Some(declaration) = self.read_symmetry()? else {
             return Ok(None);
         };
         let args = argument_nodes(self.ir.expr(declaration.predicate.expr))?;
@@ -391,11 +403,13 @@ fn prepare_group(
         };
         let mut pairs = Vec::new();
         for (domain, range) in fcn.iter() {
-            work = work
-                .checked_add(1)
-                .ok_or_else(|| BindError::unsupported("SYMMETRY generator work limit"))?;
+            work = work.checked_add(1).ok_or_else(|| {
+                BindError::unsupported(dive_eval::Evaluator::PERMUTATION_WORK_LIMIT)
+            })?;
             if work > limits.work {
-                return Err(BindError::unsupported("SYMMETRY generator work limit"));
+                return Err(BindError::unsupported(
+                    dive_eval::Evaluator::PERMUTATION_WORK_LIMIT,
+                ));
             }
             let (Value::Model(domain), Value::Model(range)) = (&domain, range) else {
                 return Err(symmetry_runtime_error(

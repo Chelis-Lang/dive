@@ -616,7 +616,6 @@ fn bind_in_deferring(
     }
 }
 
-#[allow(clippy::too_many_lines, reason = "ordered binding phases")]
 fn run(
     b: &mut bind::Binder<'_>,
     predicates_only: bool,
@@ -657,6 +656,23 @@ fn run(
         })?;
     }
     b.defer = defer.and_then(|mode| defer::candidates(b, mode));
+    if let Some(tables::Look::Def(definition)) = symmetry_definition {
+        let definitions = defer::symmetry_startup_defs(b, definition);
+        return b.ev().clone().with_permutation_work_limit(
+            symmetry::Limits::default().work,
+            Some(Arc::new(definitions)),
+            || bind_roles(b, predicates_only, periodic_definition, symmetry_definition),
+        );
+    }
+    bind_roles(b, predicates_only, periodic_definition, symmetry_definition)
+}
+
+fn bind_roles(
+    b: &mut bind::Binder<'_>,
+    predicates_only: bool,
+    periodic_definition: Option<tables::Look>,
+    symmetry_definition: Option<tables::Look>,
+) -> bind::R<Model> {
     b.process_constant_defns()?;
     b.process_config()?;
     if let Some(name) = &b.cfg.periodic {

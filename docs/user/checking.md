@@ -819,6 +819,9 @@ A few TLC error codes need care:
   profile a mixed set can give a different explanatory message with the same
   class. Effectful,
   state-dependent and parameterized symmetry declarations refuse.
+- If `Permutations(S)` would exceed the configured symmetry generator work
+  limit, dive reports `SYMMETRY generator work limit` before constructing
+  the permutation maps. The limit counts one work unit per function entry.
 - The finite temporal 2116/exit 12 runtime case refuses; TLC statuses do not
   change that.
 

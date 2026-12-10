@@ -105,6 +105,63 @@ fn snapshot_preserves_cfg_substitution_and_assignment_distinction() {
 }
 
 #[test]
+fn oversized_permutation_declarations_stop_before_startup_allocates_their_maps() {
+    let config = "CONSTANT Owners = {o1,o2,o3,o4,o5,o6,o7,o8,o9,o10,o11,o12}\n\
+                  INIT Init\nNEXT Next\nSYMMETRY Sym\n";
+    for (declaration, layout) in [
+        ("Sym == Permutations(Owners)", "Sym"),
+        (
+            "Wrap(Op(_), S) == Op(S)\nMaps == Wrap(Permutations, Owners)\nSym == Maps",
+            "Maps",
+        ),
+        (
+            "Maps == LET Local == Permutations(Owners) IN Local\nSym == Maps",
+            "Maps",
+        ),
+    ] {
+        let source = format!(
+            "---- MODULE M ----\nEXTENDS TLC\nCONSTANT Owners\nVARIABLE x\n\
+             Init == x = TRUE\nNext == UNCHANGED x\nSmall == Permutations({1,2,3})\n\
+             {declaration}\n====\n"
+        );
+        let model = model("M", &source, config);
+        let layout = model.ir.root_def(layout).unwrap();
+        assert!(model.evaluator.precomputed(layout).is_none());
+        let small = model.ir.root_def("Small").unwrap();
+        assert!(model.evaluator.precomputed(small).is_some());
+        let error = model.symmetry_declaration().unwrap_err();
+        assert!(matches!(error.kind, ErrorKind::Unsupported { .. }));
+        assert_eq!(error.message, "SYMMETRY generator work limit");
+    }
+}
+
+#[test]
+fn permutation_declaration_uses_the_preparation_work_limit() {
+    let source = "---- MODULE M ----\nEXTENDS TLC\nCONSTANT S\nVARIABLE x\n\
+                  Init == x = TRUE\nNext == UNCHANGED x\nSym == Permutations(S)\n====\n";
+    let config = "CONSTANT S={a,b}\nINIT Init\nNEXT Next\nSYMMETRY Sym\n";
+    let model = model("M", source, config);
+    let cfg = dive_config::parse(config).into_config().unwrap();
+    use dive_model::symmetry::{Limits, Mode};
+    let accepted = model
+        .prepare_symmetry(&cfg, Mode::Checked, Limits::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!(accepted.reduction.unwrap().maps().len(), 1);
+    let error = model
+        .prepare_symmetry(
+            &cfg,
+            Mode::Checked,
+            Limits {
+                work: 3,
+                ..Limits::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error.message, "SYMMETRY generator work limit");
+}
+
+#[test]
 fn effectful_or_state_dependent_declarations_are_named_refusals() {
     for declaration in [
         "Sym == Print(\"sym\", {<<>>})",
