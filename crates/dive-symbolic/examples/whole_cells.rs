@@ -28,7 +28,11 @@ fn fixed_value(text: &str) -> Result<WValue, Error> {
 fn whole_value(value: Value) -> Result<WValue, Error> {
     let invalid = || Error::refusal("fixed values use an integer, string, set or record");
     match value {
-        Value::Number(number) => number.to_string().parse().map(WValue::Int).map_err(|_| invalid()),
+        Value::Number(number) => number
+            .to_string()
+            .parse()
+            .map(WValue::Int)
+            .map_err(|_| invalid()),
         Value::String(value) => Ok(WValue::from(value.as_str())),
         Value::Object(mut members) if members.len() == 1 => {
             if let Some(Value::Array(values)) = members.remove("set") {
@@ -87,7 +91,10 @@ fn check(input: &SymbolicInput, args: &[String]) -> Result<Json, Error> {
 fn run() -> Result<(), Error> {
     let args = std::env::args_os()
         .skip(1)
-        .map(|arg| arg.into_string().map_err(|_| Error::refusal("expected UTF-8 cell arguments")))
+        .map(|arg| {
+            arg.into_string()
+                .map_err(|_| Error::refusal("expected UTF-8 cell arguments"))
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let input: SymbolicInput = serde_json::from_reader(io::stdin().lock())
         .map_err(|error| Error::refusal(format!("invalid bound safety document: {error}")))?;
