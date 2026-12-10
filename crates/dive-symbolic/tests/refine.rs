@@ -6,7 +6,7 @@
 //! the `--refine-domains` half of `check_layer_edits`). The differential
 //! ladder (`gates/E7.toml`) and `rows/E7.toml` compare the same sessions
 //! with the Python engine event for event and row for row, including
-//! PacketRoles under recheck, which needs the exporter's constants.
+//! `PacketRoles` under recheck, which needs the exporter's constants.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
