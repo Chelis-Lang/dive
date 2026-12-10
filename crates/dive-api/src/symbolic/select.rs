@@ -1,11 +1,11 @@
 //! The selection `auto` makes, as a question of its own.
-//!
-//! Slice A1 fills this file. Ported from `scripts/symbolic/auto.py`
-//! (`select`).
+
 
 use dive_symbolic::SymbolicInput;
+use dive_symbolic::limits::on_engine_stack;
 pub use dive_symbolic::select::Selection;
 
+use super::budget;
 use super::request::{Budget, Unsupported};
 
 /// The finite representation `auto` would check `input` with, without
@@ -21,16 +21,29 @@ use super::request::{Budget, Unsupported};
 ///     &dive_api::dive_sema::Options::default(),
 /// );
 /// let input = symbolic::export(&analysis, "INIT Init\nNEXT Next\n", InputFormat::Safety)?;
-/// let refused = symbolic::select(&input, &Budget::default()).err().map(|e| e.reason);
-/// assert_eq!(refused.as_deref(), Some("not ported to the Rust engine: auto selection"));
+/// let choice = symbolic::select(&input, &Budget::default())?;
+/// assert!(matches!(choice, symbolic::Selection::Core { .. }));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
 /// # Errors
 ///
-/// [`Unsupported`] naming the part not ported, until slice A1 lands; after
-/// it, a budget that ran out during selection.
+/// [`Unsupported`] when selection stops or fails before deciding.
 pub fn select(input: &SymbolicInput, budget: &Budget) -> Result<Selection, Unsupported> {
-    let _ = (input, budget);
-    Err(super::check::not_ported(dive_symbolic::select::AREA))
+    let mut budget = budget.clone();
+    if budget.max_memory.is_none() {
+        budget.max_memory = budget::auto_memory();
+    }
+    let choose = || {
+        let watch = budget::limits(&budget)?;
+        let selected = on_engine_stack(|| {
+            dive_symbolic::select::admit(input, watch.limits(), budget::bounded(budget.max_memory))
+                .map(|admitted| admitted.selection())
+        })
+        .and_then(|selected| selected);
+        selected.map_err(|error| watch.reason(error))
+    };
+    choose().map_err(|error| Unsupported {
+        reason: error.to_string(),
+    })
 }

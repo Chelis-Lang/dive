@@ -105,16 +105,26 @@ fn check(request: &CheckRequest, watch: &budget::Watch) -> Result<(Row, Status),
     if request.mode == Mode::ProveInductive || request.verify_predicate.is_some() {
         return prove(request, &model);
     }
+    search_bound(request, revision, &model, watch)
+}
+
+/// Searches an already admitted population model, including witness replay.
+pub(super) fn search_bound(
+    request: &CheckRequest,
+    revision: &Revision,
+    model: &source::Source,
+    watch: &budget::Watch,
+) -> Result<(Row, Status), Error> {
     let max_orbits = match request.strategy {
         Strategy::Occupancy {
             max_orbits: Some(bound),
         } => bound,
         _ => MAX_ORBITS,
     };
-    let (mut row, trace) = search::search(&model, max_orbits, watch.limits())?;
+    let (mut row, trace) = search::search(model, max_orbits, watch.limits())?;
     let Some(trace) = trace else {
         if let Some(path) = &request.write_predicate {
-            let bytes = predicate::store(&model, &predicate::closure(&model)?)?;
+            let bytes = predicate::store(model, &predicate::closure(model)?)?;
             files::write_atomic(path, &bytes)
                 .map_err(|error| Error::Bug(os_error(&error, path)))?;
             row.insert("predicate_format", formats::OCCUPANCY_SUPPORT);

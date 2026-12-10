@@ -167,7 +167,7 @@ pub(super) fn limits(budget: &Budget) -> Result<Watch, Error> {
 }
 
 /// The memory budget of `max_memory`: `Some(u64::MAX)` is none.
-fn bounded(max_memory: Option<u64>) -> Option<u64> {
+pub(super) fn bounded(max_memory: Option<u64>) -> Option<u64> {
     max_memory.filter(|bytes| *bytes != u64::MAX)
 }
 
@@ -222,7 +222,7 @@ impl Monitor {
 
 /// `check.py`'s default memory budget of `--strategy auto`: half of
 /// physical memory, in whole MiB and at least one.
-fn auto_memory() -> Option<u64> {
+pub(super) fn auto_memory() -> Option<u64> {
     dive_runtime::budget::physical_bytes().map(|bytes| (bytes >> 21).max(1) << 20)
 }
 

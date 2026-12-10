@@ -139,8 +139,19 @@ fn check(
     );
     let program = lower::lower(&mut cx)?;
 
+    search_bound(request, revision, workers, &mut cx, &program)
+}
+
+/// Searches an already lowered program with its bound source for witness replay.
+pub(super) fn search_bound(
+    request: &CheckRequest,
+    revision: &Revision,
+    workers: u8,
+    cx: &mut Cx<'_>,
+    program: &Program,
+) -> Result<(Row, Status), Error> {
     let searched = Instant::now();
-    let found = search::search(&program, workers, limits)?;
+    let found = search::search(program, workers, cx.limits)?;
     let search_seconds = searched.elapsed().as_secs_f64();
     let (mut row, status) = match found {
         Found::Success(_) => {
@@ -165,7 +176,7 @@ fn check(
                 None,
             ) = (invariant, deadlock)
             {
-                let trace = compiled_witness(&mut cx, &program, depth, property)?;
+                let trace = compiled_witness(cx, program, depth, property)?;
                 let replayed =
                     validate::validate_trace(revision, &trace.to_json(), Replay::Tlc).is_ok();
                 let mut row = finding(
