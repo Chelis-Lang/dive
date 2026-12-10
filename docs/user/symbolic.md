@@ -312,10 +312,10 @@ dive check Model.tla --strategy auto --workers 8 --output json
 ```
 
 `--strategy auto` binds the model and picks occupancy when the processes of a
-status table are interchangeable, compiled for a small packed layout, and
-otherwise the symbolic search, in its whole-values encoding when that admits
-the model. The row's `strategy` field names the choice. The thresholds predict
-cost; they never decide a verdict.
+status table are interchangeable, compiled for an eligible packed layout of
+22 to 32 state bits, and otherwise the symbolic search. The search can use
+whole values when the bit layout refuses the model. The row's `strategy`
+field names the choice.
 
 When no finite strategy admits the model, `auto` prints
 `dive: auto selected Core (REASON)` on standard error and runs ordinary
@@ -324,7 +324,10 @@ is Core's report and exit code. A Core counterexample in a JSON report carries
 `counterexample.validation`. `auto` checks one configuration exhaustively; it
 refuses `--trace`, `--recheck`, predicates and `--refine-domains`. Without
 `--max-memory`, its finite strategies use at most half of physical memory.
-<!-- sync with K7b/A1 help goldens: stderr wording and which Core options route straight to Core -->
+Options owned by Core, such as `--store`, `--compat`, `--seed` and human output,
+route directly to Core. That route prints `dive: auto selected Core` and uses
+the ordinary Core report. JSON rows from a fallback after finite admission
+carry the independent validation result described above.
 
 ## Named induction and source obligations
 
@@ -480,6 +483,8 @@ let outcome = symbolic::check(&request, &mut |row| {
 with an optional cancel flag, and the `ProofKey`. `check` returns
 `Outcome::Done(status)`, whose `exit_code()` is the code above, or, for
 `Strategy::Auto`, `Outcome::UseCore` when Core should run. `check_input` checks
-an exported `SymbolicInput` in memory, `select` reports what `auto` would pick,
-and `capabilities()` lists the features this build supports. See the
+an exported `SymbolicInput` in memory for reachability counts or proofs. Use
+`check` with the original module and configuration when an independent
+counterexample replay is needed. `select` reports the strategy `auto` would
+pick, and `capabilities()` lists the features this build supports. See the
 [Rust API guide](rust-api.md).
