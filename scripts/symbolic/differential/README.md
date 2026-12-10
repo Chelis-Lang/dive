@@ -69,7 +69,10 @@ entries that are new or changed since `REF`, with no mutations and no comparator
 cases, when nothing else it reads changed. Those other inputs are `scripts/symbolic`
 outside `gates/`, `corpus/`, `normalize/` and `rows/`; the stage order, `self` gates and mutations in the
 gate files; and any path outside `crates/dive-symbolic` (other than its `src/input.rs`),
-`crates/dive-bdd`, `docs/` and Markdown. If any of them changed, it checks the whole
+`crates/dive-bdd`, the Rust engine in `crates/dive-api/src/symbolic/`, dive-api's
+tests and examples (other than `examples/symbolic_input.rs`), `crates/dive-cli`,
+`docs/` and Markdown. selftest runs only `probe.py` and the exporter, which reach
+none of those. If any of them changed, it checks the whole
 corpus. Without `--base` it always checks everything.
 
 ## Request
