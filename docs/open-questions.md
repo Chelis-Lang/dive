@@ -194,3 +194,23 @@ manager needs a repeatable improvement over upstream or a thin companion,
 independent evidence for accepted obligations, and an accountable maintainer.
 Approve a full implementation and its trust contract separately.
 [Options and acceptance tests](internal/survey/verification-workloads.md#tlaps-options-and-evidence)
+
+## Symbolic `--max-memory` on tiny models
+
+On the Rust symbolic engine, `--max-memory` bounds what the check adds. The
+decision diagrams get half of it as a node budget. The check stops with
+`memory exhausted` once the process has grown by more than the whole budget.
+The Python worker capped its own address space instead, and its interpreter,
+CUDD and the exporter's 64 MiB thread stack all counted against that cap.
+Below about 384 MiB it stopped every model before binding, small ones
+included ("Dive frontend could not allocate a binder thread"). For example,
+MCKVS with a small configuration stops in Python at 256 MiB and finishes in
+Rust at 32 MiB. `test_fragment.py` (`--max-memory 1`) and `test_compiled.py`
+(`--max-memory 32m`) rely on that early stop as their stop control.
+
+- **Recommended:** keep the Rust meaning, so a small model finishes under a
+  small budget. The two controls then move to a model that outgrows its
+  budget (X4 and X5). A budget too small for the engine's first diagram, such
+  as 1 MiB, still stops.
+- **Alternative:** stop any check whose budget is below a fixed floor. That
+  would reproduce an artifact of the Python process.

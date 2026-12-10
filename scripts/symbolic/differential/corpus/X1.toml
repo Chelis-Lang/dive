@@ -1,0 +1,26 @@
+# Slice X1: budgets and cancellation.
+#
+# KVS with one key, one value and two transactions, which rows/X1.toml
+# checks under a memory budget too small for the engine's first diagrams.
+[[entry]]
+id = "kvs-budget"
+kind = "source"
+revisions = [["MCKVS.tla", "tiny.cfg"]]
+[entry.files."MCKVS.tla"]
+from = "examples:KeyValueStore/MCKVS.tla"
+[entry.files."KeyValueStore.tla"]
+from = "examples:KeyValueStore/KeyValueStore.tla"
+[entry.files."tiny.cfg"]
+text = """CONSTANTS
+    Key = {k1}
+    Val = {v1}
+    TxId = {t1, t2}
+    NoVal = NoVal
+
+SPECIFICATION
+    Spec
+
+INVARIANTS
+    TypeInvariant
+    TxLifecycle
+"""

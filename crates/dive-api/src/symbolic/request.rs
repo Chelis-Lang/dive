@@ -168,7 +168,18 @@ pub use dive_symbolic::Mode;
 pub struct Budget {
     /// Wall time for the whole check, binding and validation included.
     pub time_limit: Option<Duration>,
-    /// Memory in bytes. The engine turns it into a node budget.
+    /// Memory in bytes. The decision diagrams get half of it as a node
+    /// budget, and the check stops with `memory exhausted` once the process
+    /// has grown by more than all of it since the check began.
+    ///
+    /// The growth is the whole process's resident size: the budget is meant
+    /// for one check per process, as the command line runs it. A caller that
+    /// does other work in the same process, or runs several checks at once,
+    /// should leave it unset or allow for that work in the figure.
+    ///
+    /// `None` is no budget, except that `auto` then takes half of physical
+    /// memory; `Some(u64::MAX)` is no budget for every strategy
+    /// (`--max-memory none`).
     pub max_memory: Option<u64>,
     /// Set to stop the check; it then ends as [`Status::Stopped`].
     pub cancel: Option<Arc<AtomicBool>>,

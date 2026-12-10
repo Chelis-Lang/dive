@@ -362,7 +362,18 @@ pub fn request(parsed: &Parsed) -> Result<CheckRequest, String> {
     request.budget.time_limit = parsed
         .time_limit
         .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
-    request.budget.max_memory = parsed.max_memory.map(|mib| mib << 20);
+    // check.py gives auto half of physical memory only when neither its own
+    // options nor Core's name a memory budget.
+    let core_memory = parsed
+        .auto_core_args
+        .iter()
+        .flatten()
+        .any(|arg| arg == "--max-memory" || arg.starts_with("--max-memory="));
+    request.budget.max_memory = match parsed.max_memory {
+        Some(mib) => Some(mib << 20),
+        None if core_memory => Some(u64::MAX),
+        None => None,
+    };
     request.ablation.order_by_path = flags.order_by_path;
     request.ablation.single_partition = flags.single_partition;
     Ok(request)

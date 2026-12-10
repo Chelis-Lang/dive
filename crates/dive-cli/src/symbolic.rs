@@ -335,7 +335,8 @@ fn parse(args: &[String]) -> Result<CheckRequest, String> {
                 Some(BudgetSetting::Explicit(bytes)) if bytes >= 1 << 20 => {
                     max_memory = Some(bytes >> 20 << 20);
                 }
-                Some(BudgetSetting::Unlimited) => max_memory = None,
+                // An explicit `none` keeps auto from taking its default.
+                Some(BudgetSetting::Unlimited) => max_memory = Some(u64::MAX),
                 _ => {
                     return Err("symbolic memory budget must be at least 1 MiB, or none".to_owned());
                 }
@@ -471,7 +472,12 @@ fn in_process(
     if let Err(reason) = super::engine_from_env() {
         return super::simulation_usage_error(err, &reason);
     }
-    match symbolic::check(&request, &mut |row| print(out, row)) {
+    let mut request = request;
+    let signals = signals::Watch::install();
+    request.budget.cancel = Some(signals.flag());
+    let checked = symbolic::check(&request, &mut |row| print(out, row));
+    drop(signals);
+    match checked {
         Err(error) => super::simulation_usage_error(err, error.message()),
         Ok(Outcome::Done(status)) => ExitCode::from(status.exit_code()),
         Ok(Outcome::UseCore { reason, .. }) => match (&core, request.revisions.first()) {

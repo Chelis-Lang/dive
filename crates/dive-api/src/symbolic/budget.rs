@@ -1,33 +1,66 @@
-//! The budget of a check as engine limits: the cancel flag, the deadline
-//! and `--max-memory`.
+//! The budget of a check: the cancel flag, the deadline and `--max-memory`.
 //!
-//! [`limits`] is complete for a budget without a memory limit: a strategy
-//! calls it, hands [`Watch::limits`] to the engine and passes every engine
-//! error through [`Watch::reason`], so a deadline is reported as
-//! `time limit` and an interrupt as `interrupted`. Slice X1 fills the
-//! conversion of `--max-memory` to a node budget. Ported from
-//! `scripts/symbolic/check.py` (`supervise`) and `worker_process.py`
-//! (`limit_memory`).
+//! [`supervise`] is `check.py`'s supervisor. It runs the strategy on a
+//! thread of its own and watches the budget from the caller's thread: at
+//! the deadline, at an interrupt, or when the process has grown by more
+//! than `--max-memory` since the check began, it reports the stop at once,
+//! whatever the strategy is doing (binding, a Core search, a replay), as
+//! the supervisor kills its worker. Rows the strategy delivered before the
+//! stop stay delivered. The abandoned thread sees its cancel flag set and
+//! ends at its next poll; nothing it delivers afterwards reaches the
+//! caller.
+//!
+//! [`limits`] gives a strategy its engine limits: the cancel hook, which
+//! fires at the deadline or when the supervisor stops, and the share of
+//! `--max-memory` the decision diagrams may use, as a node budget and a
+//! memory estimate. A strategy hands [`Watch::limits`] to the engine and
+//! passes every engine error through [`Watch::reason`], so a deadline is
+//! reported as `time limit` and an interrupt as `interrupted`; a diagram
+//! that outgrows its node budget is `memory exhausted`, as the Python
+//! worker reports its `MemoryError`. [`Watch::bitset`] is the check before
+//! the packed search allocates its membership bitset.
+//!
+//! Ported from `scripts/symbolic/check.py` (`supervise`, auto's default
+//! memory cap), `worker_process.py` (`limit_memory`) and the `Stopped` and
+//! `MemoryError` arms of the worker mains.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
-use dive_symbolic::{Error, Limits, StopReason};
+use dive_symbolic::limits::{DEFAULT_MEMORY_ESTIMATE, RECOMMENDED_STACK};
+use dive_symbolic::packed::search::{BITSET_EXHAUSTED, MEMORY_EXHAUSTED};
+use dive_symbolic::{Error, Limits, Row, StopReason};
 
-use super::request::Budget;
-
-/// The area the refusal names until the memory budget is ported.
-const AREA: &str = "memory budget";
+use super::request::{Budget, CheckRequest, Outcome, Strategy};
 
 /// The stop reason of a deadline, as the Python worker words it.
 pub(super) const TIME_LIMIT: &str = "time limit";
+
+/// How often the supervisor looks at the budget while a check runs.
+pub(super) const POLL: Duration = Duration::from_millis(5);
+
+/// Bytes the native diagram manager spends on a decision node and its
+/// unique-table slot.
+const NODE_BYTES: u64 = 24;
+
+/// The stop when no thread can be started for the check.
+const NO_THREAD: &str = "the system did not start an engine thread";
 
 /// The limits of one check and why it stopped.
 #[derive(Debug)]
 pub(super) struct Watch {
     limits: Limits,
     timed_out: Arc<AtomicBool>,
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "read by `bitset`, which the compiled driver (P3) calls"
+        )
+    )]
+    max_memory: Option<u64>,
 }
 
 impl Watch {
@@ -52,20 +85,61 @@ impl Watch {
             other => other,
         }
     }
+
+    /// Whether a packed membership bitset of `bytes` fits the memory
+    /// budget: at most half of `--max-memory`, the share the decision
+    /// diagrams get on the other routes. Call it before the search
+    /// allocates the bitset. Without a budget the allocation itself
+    /// decides (`packed::search` reserves it fallibly).
+    ///
+    /// # Errors
+    ///
+    /// The stop `compiled state bitset exceeds available memory`, the
+    /// compiled worker's exit 4 under its address-space limit.
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "the compiled driver (P3) calls it before its search"
+        )
+    )]
+    pub(super) fn bitset(&self, bytes: u64) -> Result<(), Error> {
+        match self.max_memory {
+            Some(budget) if bytes > budget / 2 => Err(Error::Stopped(StopReason::Budget(
+                BITSET_EXHAUSTED.to_owned(),
+            ))),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// The engine limits of `budget`. The deadline starts now.
 ///
+/// With `max_memory`, the decision diagrams may hold half of it: a node
+/// budget of that many bytes of nodes, and a memory estimate of the same
+/// half (at most the default 512 MiB the Python engine gives CUDD), which
+/// plans the garbage-collection threshold and the computed cache within it.
+///
 /// # Errors
 ///
-/// A refusal naming the memory budget when `max_memory` is set, until slice
-/// X1 lands.
+/// None today; strategies call it with `?` so that a budget can refuse.
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "every strategy calls it with `?`; a budget may refuse before the engine starts"
+)]
 pub(super) fn limits(budget: &Budget) -> Result<Watch, Error> {
-    if budget.max_memory.is_some() {
-        return Err(Error::not_ported(AREA));
-    }
     let timed_out = Arc::new(AtomicBool::new(false));
     let mut limits = Limits::default();
+    if let Some(bytes) = bounded(budget.max_memory) {
+        let share = bytes / 2;
+        let nodes = usize::try_from(share / NODE_BYTES).unwrap_or(usize::MAX);
+        let estimate = usize::try_from(share)
+            .unwrap_or(usize::MAX)
+            .min(DEFAULT_MEMORY_ESTIMATE);
+        limits = limits
+            .with_node_budget(nodes)
+            .with_memory_estimate(estimate);
+    }
     let cancel = budget.cancel.clone();
     let deadline = budget
         .time_limit
@@ -85,7 +159,142 @@ pub(super) fn limits(budget: &Budget) -> Result<Watch, Error> {
             fired.load(Ordering::Relaxed)
         }));
     }
-    Ok(Watch { limits, timed_out })
+    Ok(Watch {
+        limits,
+        timed_out,
+        max_memory: bounded(budget.max_memory),
+    })
+}
+
+/// The memory budget of `max_memory`: `Some(u64::MAX)` is none.
+fn bounded(max_memory: Option<u64>) -> Option<u64> {
+    max_memory.filter(|bytes| *bytes != u64::MAX)
+}
+
+/// A strategy: runs `request`, delivering its rows.
+pub(super) type Run = fn(&CheckRequest, &mut dyn FnMut(&Row)) -> Result<Outcome, Error>;
+
+/// What the check's thread sends the supervisor.
+enum Message {
+    /// A finished row.
+    Row(Row),
+    /// The end of the check.
+    Done(Result<Outcome, Error>),
+}
+
+/// What the supervisor stops a check for.
+struct Monitor {
+    /// The caller's cancel flag.
+    cancel: Option<Arc<AtomicBool>>,
+    /// The end of the time limit.
+    deadline: Option<Instant>,
+    /// The resident size the process may grow to.
+    ceiling: Option<u64>,
+}
+
+impl Monitor {
+    /// The stop the budget calls for now, if any: an interrupt first, then
+    /// the deadline, then memory.
+    fn check(&self) -> Result<(), Error> {
+        if self
+            .cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+        {
+            return Err(Error::Stopped(StopReason::Cancelled));
+        }
+        if self
+            .deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            return Err(Error::Stopped(StopReason::Budget(TIME_LIMIT.to_owned())));
+        }
+        if let Some(ceiling) = self.ceiling
+            && dive_runtime::budget::resident_bytes().is_some_and(|bytes| bytes > ceiling)
+        {
+            return Err(Error::Stopped(StopReason::Budget(
+                MEMORY_EXHAUSTED.to_owned(),
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// `check.py`'s default memory budget of `--strategy auto`: half of
+/// physical memory, in whole MiB and at least one.
+fn auto_memory() -> Option<u64> {
+    dive_runtime::budget::physical_bytes().map(|bytes| (bytes >> 21).max(1) << 20)
+}
+
+/// Runs `run` on `request` on a thread of its own and watches the budget
+/// from this one: `check.py`'s `supervise`.
+///
+/// The time limit counts from this call, so it covers binding and
+/// validation. The memory budget is the growth of the whole process's
+/// resident size (resident and swapped pages on Linux) over its size at
+/// this call, so other work in the process counts against it. `auto`
+/// without a budget (`None`, not `Some(u64::MAX)`) gets half of physical
+/// memory. The first
+/// stop wins: an interrupt (`interrupted`), the deadline (`time limit`) or
+/// memory (`memory exhausted`). The budget is looked at before each row is
+/// delivered, so no row made after the stop is printed, and a check whose
+/// budget is already spent stops before it reads its files.
+///
+/// # Errors
+///
+/// The stop, or the check's own error.
+pub(super) fn supervise(
+    request: &CheckRequest,
+    rows: &mut dyn FnMut(&Row),
+    run: Run,
+) -> Result<Outcome, Error> {
+    let started = Instant::now();
+    let mut job = request.clone();
+    if matches!(job.strategy, Strategy::Auto { .. }) && job.budget.max_memory.is_none() {
+        job.budget.max_memory = auto_memory();
+    }
+    let monitor = Monitor {
+        cancel: request.budget.cancel.clone(),
+        deadline: request
+            .budget
+            .time_limit
+            .and_then(|limit| started.checked_add(limit)),
+        ceiling: bounded(job.budget.max_memory).and_then(|bytes| {
+            dive_runtime::budget::resident_bytes().map(|base| base.saturating_add(bytes))
+        }),
+    };
+    monitor.check()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    job.budget.cancel = Some(Arc::clone(&stop));
+    let (sender, receiver) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("dive-symbolic-check".to_owned())
+        .stack_size(RECOMMENDED_STACK)
+        .spawn(move || {
+            let mut deliver = |row: &Row| {
+                let _ = sender.send(Message::Row(row.clone()));
+            };
+            let result = run(&job, &mut deliver);
+            let _ = sender.send(Message::Done(result));
+        })
+        .map_err(|_| Error::Stopped(StopReason::Budget(NO_THREAD.to_owned())))?;
+    loop {
+        let message = receiver.recv_timeout(POLL);
+        // The budget comes first: nothing the check sends after its stop
+        // is delivered, as the supervisor's kill ends the worker's output.
+        if let Err(reason) = monitor.check() {
+            stop.store(true, Ordering::Relaxed);
+            return Err(reason);
+        }
+        match message {
+            Ok(Message::Row(row)) => rows(&row),
+            Ok(Message::Done(result)) => return result,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(Error::Bug("the check thread panicked".to_owned()));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -96,8 +305,8 @@ mod tests {
 
     use dive_symbolic::{Error, Row, StopReason};
 
-    use super::super::request::Budget;
-    use super::limits;
+    use super::super::request::{Budget, CheckRequest, Outcome, Status, Strategy};
+    use super::{limits, supervise};
 
     fn stop(watch: &super::Watch) -> Option<String> {
         let error = watch.limits().check().err()?;
@@ -109,6 +318,8 @@ mod tests {
         let watch = limits(&Budget::default())?;
         assert!(!watch.limits().cancelled() && !watch.timed_out());
         assert_eq!(stop(&watch), None);
+        assert_eq!(watch.limits().node_budget, None);
+        assert!(watch.bitset(u64::MAX).is_ok());
         Ok(())
     }
 
@@ -143,11 +354,199 @@ mod tests {
     }
 
     #[test]
-    fn a_memory_budget_waits_for_its_slice() {
+    fn a_memory_budget_is_a_node_budget_and_a_bitset_bound() -> Result<(), Error> {
         let budget = Budget {
-            max_memory: Some(1 << 30),
+            max_memory: Some(48 << 20),
             ..Budget::default()
         };
-        assert!(matches!(limits(&budget), Err(Error::NotPorted(_))));
+        let watch = limits(&budget)?;
+        assert_eq!(watch.limits().node_budget, Some(1 << 20));
+        assert_eq!(watch.limits().memory_estimate, 24 << 20);
+        assert!(watch.bitset(24 << 20).is_ok());
+        let refused = watch.bitset((24 << 20) + 1).err().map(|e| e.to_string());
+        assert_eq!(
+            refused.as_deref(),
+            Some("compiled state bitset exceeds available memory")
+        );
+
+        let large = Budget {
+            max_memory: Some(64 << 30),
+            ..Budget::default()
+        };
+        let watch = limits(&large)?;
+        assert_eq!(watch.limits().memory_estimate, 512 << 20);
+        assert_eq!(
+            watch.limits().node_budget,
+            Some((32 << 30) / 24),
+            "the node budget is not capped by the estimate"
+        );
+        Ok(())
+    }
+
+    fn request(budget: Budget) -> CheckRequest {
+        let mut request = CheckRequest::new("M.tla".into(), "M.cfg".into(), Strategy::Symbolic);
+        request.budget = budget;
+        request
+    }
+
+    #[allow(clippy::unnecessary_wraps, reason = "a strategy's signature")]
+    fn rows_then_wait(
+        request: &CheckRequest,
+        rows: &mut dyn FnMut(&Row),
+    ) -> Result<Outcome, Error> {
+        let mut row = Row::default();
+        row.insert("verdict", "partial");
+        rows(&row);
+        while !request
+            .budget
+            .cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+        {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(Outcome::Done(Status::Success))
+    }
+
+    #[allow(clippy::unnecessary_wraps, reason = "a strategy's signature")]
+    fn finished(_: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Outcome, Error> {
+        let mut row = Row::default();
+        row.insert("verdict", "success");
+        rows(&row);
+        Ok(Outcome::Done(Status::Success))
+    }
+
+    fn never(_: &CheckRequest, _: &mut dyn FnMut(&Row)) -> Result<Outcome, Error> {
+        Err(Error::Bug("the check ran".to_owned()))
+    }
+
+    #[test]
+    fn the_supervisor_stops_a_check_that_does_not_poll() {
+        let mut printed = Vec::new();
+        let budget = Budget {
+            time_limit: Some(Duration::from_millis(30)),
+            ..Budget::default()
+        };
+        let result = supervise(
+            &request(budget),
+            &mut |row| printed.extend(row.dumps()),
+            rows_then_wait,
+        );
+        assert_eq!(
+            result,
+            Err(Error::Stopped(StopReason::Budget("time limit".to_owned())))
+        );
+        assert_eq!(printed, [r#"{"verdict": "partial"}"#]);
+
+        let flag = Arc::new(AtomicBool::new(false));
+        let budget = Budget {
+            cancel: Some(Arc::clone(&flag)),
+            ..Budget::default()
+        };
+        let mut printed = Vec::new();
+        let result = supervise(
+            &request(budget),
+            &mut |row| {
+                printed.extend(row.dumps());
+                flag.store(true, Ordering::Relaxed);
+            },
+            rows_then_wait,
+        );
+        assert_eq!(result, Err(Error::Stopped(StopReason::Cancelled)));
+        assert_eq!(printed, [r#"{"verdict": "partial"}"#]);
+    }
+
+    #[test]
+    fn a_spent_budget_stops_before_the_check_starts() {
+        let budget = Budget {
+            time_limit: Some(Duration::ZERO),
+            ..Budget::default()
+        };
+        let result = supervise(&request(budget), &mut |_| {}, never);
+        assert_eq!(
+            result,
+            Err(Error::Stopped(StopReason::Budget("time limit".to_owned())))
+        );
+        let budget = Budget {
+            cancel: Some(Arc::new(AtomicBool::new(true))),
+            time_limit: Some(Duration::ZERO),
+            ..Budget::default()
+        };
+        let result = supervise(&request(budget), &mut |_| {}, never);
+        assert_eq!(result, Err(Error::Stopped(StopReason::Cancelled)));
+    }
+
+    #[test]
+    fn a_check_within_its_budget_ends_as_it_ends() {
+        let mut printed = Vec::new();
+        let budget = Budget {
+            time_limit: Some(Duration::from_secs(3600)),
+            max_memory: Some(1 << 40),
+            cancel: Some(Arc::new(AtomicBool::new(false))),
+            ..Budget::default()
+        };
+        let result = supervise(
+            &request(budget),
+            &mut |row| printed.extend(row.dumps()),
+            finished,
+        );
+        assert_eq!(result, Ok(Outcome::Done(Status::Success)));
+        assert_eq!(printed, [r#"{"verdict": "success"}"#]);
+    }
+
+    #[allow(clippy::unnecessary_wraps, reason = "a strategy's signature")]
+    fn memory(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Outcome, Error> {
+        let mut row = Row::default();
+        match request.budget.max_memory {
+            Some(bytes) => row.insert("max_memory", bytes),
+            None => row.insert("max_memory", "none"),
+        };
+        rows(&row);
+        Ok(Outcome::Done(Status::Success))
+    }
+
+    fn budget_seen(strategy: Strategy, max_memory: Option<u64>) -> Vec<String> {
+        let mut checked = CheckRequest::new("M.tla".into(), "M.cfg".into(), strategy);
+        checked.budget.max_memory = max_memory;
+        let mut printed = Vec::new();
+        let _ = supervise(&checked, &mut |row| printed.extend(row.dumps()), memory);
+        printed
+    }
+
+    #[test]
+    fn only_auto_without_a_budget_gets_the_default() -> Result<(), Error> {
+        let Some(half) = super::auto_memory() else {
+            return Ok(());
+        };
+        assert_eq!(
+            budget_seen(Strategy::auto(1), None),
+            [format!(r#"{{"max_memory": {half}}}"#)]
+        );
+        let unlimited = format!(r#"{{"max_memory": {}}}"#, u64::MAX);
+        assert_eq!(
+            budget_seen(Strategy::auto(1), Some(u64::MAX)),
+            std::slice::from_ref(&unlimited)
+        );
+        assert_eq!(budget_seen(Strategy::Symbolic, Some(u64::MAX)), [unlimited]);
+        assert_eq!(
+            budget_seen(Strategy::Symbolic, None),
+            [r#"{"max_memory": "none"}"#]
+        );
+        // `Some(u64::MAX)` is no budget at all.
+        let watch = limits(&Budget {
+            max_memory: Some(u64::MAX),
+            ..Budget::default()
+        })?;
+        assert_eq!(watch.limits().node_budget, None);
+        assert!(watch.bitset(u64::MAX).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn auto_gets_half_of_physical_memory() {
+        let half = super::auto_memory();
+        if let Some(physical) = dive_runtime::budget::physical_bytes() {
+            assert_eq!(half, Some((physical >> 21).max(1) << 20));
+        }
     }
 }
