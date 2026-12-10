@@ -1211,10 +1211,14 @@ mod tests {
         let outcome = super::watched(&request, &mut |row| rows.push(row.clone()), &gate);
         let returned = Instant::now();
 
-        let observed = observed_at.get().ok_or("the worker did not enter Core's Next")?;
+        let observed = observed_at
+            .get()
+            .ok_or("the worker did not enter Core's Next")?;
         assert_eq!(
             outcome,
-            Err(dive_symbolic::Error::Stopped(dive_symbolic::StopReason::Cancelled))
+            Err(dive_symbolic::Error::Stopped(
+                dive_symbolic::StopReason::Cancelled
+            ))
         );
         assert!(rows.is_empty(), "{rows:?}");
         while Arc::strong_count(&gate) > 1 {
@@ -1224,7 +1228,10 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(1));
         }
-        println!("finite-induction worker exited in {:?} after Core cancellation", observed.elapsed());
+        println!(
+            "finite-induction worker exited in {:?} after Core cancellation",
+            observed.elapsed()
+        );
         assert!(!folder.path("trace.json").exists());
         Ok(())
     }
@@ -1239,7 +1246,11 @@ mod tests {
             ))
         };
         assert_eq!(
-            super::core_search::reachable_failure(&revision, super::core_search::SearchLimits::default(), &stopped),
+            super::core_search::reachable_failure(
+                &revision,
+                super::core_search::SearchLimits::default(),
+                &stopped
+            ),
             Err(dive_symbolic::Error::Stopped(
                 dive_symbolic::StopReason::Cancelled
             ))

@@ -334,7 +334,9 @@ impl Stopped {
             Resource::Depth => {
                 "raise --max-depth, or pass --max-depth=none; the run made no claim about the model"
             }
-            Resource::Cancelled => "retry with a clear cancellation flag; the run made no claim about the model",
+            Resource::Cancelled => {
+                "retry with a clear cancellation flag; the run made no claim about the model"
+            }
         }
     }
 }
@@ -702,7 +704,11 @@ impl Budget {
         };
         let mut flag = inner.tripped.load(Ordering::Relaxed);
         if flag == 0 {
-            if self.cancel.as_ref().is_none_or(|flag| !flag.load(Ordering::Relaxed)) {
+            if self
+                .cancel
+                .as_ref()
+                .is_none_or(|flag| !flag.load(Ordering::Relaxed))
+            {
                 return Ok(None);
             }
             inner.trip(Resource::Cancelled, 1);
