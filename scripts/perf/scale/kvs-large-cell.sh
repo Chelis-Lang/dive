@@ -31,9 +31,8 @@ case $mode in
         ;;
     symbolic)
         [[ $workers == 1 ]] || { echo 'symbolic is single-worker' >&2; exit 2; }
-        cmd=("$input/python/bin/python3.11" "$input/symbolic/check.py" "$module" "$cfg"
-             --dive "$input/dive" --exporter "$input/symbolic_input")
-        export PYTHONPATH="$input/site"
+        cmd=("$input/dive" check "$module" --config "$cfg" --strategy symbolic --output json)
+        export DIVE_SYMBOLIC_ENGINE=rust
         timeout_secs=600
         ;;
     *) echo "unknown checker $mode" >&2; exit 2 ;;

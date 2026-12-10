@@ -12,12 +12,10 @@ import tempfile
 
 import z3
 
+from obligation_cache import VerifiedObligations, write_atomic
 from representation import representation
 from source import Model
 from values import con, dis, neg, require
-
-sys.path.append(str(Path(__file__).resolve().parents[3] / "symbolic"))
-from induction import write_atomic
 
 
 TARGET = "H_PrimaryHasEntriesItCreated"
@@ -465,7 +463,6 @@ def main():
             obligations = None
             if args.obligation_cache:
                 require(not args.message_sets, "obligation cache uses the finite Z3 representation")
-                from verified_obligations import VerifiedObligations
                 library = native_z3()
                 bindings = [doc["constants"], doc["overrides"], doc["assumptions"]]
                 obligations = VerifiedObligations(args.obligation_cache,
