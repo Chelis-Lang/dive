@@ -33,7 +33,7 @@ use dive_symbolic::limits::{DEFAULT_MEMORY_ESTIMATE, RECOMMENDED_STACK};
 use dive_symbolic::packed::search::{BITSET_EXHAUSTED, MEMORY_EXHAUSTED};
 use dive_symbolic::{Error, Limits, Row, StopReason};
 
-use super::request::{Budget, CheckRequest, Strategy};
+use super::request::{Budget, CheckRequest, Outcome, Strategy};
 
 /// The stop reason of a deadline, as the Python worker words it.
 pub(super) const TIME_LIMIT: &str = "time limit";
@@ -171,6 +171,9 @@ pub(super) fn bounded(max_memory: Option<u64>) -> Option<u64> {
     max_memory.filter(|bytes| *bytes != u64::MAX)
 }
 
+/// A strategy: runs `request`, delivering its rows.
+pub(super) type Run = fn(&CheckRequest, &mut dyn FnMut(&Row)) -> Result<Outcome, Error>;
+
 /// What the check's thread sends the supervisor.
 enum Message<T> {
     /// A finished row.
@@ -245,24 +248,44 @@ pub(super) fn supervise<T: Send + 'static>(
     rows: &mut dyn FnMut(&Row),
     run: impl FnOnce(&CheckRequest, &mut dyn FnMut(&Row)) -> Result<T, Error> + Send + 'static,
 ) -> Result<T, Error> {
-    let started = Instant::now();
-    let mut job = request.clone();
-    if matches!(job.strategy, Strategy::Auto { .. }) && job.budget.max_memory.is_none() {
-        job.budget.max_memory = auto_memory();
+    let mut budget = request.budget.clone();
+    if matches!(request.strategy, Strategy::Auto { .. }) && budget.max_memory.is_none() {
+        budget.max_memory = auto_memory();
     }
+    supervise_job(budget, rows, || {
+        let mut request = request.clone();
+        move |budget, rows: &mut dyn FnMut(&Row)| {
+            request.budget = budget;
+            run(&request, rows)
+        }
+    })
+}
+
+/// Watches the budget of a job whose inputs are owned by its worker thread.
+/// `prepare` takes ownership of the inputs only after the initial stop check.
+pub(super) fn supervise_job<T: Send + 'static, F>(
+    mut budget: Budget,
+    rows: &mut dyn FnMut(&Row),
+    prepare: impl FnOnce() -> F,
+) -> Result<T, Error>
+where
+    F: FnOnce(Budget, &mut dyn FnMut(&Row)) -> Result<T, Error> + Send + 'static,
+{
+    let started = Instant::now();
     let monitor = Monitor {
-        cancel: request.budget.cancel.clone(),
-        deadline: request
-            .budget
+        cancel: budget.cancel.clone(),
+        deadline: budget
             .time_limit
             .and_then(|limit| started.checked_add(limit)),
-        ceiling: bounded(job.budget.max_memory).and_then(|bytes| {
+        ceiling: bounded(budget.max_memory).and_then(|bytes| {
             dive_runtime::budget::resident_bytes().map(|base| base.saturating_add(bytes))
         }),
     };
     monitor.check()?;
+    let run = prepare();
+    monitor.check()?;
     let stop = Arc::new(AtomicBool::new(false));
-    job.budget.cancel = Some(Arc::clone(&stop));
+    budget.cancel = Some(Arc::clone(&stop));
     let (sender, receiver) = mpsc::channel();
     std::thread::Builder::new()
         .name("dive-symbolic-check".to_owned())
@@ -271,7 +294,7 @@ pub(super) fn supervise<T: Send + 'static>(
             let mut deliver = |row: &Row| {
                 let _ = sender.send(Message::Row(row.clone()));
             };
-            let result = run(&job, &mut deliver);
+            let result = run(budget, &mut deliver);
             let _ = sender.send(Message::Done(result));
         })
         .map_err(|_| Error::Stopped(StopReason::Budget(NO_THREAD.to_owned())))?;

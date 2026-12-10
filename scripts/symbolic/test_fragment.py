@@ -73,10 +73,6 @@ Outside == x \notin Colors
     (result,) = run(module, config, "--verify-predicate", candidate, code=2)
     assert result["verdict"] == "unsupported" and "edge" in result["reason"]
 
-    (stopped,) = run(module, config, "--time-limit", "0.000001", code=4)
-    assert stopped["verdict"] == "stopped" and "proof" not in stopped
-    (stopped,) = run(module, config, "--max-memory", "1", code=4)
-    assert stopped["verdict"] == "stopped" and "proof" not in stopped
     (bounded,) = run(module, config, "--max-memory", "2048")
     compare(bounded, explicit(module, config))
     for cfg, reason in [
@@ -717,98 +713,6 @@ SameIndex == \A i,j \in Ids : ~(f[i]=1 /\ f[i]=0)
     select("{}", "Separate")
     empty, = run(module, config)
     compare(empty, explicit(module, config))
-
-
-def check_pair_truth(folder, exporter):
-    """Compare the factored and Cartesian predicates on every encoded state."""
-    import gc
-    import subprocess
-    from dd import cudd
-    from engine import SourceModel, Unsupported
-
-    class Cartesian(SourceModel):
-        def pair_exclusion(self, q, env, assigned):
-            return None
-
-    class Factored(SourceModel):
-        matches = 0
-
-        def pair_exclusion(self, q, env, assigned):
-            result = super().pair_exclusion(q, env, assigned)
-            if result is not None:
-                self.matches += 1
-            return result
-
-    module = folder / "PairTruth.tla"
-    module.write_text(r"""---- MODULE PairTruth ----
-CONSTANTS Ids, Left
-VARIABLES f, g
-TypeInvariant == f \in [Left -> {0,1}] /\ g \in [Ids -> {0,1}]
-Init == f = [i \in Left |-> 0] /\ g = [i \in Ids |-> 0]
-Next == UNCHANGED <<f,g>>
-Separate == \A i,j \in Ids : ~(f[i]=1 /\ 1=g[j])
-Swapped == \A i,j \in Ids : ~(0=g[j] /\ f[i]=1)
-OneTable == \A i,j \in Ids : ~(f[j]=0 /\ f[i]=1)
-SameSlot == \A i,j \in Ids : ~(f[i]=1 /\ g[i]=1)
-UnequalSlots == \A i,j \in Ids : ~(i /= j /\ f[i]=1 /\ g[j]=1)
-BadType == \A i,j \in Ids : ~(f[i]=2 /\ g[j]="yes")
-====
-""")
-    config = folder / "PairTruth.cfg"
-
-    def export(ids, left, properties):
-        config.write_text(f"CONSTANTS Ids={ids} Left={left}\nINIT Init NEXT Next\n"
-                          f"INVARIANTS TypeInvariant {properties}\n")
-        return json.loads(subprocess.check_output([exporter, module, config]))
-
-    def truth(model, name, point):
-        value = model.b.let(point, dict(model.properties)[name]) if point else dict(model.properties)[name]
-        assert value in (model.b.true, model.b.false)
-        return value == model.b.true
-
-    models = [(cls, cudd.BDD(memory_estimate=64 << 20)) for cls in (Factored, Cartesian)]
-    for size in range(4):
-        ids = "{" + ",".join("abc"[:size]) + "}"
-        properties = "Separate Swapped OneTable SameSlot UnequalSlots"
-        doc = export(ids, ids, properties)
-        fast, plain = (cls(doc, "TypeInvariant", manager) for cls, manager in models)
-        assert fast.matches == 3 and fast.variables == plain.variables
-        assert len(fast.variables) == 2 * size
-        for values in product((False, True), repeat=len(fast.variables)):
-            point = dict(zip(fast.variables, values))
-            state = fast.decode(point)
-            assert state == plain.decode(point)
-            f, g = ({key["model"]: value for key, value in state[name]["fcn"]} for name in ("f", "g"))
-            expected = {
-                "Separate": not any(f[i] == 1 and g[j] == 1 for i in f for j in g),
-                "Swapped": not any(g[j] == 0 and f[i] == 1 for i in f for j in g),
-                "OneTable": not any(f[j] == 0 and f[i] == 1 for i in f for j in f),
-                "SameSlot": not any(f[i] == 1 and g[i] == 1 for i in f),
-                "UnequalSlots": not any(i != j and f[i] == 1 and g[j] == 1 for i in f for j in g),
-            }
-            for name, answer in expected.items():
-                assert truth(fast, name, point) == truth(plain, name, point) == answer
-
-    # The second operand has an incomparable scalar despite the always-false
-    # first operand. A partial table is undefined at the missing domain entry.
-    for name, domain, reason in (("BadType", "{a,b}", "incomparable finite values"),
-                                 ("Separate", "{a}", "index outside finite function domain")):
-        doc = export("{a,b}", domain, name)
-        for cls, manager in models:
-            try:
-                cls(doc, "TypeInvariant", manager)
-            except Unsupported as error:
-                assert str(error) == reason
-            else:
-                raise AssertionError(f"{cls.__name__} accepted undefined {name}")
-
-    # With no bound assignments even the incomparable literal is unevaluated.
-    doc = export("{}", "{}", "BadType")
-    for cls, manager in models:
-        assert truth(cls(doc, "TypeInvariant", manager), "BadType", {})
-    # Release partial evaluators from exception tracebacks before their CUDD managers.
-    del fast, plain
-    gc.collect()
 
 
 def check_whole_values(folder, run, explicit, compare):

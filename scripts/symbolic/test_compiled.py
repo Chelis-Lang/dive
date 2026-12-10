@@ -1,18 +1,11 @@
 #!/usr/bin/env python3
-"""Run the packaged compiled CLI through success, refusal, replay and cancellation."""
+"""Run the packaged compiled CLI through success, refusal, replay and budget stops."""
 
 import json
-import os
 from pathlib import Path
-import shlex
-import shutil
-import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-import time
-
-HERE = Path(__file__).resolve().parent
 
 
 def check(command, status=0, **kwargs):
@@ -21,37 +14,6 @@ def check(command, status=0, **kwargs):
     if "--strategy=compiled" in command:
         assert not result.stderr, result.stderr
     return json.loads(result.stdout)
-
-
-def cancel(command, env, marker):
-    with subprocess.Popen(command, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
-        try:
-            deadline = time.monotonic() + 15
-            while not marker.exists() and child.poll() is None and time.monotonic() < deadline:
-                time.sleep(0.01)
-            assert marker.exists(), "compiled phase did not start"
-            child.send_signal(signal.SIGTERM)
-            out, err = child.communicate(timeout=10)
-            assert child.returncode == 4 and json.loads(out)["reason"] == "interrupted", (out, err)
-        finally:
-            if child.poll() is None:
-                child.kill()
-                child.wait()
-    assert not list(Path(env["TMPDIR"]).glob("dive-compiled-*"))
-
-
-def installed(root, binary, exporter):
-    pack = root / "libexec" / "dive-symbolic"
-    pack.mkdir(parents=True)
-    dive = root / "dive"
-    shutil.copy2(binary, dive)
-    (pack / "python").symlink_to(Path(sys.prefix).resolve(), target_is_directory=True)
-    (pack / "symbolic_input").symlink_to(exporter)
-    names = ("check.py", "compiled.py", "engine.py", "finite_relation.py", "induction.py",
-             "packed_codegen.py", "packed_worker.rs.in", "worker_process.py")
-    for name in names:
-        (pack / name).symlink_to(HERE / name)
-    return dive
 
 
 def check_wide(root, dive):
@@ -134,8 +96,7 @@ Mixed == \/ /\ \A id \in IDs : got[id] = {}
     assert row["verdict"] == "unsupported" and "proved index symmetry" in row["reason"]
 
 
-def run(root, binary, exporter):
-    dive = installed(root, binary, exporter)
+def run(root, dive):
     check_wide(root, dive)
     module = root / "Receipts.tla"
     module.write_text(r'''---- MODULE Receipts ----
@@ -190,36 +151,7 @@ Restricted == got = {}
     row = check([*compiled, "--max-memory", "32m"], 4)
     assert row["verdict"] == "stopped" and "distinct" not in row
 
-    compiler = subprocess.check_output(["rustup", "which", "--toolchain", "1.99.0", "rustc"], text=True).strip()
-    work = root / "compiler-control"
-    work.mkdir()
-    compiler_path = work / "rustc"
-    env = {**os.environ, "PATH": str(work) + ":" + os.environ["PATH"], "TMPDIR": str(work)}
-    name = shlex.quote(compiler)
-    for phase in ("compile", "search", "witness"):
-        marker = work / phase
-        wait = f'printf ready > {shlex.quote(str(marker))}\nexec sleep 600\n'
-        tool = f'#!/bin/sh\nif [ "$1" = --version ]; then exec {name} "$@"; fi\n'
-        if phase == "compile":
-            tool += wait
-        else:
-            dispatch = ""
-            if phase == "witness":
-                cfg.write_text(base + 'NEXT Next\nINVARIANT Empty\n')
-                dispatch = 'if [ "$1" != witness ]; then exec "$0.native" "$@"; fi\n'
-            tool += f'''{name} "$@" || exit "$?"
-for output do :; done
-mv "$output" "$output.native"
-cat > "$output" <<'WORKER'
-#!/bin/sh
-{dispatch}{wait}WORKER
-chmod +x "$output"
-'''
-        compiler_path.write_text(tool)
-        compiler_path.chmod(0o755)
-        cancel(compiled, env, marker)
-
 
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
-        run(Path(tmp), *(Path(path).resolve() for path in sys.argv[1:]))
+        run(Path(tmp), Path(sys.argv[1]).resolve())

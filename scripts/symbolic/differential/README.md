@@ -432,7 +432,8 @@ is held exactly to the events before it and the run passes when the gate
 stops there. A declaration without `entries` documents a difference that no
 corpus entry shows (a Rust test grades it instead) and matches nothing on the
 ladder. The `[[rule]]` tables of the same files are `rowdiff.py`'s; any other
-table is a harness failure.
+table is a harness failure. The two types of declarations and the port notes
+are published together in the [symbolic port differences](../../../docs/developer/symbolic-port-differences.md).
 
 ## Frozen digests
 
