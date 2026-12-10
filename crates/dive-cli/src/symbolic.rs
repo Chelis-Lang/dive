@@ -398,7 +398,10 @@ fn parse(args: &[String]) -> Result<CheckRequest, String> {
         None if flags.prove_inductive => Mode::ProveInductive,
         None => Mode::Search,
     };
-    request.compat_tlc = std::env::var("DIVE_COMPAT").is_ok_and(|v| v == "tlc");
+    request.compat_tlc = compat_tlc(
+        &request.strategy,
+        std::env::var("DIVE_COMPAT").ok().as_deref(),
+    );
     request.type_invariant = type_invariant;
     request.refine_domains = flags.refine_domains;
     request.write_predicate = write_predicate;
@@ -407,6 +410,16 @@ fn parse(args: &[String]) -> Result<CheckRequest, String> {
     request.budget.time_limit = time_limit;
     request.budget.max_memory = max_memory;
     Ok(request)
+}
+
+/// Whether the request runs in the TLC profile, from `DIVE_COMPAT`. Finite
+/// induction, as `finite_certificate.py`, takes every value but `dive` for
+/// another profile and refuses it; the other strategies take only `tlc`.
+fn compat_tlc(strategy: &Strategy, profile: Option<&str>) -> bool {
+    match strategy {
+        Strategy::FiniteInduction => profile.is_some_and(|profile| profile != "dive"),
+        _ => profile == Some("tlc"),
+    }
 }
 
 /// Prints `row` as one line, as the Python worker prints it.
@@ -466,5 +479,27 @@ fn in_process(
             _ => super::simulation_usage_error(err, "auto selected Core without a Core request"),
         },
         Ok(_) => ExitCode::from(3),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use dive_api::symbolic::Strategy;
+
+    use super::compat_tlc;
+
+    #[test]
+    fn finite_induction_takes_every_profile_but_dive_for_another() {
+        let finite = Strategy::FiniteInduction;
+        assert!(!compat_tlc(&finite, None));
+        assert!(!compat_tlc(&finite, Some("dive")));
+        for profile in ["tlc", "TLC", "foo", ""] {
+            assert!(compat_tlc(&finite, Some(profile)), "{profile}");
+        }
+        let symbolic = Strategy::Symbolic;
+        assert!(compat_tlc(&symbolic, Some("tlc")));
+        for profile in [None, Some("dive"), Some("TLC"), Some("foo")] {
+            assert!(!compat_tlc(&symbolic, profile), "{profile:?}");
+        }
     }
 }

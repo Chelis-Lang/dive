@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 use dive_api::symbolic::{self, InputFormat};
 use dive_symbolic::occupancy::{predicate, source};
 
+#[path = "symbolic_formats/I1.rs"]
+mod i1;
 #[path = "symbolic_formats/T1.rs"]
 mod t1;
 

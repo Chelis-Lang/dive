@@ -10,13 +10,7 @@
 //! `finite_certificate.py` (`reachable_failure`). Those run `dive check` as a
 //! child and read its JSON report; this builds the same request in process.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the compiled (P3) and finite-induction (I1) drivers call this"
-    )
-)]
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -53,6 +47,15 @@ pub(super) struct Finding {
 /// The reason Core gives when it cannot load or check the model, as a
 /// refusal.
 pub(super) fn search(revision: &Revision, replay: Replay) -> Result<CoreReport, Error> {
+    search_within(revision, replay, None)
+}
+
+/// [`search`] that stops at `time_limit`, when there is one.
+fn search_within(
+    revision: &Revision,
+    replay: Replay,
+    time_limit: Option<Duration>,
+) -> Result<CoreReport, Error> {
     let compat_tlc = replay == Replay::Tlc;
     let request = CheckRequest {
         file: revision.module.clone(),
@@ -63,7 +66,9 @@ pub(super) fn search(revision: &Revision, replay: Replay) -> Result<CoreReport, 
         fp: Some(0),
         workers: Some(1),
         // compiled.py lifts Core's own limits; its supervisor owns the budget.
-        time_limit: if compat_tlc {
+        time_limit: if let Some(limit) = time_limit {
+            BudgetSetting::Explicit(limit)
+        } else if compat_tlc {
             BudgetSetting::Unlimited
         } else {
             BudgetSetting::Default
@@ -142,14 +147,21 @@ pub(super) fn core_witness(
 
 /// `finite_certificate.py`'s `reachable_failure`: the invariant violation
 /// Core finds from the original initial states in the default profile,
-/// replayed independently in the same profile.
+/// replayed independently in the same profile. The search stops at
+/// `time_limit`, the time left of the check, when there is one, and
+/// `checkpoint` is asked before the replay, which has no budget of its own.
 ///
 /// # Errors
 ///
-/// A stop when Core stopped, and a refusal when Core finds no invariant
-/// violation or its trace does not replay.
-pub(super) fn reachable_failure(revision: &Revision) -> Result<Finding, Error> {
-    let checked = search(revision, Replay::Default)?;
+/// A stop when Core stopped or `checkpoint` stops, and a refusal when Core
+/// finds no invariant violation or its trace does not replay.
+pub(super) fn reachable_failure(
+    revision: &Revision,
+    time_limit: Option<Duration>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Finding, Error> {
+    let checked = search_within(revision, Replay::Default, time_limit)?;
+    checkpoint()?;
     let (verdict, trace) = counterexample(&checked.report);
     if verdict == "stopped" {
         let message = checked
@@ -282,7 +294,7 @@ pub(super) mod tests {
     #[test]
     fn finite_induction_gets_a_validated_reachable_failure() -> Checked {
         let revision = kvs("finite", Some(KEEPS_WRITES))?;
-        let found = reachable_failure(&revision)?;
+        let found = reachable_failure(&revision, None, &|| Ok(()))?;
         assert_eq!(found.verdict, "invariant-violation");
         assert_eq!(states(&found.trace), 4);
         assert_eq!(
@@ -293,7 +305,7 @@ pub(super) mod tests {
 
         let revision = kvs("finite-safe", None)?;
         assert_eq!(
-            reachable_failure(&revision),
+            reachable_failure(&revision, None, &|| Ok(())),
             Err(Error::refusal(
                 "no independently replayable reachable invariant failure"
             ))
@@ -305,7 +317,7 @@ pub(super) mod tests {
     #[test]
     fn a_rejected_candidate_gives_the_validators_report() -> Checked {
         let revision = kvs("rejected", Some(KEEPS_WRITES))?;
-        let mut found = reachable_failure(&revision)?;
+        let mut found = reachable_failure(&revision, None, &|| Ok(()))?;
         found.trace["ending"]["name"] = "TypeInvariant".into();
         let report = replay_value(&revision, &found.trace, Replay::Default)
             .err()
