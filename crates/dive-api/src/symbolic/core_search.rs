@@ -10,7 +10,10 @@
 //! `finite_certificate.py` (`reachable_failure`). Those run `dive check` as a
 //! child and read its JSON report; this builds the same request in process.
 
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -98,7 +101,11 @@ fn search_within(
         ..CheckRequest::default()
     };
     let report = check_file(&request).map_err(|error| Error::refusal(error.to_string()))?;
-    if request.cancel.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+    if request
+        .cancel
+        .as_ref()
+        .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    {
         return Err(Error::Stopped(StopReason::Cancelled));
     }
     Ok(CoreReport {
@@ -141,7 +148,10 @@ pub(super) fn core_witness(
     let checked = search_within(
         revision,
         Replay::Tlc,
-        SearchLimits { cancel, ..SearchLimits::default() },
+        SearchLimits {
+            cancel,
+            ..SearchLimits::default()
+        },
     )?;
     let (verdict, trace) = counterexample(&checked.report);
     if matches!(verdict, "stopped" | "resource-limit") {
@@ -289,7 +299,11 @@ pub(super) mod tests {
     #[test]
     fn the_compiled_route_gets_a_witness_at_its_layer_that_replays() -> Checked {
         let revision = kvs("compiled", Some(KEEPS_WRITES))?;
-        let found = core_witness(&revision, &[("invariant-violation", 4), ("deadlock", 0)], None)?;
+        let found = core_witness(
+            &revision,
+            &[("invariant-violation", 4), ("deadlock", 0)],
+            None,
+        )?;
         assert_eq!(found.verdict, "invariant-violation");
         assert_eq!(states(&found.trace), 4);
         assert_eq!(found.trace["ending"]["name"], "TxLifecycle");
@@ -307,7 +321,11 @@ pub(super) mod tests {
         remove(&revision);
 
         let revision = kvs("deadlock", Some(NEVER_OPENS))?;
-        let found = core_witness(&revision, &[("invariant-violation", 0), ("deadlock", 1)], None)?;
+        let found = core_witness(
+            &revision,
+            &[("invariant-violation", 0), ("deadlock", 1)],
+            None,
+        )?;
         assert_eq!(
             (found.verdict.as_str(), states(&found.trace)),
             ("deadlock", 1)

@@ -2230,7 +2230,8 @@ fn reconstruct(
     let mut states = match end.upto {
         None => Vec::new(),
         Some(id) => {
-            let path = log.path_controlled(id, replay.cancel)
+            let path = log
+                .path_controlled(id, replay.cancel)
                 .map_err(|error| Error::internal(format!("predecessor log: {error}")))?
                 .ok_or_else(Error::stop)?;
             let states = replay.replay(&path)?;
@@ -2239,7 +2240,9 @@ fn reconstruct(
                 .last()
                 .is_some_and(|s| replay_values_match(replay.store, &s.values, &end.expect))
             {
-                return Err(Error::internal("trace replay produced a different state than the search"));
+                return Err(Error::internal(
+                    "trace replay produced a different state than the search",
+                ));
             }
             states
         }
@@ -3239,7 +3242,7 @@ mod tests {
         assert_eq!(out.verdict, Verdict::TraceBudget);
         assert_eq!(out.stats.generated, 1);
         assert!(out.trace.is_none());
-        assert!(out.metrics.storage.predecessor_failures.is_empty());
+        assert_eq!(out.metrics.storage.predecessor_failures, [] as [String; 0]);
         assert_eq!(calls.load(Ordering::Relaxed), 2);
         Ok(())
     }

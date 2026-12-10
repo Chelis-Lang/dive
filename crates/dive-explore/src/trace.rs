@@ -231,7 +231,13 @@ impl Replay<'_> {
                 };
                 (row, &prev.values[..])
             });
-            let (got, _) = step(&mut m, self.plan, source, out.len(), Want::Ordinal(at.ordinal))?;
+            let (got, _) = step(
+                &mut m,
+                self.plan,
+                source,
+                out.len(),
+                Want::Ordinal(at.ordinal),
+            )?;
             let Some(got) = got else {
                 return Err(Error::internal(format!(
                     "trace replay did not reach ordinal {} of state {}",
