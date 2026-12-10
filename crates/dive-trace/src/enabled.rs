@@ -18,6 +18,7 @@ const DEADLOCK_PRINT: &str = "Print/PrintT executed during deadlock reconstructi
 pub(crate) const DEADLOCK_LEVEL: &str =
     "TLCGet(\"level\") in a deadlock claim without a proven BFS discovery level";
 
+#[derive(Clone, Copy)]
 enum Query {
     Enabled,
     Deadlock { unknown_level: bool },
