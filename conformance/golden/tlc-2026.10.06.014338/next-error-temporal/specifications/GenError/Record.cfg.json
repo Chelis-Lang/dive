@@ -93,11 +93,11 @@
         "version_line": "openjdk version \"17.0.20.1\" 2026-08-18"
       }
     },
-    "corpus_commit": "sha256:bade8e0243404088691202cb88af0d85a8c4369aa100c4cdafff71f79b529f57",
+    "corpus_commit": "sha256:a987b94f4a7ce7d5eb0c62a2aeed2781f23c825393fd00e8ae5b1404b136d749",
     "command": [
       "$DIVE_CACHE_DIR/jre/0b2b640e3046b64c8ec504de0ab9d91bb5610182bda21fad454681ce54d45a62/jdk-17.0.20.1+1-jre/bin/java",
       "-XX:+UseParallelGC",
-      "-Xmx512m",
+      "-Xmx256m",
       "-Xss8m",
       "-Duser.home=$DIVE_CACHE_DIR/home",
       "-Djava.io.tmpdir=$TMP",
@@ -126,7 +126,7 @@
     "trace_command": [
       "$DIVE_CACHE_DIR/jre/0b2b640e3046b64c8ec504de0ab9d91bb5610182bda21fad454681ce54d45a62/jdk-17.0.20.1+1-jre/bin/java",
       "-XX:+UseParallelGC",
-      "-Xmx512m",
+      "-Xmx256m",
       "-Xss8m",
       "-Duser.home=$DIVE_CACHE_DIR/home",
       "-Djava.io.tmpdir=$TMP",
@@ -155,10 +155,10 @@
       "json",
       "$TMP/trace.json"
     ],
-    "timeout_seconds": 20,
-    "reason": "Pin finite GenError words before admitted temporal analysis for issue 737",
-    "generator": "dive-conformance 0.0.0",
-    "generated_at": "2026-11-02T14:45:29Z",
-    "elapsed_ms": 287
+    "timeout_seconds": 45,
+    "reason": "Add later tableau error control and refresh corpus identity (#1485)",
+    "generator": "dive-conformance 0.2.0",
+    "generated_at": "2026-12-10T18:27:33Z",
+    "elapsed_ms": 354
   }
 }
