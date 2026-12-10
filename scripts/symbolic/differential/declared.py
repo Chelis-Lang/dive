@@ -43,18 +43,20 @@ def render():
         text = path.read_text()
         table = tomllib.loads(text)
         sources = f"../../scripts/symbolic/differential/normalize/{path.name}"
-        lines += ["", f"## [{path.stem}]({sources})", ""]
+        section = []
         for rule in table.get("rule", []):
-            lines.append(f"- `{rule['id']}` (report row). {' '.join(rule['reason'].split())}")
+            section.append(f"- `{rule['id']}` (report row). {' '.join(rule['reason'].split())}")
         for probe in table.get("probe", []):
             description = probe.get("reason")
             if description is None:
                 python = probe["python"].rstrip(".")
                 rust = probe["rust"].rstrip(".")
                 description = f"Python behaviour — {python}. Rust behaviour — {rust}."
-            lines.append(f"- `{probe['id']}` (probe). {' '.join(description.split())}")
+            section.append(f"- `{probe['id']}` (probe). {' '.join(description.split())}")
         for name, description in notes(text):
-            lines.append(f"- `{name}`. {description}")
+            section.append(f"- `{name}`. {description}")
+        if section:
+            lines += ["", f"## [{path.stem}]({sources})", "", *section]
     return "\n".join(lines) + "\n"
 
 
