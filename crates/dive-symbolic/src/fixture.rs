@@ -137,16 +137,16 @@ fn permutations(size: usize) -> Vec<Vec<usize>> {
     }
 }
 
-/// The equations each permutation of the roles fixes: one conjunction of
-/// bit equalities per permutation of the role indices, the identity's true.
+/// The equations each group element fixes. Under index symmetry, one
+/// conjunction of bit equalities per permutation of the role indices, the
+/// identity's true; under value-permutation symmetry, one equation per
+/// renamed coordinate of each element, the identity's none.
 fn count_equations(cx: &mut Cx<'_>) -> Result<Vec<Vec<Bdd>>, Error> {
     if !cx.model.symmetry {
         return Ok(vec![Vec::new()]);
     }
-    if cx.dialect.kind() == "permuted" {
-        return Err(Error::not_ported(
-            "replay fixture of a value-permutation model",
-        ));
+    if let Some(equations) = crate::symmetry::permuted::count_equations(cx)? {
+        return Ok(equations);
     }
     let roles = cx.model.roles.clone();
     let mut equations = Vec::new();
