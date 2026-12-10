@@ -45,8 +45,8 @@ use crate::pyjson::{self, Json, Style};
 use crate::pyrepr::Key;
 use crate::report::{Count, Ending, Row};
 use crate::schedule;
-use crate::search;
 use crate::seal;
+use crate::search;
 use crate::witness::Trace;
 
 /// The area [`Error::NotPorted`] once named for this module.
@@ -258,7 +258,11 @@ fn json(value: &serde_json::Value) -> Json {
 /// # Errors
 ///
 /// [`input_digest`]'s error.
-pub fn binding(input: &SymbolicInput, query: &Query<'_>, sources: &[String]) -> Result<Json, Error> {
+pub fn binding(
+    input: &SymbolicInput,
+    query: &Query<'_>,
+    sources: &[String],
+) -> Result<Json, Error> {
     let bounds: Vec<Json> = query
         .sorted_bounds()
         .into_iter()
@@ -335,7 +339,9 @@ pub fn bound_by(expect: &Json, binding: &Json) -> bool {
     };
     stored.get("format").and_then(Json::as_str) == Some(formats::PATH_RECEIPT_V1)
         && members.len() == V1_BINDING.len()
-        && V1_BINDING.iter().all(|key| members.contains_key(&(*key).to_owned()))
+        && V1_BINDING
+            .iter()
+            .all(|key| members.contains_key(&(*key).to_owned()))
         && SHARED_BINDING
             .iter()
             .all(|key| match (stored.get(key), binding.get(key)) {
@@ -632,11 +638,18 @@ pub fn check(
         table_order: Some(TableOrder::Inner),
         state_bit_limit: SEARCH_BIT_LIMIT,
     };
-    let bound = bind::source_model(manager, &request, Box::new(PathDialect), &plan, limits, probe)
-        .and_then(|mut model: Bound| {
-            bind::bound(manager, &mut model, limits, probe)?;
-            Ok(model)
-        });
+    let bound = bind::source_model(
+        manager,
+        &request,
+        Box::new(PathDialect),
+        &plan,
+        limits,
+        probe,
+    )
+    .and_then(|mut model: Bound| {
+        bind::bound(manager, &mut model, limits, probe)?;
+        Ok(model)
+    });
     let mut bound = match bound {
         Ok(bound) => bound,
         Err(error) => {
@@ -723,9 +736,17 @@ mod tests {
             ("false", "0.0", true),
             ("1", "1.5", false),
             ("NaN", "NaN", false),
-            ("123456789012345678901234567890", "123456789012345678901234567890", true),
+            (
+                "123456789012345678901234567890",
+                "123456789012345678901234567890",
+                true,
+            ),
             ("9007199254740993", "9007199254740992.0", false),
-            ("{\"a\": 1, \"b\": [2]}", "{\"b\": [2.0], \"a\": true}", true),
+            (
+                "{\"a\": 1, \"b\": [2]}",
+                "{\"b\": [2.0], \"a\": true}",
+                true,
+            ),
             ("{\"a\": 1}", "{\"a\": 1, \"b\": 2}", false),
             ("[1, 2]", "[1]", false),
             ("null", "0", false),

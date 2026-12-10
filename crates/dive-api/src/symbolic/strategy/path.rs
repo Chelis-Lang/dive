@@ -268,10 +268,8 @@ Admitted == x # 3
 
     impl Folder {
         fn new(name: &str) -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "dive-symbolic-path-{name}-{}",
-                std::process::id()
-            ));
+            let path = std::env::temp_dir()
+                .join(format!("dive-symbolic-path-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&path);
             std::fs::create_dir_all(&path).expect("a test directory");
             Self(path)
@@ -300,8 +298,8 @@ Admitted == x # 3
             request.type_invariant = Some("TypeOK".to_owned());
             request.trace = trace;
             let mut printed = Vec::new();
-            let outcome = check(&request, &mut |row| printed.push(row.clone()))
-                .expect("a valid request");
+            let outcome =
+                check(&request, &mut |row| printed.push(row.clone())).expect("a valid request");
             let Outcome::Done(status) = outcome else {
                 panic!("no row: {outcome:?}");
             };
@@ -357,11 +355,8 @@ Admitted == x # 3
         assert!(row.get("format").is_none() && row.get("seconds").is_none());
 
         let receipt = folder.file("path-receipt.json");
-        let (status, row) = folder.run(
-            Some(2),
-            PathReceipt::new(Some(receipt.clone()), None),
-            None,
-        );
+        let (status, row) =
+            folder.run(Some(2), PathReceipt::new(Some(receipt.clone()), None), None);
         assert_eq!(status, Status::Success, "{row:?}");
         assert_eq!(text(&row, "verdict"), "induction-inconclusive");
         let induction = row.get("induction").expect("an induction step");
@@ -404,7 +399,10 @@ Admitted == x # 3
         let broken = folder.file("broken.json");
         std::fs::write(&broken, "{").expect("a broken receipt");
         let (_, row) = folder.run(Some(2), verify(&broken), None);
-        assert!(reason(&row).starts_with("unreadable path receipt: "), "{row:?}");
+        assert!(
+            reason(&row).starts_with("unreadable path receipt: "),
+            "{row:?}"
+        );
     }
 
     #[test]
@@ -426,11 +424,7 @@ Admitted == x # 3
         assert!(std::fs::read_to_string(&trace).is_ok_and(|text| text.contains("dive-trace")));
         // A counterexample is never a receipt.
         let receipt = folder.file("receipt.json");
-        let (_, row) = folder.run(
-            None,
-            PathReceipt::new(Some(receipt.clone()), None),
-            None,
-        );
+        let (_, row) = folder.run(None, PathReceipt::new(Some(receipt.clone()), None), None);
         assert_eq!(text(&row, "verdict"), "invariant-violation");
         assert!(!receipt.exists());
     }
@@ -475,7 +469,8 @@ Admitted == x # 3
             assert_eq!(status, Status::Unsupported);
             assert_eq!(reason(&row), refusal);
         }
-        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/symbolic/fixtures");
+        let fixtures =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/symbolic/fixtures");
         let request = CheckRequest::new(
             fixtures.join("ReplayTiny.tla"),
             fixtures.join("ReplayTiny.cfg"),
