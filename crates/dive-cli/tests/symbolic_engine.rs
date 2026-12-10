@@ -106,8 +106,7 @@ fn auto_with_core_options_runs_the_users_core_check() -> Checked {
 fn symbolic_answers_in_process() -> Checked {
     let folder = kvs("rust", None)?;
 
-    let (status, stdout, stderr) =
-        dive(&folder.0, &["--strategy", "symbolic", "MCKVS.tla"])?;
+    let (status, stdout, stderr) = dive(&folder.0, &["--strategy", "symbolic", "MCKVS.tla"])?;
     assert_eq!(status, 0, "{stderr}");
     assert!(
         stdout.starts_with(
