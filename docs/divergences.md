@@ -14,7 +14,7 @@ Ids are never reused. D-032 to D-035 were never assigned: the ADR 0162 design dr
 
 | Name (dive option) | TLC behaviour (the handcuff) | dive default | dive option | Kind | Status | Evidence / tests |
 |---|---|---|---|---|---|---|
-| Inductive-safety proofs (`--prove-inductive`, `--verify-predicate`, `--property-proof`, `--strategy finite-induction`, `--strategy symbolic-path --k-induction`; D-049) | No proof verdict: safety is established only by exhausting the reachable states, and the report carries their counts | Core BFS; no proof verdict | The symbolic strategies report `proof: "inductive-safety"` (path rows: `verdict: "inductive-safety"`, `model_proved: true`), exit 0 and no state counts, after discharging initial inclusion, preservation by every action and implication of the configured safety obligations; an undischarged obligation is `inconclusive`, exit 2, never a violation; `DIVE_COMPAT=tlc` does not change it and finite induction refuses that profile | changing (opt-in) | implemented in the in-process symbolic strategies | Symbolic regression suite: the predicate cases of `check_source.py`, `check_property_proof.py`, `test_finite_certificate.py`, `test_bounded_path.py`; frozen probe digests in `crates/dive-symbolic/tests/fixtures/probes/` |
+| Inductive-safety proofs (`--prove-inductive`, `--verify-predicate`, `--property-proof`, `--strategy finite-induction`, `--strategy symbolic-path --k-induction`; D-049) | No proof verdict: safety is established only by exhausting the reachable states, and the report carries their counts | Core BFS; no proof verdict | The symbolic strategies report `proof: "inductive-safety"` (path rows: `verdict: "inductive-safety"`, `model_proved: true`), exit 0 and no state counts, after proving initial inclusion, preservation and the requested safety obligations; an undischarged obligation is `inconclusive`, exit 2, never a violation; `DIVE_COMPAT=tlc` does not change it and finite induction refuses that profile | changing (opt-in) | implemented in the in-process symbolic strategies | Symbolic regression suite: the predicate cases of `check_source.py`, `check_property_proof.py`, `test_finite_certificate.py`, `test_bounded_path.py`; frozen probe digests in `crates/dive-symbolic/tests/fixtures/probes/` |
 | Temporal formulas TLC refuses at start-up (D-048) | TLC stops before computing a state on a temporal-level `<=>` (2213) and on an action in a temporal formula outside `[]<>A` and `<>[]A` (2214), such as `<><<A>>_v` | Check the formula with its TLA+ meaning | `--compat=tlc` reports TLC's error, code and exit 255 | changing | default on Core | `temporal-startup-shapes` corpus; `crates/dive-api/tests/temporal_startup_shapes.rs` |
 | Finite predecessor function equation (D-046) | TLC reports an unbounded CHOOSE on the published LuPastry+ routing table | Construct the unique solution over the finite integer domain in predecessor order | The TLC comparison profile reports the named unbounded CHOOSE refusal | changing | default on Core | ADR 0165 and `crates/dive-api/tests/core_prefix_function.rs` |
 | Finite symbolic, compiled and occupancy safety (explicit or automatic opt-in, D-030) | Explicit state counts at termination | Core BFS | A completed symbolic search reports exact counts. Refutations report a validated witness at the shortest depth at which any violation exists; because a whole layer is checked before it is expanded, this can be another state, another invariant, or a deadlock instead of TLC's invariant, possibly at a smaller depth (`Order.tla`, #1501). Proofs are D-049. | changing evidence | opt-in | `scripts/symbolic/check_source.py` compares TLC goldens and concrete Core results; `Order.tla` (#1501) is graded as an expected divergence at X4b/X5 |
@@ -1403,14 +1403,14 @@ The symbolic strategies add one. `--prove-inductive` tries the conjunction of
 the configured invariants, `--verify-predicate` a supplied predicate,
 `--property-proof NAME` the named invariant or a closed predicate it computes,
 `--strategy finite-induction` a certificate, and
-`--strategy symbolic-path --k-induction K` a K-step induction. Each discharges
-three obligations on the bound finite model: every initial state satisfies the
-candidate, every action witness from a state satisfying it (and the state
-constraint) leads to a state satisfying it, and the candidate implies every
-configured invariant and, where requested, deadlock freedom. When all hold,
-the row reports `proof: "inductive-safety"` (a path row: `verdict:
-"inductive-safety"` and `model_proved: true`), exit 0, and no `distinct`,
-`generated` or `depth`. The claim covers the configured constants only.
+`--strategy symbolic-path --k-induction K` a K-step induction. In a one-step
+proof, the candidate includes every initial state, is preserved by each
+admitted action and implies the requested safety obligations. A named
+property proof covers the selected invariant. A path proof checks both its
+bounded base and the K-step induction obligation. The resulting row reports
+`proof: "inductive-safety"` (a path row reports `verdict: "inductive-safety"`
+and `model_proved: true`), exit 0, and no `distinct`, `generated` or `depth`.
+The claim covers the configured constants only.
 
 An undischarged obligation is `proof: "inconclusive"` with
 `failed_obligation`, exit 2: the state that breaks it may be unreachable, so
@@ -1420,8 +1420,7 @@ predicates and signed obligations are rechecked or authenticated under the
 local proof key before they count; an unauthenticated artifact is checked in
 full.
 
-The verdict exists only behind an explicit `--strategy` (or `auto`'s choice of
-a finite strategy); `dive check` without one never reports it. `DIVE_COMPAT=tlc`
+An explicit proof request selects this verdict. `DIVE_COMPAT=tlc`
 does not change it, because TLC has no counterpart; finite induction refuses
 that profile and runs in the default profile only.
 See [the user explanation](tlc-differences.md#d-049-inductive-safety-proofs)
