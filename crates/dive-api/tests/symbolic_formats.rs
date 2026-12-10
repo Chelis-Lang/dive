@@ -67,3 +67,96 @@ fn capabilities_list_what_the_python_installation_listed() {
         .collect();
     assert_eq!(symbolic::capabilities(), marked.as_slice());
 }
+
+/// A scratch copy of the preview's `Families` model and its closure file.
+fn families(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!(
+        "dive-symbolic-formats-{name}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).expect("a scratch folder");
+    let models = fixtures().join("python-preview/models");
+    for file in ["Families.tla", "Families.cfg"] {
+        std::fs::copy(models.join(file), folder.join(file)).expect("a model");
+    }
+    std::fs::copy(
+        fixtures().join("python-preview/closure.json"),
+        folder.join("closure.json"),
+    )
+    .expect("the closure file");
+    folder
+}
+
+fn property_proof(folder: &Path) -> symbolic::CheckRequest {
+    let mut request = symbolic::CheckRequest::new(
+        folder.join("Families.tla"),
+        folder.join("Families.cfg"),
+        symbolic::Strategy::Symbolic,
+    );
+    request.mode = symbolic::Mode::PropertyProof {
+        property: "Diagonal".to_owned(),
+    };
+    request.type_invariant = Some("TypeOK".to_owned());
+    request.proof_key = symbolic::ProofKey::None;
+    request
+}
+
+fn rows(request: &symbolic::CheckRequest) -> (symbolic::Outcome, Vec<serde_json::Value>) {
+    let mut printed = Vec::new();
+    let outcome = symbolic::check(request, &mut |row| {
+        printed.push(serde_json::from_str(&row.dumps().expect("a row")).expect("JSON"));
+    })
+    .expect("a valid request");
+    (outcome, printed)
+}
+
+/// The stable fields of a row, as `make_python_preview.py` keeps them.
+fn stable(row: &serde_json::Value) -> serde_json::Value {
+    let mut fields = row.as_object().expect("an object").clone();
+    fields.retain(|key, _| key != "module" && key != "config" && !key.ends_with("seconds"));
+    serde_json::Value::Object(fields)
+}
+
+#[test]
+fn a_preview_closure_predicate_verifies_and_is_written_as_python_wrote_it() {
+    let folder = families("closure");
+    let entry = &manifest()["artifacts"]["closure"];
+
+    // The preview's file, receipt and all, proves the property again; its
+    // receipt binds Python's implementation, so nothing is reused.
+    let mut verifying = property_proof(&folder);
+    verifying.verify_predicate = Some(folder.join("closure.json"));
+    let (outcome, printed) = rows(&verifying);
+    assert_eq!(outcome, symbolic::Outcome::Done(symbolic::Status::Success));
+    let [row] = printed.as_slice() else {
+        panic!("one row: {printed:?}")
+    };
+    assert_eq!(row["format"], entry["row"]["format"]);
+    assert_eq!(row["proof"], "inductive-safety");
+    assert_eq!(row["closure_sweeps"], 0);
+    assert_eq!(row["reused_obligations"], 0);
+    assert_eq!(
+        row["transition_obligations"],
+        entry["row"]["transition_obligations"]
+    );
+
+    // A fresh proof prints the preview's row and writes its node list; with
+    // no key the file has no receipt.
+    let mut writing = property_proof(&folder);
+    writing.write_predicate = Some(folder.join("written.json"));
+    let (outcome, printed) = rows(&writing);
+    assert_eq!(outcome, symbolic::Outcome::Done(symbolic::Status::Success));
+    let [row] = printed.as_slice() else {
+        panic!("one row: {printed:?}")
+    };
+    assert_eq!(stable(row), entry["row"]);
+    let read = |name: &str| -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(folder.join(name)).expect("a file")).expect("JSON")
+    };
+    let (written, preview) = (read("written.json"), read("closure.json"));
+    assert_eq!(written["nodes"], preview["nodes"]);
+    assert_eq!(written["root"], preview["root"]);
+    assert!(written.get("closure_receipt").is_none());
+    let _ = std::fs::remove_dir_all(&folder);
+}

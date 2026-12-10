@@ -97,7 +97,8 @@ EXTENDS Naturals
 VARIABLES x, y
 TypeOK == x \in {0,1,2,3} /\ y \in BOOLEAN
 Init == x = 0 /\ y = FALSE
-Next == \/ /\ x < 2 /\ x' = x + 1 /\ UNCHANGED y
+Next == \/ /\ x = 0 /\ x' = 1 /\ UNCHANGED y
+        \/ /\ x = 1 /\ x' = 2 /\ UNCHANGED y
         \/ /\ y' = ~y /\ UNCHANGED x
 Safe == x # 3
 ====

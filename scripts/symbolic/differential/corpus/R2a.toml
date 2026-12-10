@@ -135,7 +135,8 @@ EXTENDS Naturals
 VARIABLES x, y
 TypeOK == x \in {0,1,2,3} /\ y \in BOOLEAN
 Init == x = 0 /\ y = FALSE
-Walk == \/ /\ x < 2 /\ x' = x + 1 /\ UNCHANGED y
+Walk == \/ /\ x = 0 /\ x' = 1 /\ UNCHANGED y
+        \/ /\ x = 1 /\ x' = 2 /\ UNCHANGED y
         \/ /\ y' = ~y /\ UNCHANGED x
 Reset == Walk \/ (x = 2 /\ y /\ x' = 0 /\ UNCHANGED y)
 Safe == x # 3
