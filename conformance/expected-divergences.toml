@@ -683,7 +683,7 @@ fields = [
 ]
 exit_code_pair = { expected = 12, actual = 0 }
 justification = "With seed 0 and fingerprint polynomial 0, TLC redraws the binding and violates Inv. Core reuses the draw within the conjunct, so Inv holds."
-link = "docs/tlc-differences.md#d-050-reuse-of-a-let-bound-random-draw"
+link = "docs/divergences.md#d-050-reuse-of-a-let-bound-random-draw"
 
 [[divergence]]
 id = "d050-let-draw-tlc"
