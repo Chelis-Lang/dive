@@ -6,9 +6,7 @@
 
 use dive_symbolic::{Error, Row, SymbolicInput};
 
-use super::request::{
-    CheckOptions, CheckRequest, Mode, Outcome, Status, Strategy, UsageError,
-};
+use super::request::{CheckOptions, CheckRequest, Mode, Outcome, Status, Strategy, UsageError};
 use super::{budget, files, strategy};
 
 /// The area the in-memory check is refused under until it is ported.

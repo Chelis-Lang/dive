@@ -29,8 +29,8 @@ pub(in crate::symbolic) fn run(
         .ok_or_else(|| Error::Bug("an auto check without a revision".to_owned()))?;
     let watch = budget::limits(&request.budget)?;
     let started = Instant::now();
-    let checked = on_engine_stack(|| check(request, revision, workers, &watch))
-        .and_then(|checked| checked);
+    let checked =
+        on_engine_stack(|| check(request, revision, workers, &watch)).and_then(|checked| checked);
     watch.limits().check().map_err(|stop| watch.reason(stop))?;
     let (strategy, mut row, status) = match checked.map_err(|error| watch.reason(error))? {
         Checked::Core(reason) => return Ok(Outcome::UseCore { reason }),
@@ -88,13 +88,14 @@ fn check(
                 program,
             } = *model;
             let ir = Arc::clone(&bound.model.doc.ir);
+            let mut probe = Silent;
             let mut cx = Cx::new(
                 &ir,
                 &mut manager,
                 &mut bound.model,
                 &*bound.dialect,
                 limits,
-                &mut Silent,
+                &mut probe,
             );
             if let Some(program) = program {
                 let (row, status) =

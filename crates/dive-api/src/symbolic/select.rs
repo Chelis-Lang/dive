@@ -1,6 +1,5 @@
 //! The selection `auto` makes, as a question of its own.
 
-
 use dive_symbolic::SymbolicInput;
 use dive_symbolic::limits::on_engine_stack;
 pub use dive_symbolic::select::Selection;

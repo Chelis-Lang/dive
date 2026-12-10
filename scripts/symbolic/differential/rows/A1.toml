@@ -1,0 +1,23 @@
+[[row]]
+id = "auto-cells-compiled"
+entry = "auto-cells"
+argv = ["Cells.tla", "Cells.cfg", "--auto-core-args", '["Cells.tla","--config","Cells.cfg","--output","json","--seed","0"]', "--workers", "2", "--max-memory", "4096"]
+exit = 0
+
+[[row]]
+id = "auto-cells-symbolic"
+entry = "auto-cells"
+argv = ["Cells.tla", "Single.cfg", "--auto-core-args", '["Cells.tla","--config","Single.cfg","--output","json","--seed","0"]', "--workers", "2", "--max-memory", "4096"]
+exit = 0
+
+[[row]]
+id = "auto-cells-core"
+entry = "auto-cells"
+argv = ["Cells.tla", "Temporal.cfg", "--auto-core-args", '["Cells.tla","--config","Temporal.cfg","--output","json","--seed","0"]', "--workers", "2", "--max-memory", "4096"]
+exit = 13
+
+[[row]]
+id = "auto-crew-occupancy"
+entry = "crew"
+argv = ["Crew.tla", "Crew.cfg", "--auto-core-args", '["Crew.tla","--config","Crew.cfg","--output","json","--seed","0"]', "--max-memory", "4096"]
+exit = 0

@@ -194,18 +194,23 @@ fn packed(
     if !bound.dialect.as_any().is::<Base>()
         || !(22..=32).contains(&width)
         || max_memory.is_some_and(|bytes| (1_u64 << width) > bytes.saturating_mul(2))
-        || !bound.model.effects.keys().any(|(_, effect)| effect.len() > 1)
+        || !bound
+            .model
+            .effects
+            .keys()
+            .any(|(_, effect)| effect.len() > 1)
     {
         return Ok(None);
     }
     let ir = Arc::clone(&bound.model.doc.ir);
+    let mut probe = Silent;
     let mut cx = Cx::new(
         &ir,
         manager,
         &mut bound.model,
         &*bound.dialect,
         limits,
-        &mut Silent,
+        &mut probe,
     );
     match lower::lower(&mut cx) {
         Ok(program) => Ok(Some(program)),
