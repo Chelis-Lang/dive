@@ -140,6 +140,8 @@ fn watched(
 struct Gate {
     lock: Mutex<()>,
     reported: Arc<AtomicBool>,
+    #[cfg(test)]
+    core_observer: Option<Arc<dyn dive_core::debug::Observer>>,
 }
 
 impl Gate {
@@ -502,8 +504,12 @@ impl<'a> Job<'a> {
     fn reachable_failure(&self) -> Result<Status, Error> {
         let found = core_search::reachable_failure(
             self.revision,
-            self.control.remaining(),
-            Some(Arc::clone(&self.control.gate.reported)),
+            core_search::SearchLimits {
+                time: self.control.remaining(),
+                cancel: Some(Arc::clone(&self.control.gate.reported)),
+                #[cfg(test)]
+                observer: self.control.gate.core_observer.clone(),
+            },
             &|| self.checkpoint(),
         );
         self.checkpoint()?;
@@ -727,9 +733,9 @@ fn python_path(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::AtomicBool;
-    use std::sync::{Arc, PoisonError};
-    use std::time::Duration;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, OnceLock, PoisonError};
+    use std::time::{Duration, Instant};
 
     use serde_json::Value;
 
@@ -1145,6 +1151,84 @@ mod tests {
         Ok(())
     }
 
+    #[derive(Debug)]
+    struct CancelOnCoreNext {
+        flag: Arc<AtomicBool>,
+        observed_at: Arc<OnceLock<Instant>>,
+    }
+
+    impl dive_core::debug::Observer for CancelOnCoreNext {
+        fn prepared(&self, _: &dive_core::debug::SourceMap) -> Result<(), dive_core::Error> {
+            Ok(())
+        }
+
+        fn enter(
+            &self,
+            _: dive_core::debug::Instruction,
+            _: &dive_core::plan::Code,
+            machine: &dive_core::Machine,
+        ) -> Result<(), dive_core::Error> {
+            if machine.s0.first().and_then(|value| value.as_int()) == Some(1)
+                && self.observed_at.set(Instant::now()).is_ok()
+            {
+                self.flag.store(true, Ordering::Relaxed);
+            }
+            Ok(())
+        }
+
+        fn returned(
+            &self,
+            _: dive_core::debug::Instruction,
+            _: &dive_core::plan::Code,
+            _: &dive_core::Machine,
+            _: dive_core::debug::Returned<'_>,
+        ) -> Result<(), dive_core::Error> {
+            Ok(())
+        }
+
+        fn leave(&self) {}
+    }
+
+    #[test]
+    fn cancellation_during_core_retires_the_finite_induction_worker() -> Checked {
+        let module = "---- MODULE Bounded ----\nEXTENDS Naturals\nVARIABLE x\n\
+            Init == x = 0\nNext == x' = x + 1\nInDomain == x < 90000\nSmall == x < 89999\n====\n";
+        let folder = Folder::new("core-cancel", module, &format!("{BASE}INVARIANT Small\n"))?;
+        let flag = Arc::new(AtomicBool::new(false));
+        let observed_at = Arc::new(OnceLock::new());
+        let gate = Arc::new(Gate {
+            core_observer: Some(Arc::new(CancelOnCoreNext {
+                flag: Arc::clone(&flag),
+                observed_at: Arc::clone(&observed_at),
+            })),
+            ..Gate::default()
+        });
+        let mut request = folder.request();
+        request.trace = Some(folder.path("trace.json"));
+        request.budget.cancel = Some(flag);
+        request.budget.time_limit = Some(Duration::from_secs(30));
+        let mut rows = Vec::new();
+        let outcome = super::watched(&request, &mut |row| rows.push(row.clone()), &gate);
+        let returned = Instant::now();
+
+        let observed = observed_at.get().ok_or("the worker did not enter Core's Next")?;
+        assert_eq!(
+            outcome,
+            Err(dive_symbolic::Error::Stopped(dive_symbolic::StopReason::Cancelled))
+        );
+        assert!(rows.is_empty(), "{rows:?}");
+        while Arc::strong_count(&gate) > 1 {
+            assert!(
+                returned.elapsed() < Duration::from_millis(50),
+                "the check's thread outlived the stop"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        println!("finite-induction worker exited in {:?} after Core cancellation", observed.elapsed());
+        assert!(!folder.path("trace.json").exists());
+        Ok(())
+    }
+
     #[test]
     fn the_replay_after_core_waits_for_the_checkpoint() -> Checked {
         let folder = Folder::new("replay", BOUNDED, &format!("{BASE}INVARIANT Small\n"))?;
@@ -1155,7 +1239,7 @@ mod tests {
             ))
         };
         assert_eq!(
-            super::core_search::reachable_failure(&revision, None, None, &stopped),
+            super::core_search::reachable_failure(&revision, super::core_search::SearchLimits::default(), &stopped),
             Err(dive_symbolic::Error::Stopped(
                 dive_symbolic::StopReason::Cancelled
             ))
