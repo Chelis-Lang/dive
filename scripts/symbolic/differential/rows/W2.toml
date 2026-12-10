@@ -30,8 +30,8 @@ argv = ["Whole.tla", "reduced.cfg", "--recheck", "Scalar.tla", "reduced.cfg",
 exit = 0
 
 [[row]]
-id = "whole-strengthened"
-entry = "whole-strengthened"
+id = "whole-strengthened-reuse"
+entry = "whole-strengthened-reuse"
 argv = ["Whole.tla", "reduced.cfg", "--recheck", "Whole.tla", "fails.cfg"]
 exit = 0
 

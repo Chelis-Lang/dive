@@ -120,7 +120,7 @@ INVARIANT TypeInvariant
 # The alphabet admits x = 1 but only x = 0 is reached: the added Bad holds
 # on the closure.
 [[entry]]
-id = "whole-strengthened"
+id = "whole-strengthened-reuse"
 kind = "whole"
 revisions = [["Whole.tla", "reduced.cfg"], ["Whole.tla", "fails.cfg"]]
 [entry.files."Whole.tla"]

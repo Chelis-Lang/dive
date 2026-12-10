@@ -9,7 +9,7 @@ entries = [
     "whole-reuse",
     "whole-changed",
     "whole-encodings",
-    "whole-strengthened",
+    "whole-strengthened-reuse",
     "whole-strengthened-moved",
     "whole-ambiguous-recheck",
     "whole-control",
