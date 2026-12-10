@@ -520,7 +520,7 @@ fn bound_checks_refuse_an_unvalidated_finding_and_respect_pre_cancel() -> Checke
         "Flag.tla",
         "---- MODULE Flag ----\nVARIABLE on\nTypeInvariant == on \\in BOOLEAN\n\
          Init == on = FALSE\nNext == on' = ~on\nSafe == ~on\n====\n",
-        &Default::default(),
+        &dive_api::dive_sema::Options::default(),
     );
     let input = symbolic::export(
         &analysis,
