@@ -88,7 +88,10 @@ packs them with the license files and a SHA-256 checksum file.
 archive outside the checkout and, with an empty `PATH` and environment, runs
 `dive --version`, checks a small model, validates the counterexample of a
 violated invariant with `dive validate-trace` and runs the same violation
-through `tlc`. A target is not uploaded unless its smoke passes.
+through `tlc`. It also runs all six finite strategies, including a proof, a
+bounded-path query and a validated counterexample. The same finite smoke runs
+on a clean Cargo install of the candidate from source. A target is uploaded
+after its smoke passes.
 
 The macOS archive is arm64 only, built for macOS 11.0 and later
 (`MACOSX_DEPLOYMENT_TARGET` in the workflow). Its binaries carry an ad-hoc
@@ -243,7 +246,9 @@ cargo install dive-cli --version X.Y.Z --locked
 hex digits of the tagged commit (from the `.cargo_vcs_info.json` Cargo writes
 into the package). A build from a Git checkout prints `git describe` output
 instead. Then check a small specification with `dive check` and `tlc`, and
-build a scratch crate that depends on `dive-api = "=X.Y.Z"`.
+build a scratch crate that depends on `dive-api = "=X.Y.Z"`. From the release
+source checkout, run `scripts/symbolic/test-installed.sh "$CARGO_HOME/bin/dive"`
+to check the registry-installed executable with an empty environment and PATH.
 
 A broken published version cannot be replaced: yank it
 (`cargo yank --version X.Y.Z <crate>`) and release a new version of every

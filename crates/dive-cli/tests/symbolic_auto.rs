@@ -22,7 +22,7 @@ impl Model {
         command
             .current_dir(&self.0)
             .env_clear()
-            .env("DIVE_SYMBOLIC_ENGINE", "rust")
+            .env("PATH", "/nonexistent")
             .arg("check")
             .arg("Auto.tla");
         command

@@ -77,28 +77,32 @@ fn version_is_pinned_and_needs_no_runtime_git() -> Result<(), Box<dyn std::error
     Ok(())
 }
 
-/// The source-checkout symbolic worker's strategies and flags are not part of
-/// the installed 0.2 surface; the Core `bounded-path` strategy is, and tuning
-/// options are labeled experimental.
+/// The installed check help lists the finite strategies and labels tuning
+/// options as experimental.
 #[test]
-fn worker_strategies_are_absent_from_help() -> Result<(), Box<dyn std::error::Error>> {
-    let mut help = String::from_utf8(dive(&["--help"])?.stdout)?;
-    help.push_str(&String::from_utf8(dive(&["check", "--help"])?.stdout)?);
-    for hidden in [
+fn finite_strategies_are_listed_in_check_help() -> Result<(), Box<dyn std::error::Error>> {
+    let help = String::from_utf8(dive(&["check", "--help"])?.stdout)?;
+    for item in [
         "--strategy auto",
         "--strategy symbolic",
-        "symbolic-path",
+        "--strategy symbolic-path",
         "--strategy finite-induction",
         "--strategy occupancy",
         "--strategy compiled",
+        "--type-invariant",
+        "--trace",
+        "--max-orbits",
         "--k-induction",
         "--recheck",
         "--refine-domains",
-        "receipt",
+        "--write-path-receipt",
+        "--verify-path-receipt",
+        "--write-predicate",
+        "--verify-predicate",
         "--property-proof",
         "--prove-inductive",
     ] {
-        assert!(!help.contains(hidden), "help still shows {hidden}");
+        assert!(help.contains(item), "help does not show {item}");
     }
     assert!(help.contains("--strategy bounded-path --path-bound K"));
     let (_, experimental) = help
