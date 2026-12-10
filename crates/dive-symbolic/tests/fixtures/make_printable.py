@@ -61,6 +61,7 @@ def main():
         return
     if sys.argv[1:]:
         sys.exit(__doc__)
+    TARGET.parent.mkdir(exist_ok=True)
     TARGET.write_text(text)
 
 
