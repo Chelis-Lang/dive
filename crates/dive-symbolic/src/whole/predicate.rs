@@ -22,9 +22,6 @@ use crate::predicate;
 use crate::pyjson::{self, Json};
 use crate::seal;
 
-/// The area this module covers.
-pub const AREA: &str = "whole-values predicates";
-
 /// The most nodes a whole-values predicate may have.
 pub const MAX_NODES: usize = 750_000;
 

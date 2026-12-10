@@ -519,7 +519,6 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::{Flow, Mode, Options, Session};
-    use crate::error::Error;
     use crate::limits::Limits;
     use crate::report::Status;
 
@@ -554,9 +553,5 @@ mod tests {
         let options = Options::default();
         assert_eq!(options.mode, Mode::Search);
         assert!(!options.write_predicate && options.verify_predicate.is_none());
-        assert_eq!(
-            Error::not_ported(crate::bdd::AREA).status(),
-            Status::Unsupported
-        );
     }
 }

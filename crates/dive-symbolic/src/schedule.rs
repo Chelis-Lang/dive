@@ -13,9 +13,6 @@ use crate::error::Error;
 use crate::model::Cx;
 use crate::search;
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "image scheduling";
-
 /// The union of every action's image of `sources`, taken one action at a
 /// time in action order.
 ///

@@ -25,9 +25,6 @@ use crate::report::{Count, Ending, Row};
 use crate::schedule;
 use crate::witness::Trace;
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "layered search";
-
 /// Which set a layer expanded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Source {

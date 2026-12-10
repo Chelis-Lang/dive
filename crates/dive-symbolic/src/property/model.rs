@@ -76,9 +76,6 @@ use crate::witness::{self, StateValues, Trace};
 use super::counters::{self, Counters, StepRecipe};
 use super::infer;
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "property proof";
-
 /// The layout operator a property proof reads when the caller names none.
 pub const DEFAULT_LAYOUT: &str = "TypeInvariant";
 

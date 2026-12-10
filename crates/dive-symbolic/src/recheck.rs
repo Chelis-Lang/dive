@@ -49,9 +49,6 @@ use crate::schedule;
 use crate::search;
 use crate::witness::Trace;
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "multi-revision recheck";
-
 /// Whether the model has the encoding and admitted states of `other`.
 /// Base body of the
 /// [`same_encoding_and_admission`](crate::dialect::Dialect::same_encoding_and_admission)

@@ -20,9 +20,6 @@ use crate::bdd::{Bdd, Bit};
 use crate::error::{Error, require};
 use crate::model::{Bits, Cx};
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "index symmetry";
-
 /// A witness as a multiset element: its guard and its change in bit order.
 type Witness = (Bdd, Vec<(Bit, Bdd)>);
 

@@ -24,9 +24,6 @@ use crate::bdd::Bdd;
 use crate::error::{Error, require};
 use crate::ordered::OrderedMap;
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "whole-values model";
-
 /// The values an expression takes, each with the states that give it.
 pub type Choices = OrderedMap<WValue, Bdd>;
 

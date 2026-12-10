@@ -26,9 +26,6 @@ use crate::ordered::OrderedMap;
 use crate::pyrepr::Key;
 use crate::value::{Members, Value};
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "assignment encoding";
-
 /// The most `Init` witnesses [`build_initial`] expands.
 pub const INIT_LIMIT: usize = 100_000;
 

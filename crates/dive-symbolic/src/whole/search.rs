@@ -39,9 +39,6 @@ use crate::pyjson::Json;
 use crate::report::{Count, Ending, Row};
 use crate::witness::{MISSING_PREDECESSOR, StateValues, Trace};
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "whole-values model";
-
 /// The most state bits a whole-values layout may have.
 pub const MAX_BITS: usize = 512;
 

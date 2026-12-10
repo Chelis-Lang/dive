@@ -46,9 +46,6 @@ use super::certify::{self, Certified, Checked, Obligation};
 use super::closure::{self, Closure};
 use super::model::{self, Property};
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "property proof";
-
 /// The refusal prefix of a closed set that fails its own certification.
 pub const FAILED_INDUCTION: &str = "candidate failed induction: ";
 

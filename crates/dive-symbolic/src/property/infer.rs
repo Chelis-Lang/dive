@@ -23,9 +23,6 @@ use crate::ordered::OrderedMap;
 use crate::pyrepr::{self, Key};
 use crate::value::{Members, Value};
 
-/// The area this module covers.
-pub const AREA: &str = "inferred layouts";
-
 /// The most trials `bind_property` binds before it gives up.
 pub const TRIALS: usize = 8;
 

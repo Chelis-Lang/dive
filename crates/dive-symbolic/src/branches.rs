@@ -44,9 +44,6 @@ use crate::model::{Assigned, Cx, Env};
 use crate::ops;
 use crate::value::{Enumeration, Value};
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "witness enumeration";
-
 /// The arguments of one `branches` call.
 #[derive(Clone, Debug)]
 pub struct Call<'a> {

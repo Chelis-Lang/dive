@@ -243,11 +243,7 @@ fn induction<W: Write>(
         Err(error) => {
             // A candidate that is not inductive is inconclusive, not unsupported.
             stream.refuse("inconclusive", &error);
-            if matches!(error, Error::NotPorted(_)) {
-                error.status().exit_code()
-            } else {
-                Status::Unsupported.exit_code()
-            }
+            Status::Unsupported.exit_code()
         }
     })
 }

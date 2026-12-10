@@ -20,9 +20,6 @@ use crate::eval::core::call;
 use crate::model::{Assigned, Cx, Env, Types};
 use crate::value::Value;
 
-/// The area this module covers.
-pub const AREA: &str = "layout inference";
-
 /// The body of the configured invariant named `name`. Base body of the
 /// [`layout_expression`](crate::dialect::Dialect::layout_expression) hook.
 ///

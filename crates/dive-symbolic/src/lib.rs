@@ -13,27 +13,6 @@
 //! leaves as an unvalidated [`witness::Trace`]; `dive-api` replays it through
 //! the independent validator before anything reports a violation.
 //!
-//! # State of the port
-//!
-//! The crate is a scaffold. Each module names the part of the engine it will
-//! hold and, until its slice lands, answers with the refusal
-//! `not ported to the Rust engine: <area>` ([`Error::not_ported`]). The shared
-//! files are complete and fixed: this module list, [`error`], [`limits`],
-//! [`formats`], [`ordered`], [`model`], [`dialect`], the dispatcher in
-//! [`eval`], the bind pipeline in [`bind`], the revision loop in [`session`],
-//! the row type in [`report`] and the [`Probe`] trait.
-//!
-//! ```
-//! use dive_symbolic::{Error, Limits, Session};
-//!
-//! let session = Session::new(Limits::default());
-//! assert!(!session.violated());
-//! assert_eq!(
-//!     Error::not_ported("layered search").to_string(),
-//!     "not ported to the Rust engine: layered search"
-//! );
-//! ```
-
 #![forbid(unsafe_code)]
 
 pub mod allocate;
