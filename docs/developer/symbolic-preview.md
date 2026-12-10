@@ -326,9 +326,11 @@ concrete predecessors for a shortest trace. If the search finds a deadlock
 or competing invariant names, exact Core finds the trace. Dive independently
 validates either trace. The report gives the search used as
 `witness_strategy` and the time through replay as `witness_seconds`.
-`--trace FILE` saves the validated trace. The time limit covers binding,
-compilation, search, and replay. The memory limit applies to each process's
-address space. This strategy uses the finite checker exit codes above.
+`--trace FILE` saves the validated trace. The Rust engine replaces the
+destination after it accepts the finding. A stopped check preserves the
+destination. The time limit covers binding, compilation, search, replay and
+preparing the trace file. The memory limit applies to each process's address
+space. This strategy uses the finite checker exit codes above.
 
 With an injected depth-13 invariant failure in KVS Large, the eight-worker
 compiled command returned a validated trace in 2.75 s. The same command had
