@@ -36,12 +36,12 @@ fn only_recording_admits_a_capture_without_expectations() {
         .expect("the capture diagrams");
     let result = replay::replay(&mut manager, &problem, &options, None).expect("a captured result");
     let expected = Fixture::parse(TINY).expect("the recorded fixture");
-    assert!(
+    assert_eq!(
         expected
             .expected()
             .expect("the expected result")
-            .mismatches(&result)
-            .is_empty()
+            .mismatches(&result),
+        Vec::<&str>::new()
     );
 }
 
