@@ -134,7 +134,7 @@ cargo xtask gate --full --skip-corpus   # without the small corpus tier
 
 `--full` keeps going after a failure and writes `target/gate-report.md` (under
 `CARGO_TARGET_DIR` if set): each step's result and duration, and the corpus
-tier's outcome counts per profile. The corpus tier runs the 156-model small
+tier's outcome counts per profile. The corpus tier runs the 157-model small
 selection (examples, probes, validation-smoke, configured-temporal-operators)
 on Core at one worker in the `tlc` profile (models and modules) and the default
 `dive` profile (models), each with `run --baseline` against its committed Core baseline
