@@ -64,14 +64,57 @@ pub(crate) fn candidates(b: &Binder<'_>, mode: Mode) -> Option<Deferral> {
     Some(reachable_candidates(b, mode))
 }
 
-/// Pure definitions whose optional startup evaluation can be bounded. Their
-/// ordinary users can still evaluate them on demand if no value was kept.
-pub(crate) fn symmetry_startup_defs(b: &Binder<'_>, definition: DefId) -> HashSet<DefId> {
-    Walk::effective(b, &[definition])
+/// What configured symmetry can limit during startup precomputation.
+#[derive(Default)]
+pub(crate) struct SymmetryStartup {
+    /// Pure definitions that can be left uncached on the work-limit refusal.
+    pub(crate) optional: HashSet<DefId>,
+    /// The symmetry definition is also named by a role that reads its startup
+    /// value during configuration. It cannot fall back to an uncapped read.
+    pub(crate) shared_role: Option<DefId>,
+}
+
+pub(crate) fn symmetry_startup(b: &Binder<'_>, definition: DefId) -> SymmetryStartup {
+    let ordinary: HashSet<_> = role_names(b.cfg)
+        .chain(evaluator_names(b.cfg))
+        .filter_map(|name| match b.defn(&name.text) {
+            Some(Look::Def(def)) => Some(def),
+            _ => None,
+        })
+        .collect();
+    let optional = Walk::effective(b, &[definition])
         .value
         .into_iter()
-        .filter(|d| b.ir().def(*d).params.is_empty() && crate::reach::pure(b, *d))
-        .collect()
+        .filter(|d| {
+            !ordinary.contains(d) && b.ir().def(*d).params.is_empty() && crate::reach::pure(b, *d)
+        })
+        .collect();
+    let shared_role = ordinary.contains(&definition).then_some(definition);
+    SymmetryStartup {
+        optional,
+        shared_role,
+    }
+}
+
+fn role_names(cfg: &dive_config::ModelConfig) -> impl Iterator<Item = &dive_config::Name> {
+    cfg.init
+        .iter()
+        .chain(cfg.next.iter())
+        .chain(cfg.specification.iter())
+        .chain(cfg.invariants.iter())
+        .chain(cfg.properties.iter())
+        .chain(cfg.constraints.iter())
+        .chain(cfg.action_constraints.iter())
+}
+
+fn evaluator_names(cfg: &dive_config::ModelConfig) -> impl Iterator<Item = &dive_config::Name> {
+    cfg.view
+        .iter()
+        .chain(cfg.alias.iter())
+        .chain(cfg.periodic.iter())
+        .chain(cfg.rl_reward.iter())
+        .chain(cfg.postconditions.iter())
+        .chain(cfg.possible.iter())
 }
 
 fn reachable_candidates(b: &Binder<'_>, mode: Mode) -> Deferral {
@@ -80,28 +123,10 @@ fn reachable_candidates(b: &Binder<'_>, mode: Mode) -> Deferral {
     let mut named: HashSet<DefId> = HashSet::new();
     let mut roles = Vec::new();
     let mut evaluator_roots = Vec::new();
-    let role_names = cfg
-        .init
-        .iter()
-        .chain(cfg.next.iter())
-        .chain(cfg.specification.iter())
-        .chain(cfg.invariants.iter())
-        .chain(cfg.properties.iter())
-        .chain(cfg.constraints.iter())
-        .chain(cfg.action_constraints.iter());
-    for n in role_names {
+    for n in role_names(cfg) {
         resolve(b, &n.text, &mut roles, &mut named);
     }
-    let evaluator_names = cfg
-        .view
-        .iter()
-        .chain(cfg.symmetry.iter())
-        .chain(cfg.alias.iter())
-        .chain(cfg.periodic.iter())
-        .chain(cfg.rl_reward.iter())
-        .chain(cfg.postconditions.iter())
-        .chain(cfg.possible.iter());
-    for n in evaluator_names {
+    for n in evaluator_names(cfg).chain(cfg.symmetry.iter()) {
         resolve(b, &n.text, &mut evaluator_roots, &mut named);
     }
     for e in &cfg.constants {

@@ -164,6 +164,44 @@ fn optional_symmetry_precomputation_does_not_follow_ordinary_role_demand() {
 }
 
 #[test]
+fn configured_symmetry_shared_with_an_invariant_keeps_its_bound() {
+    let source = "---- MODULE M ----\nEXTENDS TLC\nCONSTANT S\nVARIABLE x\n\
+                  Init == x = TRUE\nNext == UNCHANGED x\n\
+                  Other == FALSE\nSym == Permutations(S)\n====\n";
+    let analysis = dive_sema::analyze_source("M.tla", source, &dive_sema::Options::default());
+    assert!(analysis.accepted(), "{:?}", analysis.diagnostics());
+    let ir = Arc::new(dive_ir::lower(&analysis).unwrap());
+    let base = "INIT Init\nNEXT Next\nSYMMETRY Sym\n";
+    for opts in [BindOptions::dive(), BindOptions::tlc()] {
+        let small = dive_config::parse(&format!("{base}CONSTANT S={{a,b,c}}\nINVARIANT Sym\n"))
+            .into_config()
+            .unwrap();
+        let error = dive_model::bind(ir.clone(), &small, &opts)
+            .err()
+            .unwrap()
+            .error;
+        assert_eq!(error.code(), Some(2230));
+        for invariant in ["INVARIANT Sym", "INVARIANT Other\nCONSTANT Other <- Sym"] {
+            let large = dive_config::parse(&format!(
+                "{base}CONSTANT S={{a,b,c,d,e,f,g,h,i,j,k,l}}\n{invariant}\n"
+            ))
+            .into_config()
+            .unwrap();
+            let error = dive_model::bind(ir.clone(), &large, &opts)
+                .err()
+                .unwrap()
+                .error;
+            assert_eq!(
+                error.kind,
+                ErrorKind::Unsupported {
+                    feature: "SYMMETRY generator work limit".to_owned(),
+                }
+            );
+        }
+    }
+}
+
+#[test]
 fn oversized_permutation_interval_is_refused_before_enumerating_its_domain() {
     let source = "---- MODULE M ----\nEXTENDS TLC, Naturals\nCONSTANT N\nVARIABLE x\n\
                   Init == x = TRUE\nNext == UNCHANGED x\nSym == Permutations(1..N)\n====\n";

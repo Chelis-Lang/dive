@@ -111,8 +111,8 @@ pub(crate) struct Binder<'a> {
     pub(crate) startup_refusals: Vec<StartupRefusal>,
     /// Pure definitions the selected startup policy can leave unevaluated.
     pub(crate) defer: Option<crate::defer::Deferral>,
-    /// Pure symmetry dependencies whose startup caching can be skipped.
-    pub(crate) symmetry_startup: HashSet<DefId>,
+    /// Work limit policy for startup evaluations of symmetry dependencies.
+    pub(crate) symmetry_startup: crate::defer::SymmetryStartup,
     /// The left definitions a configured role uses, which the core
     /// evaluates.
     pub(crate) deferred: std::collections::BTreeSet<DefId>,
@@ -164,7 +164,7 @@ impl<'a> Binder<'a> {
             refused: HashMap::new(),
             startup_refusals: Vec::new(),
             defer: None,
-            symmetry_startup: HashSet::new(),
+            symmetry_startup: crate::defer::SymmetryStartup::default(),
             deferred: std::collections::BTreeSet::new(),
         })
     }
@@ -727,7 +727,7 @@ impl<'a> Binder<'a> {
                 continue;
             }
             let (result, input_refusal) =
-                self.startup_precompute(def, crate::symmetry::Limits::default().work);
+                self.startup_precompute(def, crate::symmetry::Limits::default().work)?;
             match result {
                 Ok(Some(v)) => {
                     // `opDef.setToolObject(toolId, defVal)`.
@@ -807,7 +807,7 @@ impl<'a> Binder<'a> {
     /// ([`Binder::note_startup_failure`]).
     fn keep_startup_value(&mut self, real: DefId) -> R<()> {
         let (result, input_refusal) =
-            self.startup_precompute(real, crate::symmetry::Limits::default().work);
+            self.startup_precompute(real, crate::symmetry::Limits::default().work)?;
         match result {
             Ok(Some(v)) => {
                 self.t.tool_obj.insert(real, Look::Value(v.clone()));
@@ -874,41 +874,45 @@ impl<'a> Binder<'a> {
         true
     }
 
-    /// Precomputes `def` at start-up, returning the external-input refusal
-    /// this evaluation recorded separately. A successful evaluation's refusal
-    /// is restored at once. An exceeded symmetry work limit leaves the pure
-    /// value unevaluated. Its ordinary callers may still compute it, and the
-    /// configured declaration is checked under its own limit.
+    /// Precomputes the definition at start-up and preserves its external-input refusal.
+    /// A pure symmetry dependency can be left uncached on a work-limit
+    /// refusal. When the definition itself serves both configured roles,
+    /// refuse before configuration can use it without the symmetry bound.
     fn startup_precompute(
         &self,
         def: DefId,
         symmetry_work: usize,
-    ) -> (Result<Option<Value>, dive_eval::EvalError>, Option<String>) {
+    ) -> R<(Result<Option<Value>, dive_eval::EvalError>, Option<String>)> {
         let ev = self.ev();
         let prior = ev.take_external_input_refusal();
-        let bounded = self.symmetry_startup.contains(&def);
+        let shared = self.symmetry_startup.shared_role == Some(def);
+        let bounded = shared || self.symmetry_startup.optional.contains(&def);
         let result = if bounded {
             ev.with_permutation_work_limit(symmetry_work, || ev.precompute(def))
         } else {
             ev.precompute(def)
         };
-        let result = match result {
+        let mine = ev.take_external_input_refusal();
+        ev.restore_external_input_refusal(prior);
+        match result {
             Err(error)
                 if bounded
                     && error.class() == ErrorClass::ResourceLimit
                     && error.message() == Evaluator::PERMUTATION_WORK_LIMIT =>
             {
-                Ok(None)
+                ev.restore_external_input_refusal(mine);
+                if shared {
+                    Err(BindError::unsupported(Evaluator::PERMUTATION_WORK_LIMIT).into())
+                } else {
+                    Ok((Ok(None), None))
+                }
             }
-            result => result,
-        };
-        let mine = ev.take_external_input_refusal();
-        ev.restore_external_input_refusal(prior);
-        if result.is_ok() {
-            ev.restore_external_input_refusal(mine);
-            return (result, None);
+            Ok(value) => {
+                ev.restore_external_input_refusal(mine);
+                Ok((Ok(value), None))
+            }
+            Err(error) => Ok((Err(error), mine)),
         }
-        (result, mine)
     }
 
     /// A start-up evaluation failed. TLC swallows the error; dive does too,
@@ -1078,9 +1082,10 @@ Replacement(S) == Via(S)
 Shared == Via(Small)
 Other == Cardinality(Shared) = 2
 OnlyForSymmetry == Original(Small)
+Protected == Cardinality(Via(Owners)) = 0
 Init == st = TRUE
 Next == UNCHANGED st
-Sym == Shared \cup OnlyForSymmetry
+Sym == IF FALSE THEN (IF Protected THEN {} ELSE {}) ELSE Shared \cup OnlyForSymmetry
 ====
 "#;
         let analysis = dive_sema::analyze_source("M.tla", source, &dive_sema::Options::default());
@@ -1088,7 +1093,8 @@ Sym == Shared \cup OnlyForSymmetry
         let ir = Arc::new(dive_ir::lower(&analysis).unwrap());
         let cfg = dive_config::parse(
             "CONSTANT Owners={a,b,c} Small={a,b}\n\
-             CONSTANT Original <- Replacement\nINIT Init\nNEXT Next\nSYMMETRY Sym\n",
+             CONSTANT Original <- Replacement\nINIT Init\nNEXT Next\n\
+             INVARIANT Protected\nSYMMETRY Sym\n",
         )
         .into_config()
         .unwrap();
@@ -1098,26 +1104,34 @@ Sym == Shared \cup OnlyForSymmetry
         binder.process_spec().unwrap();
         binder.build_evaluator().unwrap();
         let id = |name| binder.ir().root_def(name).unwrap();
-        let (sym, ordinary, stale, shared, other, exclusive) = (
+        let (sym, ordinary, stale, shared, other, exclusive, protected) = (
             id("Sym"),
             id("Ordinary"),
             id("Stale"),
             id("Shared"),
             id("Other"),
             id("OnlyForSymmetry"),
+            id("Protected"),
         );
-        binder.symmetry_startup = crate::defer::symmetry_startup_defs(&binder, sym);
-        assert!(binder.symmetry_startup.contains(&sym));
-        assert!(binder.symmetry_startup.contains(&exclusive));
-        assert!(binder.symmetry_startup.contains(&shared));
-        assert!(!binder.symmetry_startup.contains(&stale));
+        binder.symmetry_startup = crate::defer::symmetry_startup(&binder, sym);
+        let optional = &binder.symmetry_startup.optional;
+        assert!(optional.contains(&sym));
+        assert!(optional.contains(&exclusive));
+        assert!(optional.contains(&shared));
+        assert!(!optional.contains(&stale));
+        assert!(!optional.contains(&protected));
         assert_eq!(
-            binder.startup_precompute(ordinary, 1).0.unwrap(),
+            binder.startup_precompute(protected, 1).unwrap().0.unwrap(),
+            Some(Value::Bool(false))
+        );
+        assert_eq!(
+            binder.startup_precompute(ordinary, 1).unwrap().0.unwrap(),
             Some(Value::Bool(true))
         );
         assert_eq!(
             binder
                 .startup_precompute(stale, 1)
+                .unwrap()
                 .0
                 .unwrap()
                 .unwrap()
@@ -1128,12 +1142,12 @@ Sym == Shared \cup OnlyForSymmetry
             6
         );
         for def in [sym, shared, exclusive] {
-            assert_eq!(binder.startup_precompute(def, 1).0.unwrap(), None);
+            assert_eq!(binder.startup_precompute(def, 1).unwrap().0.unwrap(), None);
             assert!(binder.ev().precomputed(def).is_none());
         }
         // A live ordinary use still performs the work after the soft defer.
         assert_eq!(
-            binder.startup_precompute(other, 1).0.unwrap(),
+            binder.startup_precompute(other, 1).unwrap().0.unwrap(),
             Some(Value::Bool(true))
         );
     }
