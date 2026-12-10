@@ -203,7 +203,7 @@ pub(super) fn read_predicate(path: &Path) -> Result<Vec<u8>, Error> {
 /// `str(OSError)` for an error on `path`: `[Errno 2] No such file or
 /// directory: 'p.json'`. An error without an errno, or a path Python would
 /// quote with characters `pyrepr` does not write, keeps Rust's text.
-fn os_error(error: &io::Error, path: &Path) -> String {
+pub(super) fn os_error(error: &io::Error, path: &Path) -> String {
     let text = error.to_string();
     let Some(code) = error.raw_os_error() else {
         return text;

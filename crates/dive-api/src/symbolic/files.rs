@@ -384,7 +384,7 @@ fn join_realpath(mut path: Lexical, rest: &Path) -> io::Result<(Lexical, bool)> 
 ///
 /// A symbolic link loop, worded as Python's `RuntimeError`, a link that
 /// cannot be read, and links nested deeper than [`MAX_NESTED_LINKS`].
-fn resolve(path: &Path) -> io::Result<PathBuf> {
+pub(super) fn resolve(path: &Path) -> io::Result<PathBuf> {
     let (resolved, _) = join_realpath(Lexical::default(), path)?;
     // os.path.abspath: join the working directory and normalize.
     let mut absolute = if resolved.absolute {

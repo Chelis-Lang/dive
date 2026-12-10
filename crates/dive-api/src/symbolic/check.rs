@@ -24,16 +24,16 @@ const IN_MEMORY: &str = "in-memory check";
 /// ends as [`Status::Unsupported`] with a row that names the part not ported.
 ///
 /// ```
-/// use dive_api::symbolic::{self, CheckRequest, Outcome, Status, Strategy};
+/// use dive_api::symbolic::{self, CheckRequest, Json, Outcome, Status, Strategy};
 ///
 /// let request = CheckRequest::new("Spec.tla".into(), "Spec.cfg".into(), Strategy::occupancy(None));
-/// let mut printed = Vec::new();
-/// let outcome = symbolic::check(&request, &mut |row| printed.extend(row.dumps()))?;
+/// let mut reasons = Vec::new();
+/// let outcome = symbolic::check(&request, &mut |row| reasons.extend(row.get("reason").cloned()))?;
 /// assert_eq!(outcome, Outcome::Done(Status::Unsupported));
-/// assert_eq!(
-///     printed,
-///     [r#"{"verdict": "unsupported", "reason": "not ported to the Rust engine: occupancy"}"#]
-/// );
+/// assert!(matches!(
+///     reasons.as_slice(),
+///     [Json::Str(reason)] if reason.starts_with("bound exporter: ")
+/// ));
 /// # Ok::<(), symbolic::UsageError>(())
 /// ```
 ///

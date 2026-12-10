@@ -1,0 +1,545 @@
+# Slice O2: the occupancy driver (occupancy.py). The Crew module of
+# check_occupancy.py with its edits, violations and refusals; rows/O2.toml
+# checks them with --occupancy, and the probe drives the bit-level engine
+# on the same files.
+
+# The original counts.
+[[entry]]
+id = "crew"
+kind = "source"
+revisions = [["Crew.tla", "Crew.cfg"]]
+[entry.options]
+type_invariant = "Bounds"
+[entry.files."Crew.tla"]
+text = '''
+---- MODULE Crew ----
+EXTENDS TLC
+CONSTANT CrewIds, Chief
+VARIABLE job
+Bounds == job \in [CrewIds -> {"idle","waiting","busy","broken"}]
+Empty == job = [w \in CrewIds |-> "idle"]
+StartState == Empty \/ Empty
+Wait(w) == /\ job[w] = "idle" /\ job' = [job EXCEPT ![w] = "waiting"]
+NoBusy == \A person \in CrewIds : job[person] # "busy"
+Begin(w) == /\ job[w] = "waiting" /\ NoBusy /\ job' = [job EXCEPT ![w] = "busy"]
+End(w) == /\ job[w] = "busy" /\ job' = [job EXCEPT ![w] = "idle"]
+Step == \/ \E w \in CrewIds : Wait(w) \/ Wait(w) \/ Begin(w) \/ End(w) \/ UNCHANGED job
+        \/ UNCHANGED job
+Safe == \A w \in CrewIds : job[w] # "broken"
+FixedOwner == \E w \in CrewIds : /\ w = Chief /\ Wait(w)
+Partial == \E w \in {Chief} : Wait(w)
+ReadChief == job[Chief] = "idle"
+OutOfType == \E w \in CrewIds : job' = [job EXCEPT ![w] = "unknown"]
+Sym == Permutations(CrewIds)
+====
+'''
+[entry.files."Crew.cfg"]
+text = '''
+CONSTANTS CrewIds={a,b,c} Chief=a
+INIT StartState
+NEXT Step
+INVARIANTS Bounds Safe
+CHECK_DEADLOCK FALSE
+'''
+
+# Two initial statuses.
+[[entry]]
+id = "crew-two-starts"
+kind = "source"
+revisions = [["Crew.tla", "Crew.cfg"]]
+[entry.options]
+type_invariant = "Bounds"
+[entry.files."Crew.tla"]
+text = '''
+---- MODULE Crew ----
+EXTENDS TLC
+CONSTANT CrewIds, Chief
+VARIABLE job
+Bounds == job \in [CrewIds -> {"idle","waiting","busy","broken"}]
+Empty == job = [w \in CrewIds |-> "idle"]
+StartState == Empty \/ job = [w \in CrewIds |-> "busy"]
+Wait(w) == /\ job[w] = "idle" /\ job' = [job EXCEPT ![w] = "waiting"]
+NoBusy == \A person \in CrewIds : job[person] # "busy"
+Begin(w) == /\ job[w] = "waiting" /\ NoBusy /\ job' = [job EXCEPT ![w] = "busy"]
+End(w) == /\ job[w] = "busy" /\ job' = [job EXCEPT ![w] = "idle"]
+Step == \/ \E w \in CrewIds : Wait(w) \/ Wait(w) \/ Begin(w) \/ End(w) \/ UNCHANGED job
+        \/ UNCHANGED job
+Safe == \A w \in CrewIds : job[w] # "broken"
+FixedOwner == \E w \in CrewIds : /\ w = Chief /\ Wait(w)
+Partial == \E w \in {Chief} : Wait(w)
+ReadChief == job[Chief] = "idle"
+OutOfType == \E w \in CrewIds : job' = [job EXCEPT ![w] = "unknown"]
+Sym == Permutations(CrewIds)
+====
+'''
+[entry.files."Crew.cfg"]
+text = '''
+CONSTANTS CrewIds={a,b,c} Chief=a
+INIT StartState
+NEXT Step
+INVARIANTS Bounds Safe
+CHECK_DEADLOCK FALSE
+'''
+
+# Init without the repeated disjunct.
+[[entry]]
+id = "crew-single-start"
+kind = "source"
+revisions = [["Crew.tla", "Crew.cfg"]]
+[entry.options]
+type_invariant = "Bounds"
+[entry.files."Crew.tla"]
+text = '''
+---- MODULE Crew ----
+EXTENDS TLC
+CONSTANT CrewIds, Chief
+VARIABLE job
+Bounds == job \in [CrewIds -> {"idle","waiting","busy","broken"}]
+Empty == job = [w \in CrewIds |-> "idle"]
+StartState == Empty \/ Empty
+Wait(w) == /\ job[w] = "idle" /\ job' = [job EXCEPT ![w] = "waiting"]
+NoBusy == \A person \in CrewIds : job[person] # "busy"
+Begin(w) == /\ job[w] = "waiting" /\ NoBusy /\ job' = [job EXCEPT ![w] = "busy"]
+End(w) == /\ job[w] = "busy" /\ job' = [job EXCEPT ![w] = "idle"]
+Step == \/ \E w \in CrewIds : Wait(w) \/ Wait(w) \/ Begin(w) \/ End(w) \/ UNCHANGED job
+        \/ UNCHANGED job
+Safe == \A w \in CrewIds : job[w] # "broken"
+FixedOwner == \E w \in CrewIds : /\ w = Chief /\ Wait(w)
+Partial == \E w \in {Chief} : Wait(w)
+ReadChief == job[Chief] = "idle"
+OutOfType == \E w \in CrewIds : job' = [job EXCEPT ![w] = "unknown"]
+Sym == Permutations(CrewIds)
+====
+'''
+[entry.files."Crew.cfg"]
+text = '''
+CONSTANTS CrewIds={a,b,c} Chief=a
+INIT Empty
+NEXT Step
+INVARIANTS Bounds Safe
+CHECK_DEADLOCK FALSE
+'''
+
+# One Wait branch instead of two.
+[[entry]]
+id = "crew-wait-once"
+kind = "source"
+revisions = [["Crew.tla", "Crew.cfg"]]
+[entry.options]
+type_invariant = "Bounds"
+[entry.files."Crew.tla"]
+text = '''
+---- MODULE Crew ----
+EXTENDS TLC
+CONSTANT CrewIds, Chief
+VARIABLE job
+Bounds == job \in [CrewIds -> {"idle","waiting","busy","broken"}]
+Empty == job = [w \in CrewIds |-> "idle"]
+StartState == Empty \/ Empty
+Wait(w) == /\ job[w] = "idle" /\ job' = [job EXCEPT ![w] = "waiting"]
+NoBusy == \A person \in CrewIds : job[person] # "busy"
+Begin(w) == /\ job[w] = "waiting" /\ NoBusy /\ job' = [job EXCEPT ![w] = "busy"]
+End(w) == /\ job[w] = "busy" /\ job' = [job EXCEPT ![w] = "idle"]
+Step == \/ \E w \in CrewIds : Wait(w) \/ Begin(w) \/ End(w) \/ UNCHANGED job
+        \/ UNCHANGED job
+Safe == \A w \in CrewIds : job[w] # "broken"
+FixedOwner == \E w \in CrewIds : /\ w = Chief /\ Wait(w)
+Partial == \E w \in {Chief} : Wait(w)
+ReadChief == job[Chief] = "idle"
+OutOfType == \E w \in CrewIds : job' = [job EXCEPT ![w] = "unknown"]
+Sym == Permutations(CrewIds)
+====
+'''
+[entry.files."Crew.cfg"]
+text = '''
+CONSTANTS CrewIds={a,b,c} Chief=a
+INIT StartState
+NEXT Step
+INVARIANTS Bounds Safe
+CHECK_DEADLOCK FALSE
+'''
+
+# A NoBusy violation at depth 3.
+[[entry]]
+id = "crew-nobusy"
+kind = "source"
+revisions = [["Crew.tla", "Crew.cfg"]]
+[entry.options]
+type_invariant = "Bounds"
+[entry.files."Crew.tla"]
+text = '''
+---- MODULE Crew ----
+EXTENDS TLC
+CONSTANT CrewIds, Chief
+VARIABLE job
+Bounds == job \in [CrewIds -> {"idle","waiting","busy","broken"}]
+Empty == job = [w \in CrewIds |-> "idle"]
+StartState == Empty \/ Empty
+Wait(w) == /\ job[w] = "idle" /\ job' = [job EXCEPT ![w] = "waiting"]
+NoBusy == \A person \in CrewIds : job[person] # "busy"
+Begin(w) == /\ job[w] = "waiting" /\ NoBusy /\ job' = [job EXCEPT ![w] = "busy"]
+End(w) == /\ job[w] = "busy" /\ job' = [job EXCEPT ![w] = "idle"]
+Step == \/ \E w \in CrewIds : Wait(w) \/ Wait(w) \/ Begin(w) \/ End(w) \/ UNCHANGED job
+        \/ UNCHANGED job
+Safe == \A w \in CrewIds : job[w] # "broken"
+FixedOwner == \E w \in CrewIds : /\ w = Chief /\ Wait(w)
+Partial == \E w \in {Chief} : Wait(w)
+ReadChief == job[Chief] = "idle"
+OutOfType == \E w \in CrewIds : job' = [job EXCEPT ![w] = "unknown"]
+Sym == Permutations(CrewIds)
+====
+'''
+[entry.files."Crew.cfg"]
+text = '''
+CONSTANTS CrewIds={a,b,c} Chief=a
+INIT StartState
+NEXT Step
+INVARIANTS Bounds Safe
+CHECK_DEADLOCK FALSE
+INVARIANT NoBusy
+'''
+
+# A Safe violation at depth 4.
+[[entry]]
+id = "crew-broken"
+kind = "source"
+revisions = [["Crew.tla", "Crew.cfg"]]
+[entry.options]
+type_invariant = "Bounds"
+[entry.files."Crew.tla"]
+text = '''
+---- MODULE Crew ----
+EXTENDS TLC
+CONSTANT CrewIds, Chief
+VARIABLE job
+Bounds == job \in [CrewIds -> {"idle","waiting","busy","broken"}]
+Empty == job = [w \in CrewIds |-> "idle"]
+StartState == Empty \/ Empty
+Wait(w) == /\ job[w] = "idle" /\ job' = [job EXCEPT ![w] = "waiting"]
+NoBusy == \A person \in CrewIds : job[person] # "busy"
+Begin(w) == /\ job[w] = "waiting" /\ NoBusy /\ job' = [job EXCEPT ![w] = "busy"]
+End(w) == /\ job[w] = "busy" /\ job' = [job EXCEPT ![w] = "broken"]
+Step == \/ \E w \in CrewIds : Wait(w) \/ Wait(w) \/ Begin(w) \/ End(w) \/ UNCHANGED job
+        \/ UNCHANGED job
+Safe == \A w \in CrewIds : job[w] # "broken"
+FixedOwner == \E w \in CrewIds : /\ w = Chief /\ Wait(w)
+Partial == \E w \in {Chief} : Wait(w)
+ReadChief == job[Chief] = "idle"
+OutOfType == \E w \in CrewIds : job' = [job EXCEPT ![w] = "unknown"]
+Sym == Permutations(CrewIds)
+====
+'''
+[entry.files."Crew.cfg"]
+text = '''
+CONSTANTS CrewIds={a,b,c} Chief=a
+INIT StartState
+NEXT Step
+INVARIANTS Bounds Safe
+CHECK_DEADLOCK FALSE
+'''
+
+# A deadlock at depth 1.
+[[entry]]
+id = "crew-deadlock"
+kind = "source"
+revisions = [["Crew.tla", "Crew.cfg"]]
+[entry.options]
+type_invariant = "Bounds"
+[entry.files."Crew.tla"]
+text = '''
+---- MODULE Crew ----
+EXTENDS TLC
+CONSTANT CrewIds, Chief
+VARIABLE job
+Bounds == job \in [CrewIds -> {"idle","waiting","busy","broken"}]
+Empty == job = [w \in CrewIds |-> "idle"]
+StartState == Empty \/ Empty
+Wait(w) == /\ job[w] = "idle" /\ job' = [job EXCEPT ![w] = "waiting"]
+NoBusy == \A person \in CrewIds : job[person] # "busy"
+Begin(w) == /\ job[w] = "waiting" /\ NoBusy /\ job' = [job EXCEPT ![w] = "busy"]
+End(w) == /\ job[w] = "busy" /\ job' = [job EXCEPT ![w] = "idle"]
+Step == FALSE /\ UNCHANGED job
+DeclaredStep == \/ \E w \in CrewIds : Wait(w) \/ Wait(w) \/ Begin(w) \/ End(w) \/ UNCHANGED job
+        \/ UNCHANGED job
+Safe == \A w \in CrewIds : job[w] # "broken"
+FixedOwner == \E w \in CrewIds : /\ w = Chief /\ Wait(w)
+Partial == \E w \in {Chief} : Wait(w)
+ReadChief == job[Chief] = "idle"
+OutOfType == \E w \in CrewIds : job' = [job EXCEPT ![w] = "unknown"]
+Sym == Permutations(CrewIds)
+====
+'''
+[entry.files."Crew.cfg"]
+text = '''
+CONSTANTS CrewIds={a,b,c} Chief=a
+INIT StartState
+NEXT Step
+INVARIANTS Bounds Safe
+CHECK_DEADLOCK TRUE
+'''
+
+# Refused: an action on a fixed owner.
+[[entry]]
+id = "crew-fixed-owner"
+kind = "source"
+revisions = [["Crew.tla", "Crew.cfg"]]
+[entry.options]
+type_invariant = "Bounds"
+[entry.files."Crew.tla"]
+text = '''
+---- MODULE Crew ----
+EXTENDS TLC
+CONSTANT CrewIds, Chief
+VARIABLE job
+Bounds == job \in [CrewIds -> {"idle","waiting","busy","broken"}]
+Empty == job = [w \in CrewIds |-> "idle"]
+StartState == Empty \/ Empty
+Wait(w) == /\ job[w] = "idle" /\ job' = [job EXCEPT ![w] = "waiting"]
+NoBusy == \A person \in CrewIds : job[person] # "busy"
+Begin(w) == /\ job[w] = "waiting" /\ NoBusy /\ job' = [job EXCEPT ![w] = "busy"]
+End(w) == /\ job[w] = "busy" /\ job' = [job EXCEPT ![w] = "idle"]
+Step == \/ \E w \in CrewIds : Wait(w) \/ Wait(w) \/ Begin(w) \/ End(w) \/ UNCHANGED job
+        \/ UNCHANGED job
+Safe == \A w \in CrewIds : job[w] # "broken"
+FixedOwner == \E w \in CrewIds : /\ w = Chief /\ Wait(w)
+Partial == \E w \in {Chief} : Wait(w)
+ReadChief == job[Chief] = "idle"
+OutOfType == \E w \in CrewIds : job' = [job EXCEPT ![w] = "unknown"]
+Sym == Permutations(CrewIds)
+====
+'''
+[entry.files."Crew.cfg"]
+text = '''
+CONSTANTS CrewIds={a,b,c} Chief=a
+INIT StartState
+NEXT FixedOwner
+INVARIANTS Bounds Safe
+CHECK_DEADLOCK FALSE
+'''
+
+# Refused: an owner domain that is not the whole table.
+[[entry]]
+id = "crew-partial"
+kind = "source"
+revisions = [["Crew.tla", "Crew.cfg"]]
+[entry.options]
+type_invariant = "Bounds"
+[entry.files."Crew.tla"]
+text = '''
+---- MODULE Crew ----
+EXTENDS TLC
+CONSTANT CrewIds, Chief
+VARIABLE job
+Bounds == job \in [CrewIds -> {"idle","waiting","busy","broken"}]
+Empty == job = [w \in CrewIds |-> "idle"]
+StartState == Empty \/ Empty
+Wait(w) == /\ job[w] = "idle" /\ job' = [job EXCEPT ![w] = "waiting"]
+NoBusy == \A person \in CrewIds : job[person] # "busy"
+Begin(w) == /\ job[w] = "waiting" /\ NoBusy /\ job' = [job EXCEPT ![w] = "busy"]
+End(w) == /\ job[w] = "busy" /\ job' = [job EXCEPT ![w] = "idle"]
+Step == \/ \E w \in CrewIds : Wait(w) \/ Wait(w) \/ Begin(w) \/ End(w) \/ UNCHANGED job
+        \/ UNCHANGED job
+Safe == \A w \in CrewIds : job[w] # "broken"
+FixedOwner == \E w \in CrewIds : /\ w = Chief /\ Wait(w)
+Partial == \E w \in {Chief} : Wait(w)
+ReadChief == job[Chief] = "idle"
+OutOfType == \E w \in CrewIds : job' = [job EXCEPT ![w] = "unknown"]
+Sym == Permutations(CrewIds)
+====
+'''
+[entry.files."Crew.cfg"]
+text = '''
+CONSTANTS CrewIds={a,b,c} Chief=a
+INIT StartState
+NEXT Partial
+INVARIANTS Bounds Safe
+CHECK_DEADLOCK FALSE
+'''
+
+# Refused: a status outside the type.
+[[entry]]
+id = "crew-out-of-type"
+kind = "source"
+revisions = [["Crew.tla", "Crew.cfg"]]
+[entry.options]
+type_invariant = "Bounds"
+[entry.files."Crew.tla"]
+text = '''
+---- MODULE Crew ----
+EXTENDS TLC
+CONSTANT CrewIds, Chief
+VARIABLE job
+Bounds == job \in [CrewIds -> {"idle","waiting","busy","broken"}]
+Empty == job = [w \in CrewIds |-> "idle"]
+StartState == Empty \/ Empty
+Wait(w) == /\ job[w] = "idle" /\ job' = [job EXCEPT ![w] = "waiting"]
+NoBusy == \A person \in CrewIds : job[person] # "busy"
+Begin(w) == /\ job[w] = "waiting" /\ NoBusy /\ job' = [job EXCEPT ![w] = "busy"]
+End(w) == /\ job[w] = "busy" /\ job' = [job EXCEPT ![w] = "idle"]
+Step == \/ \E w \in CrewIds : Wait(w) \/ Wait(w) \/ Begin(w) \/ End(w) \/ UNCHANGED job
+        \/ UNCHANGED job
+Safe == \A w \in CrewIds : job[w] # "broken"
+FixedOwner == \E w \in CrewIds : /\ w = Chief /\ Wait(w)
+Partial == \E w \in {Chief} : Wait(w)
+ReadChief == job[Chief] = "idle"
+OutOfType == \E w \in CrewIds : job' = [job EXCEPT ![w] = "unknown"]
+Sym == Permutations(CrewIds)
+====
+'''
+[entry.files."Crew.cfg"]
+text = '''
+CONSTANTS CrewIds={a,b,c} Chief=a
+INIT StartState
+NEXT OutOfType
+INVARIANTS Bounds Safe
+CHECK_DEADLOCK FALSE
+'''
+
+# Refused: an invariant on a bound owner.
+[[entry]]
+id = "crew-read-chief"
+kind = "source"
+revisions = [["Crew.tla", "Crew.cfg"]]
+[entry.options]
+type_invariant = "Bounds"
+[entry.files."Crew.tla"]
+text = '''
+---- MODULE Crew ----
+EXTENDS TLC
+CONSTANT CrewIds, Chief
+VARIABLE job
+Bounds == job \in [CrewIds -> {"idle","waiting","busy","broken"}]
+Empty == job = [w \in CrewIds |-> "idle"]
+StartState == Empty \/ Empty
+Wait(w) == /\ job[w] = "idle" /\ job' = [job EXCEPT ![w] = "waiting"]
+NoBusy == \A person \in CrewIds : job[person] # "busy"
+Begin(w) == /\ job[w] = "waiting" /\ NoBusy /\ job' = [job EXCEPT ![w] = "busy"]
+End(w) == /\ job[w] = "busy" /\ job' = [job EXCEPT ![w] = "idle"]
+Step == \/ \E w \in CrewIds : Wait(w) \/ Wait(w) \/ Begin(w) \/ End(w) \/ UNCHANGED job
+        \/ UNCHANGED job
+Safe == \A w \in CrewIds : job[w] # "broken"
+FixedOwner == \E w \in CrewIds : /\ w = Chief /\ Wait(w)
+Partial == \E w \in {Chief} : Wait(w)
+ReadChief == job[Chief] = "idle"
+OutOfType == \E w \in CrewIds : job' = [job EXCEPT ![w] = "unknown"]
+Sym == Permutations(CrewIds)
+====
+'''
+[entry.files."Crew.cfg"]
+text = '''
+CONSTANTS CrewIds={a,b,c} Chief=a
+INIT StartState
+NEXT Step
+INVARIANTS Bounds Safe
+CHECK_DEADLOCK FALSE
+INVARIANT ReadChief
+'''
+
+# Refused: a configured symmetry.
+[[entry]]
+id = "crew-symmetry"
+kind = "source"
+revisions = [["Crew.tla", "Crew.cfg"]]
+[entry.options]
+type_invariant = "Bounds"
+[entry.files."Crew.tla"]
+text = '''
+---- MODULE Crew ----
+EXTENDS TLC
+CONSTANT CrewIds, Chief
+VARIABLE job
+Bounds == job \in [CrewIds -> {"idle","waiting","busy","broken"}]
+Empty == job = [w \in CrewIds |-> "idle"]
+StartState == Empty \/ Empty
+Wait(w) == /\ job[w] = "idle" /\ job' = [job EXCEPT ![w] = "waiting"]
+NoBusy == \A person \in CrewIds : job[person] # "busy"
+Begin(w) == /\ job[w] = "waiting" /\ NoBusy /\ job' = [job EXCEPT ![w] = "busy"]
+End(w) == /\ job[w] = "busy" /\ job' = [job EXCEPT ![w] = "idle"]
+Step == \/ \E w \in CrewIds : Wait(w) \/ Wait(w) \/ Begin(w) \/ End(w) \/ UNCHANGED job
+        \/ UNCHANGED job
+Safe == \A w \in CrewIds : job[w] # "broken"
+FixedOwner == \E w \in CrewIds : /\ w = Chief /\ Wait(w)
+Partial == \E w \in {Chief} : Wait(w)
+ReadChief == job[Chief] = "idle"
+OutOfType == \E w \in CrewIds : job' = [job EXCEPT ![w] = "unknown"]
+Sym == Permutations(CrewIds)
+====
+'''
+[entry.files."Crew.cfg"]
+text = '''
+CONSTANTS CrewIds={a,b,c} Chief=a
+INIT StartState
+NEXT Step
+INVARIANTS Bounds Safe
+CHECK_DEADLOCK FALSE
+SYMMETRY Sym
+'''
+
+# Refused: a state constraint.
+[[entry]]
+id = "crew-constraint"
+kind = "source"
+revisions = [["Crew.tla", "Crew.cfg"]]
+[entry.options]
+type_invariant = "Bounds"
+[entry.files."Crew.tla"]
+text = '''
+---- MODULE Crew ----
+EXTENDS TLC
+CONSTANT CrewIds, Chief
+VARIABLE job
+Bounds == job \in [CrewIds -> {"idle","waiting","busy","broken"}]
+Empty == job = [w \in CrewIds |-> "idle"]
+StartState == Empty \/ Empty
+Wait(w) == /\ job[w] = "idle" /\ job' = [job EXCEPT ![w] = "waiting"]
+NoBusy == \A person \in CrewIds : job[person] # "busy"
+Begin(w) == /\ job[w] = "waiting" /\ NoBusy /\ job' = [job EXCEPT ![w] = "busy"]
+End(w) == /\ job[w] = "busy" /\ job' = [job EXCEPT ![w] = "idle"]
+Step == \/ \E w \in CrewIds : Wait(w) \/ Wait(w) \/ Begin(w) \/ End(w) \/ UNCHANGED job
+        \/ UNCHANGED job
+Safe == \A w \in CrewIds : job[w] # "broken"
+FixedOwner == \E w \in CrewIds : /\ w = Chief /\ Wait(w)
+Partial == \E w \in {Chief} : Wait(w)
+ReadChief == job[Chief] = "idle"
+OutOfType == \E w \in CrewIds : job' = [job EXCEPT ![w] = "unknown"]
+Sym == Permutations(CrewIds)
+====
+'''
+[entry.files."Crew.cfg"]
+text = '''
+CONSTANTS CrewIds={a,b,c} Chief=a
+INIT StartState
+NEXT Step
+INVARIANTS Bounds Safe
+CHECK_DEADLOCK FALSE
+CONSTRAINT NoBusy
+'''
+
+# Examples TCommit with the support files check_occupancy_predicate.py
+# hands to --verify-predicate: an empty one, other labels, a duplicate, a
+# mask outside the statuses, a Boolean, one that is not closed, one nested
+# beyond the parser's limit, and the closure with its labels reversed.
+[[entry]]
+id = "tcommit-supports"
+kind = "source"
+revisions = [["TCommit.tla", "TCommit.cfg"]]
+[entry.options]
+type_invariant = "TCTypeOK"
+[entry.files."TCommit.tla"]
+from = "examples:transaction_commit/TCommit.tla"
+[entry.files."TCommit.cfg"]
+from = "examples:transaction_commit/TCommit.cfg"
+[entry.files."empty.json"]
+text = '{"format": "dive-occupancy-support-v1", "statuses": ["working", "prepared", "committed", "aborted"], "masks": []}'
+[entry.files."labels.json"]
+text = '{"format": "dive-occupancy-support-v1", "statuses": ["??"], "masks": []}'
+[entry.files."duplicate.json"]
+text = '{"format": "dive-occupancy-support-v1", "statuses": ["working", "prepared", "committed", "aborted"], "masks": [1, 1]}'
+[entry.files."wide.json"]
+text = '{"format": "dive-occupancy-support-v1", "statuses": ["working", "prepared", "committed", "aborted"], "masks": [256]}'
+[entry.files."boolean.json"]
+text = '{"format": "dive-occupancy-support-v1", "statuses": ["working", "prepared", "committed", "aborted"], "masks": [true]}'
+[entry.files."open.json"]
+text = '{"format": "dive-occupancy-support-v1", "statuses": ["working", "prepared", "committed", "aborted"], "masks": [1]}'
+[entry.files."deep.json"]
+text = '[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]'
