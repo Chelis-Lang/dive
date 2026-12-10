@@ -1,0 +1,495 @@
+# Symbolic checking
+
+`dive check --strategy NAME` checks a finite safety model with a finite
+representation instead of Core's explicit breadth-first search. It reads the
+same `.tla` and `.cfg` files through dive's binder, runs in the `dive`
+process, and works the same from `cargo install dive-cli`, the Linux and
+macOS release archives, and the Rust API. There is nothing else to install.
+
+Use it when a model has many combinations of a few finite fields. A symbolic
+search can count reachable states far beyond what Core can store, and an
+induction proof can establish safety for domains whose reachable set no
+search could enumerate. Every counterexample is replayed by dive's
+independent trace validator before it is reported.
+
+| Strategy | Question it answers | Report format |
+| --- | --- | --- |
+| `--strategy auto` | Picks one of the finite strategies below, or runs Core | The selected strategy's, or Core's report |
+| `--strategy symbolic` | Exhaustive search with exact counts; induction; edits; `--property-proof` | `dive-symbolic-report-v1`, `dive-property-proof-v1` |
+| `--strategy compiled` | Exhaustive search over a packed state layout, with up to 8 workers | `dive-symbolic-report-v1` |
+| `--strategy occupancy` | Exhaustive search over population counts of interchangeable processes | `dive-occupancy-report-v1` |
+| `--strategy finite-induction` | A portable certificate that a finite predicate is inductive | `dive-finite-induction-report-v1` |
+| `--strategy symbolic-path` | Exact-depth path queries and k-induction over one relation | `strategy: "symbolic-path"` rows |
+
+Named inductive predicates and source obligations are checked from Rust
+([below](#named-induction-and-source-obligations)).
+
+A symbolic strategy checks safety only: invariants and deadlock. Temporal
+properties, fairness, `VIEW`, action constraints and expressions outside the
+supported fragment are refused by name
+([what is refused](#what-is-refused-by-name)). For those, run `dive check`
+without `--strategy`.
+
+## A first check
+
+Save this model, which delivers each receipt at most once:
+
+```sh
+cat > Receipts.tla <<'TLA'
+---- MODULE Receipts ----
+CONSTANT IDs
+VARIABLE got
+TypeInvariant == got \subseteq IDs
+Init == got = {}
+Next == \/ \E i \in IDs \ got : got' = got \cup {i}
+        \/ UNCHANGED got
+Empty == got = {}
+====
+TLA
+cat > Receipts.cfg <<'CFG'
+CONSTANT IDs = {a, b, c}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+CFG
+dive check Receipts.tla --strategy symbolic --output json
+```
+
+The row reports `verdict: "success"` with 8 distinct states, 21 generated
+states including the initial state, and depth 4: the same counts as
+`dive check Receipts.tla --workers 1 --store exact --compat=tlc`.
+
+The configuration defaults to the module name with a `.cfg` extension;
+`--config FILE` names another. Each strategy prints one JSON object per line,
+one line per check, and exits with the [codes below](#exit-codes). Use
+`--output json` to specify the format explicitly. Core fallback under `auto`
+can also use Core's human report.
+
+## The finite layout
+
+A symbolic strategy needs a finite bound for every state variable. It reads
+the bound from a configured invariant, `TypeInvariant` by default; select
+another with `--type-invariant NAME`. The checker verifies that every initial
+state and every successor fits the layout. A bound never silently drops a
+state: a value outside the layout is a named refusal.
+
+Supported state values are integers, strings, model values, records over
+them, subsets and functions with a fixed finite domain. Init may choose from
+finite sets, use bounded `\E` and have several branches; each enabled branch
+must assign every variable. `Next` may use bounded choices, disjunction,
+`UNCHANGED`, `IF`, `EXCEPT` through known indices and the usual Boolean,
+set and arithmetic operators. A primed variable must be assigned before it is
+read.
+
+`INIT` and `NEXT`, or a `SPECIFICATION` of the form `Init /\ [][Next]_vars`
+covering every variable, are accepted. A `CONSTRAINT` limits which states are
+expanded; invariants are still checked on every emitted state, so an excluded
+state can end a counterexample. `SYMMETRY` over up to six model values is
+supported: the search runs on labeled states and the report counts symmetry
+classes.
+
+## Search the reachable states
+
+```sh
+dive check Receipts.tla --strategy symbolic --workers 4 --output json
+```
+
+`--workers N` uses up to N threads for each bit-level forward image.
+Choose 1 through 8 (default 1). Whole-value searches and direct induction
+use one thread.
+
+A completed search reports exact `distinct` and `generated` counts and the
+breadth-first `depth`, as Core does. `generated` counts every initial state
+and every enabled action witness, including duplicates and self-loops. Counts
+above 2^53 are exact JSON integers.
+
+A failing invariant or a deadlock gives a shortest counterexample, validated
+by replay, with `verdict: "invariant-violation"` or `"deadlock"`, the `depth`
+and the `ending`. The search checks every state of a breadth-first layer
+before expanding it, so it reports the shortest depth at which any violation
+exists. That can be a different genuine violation from the one Core finds
+first: another state, another invariant, or a deadlock instead of an
+invariant, possibly at a smaller depth. See
+[symbolic evidence and TLC](../tlc-differences.md#d-030-finite-symbolic-safety-evidence). A violation row has no explicit-search
+prefix counts. `--trace FILE` writes the validated trace to a file instead of
+the row; `dive validate-trace` reads it.
+
+### Records and sets as whole values
+
+When a model updates whole records or sets at once, the search can give each
+possible value of a variable a small code instead of encoding it bit by bit.
+The report says `encoding: "whole-values"`. This applies to fresh searches of
+`INIT`/`NEXT` safety checks without CFG constants, symmetry, constraints or
+operator overrides; the type invariant must be configured and be a conjunct
+of Init.
+
+### Wide set domains
+
+```sh
+dive check Spec.tla --strategy symbolic --type-invariant TypeOK --refine-domains
+```
+
+For a set variable whose declared element type has more than 256 members,
+`--refine-domains` starts with no member bits and learns the members the
+model reaches, restarting with more bits when a new member appears. The final
+pass must cover every reachable state before it reports success. The row adds
+`refinement_rounds` and `learned_members`.
+
+## Prove safety by induction
+
+```sh
+dive check Model.tla --strategy symbolic --prove-inductive
+```
+
+`--prove-inductive` tries the conjunction of the configured invariants as an
+inductive invariant: it holds in every initial state and every action
+preserves it. On success the row reports `proof: "inductive-safety"` and no
+state counts: the model is safe for its configured constants without
+enumerating its reachable states. A failed obligation gives
+`proof: "inconclusive"` and names it in `failed_obligation`. The failing state
+may be unreachable; run a search for a concrete counterexample.
+
+Direct induction admits layouts up to 2,048 state bits, against 512 for a
+search, so it can prove models far wider than any search can explore.
+
+### Carry a proof to an edited model
+
+```sh
+dive check Model.tla --strategy symbolic --write-predicate reached.json
+dive check Edited.tla --config Model.cfg --strategy symbolic --verify-predicate reached.json
+```
+
+A completed search can write its reachable set as a portable predicate. A
+later check, in another process or another installation, verifies that the
+predicate holds initially, is preserved by every action of the current model,
+and implies every configured invariant and the deadlock check. A predicate
+confers nothing until it is verified: a changed model either proves with it
+(`inductive-safety`) or reports `inconclusive`.
+
+## Recheck edits in one session
+
+```sh
+dive check Receipts.tla --strategy symbolic --config Receipts.cfg \
+  --recheck Receipts.tla Empty.cfg --trace counterexample.json
+```
+
+Each `--recheck MODULE CONFIG` is checked after the first, in order, each
+bound from its own files. When an edit leaves the layout, initial states,
+constraint, symmetry and actions unchanged, the new invariants are checked on
+the reachable set already computed and the row says `reused: true`. When only
+actions change, unaffected breadth-first layers are reused and
+`reused_layer_images` counts them; shortest counterexamples are preserved.
+Any other change starts a fresh search. A refusal, error or stop ends the
+session.
+
+With `Empty.cfg` adding `INVARIANT Empty` to `Receipts.cfg`, the second row
+above reports `reused: true` and a two-state counterexample to `Empty`.
+
+## Prove one invariant
+
+```sh
+dive check lockserv.tla --strategy symbolic --property-proof Mutex --type-invariant TypeOK
+dive check lockserv.tla --strategy symbolic --property-proof Mutex --type-invariant TypeOK \
+  --write-predicate mutex.json
+dive check edited/lockserv.tla --config lockserv.cfg --strategy symbolic \
+  --property-proof Mutex --type-invariant TypeOK --verify-predicate mutex.json
+```
+
+`--property-proof NAME` asks whether one configured invariant holds. The
+checker first tries the invariant itself as an inductive invariant; if that
+fails, it computes a closed predicate over the variables the property depends
+on, or finds a concrete counterexample. The row has format
+`dive-property-proof-v1` and names the `property`. Other configured
+invariants and deadlock are not checked by this mode.
+
+A named proof accepts finite relations such as
+`sent \in SUBSET (Clients \X Requests)`, tuple patterns, and Init choices of
+finite functions such as `table \in [Node -> SUBSET Key]`. Without
+`--type-invariant` and without a `TypeInvariant` operator, the checker infers a
+layout from Init and the actions and certifies it before use
+(`layout: "inferred"`).
+
+Passing both `--verify-predicate OLD --write-predicate NEW` repairs a
+candidate: if the old predicate still proves, it is reused
+(`closure_sweeps: 0`); otherwise a new one is computed on the current model.
+Only a successful proof writes the file.
+
+## Compiled search
+
+```sh
+dive check MCKVS.tla --config MCKVSSafetyMedium.cfg --strategy compiled \
+  --workers 8 --max-memory 4g --time-limit 30s --output json
+```
+
+`--strategy compiled` lowers the finite layout to a packed program and
+searches it breadth first over a membership bitset, with `--workers` from 1 to
+8 (default 1). It accepts layouts up to 32 bits directly, and 33 to 63 bits
+when the model has proved index symmetry with two to six interchangeable
+lanes. It needs complete `Init` and `Next`, supports configured invariants and
+deadlock, and refuses state constraints. No compiler or toolchain is used.
+
+The row adds `state_bits`, `membership_bits` and `workers_requested`. Its
+`compile_seconds` field is zero. A
+counterexample is rebuilt by the compiled search when one invariant fails
+first, or found by an exact Core search for a deadlock or several failing
+invariants; `witness_strategy` says which, and the trace is validated either
+way.
+
+## Population counts
+
+```sh
+dive check TCommit.tla --config TCommit.cfg --strategy occupancy \
+  --type-invariant TCTypeOK --time-limit 30s --max-memory 512m --output json
+```
+
+`--strategy occupancy` fits models where a set of interchangeable processes
+shares one table of string statuses. It searches population vectors (how many
+processes hold each status), weights each by the number of labeled states it
+stands for, and reports exact labeled counts. On the transaction commit model
+of the TLA+ Examples with three resource managers it reports 34 distinct
+states, 94 generated, depth 7 and 13 population vectors (`occupancies`).
+
+Admission needs one total table typed `[Ids -> {"s1", ..., "sk"}]` over a
+configured set of model values, at most eight statuses, Init assigning one
+status to every process, and actions that update one existentially chosen
+process to a literal status. Invariants may quantify over one or two
+processes. Up to 8,192 processes are counted; counts also appear as exact
+decimal strings (`distinct_decimal`, `generated_decimal`). `--max-orbits N`
+bounds the population vectors kept (default 1,000,000).
+
+`--write-predicate` saves which sets of present statuses are reachable;
+`--verify-predicate` proves an edited model safe with it, even when process
+names, their number or the order of statuses change. `--prove-inductive`
+proves the support directly.
+
+## Finite-induction certificates
+
+```sh
+dive check Model.tla --strategy finite-induction --output json --write-predicate cert.json
+dive check Model.tla --strategy finite-induction --output json --verify-predicate cert.json
+```
+
+`--strategy finite-induction` explores the model with exact values and writes
+a certificate of its reachable predicate. A verifying check, in another
+process or installation, rechecks Init, every bound action, closure and the
+configured invariants against the certificate, including successors that
+leave a state constraint. Passing `--verify-predicate IN --write-predicate OUT`
+transfers a candidate from another proof and writes a certificate for the
+current model.
+
+The row has format `dive-finite-induction-report-v1` and reports
+`transition_obligations`, `reused_obligations`, `action_inventory` and
+`freshly_checked`. Finite induction uses the default profile and refuses
+`DIVE_COMPAT=tlc`. It also refuses modules whose operators depend on how
+values are represented.
+
+## Bounded paths and k-induction
+
+```sh
+dive check MCKVS.tla --config MCKVSSafetySmall.cfg --strategy symbolic-path \
+  --type-invariant TypeInvariant --path-bound 5 --path-bound 15 --k-induction 2 --output json
+```
+
+`--strategy symbolic-path` builds the transition relation once and answers
+each `--path-bound N`: can an execution reach length N, and does any state on
+a path of length at most N violate an invariant. Each answer is an entry of
+`completed_bounds`. The row's `verdict` is `bounded-safe`,
+`executions-too-short` (no execution reaches the bound), or
+`invariant-violation` with a validated trace and its `path_depth`. Only `Next`
+steps count toward length.
+
+`--k-induction K` adds a step check from any K consecutive states that satisfy
+the invariants. When both the base and the step hold, the verdict is
+`inductive-safety` with `model_proved: true`; otherwise
+`induction-inconclusive`.
+
+`--write-path-receipt FILE` records the query and its answer.
+`--verify-path-receipt FILE` repeats the query on the current files and fails
+unless the answer is the same. This strategy refuses symmetry, an explicit
+`CHECK_DEADLOCK TRUE` and a configuration without an invariant.
+
+## Choose a strategy automatically
+
+```sh
+dive check Model.tla --strategy auto --workers 8 --output json
+```
+
+`--strategy auto` binds the model and picks occupancy when the processes of a
+status table are interchangeable, compiled for an eligible packed layout of
+22 to 32 state bits, and otherwise the symbolic search. The search can use
+whole values when the bit layout refuses the model. The row's `strategy`
+field names the choice. `--workers` sets the worker count for compiled
+search or Core. If `auto` picks symbolic or occupancy, the search uses one
+thread.
+
+When no finite strategy admits the model, `auto` prints
+`dive: auto selected Core (REASON)` on standard error and runs ordinary
+`dive check` with the same arguments, store and output format, so the result
+is Core's report and exit code. A Core counterexample in a JSON report carries
+`counterexample.validation`. `auto` checks one configuration exhaustively; it
+refuses `--trace`, `--recheck`, predicates and `--refine-domains`. Without
+`--max-memory`, its finite strategies use at most half of physical memory.
+Options owned by Core, such as `--store`, `--compat`, `--seed` and human output,
+route directly to Core. That route prints `dive: auto selected Core` and uses
+the ordinary Core report. JSON rows from a fallback after finite admission
+carry the independent validation result described above.
+
+## Named induction and source obligations
+
+A named induction check proves that a candidate inductive invariant, a source
+operator, holds initially, is preserved by every action, and implies one
+property, over a finite layout given as another source operator. Call it from
+Rust with `dive_api::symbolic::source_obligations`:
+
+```rust,ignore
+use dive_api::symbolic::{self, ObligationRequest, Revision};
+
+let mut request = ObligationRequest::new(Revision::new("ProofTrial.tla", "ProofTrial.cfg"));
+request.layout = Some("Layout".to_owned());
+request.candidate = Some("IndAuto".to_owned());
+request.property = Some("Safety".to_owned());
+request.obligation_cache = Some("obligations".into());
+let report = symbolic::source_obligations(&request);
+```
+
+The report has format `dive-source-obligations-v1` and `result: "proved"` or
+`"inconclusive"`. With an obligation cache and a [proof key](#proof-key), a
+later check reuses the obligations of actions whose bound premises did not
+change. Sail runs the same check as
+`sail runtime symbolic-check --strategy source-obligations`.
+
+## Proof key
+
+Some checks can skip work they have already proved: property proofs reuse
+action obligations (`reused_obligations`), finite induction reuses Init and
+closure, whole-value predicates reuse closure (`authorized_closure`), and
+source obligations reuse their cache. They do this only for artifacts signed
+with a local key. Create one, outside the source tree and any directory you
+share predicates through:
+
+```sh
+(umask 077 && set -C && head -c 32 /dev/urandom > "$HOME/.dive-proof-key")
+export DIVE_SYMBOLIC_PROOF_KEY="$HOME/.dive-proof-key"
+```
+
+The key file must be a regular file, not a symbolic link, owned by you, with
+mode 0600 or 0400, holding exactly 32 bytes. Anything else is ignored and the
+check runs without a key, with the same result. Without a key nothing is
+signed and every obligation is checked again. Anyone with the key can attest
+an obligation, so give it only to trusted checking processes.
+
+A signature binds the bound model, the finite encoding and the dive release
+that made it. After an upgrade, older signatures no longer match and the next
+check proves every obligation again. Predicates written by an earlier release
+still verify; they are just not trusted to skip work.
+
+## Reports
+
+Every row is one JSON object. Strategy reports include the format and
+module and configuration paths where defined by the strategy. A refusal, error or stop is a row with `verdict` and
+`reason`.
+
+| Field | Meaning |
+| --- | --- |
+| `verdict` | `success`, `invariant-violation`, `deadlock`, `unsupported`, `error`, `stopped`; path rows also `bounded-safe`, `executions-too-short`, `inductive-safety`, `induction-inconclusive` |
+| `proof` | `inductive-safety` or `inconclusive` on induction, predicate and property-proof rows |
+| `failed_obligation` | The obligation an inconclusive proof could not discharge |
+| `distinct`, `generated` | Exact counts of a completed search |
+| `depth` | Depth of a completed search or validated counterexample |
+| `invariants` | The configured invariants a search checked |
+| `ending`, `trace` or `trace_file`, `trace_validated` | The counterexample, always validated |
+| `strategy` | The route that ran. `auto` reports its selected finite strategy |
+| `reused`, `reused_layer_images` | Reuse across `--recheck` revisions |
+| `reused_obligations`, `transition_obligations` | Obligations reused under the proof key, and checked in all |
+| `model_proved` | `true` only when a path row proved safety by k-induction |
+
+`inductive-safety` means the requested safety obligations hold for the
+configured constants, established without enumerating the reachable states.
+See [how symbolic results differ from TLC](../tlc-differences.md#d-049-inductive-safety-proofs).
+
+### Exit codes
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Every requested check succeeded or proved safety |
+| 1 | A validated counterexample was reported |
+| 2 | Unsupported model, inconclusive proof, or an invalid combination of options |
+| 3 | Internal error; no verdict |
+| 4 | A time or memory budget ran out, or the check was interrupted |
+
+A refused, inconclusive or stopped check proves nothing about the model.
+These codes differ from Core's: a stopped Core check exits 5.
+
+## Budgets
+
+`--time-limit DURATION` bounds the whole invocation, including binding,
+every `--recheck` revision and counterexample validation. `--max-memory SIZE`
+bounds the check's growth in resident memory and must be at least 1 MiB.
+The decision diagrams or packed bitset get half of that budget. `none`
+removes either limit. A check that runs out ends with
+`verdict: "stopped"` and exit 4, and carries no counts. `SIGINT`, `SIGTERM`
+and `SIGHUP` stop a check the same way, with reason `interrupted`.
+
+## Limits
+
+| Limit | Value |
+| --- | --- |
+| Search and predicate layouts | 512 state bits |
+| Direct induction (`--prove-inductive`) | 2,048 state bits |
+| Compiled layouts | 32 bits; 33 to 63 bits with index symmetry |
+| Symmetry | Up to six model values per group |
+| Occupancy | 8 statuses, 8,192 processes, `--max-orbits` default 1,000,000 |
+| Portable predicate files | 100,000 nodes and 16 MiB |
+| Property proofs | 12 members per `SUBSET` choice, 16,384 tuples per expression, 65,536 functions per Init choice |
+| Initial states | 100,000 Init witnesses expanded explicitly |
+
+Time and memory depend on the size of intermediate decision diagrams, not on
+the number of states.
+
+## What is refused by name
+
+These end with `verdict: "unsupported"`, exit 2, and a reason naming the
+feature:
+
+- temporal properties, fairness, `VIEW`, action constraints, stateful
+  operators, configuration substitutions and expressions outside the
+  supported fragment;
+- a state value outside the declared layout, an unbounded set in Init, and an
+  Init choice whose duplicates TLC's enumeration would count differently;
+- a configuration the selected strategy does not admit, such as constraints
+  for `compiled` or symmetry for `symbolic-path`;
+- `DIVE_COMPAT=tlc` with `--strategy finite-induction`;
+- option combinations that ask for two different checks, such as
+  `--prove-inductive` with `--write-predicate`. A worker count is accepted
+  with `symbolic`, `compiled` and `auto`. Invalid combinations print the
+  reason and exit 2 before any check.
+
+An exporter refusal starts with `Dive frontend:`.
+
+## Rust API
+
+`dive_api::symbolic` runs the same checks in process:
+
+```rust,ignore
+use dive_api::symbolic::{self, CheckRequest, Outcome, Strategy};
+
+let request = CheckRequest::new("Receipts.tla".into(), "Receipts.cfg".into(), Strategy::Symbolic);
+let outcome = symbolic::check(&request, &mut |row| {
+    if let Ok(line) = row.dumps() {
+        println!("{line}");
+    }
+})?;
+```
+
+`CheckRequest` holds the revisions, the `Strategy`, the `Mode` (search,
+`ProveInductive` or `PropertyProof`), predicate and trace paths, a `Budget`
+with an optional cancel flag, and the `ProofKey`. Set
+`request.budget.image_threads` to bound bit-level symbolic image threads.
+`check` returns
+`Outcome::Done(status)`, whose `exit_code()` is the code above, or, for
+`Strategy::Auto`, `Outcome::UseCore` when Core should run. `check_input` checks
+an exported `SymbolicInput` in memory for reachability counts or proofs. Use
+`check` with the original module and configuration when an independent
+counterexample replay is needed. `select` reports the strategy `auto` would
+pick, and `capabilities()` lists the features this build supports. See the
+[Rust API guide](rust-api.md).

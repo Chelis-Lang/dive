@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import tomllib
 import json
 
@@ -43,28 +44,28 @@ def expected_ewd_refusal(model: str, status: int, report: dict) -> bool:
             and report.get("engine") == "core")
 
 
-def main() -> int:
-    root = Path(__file__).resolve().parent.parent
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", nargs="?", default=root / "target/release/dive")
-    parser.add_argument("--analyze-only", action="store_true", help="test library resolution only, without checking")
-    arguments = parser.parse_args()
-    binary = Path(arguments.binary).resolve()
-    config = tomllib.loads((root / "conformance/corpora.toml").read_text())
-    examples = next(c for c in config["corpus"] if c["id"] == "examples")
-    cache = Path(os.environ.get("DIVE_CACHE_DIR", Path.home() / ".cache/dive"))
-    checkout = cache / "git/examples" / examples["commit"]
+def fetch_examples(checkout: Path, repo: str, commit: str) -> None:
+    git = ["git", "-C", str(checkout)]
+    try:
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "fetch", "-q", "--depth=1", "--no-tags",
+                        "--no-recurse-submodules", "--", repo, commit], check=True)
+        subprocess.run([*git, "checkout", "-q", "--detach", "--no-recurse-submodules",
+                        "FETCH_HEAD"], check=True)
+    except subprocess.CalledProcessError:
+        sys.exit(f"bare-use: could not fetch the pinned Examples commit {commit}")
+
+
+def smoke(binary: Path, checkout: Path, commit: str, analyze_only: bool,
+          environment: dict[str, str]) -> int:
     if not checkout.is_dir():
         sys.exit("bare-use: fetch the pinned Examples corpus first")
     actual = subprocess.check_output(["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True).strip()
-    if actual != examples["commit"]:
+    if actual != commit:
         sys.exit("bare-use: Examples checkout does not match its pin")
     clean = subprocess.run(["git", "-C", str(checkout), "diff", "--quiet", "HEAD", "--"], check=False)
     if clean.returncode != 0:
         sys.exit("bare-use: Examples checkout has tracked changes")
-    environment = os.environ.copy()
-    for key in ("DIVE_COMPAT", "DIVE_ENGINE"):
-        environment.pop(key, None)
     checked = 0
     refused = 0
     for model in MODELS:
@@ -87,7 +88,7 @@ def main() -> int:
         status, analysis = run_json([str(binary), "analyze", source.name, "--output", "json"])
         if status != 0 or analysis.get("accepted") is not True:
             sys.exit(f"bare-use: {model}: analysis failed: {analysis.get('diagnostics')}")
-        if arguments.analyze_only:
+        if analyze_only:
             print(f"bare-use: {model}: analysis accepted (checking not tested)", flush=True)
             continue
         status, report = run_json([
@@ -107,12 +108,37 @@ def main() -> int:
         sys.exit(f"bare-use: {model}: exit {status}, {report.get('verdict')} on "
                  f"{report.get('engine', 'no engine')}: "
                  f"{report.get('message') or report.get('diagnostics')}")
-    if arguments.analyze_only:
+    if analyze_only:
         print(f"bare-use: resolved={len(MODELS)}; checking not tested")
     else:
         print(f"bare-use: resolved={len(MODELS)}, checked={checked}, refused={refused}; "
               "no module/library flags; no Core parity credit")
     return 0
+
+
+def main() -> int:
+    root = Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", nargs="?", default=root / "target/release/dive")
+    parser.add_argument("--analyze-only", action="store_true", help="test library resolution only, without checking")
+    parser.add_argument("--archive", action="store_true",
+                        help="fetch a fresh pinned Examples checkout and run the unpacked Dive with an empty PATH")
+    arguments = parser.parse_args()
+    binary = Path(arguments.binary).resolve()
+    config = tomllib.loads((root / "conformance/corpora.toml").read_text())
+    examples = next(c for c in config["corpus"] if c["id"] == "examples")
+    commit = examples["commit"]
+    if arguments.archive:
+        with TemporaryDirectory(prefix="dive-bare-use-") as work:
+            checkout = Path(work)
+            fetch_examples(checkout, examples["repo"], commit)
+            return smoke(binary, checkout, commit, arguments.analyze_only, {"PATH": ""})
+    cache = Path(os.environ.get("DIVE_CACHE_DIR", Path.home() / ".cache/dive"))
+    checkout = cache / "git/examples" / commit
+    environment = os.environ.copy()
+    for key in ("DIVE_COMPAT", "DIVE_ENGINE"):
+        environment.pop(key, None)
+    return smoke(binary, checkout, commit, arguments.analyze_only, environment)
 
 
 if __name__ == "__main__":

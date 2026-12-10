@@ -868,43 +868,40 @@ with a reason. The strategy uses the normal symbolic time and memory limits.
 
 ## Run the differential tests
 
-The Python worker's tests are the regression oracle for the Rust port
-([#1409](https://github.com/jeffreykentjr/dive/issues/1409)). One command runs
-them all and prints a row per test with its result, wall time and peak
-resident memory:
+The differential suite checks the installed Rust CLI, runs direct Python
+oracle tests and compares both engines
+([#1409](https://github.com/jeffreykentjr/dive/issues/1409)). It reports each
+test's result, wall time and peak resident memory.
 
 ```sh
 export CARGO_TARGET_DIR=target
 cargo build --release --locked -p dive-cli --bin dive
-cargo build --release --locked -p dive-api --example symbolic_input
-scripts/symbolic/run-differential.sh              # fast tier
-scripts/symbolic/run-differential.sh --tier all   # fast and slow tiers
-scripts/symbolic/run-differential.sh test_auto test_compiled
+cargo build --release --locked -p dive-api --example symbolic_input --example symbolic_worker
 cargo build --release --locked -p dive-symbolic --example probe
-scripts/symbolic/run-differential.sh --impl both  # also the Rust port's tests
+scripts/symbolic/run-differential.sh --impl both
+scripts/symbolic/run-differential.sh --impl both --tier all
+scripts/symbolic/run-differential.sh --impl native test_auto test_compiled
 ```
 
-The runner creates `target/symbolic-python` from `requirements.txt` when it
-is absent (Python 3.11; the `dd` wheel bundles CUDD), stages
-`libexec/dive-symbolic` beside a copy of `dive` from the module list in
-`package-worker.sh`, and writes each test's output to
-`target/symbolic-differential/<test>.log`. It needs the pinned Examples
-corpus in `DIVE_CACHE_DIR` (`dive-conformance corpus fetch --corpus
-examples`) and `rustc` 1.99.0 through `rustup` for the compiled strategy.
-`fetch-recomp-inputs.sh` downloads the fourteen pinned Recomp-Verify sources
-into `DIVE_CACHE_DIR` on first use and checks their SHA-256 on every run.
-No test needs Java, TLC or an SMT solver.
+The oracle uses Python 3.11 with `dd` and CUDD. The runner creates that
+environment from `requirements.txt` when needed. The installed tests use
+`target/release/dive` or the executable named by `--install`.
+`--impl native` runs the CLI and direct worker regressions under a clean
+Python 3.11 environment without `dd`. Output goes to
+`target/symbolic-differential/<test>.log`. Fetch the pinned Examples corpus
+using `dive-conformance corpus fetch --corpus examples`. The runner fetches
+the Recomp-Verify inputs and checks their SHA-256 on every run.
 
 | Test | Tier | Entry | Inputs beyond the checkout |
 |---|---|---|---|
-| `check_source` | fast | worker | Examples `KeyValueStore`, its TLC goldens |
+| `check_source` | slow | worker | Examples `KeyValueStore`, its TLC goldens |
 | `check_occupancy` | fast | worker | Examples `transaction_commit` |
 | `check_occupancy_installed` | fast | cli | Examples `transaction_commit` |
 | `check_transaction_commit` | fast | worker | Examples `transaction_commit` |
 | `check_property_proof` | fast | worker | Recomp `lockserv/20`, `two_phase_counter/9` |
-| `test_auto` | fast | cli | `rustc` 1.99.0 |
+| `test_auto` | fast | cli | |
 | `test_bounded_path` | fast | worker | |
-| `test_compiled` | fast | python | `rustc` 1.99.0 through `rustup` |
+| `test_compiled` | fast | cli | |
 | `test_hash_order` | fast | worker | |
 | `test_finite_certificate` | fast | cli | |
 | `test_inferred_layout` | fast | cli | Recomp `toy_mutex/2` |
@@ -912,7 +909,6 @@ No test needs Java, TLC or an SMT solver.
 | `test_learning_switch_i4` | slow | cli | Recomp `learning_switch_i4/4-3` |
 | `test_named_induction` | fast | python | |
 | `test_property_relations` | fast | cli | Recomp `client_server_ae/2-4-2`, `lockserver/2-2` |
-| `test_replay` | fast | python | |
 | `test_verified_obligations` | fast | python | |
 | `test_whole_value_predicate` | fast | cli | |
 | `test_installed` | fast | cli | `jq` |
@@ -948,43 +944,29 @@ branch left `origin/main`). With `--allow-ahead`, which CI passes on a push to
 `main`, an entry ahead of its gate is reported without failing. `checker_rows` compares the rows both checkers
 print for the invocations of `rows/*.toml`, with
 `target/release/examples/symbolic_worker` as the Rust checker when it is
-built. That example takes `check.py`'s command line; `dive check --strategy
-...` reaches the same Rust engine in process when `DIVE_SYMBOLIC_ENGINE=rust`
-is set (`python`, the default, keeps the companion worker). Parts of the
-engine not yet ported answer `unsupported` with
-`not ported to the Rust engine: <area>`.
+built. The example takes `check.py`'s arguments. The installed CLI reaches
+the Rust engine through `dive check --strategy ...`.
 
-CI's `Conformance gate` runs the fast tier with `--impl both` on every ready
-PR. The nightly `symbolic` job of `conformance.yml` runs both tiers of the
-Python tests against the release layout that `package-worker.sh` builds
+CI's `Conformance gate` runs the fast tier with `--impl both`. The nightly
+`symbolic` job runs both tiers alongside the native regression run
 ([CI](ci.md)).
 
 ### Point the tests at another checker
 
-The entry column says how a test reaches the checker, and so how it can be
-aimed at a different implementation:
+- **cli** tests use `dive check --strategy ...`. `--install DIR` selects
+  `DIR/dive`.
+- **worker** tests use the checker arguments accepted by `check.py`.
+  `--checker 'CMD ARGS'` or `DIVE_SYMBOLIC_CHECKER` selects another
+  implementation. `--impl native` uses the Rust `symbolic_worker` example
+  or the command set by `--rust-checker`.
+- **port** tests compare the Rust and Python engines. `--probe PATH` and
+  `--rust-checker 'CMD ARGS'` select the Rust side.
+- **python** tests exercise the Python oracle, including named induction,
+  verified obligations and the probe comparator self-test.
 
-- **cli** tests take an installed `dive` and run `dive check --strategy ...`.
-  `--install DIR` substitutes any installation that has `DIR/dive` (with
-  `DIR/libexec/dive-symbolic` while the worker is a companion directory).
-- **worker** tests spawn the checker command with the worker's own flags.
-  `--checker 'CMD ARGS'` (or `DIVE_SYMBOLIC_CHECKER`) replaces
-  `python check.py`; `checker_command.py` is the one place that reads it.
-  `check_source` and `check_occupancy` additionally call a few worker modules
-  in-process (`engine.SourceModel`, `finite_relation`, `kvs_symbolic`,
-  `occupancy_predicate.successors`); those controls stay on the Python code.
-- **port** tests run the Rust engine beside the Python one. `--probe PATH`
-  and `--rust-checker 'CMD ARGS'` name the Rust side; a comparison that holds
-  only because the Rust side stops where its gate says it is not ported shows
-  `unported` in the result column.
-- **python** tests are tied to the Python implementation.
-  `test_verified_obligations` imports `verified_obligations`,
-  `test_named_induction` runs `check_named_induction.py`, `test_replay`
-  exports from `engine.py`, and `test_compiled` assembles its own
-  `libexec/dive-symbolic` from the Python sources.
-
-`--impl` names the implementation under test: `python` (the default) runs
-every test but the port ones, `rust` runs only those, and `both` runs all.
+`--impl python` runs the direct oracle tests, `--impl rust` runs the
+comparisons, and `--impl both` adds the installed CLI tests to both sets.
+Pass `--list` to see the selected tests.
 
 ## Replay a reachability fixed point on another decision-diagram package
 

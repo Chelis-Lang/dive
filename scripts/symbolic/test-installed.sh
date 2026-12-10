@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# Exercise the release layout without a checkout, system Python, or executables in PATH.
-set -eu
+# Exercise a release binary outside the checkout with an empty environment.
+set -euo pipefail
 dive=$(realpath "${1:?expected installed dive executable}")
-native=${2:-}
-repo=$(cd "$(dirname "$0")/../.." && pwd)
+repo_root=$(cd "$(dirname "$0")/../.." && pwd)
+if [[ -e "${dive%/*}/libexec/dive-symbolic" || -L "${dive%/*}/libexec/dive-symbolic" ]]; then
+    echo "symbolic smoke needs an installation without the companion worker" >&2
+    exit 1
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
@@ -27,6 +30,12 @@ CFG
 run() { env -i PATH=/nonexistent "$dive" check Receipts.tla --strategy symbolic --output json "$@"; }
 run --write-predicate closed.json > fresh
 jq -e '.verdict=="success" and .distinct==8 and .generated==21 and .depth==4' fresh >/dev/null
+run --workers 4 > parallel
+jq -e '.verdict=="success" and .distinct==8 and .generated==21 and .depth==4' parallel >/dev/null
+env -i PATH=/nonexistent "$dive" check Receipts.tla --strategy compiled --workers 2 > compiled.json
+jq -e '.verdict=="success" and .distinct==8 and .generated==21 and .depth==4' compiled.json >/dev/null
+env -i PATH=/nonexistent "$dive" check Receipts.tla --strategy symbolic-path --path-bound 2 > bounded
+jq -e '.verdict=="bounded-safe" and .model_proved==false and .completed_bounds[0].admitted_states==7' bounded >/dev/null
 run --verify-predicate closed.json --time-limit 10s > proof
 jq -e '.proof=="inductive-safety" and (has("distinct")|not)' proof >/dev/null
 cp Receipts.cfg OnlyEmpty.cfg
@@ -37,32 +46,10 @@ jq -se 'length==3 and .[0].distinct==8 and .[1].reused and .[1].generated==21 an
 rc=0; run --config OnlyEmpty.cfg --recheck Receipts.tla OnlyEmpty.cfg --trace Keep.json > saved-traces || rc=$?
 test "$rc" = 1
 jq -se 'length==2 and .[0].trace_file=="Keep.json" and (.[1]|has("trace_file")|not) and .[1].trace.ending.name=="Empty"' saved-traces >/dev/null
-rc=0
-if [[ $native == --native ]]; then
-    # Use the X1 Medium model to exceed the in-process memory budget.
-    cp "$repo/crates/dive-api/tests/fixtures/symbolic-kvs/"{MCKVS,KeyValueStore}.tla .
-    cat > MCKVS.cfg <<'CFG'
-CONSTANTS
-    Key = {k1,k2,k3}
-    Val = {v1,v2,v3}
-    TxId = {t1,t2}
-    NoVal = NoVal
-SYMMETRY TxIdSymmetric
-SPECIFICATION Spec
-INVARIANTS TypeInvariant TxLifecycle
-CFG
-    env -i PATH=/nonexistent "$dive" check MCKVS.tla --strategy symbolic --max-memory 1m > limited || rc=$?
-else
-    run --max-memory 32m > limited || rc=$?
-fi
-test "$rc" = 4
-jq -e '.verdict=="stopped"' limited >/dev/null
-if [[ $native == --native ]]; then
-    jq -e '.reason=="memory exhausted" and (has("distinct")|not)' limited >/dev/null
-fi
 cp Receipts.cfg before.cfg
 rc=0; run --recheck Receipts.tla Receipts.cfg --trace Receipts.cfg >/dev/null 2>&1 || rc=$?
-test "$rc" = 2 && cmp before.cfg Receipts.cfg
+test "$rc" = 2
+cmp before.cfg Receipts.cfg
 echo 'INVARIANT Empty' >> Receipts.cfg
 rc=0; run --max-memory 1g > false-row || rc=$?
 test "$rc" = 1
@@ -94,6 +81,28 @@ rc=0; occupancy --trace population-trace.json > population-bad || rc=$?
 test "$rc" = 1
 jq -e '.trace_validated and .depth==2 and .ending.name=="AllOff" and .trace_file=="population-trace.json"' population-bad >/dev/null
 
+cat > Bounded.tla <<'TLA'
+---- MODULE Bounded ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == x' = x + 1
+InDomain == x < 2
+Nonnegative == x >= 0
+====
+TLA
+cat > Bounded.cfg <<'CFG'
+INIT Init
+NEXT Next
+CONSTRAINT InDomain
+INVARIANT Nonnegative
+CHECK_DEADLOCK FALSE
+CFG
+env -i PATH=/nonexistent "$dive" check Bounded.tla --strategy finite-induction \
+    --write-predicate finite.json > induction
+jq -e '.proof=="inductive-safety" and (has("distinct")|not)' induction >/dev/null
+test -s finite.json
+
 # Imported action edits, damaged receipts and a different trust key all go
 # through the installed CLI. Every transferred candidate must still prove Init
 # and the selected invariant on the currently bound source.
@@ -114,7 +123,8 @@ EXTENDS Steps
 TLA
 printf '%s\n' 'INIT Init' 'NEXT Next' 'INVARIANT Safe' > Imported.cfg
 proof() {
-    "$dive" check Imported.tla --config Imported.cfg --strategy symbolic --property-proof Safe "$@"
+    env -i PATH=/nonexistent DIVE_SYMBOLIC_PROOF_KEY="$DIVE_SYMBOLIC_PROOF_KEY" \
+        "$dive" check Imported.tla --config Imported.cfg --strategy symbolic --property-proof Safe "$@"
 }
 (umask 077 && head -c 32 /dev/urandom > proof.key)
 export DIVE_SYMBOLIC_PROOF_KEY="$PWD/proof.key"
@@ -131,7 +141,8 @@ DIVE_SYMBOLIC_PROOF_KEY="$PWD/other.key" proof --verify-predicate proven.json |
     jq -e '.proof=="inductive-safety" and .reused_obligations==0' >/dev/null
 # The changed step reaches x=2. Neither the authentic subset nor a tampered
 # predicate can certify it. A fresh run independently replays the new trace.
-sed -i "s/x' = 0/x' = 2/" Steps.tla
+sed "s/x' = 0/x' = 2/" Steps.tla > edited.tla
+mv edited.tla Steps.tla
 rc=0; proof --verify-predicate proven.json > partial || rc=$?
 test "$rc" = 2
 jq -e '.proof=="inconclusive" and .failed_obligation=="Next closure"' partial >/dev/null
@@ -145,33 +156,47 @@ jq -e '.strategy=="occupancy" and .ending.name=="AllOff" and .trace_validated' a
 auto Receipts.tla > auto-receipts || test "$?" = 1
 jq -e '.strategy=="symbolic" and .ending.name=="Empty" and .trace_validated' auto-receipts >/dev/null
 cp before.cfg Temporal.cfg
-sed -i '/^====/i EventuallyEmpty == []<>(got = {})' Receipts.tla
+sed '$d' Receipts.tla > edited.tla
+printf '%s\n' 'EventuallyEmpty == []<>(got = {})' '====' >> edited.tla
+mv edited.tla Receipts.tla
 echo 'PROPERTY EventuallyEmpty' >> Temporal.cfg
 rc=0; auto Receipts.tla --config Temporal.cfg >auto-temporal || rc=$?
 test "$rc" != 0
 jq -e '.verdict=="liveness-violation" and .counterexample.validation=="valid"' auto-temporal >/dev/null
 auto Machines.tla --config Machines.cfg --max-states 1 >auto-limit || test "$?" != 0
 jq -e '.verdict=="stopped" or .verdict=="resource-limit"' auto-limit >/dev/null
-rc=0
-budget_model=Receipts.tla
-[[ $native != --native ]] || budget_model=MCKVS.tla
-auto "$budget_model" --time-limit 1ms >auto-stop || rc=$?
-test "$rc" = 4
-jq -e '.verdict=="stopped"' auto-stop >/dev/null
-if [[ $native == --native ]]; then
-    jq -e '.reason=="time limit" and (has("distinct")|not)' auto-stop >/dev/null
-fi
 rc=0; auto Receipts.tla --strategy compiled >auto-duplicate 2>&1 || rc=$?
 test "$rc" = 2
 
+# KVS Medium exercises both budget stops beyond the tiny smoke models.
+cp "$repo_root/crates/dive-api/tests/fixtures/symbolic-kvs/"{MCKVS,KeyValueStore}.tla .
+cat > MCKVS.cfg <<'CFG'
+CONSTANTS
+    Key = {k1,k2,k3}
+    Val = {v1,v2,v3}
+    TxId = {t1,t2}
+    NoVal = NoVal
+SYMMETRY TxIdSymmetric
+SPECIFICATION Spec
+INVARIANTS TypeInvariant TxLifecycle
+CFG
+rc=0
+env -i PATH=/nonexistent "$dive" check MCKVS.tla --strategy symbolic --max-memory 1m > limited || rc=$?
+test "$rc" = 4
+jq -e '.verdict=="stopped" and .reason=="memory exhausted" and (has("distinct")|not)' limited >/dev/null
+rc=0; auto MCKVS.tla --time-limit 1ms >auto-stop || rc=$?
+test "$rc" = 4
+jq -e '.verdict=="stopped" and .reason=="time limit" and (has("distinct")|not)' auto-stop >/dev/null
 
 # A failed or malformed hypothesis and an ordinary fresh search share one bound
 # source. Each successful result stages its own proved replacement.
 printf '%s\n' '{"broken":true}' > malformed.json
 rc=0; proof --verify-predicate malformed.json --write-predicate repaired.json > broken-repair || rc=$?
-test "$rc" = 1 && test ! -e repaired.json
+test "$rc" = 1
+test ! -e repaired.json
 jq -e '.trace_validated and .depth==3' broken-repair >/dev/null
-sed -i "s/x' = 2/x' = 0/" Steps.tla
+sed "s/x' = 2/x' = 0/" Steps.tla > edited.tla
+mv edited.tla Steps.tla
 proof --verify-predicate malformed.json --write-predicate repaired.json |
     jq -e '.proof=="inductive-safety" and .closure_sweeps>0' >/dev/null
 proof --verify-predicate repaired.json --write-predicate rechecked.json |

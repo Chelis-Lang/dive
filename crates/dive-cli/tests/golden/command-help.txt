@@ -53,16 +53,39 @@ COMMANDS:
     limit, 4 internal error and 5 stopped by a run budget (no verdict).
     --time-limit defaults to none in both profiles, as in TLC; --max-memory defaults to
     half of physical memory (auto) in both. --compat=tlc (or DIVE_COMPAT=tlc) selects existing TLC-compatible behavior; known gaps are documented.
-    The compiled Core is the engine of check, simulate, dfid and tlc; what it does not
-    implement is a named refusal, never a fallback. --core-sample N
-    also compares the successors of N sampled states with an independent evaluator's, in the JSON
-    report (core.sample); it is diagnostic and changes no result.
+    Core runs ordinary check, simulate, dfid and tlc. For finite strategies and proofs, see
+    dive check --help. --core-sample N compares the successors of N sampled states with an
+    independent evaluator's in the JSON report (core.sample).
     Options Core does not implement are not listed; they still parse and refuse by name
     (exit 3).
 
 === dive check --help ===
 USAGE: dive check FILE.tla [OPTIONS]
 
+Finite strategies:
+--strategy auto              select a finite strategy or run Core
+--strategy symbolic          exhaust reachable states with decision diagrams
+--strategy compiled          exhaust reachable states in a packed layout
+--strategy occupancy         exhaust reachable populations of interchangeable processes
+--strategy finite-induction  establish a portable inductive predicate
+--strategy symbolic-path     check bounded paths through a finite relation
+--path-bound N               symbolic-path bound in Next steps (required, repeatable)
+--k-induction K              add a K-step induction check to symbolic-path
+--write-path-receipt FILE | --verify-path-receipt FILE
+--type-invariant NAME        select the finite layout invariant
+--property-proof NAME        prove a named invariant with symbolic
+--prove-inductive            discharge induction obligations for the configured invariants
+--write-predicate FILE | --verify-predicate FILE
+--recheck MODULE CFG         check another revision with symbolic (repeatable)
+--refine-domains             learn set members for the symbolic layout
+--trace FILE                 write a validated counterexample
+--max-orbits N               limit occupancy representations
+--workers N                  1..8 workers for symbolic, compiled and auto (default 1)
+--time-limit DURATION|none --max-memory BYTES|none (at least 1 MiB)
+Finite checks print JSON lines. Exit statuses are 0 completed, 1 violation,
+2 refused or inconclusive, 3 internal error and 4 stopped or interrupted.
+
+Core options:
 --strategy bounded-path --path-bound K  check paths through K explicit Next transitions
 --config FILE.cfg       configuration (default FILE.cfg beside the source)
 --compat=tlc            select existing TLC-compatible behavior
@@ -104,10 +127,8 @@ https://github.com/jeffreykentjr/dive/blob/main/docs/user/distributed-safety.md)
 Requires --seed and --fp; temporal properties, SYMMETRY, VIEW and runtime
 effects refuse by name. Worker loss past the retries stops with exit 3.
 
-Core is the only engine. Options it does not implement are not listed here;
-they and unsupported combinations refuse by name (exit 3), for example
---symmetry-liveness tlc (the --compat=tlc default) with SYMMETRY and temporal
-properties.
+Core refuses unsupported options and combinations by name (exit 3), including
+--symmetry-liveness tlc (the --compat=tlc default) with SYMMETRY and temporal properties.
 There is no default time limit, as in TLC; the default memory
 limit is half of physical memory. Native process statuses are 0 success,
 1 rejected input, 10 property violation, 11 deadlock, 12 assumption failure,
