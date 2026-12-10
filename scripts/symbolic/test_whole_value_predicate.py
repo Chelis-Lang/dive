@@ -33,7 +33,7 @@ def checked(command, expected, key=None):
     return json.loads(completed.stdout)
 
 
-def run(dive, sail, root):
+def run(dive, sail, root, native):
     module = root / "WholeControl.tla"
     source = root / "ControlInputs.tla"
     cfg = module.with_suffix(".cfg")
@@ -77,7 +77,14 @@ def run(dive, sail, root):
     assert not verify(0)["authorized_closure"]
     predicate.write_text(json.dumps(dict(data, root=0)))
     assert verify(2)["verdict"] == "unsupported"
+    if native:
+        # Keep binding busy past the deadline even when the native engine
+        # can reject this malformed predicate before the old worker starts.
+        extra = "".join(f"Unused{i} == {i}\n" for i in range(4096))
+        source.write_text(imported.removesuffix("====\n") + extra + "====\n")
     assert checked([*base, "--verify-predicate", predicate, "--time-limit", "1ms"], 4, key)["verdict"] == "stopped"
+    if native:
+        source.write_text(imported)
     if sail:
         session = root / "session"
         session.mkdir()
@@ -93,6 +100,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dive", type=Path)
     parser.add_argument("--sail", type=Path)
+    parser.add_argument("--native", action="store_true")
     args = parser.parse_args()
     with TemporaryDirectory() as directory:
-        run(args.dive.resolve(), args.sail.resolve() if args.sail else None, Path(directory))
+        run(args.dive.resolve(), args.sail.resolve() if args.sail else None, Path(directory), args.native)

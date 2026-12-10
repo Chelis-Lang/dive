@@ -6,10 +6,12 @@
 #
 #   --tier fast|slow|all   fast (default) is what CI's Conformance gate runs;
 #                          slow is the nightly remainder
-#   --impl python|rust|both
+#   --impl python|rust|both|native
 #                          python (default) runs the tests of the Python checker;
 #                          rust runs the port's tests (entry `port`), which compare
-#                          the Rust engine with the Python one; both runs all
+#                          the Rust engine with the Python one; both runs both suites.
+#                          native runs the CLI and worker regression drivers only,
+#                          against Rust with a fresh Python 3.11 environment
 #   --dive PATH            dive executable (default target/release/dive)
 #   --exporter PATH        symbolic_input (default target/release/examples/symbolic_input)
 #   --probe PATH           the Rust probe (default target/release/examples/probe)
@@ -23,12 +25,13 @@
 #                          new or changed since REF unless its other inputs changed
 #   --allow-ahead          report a probe entry that is ahead of its gate without
 #                          failing; for the merged result of two changes (CI on push)
-#   --install DIR          a ready installation (DIR/dive, DIR/libexec/dive-symbolic)
-#                          for the `cli` tests, instead of one staged from the checkout
+#   --install DIR          a ready installation for the CLI tests.
+#                          The Python route also needs DIR/libexec/dive-symbolic.
 #   --checker 'CMD ARGS'   command the `worker` tests run in place of
 #                          `python check.py` (exported as DIVE_SYMBOLIC_CHECKER)
-#   --python PATH          Python 3.11 with dd/CUDD (default target/symbolic-python,
-#                          created from requirements.txt when absent)
+#   --python PATH          Python 3.11 with dd/CUDD (default target/symbolic-python),
+#                          or the interpreter used to create the clean native venv
+#                          (default python3.11)
 #   --logs DIR             per-test output (default target/symbolic-differential)
 #   --list                 print the tests and exit
 #
@@ -47,7 +50,7 @@ target=${CARGO_TARGET_DIR:-$repo/target}
 
 tier=fast impl=python dive=$target/release/dive exporter=$target/release/examples/symbolic_input
 probe=$target/release/examples/probe rust_checker='' base='' allow_ahead=''
-install='' checker='' python=${DIVE_SYMBOLIC_PYTHON:-} logs=$target/symbolic-differential list=''
+install='' checker='' python='' logs=$target/symbolic-differential list=''
 selected=()
 while (($#)); do
     case $1 in
@@ -64,13 +67,17 @@ while (($#)); do
         --python) python=$(realpath -s "$2"); shift 2 ;;
         --logs) logs=$(realpath -m "$2"); shift 2 ;;
         --list) list=1; shift ;;
-        -h|--help) sed -n '3,38p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '3,41p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "unknown option: $1" >&2; exit 2 ;;
         *) selected+=("$1"); shift ;;
     esac
 done
 case $tier in fast|slow|all) ;; *) echo "unknown tier: $tier" >&2; exit 2 ;; esac
-case $impl in python|rust|both) ;; *) echo "unknown implementation: $impl" >&2; exit 2 ;; esac
+case $impl in python|rust|both|native) ;; *) echo "unknown implementation: $impl" >&2; exit 2 ;; esac
+native=''
+if [[ $impl == native ]]; then
+    native=--native
+fi
 self_base=$base
 [[ $tier != all ]] || self_base=''
 
@@ -86,7 +93,7 @@ tests=(
     'check_property_proof|fast|worker|"$py" "$here/check_property_proof.py" "$recomp/lockserv/20/lockserv.tla" "$recomp/two_phase_counter/9/TwoPhaseCounter.tla" --dive "$dive" --exporter "$exporter"'
     'test_auto|fast|cli|"$py" "$here/test_auto.py" "$installed"'
     'test_bounded_path|fast|worker|"$py" "$here/test_bounded_path.py" --dive "$dive" --exporter "$exporter"'
-    'test_compiled|fast|cli|"$py" "$here/test_compiled.py" "$installed"'
+    'test_compiled|fast|cli|"$py" "$here/test_compiled.py" "$installed" $native'
     'test_hash_order|fast|worker|"$py" "$here/test_hash_order.py" --dive "$dive" --exporter "$exporter"'
     'test_finite_certificate|fast|cli|"$py" "$here/test_finite_certificate.py" "$installed"'
     'test_inferred_layout|fast|cli|"$py" "$here/test_inferred_layout.py" "$installed" --toy-mutex "$recomp/toy_mutex/2/ToyMutex.tla"'
@@ -95,8 +102,8 @@ tests=(
     'test_named_induction|fast|python|"$py" "$here/test_named_induction.py" --exporter "$exporter"'
     'test_property_relations|fast|cli|"$py" "$here/test_property_relations.py" "$installed" --client-server "$recomp/client_server_ae/2-4-2/client_server_ae.tla" --lockserver "$recomp/lockserver/2-2/lockserver.tla"'
     'test_verified_obligations|fast|python|"$py" "$here/test_verified_obligations.py"'
-    'test_whole_value_predicate|fast|cli|"$py" "$here/test_whole_value_predicate.py" "$installed"'
-    'test_installed|fast|cli|"$here/test-installed.sh" "$installed"'
+    'test_whole_value_predicate|fast|cli|"$py" "$here/test_whole_value_predicate.py" "$installed" $native'
+    'test_installed|fast|cli|"$here/test-installed.sh" "$installed" $native'
     'probe_selftest|fast|python|"$py" "$here/differential/compare.py" selftest --exporter "$exporter" --examples "$examples" --recomp "$recomp" ${self_base:+--base "$self_base"}'
     'probe_ladder|fast|port|"$py" "$here/differential/compare.py" run --mode port --right "$probe" --exporter "$exporter" --examples "$examples" --recomp "$recomp" ${base:+--base "$base"} ${allow_ahead:+--allow-ahead}'
     'checker_rows|fast|port|"$py" "$here/differential/rowdiff.py" --complete --dive "$dive" --exporter "$exporter" --examples "$examples" --recomp "$recomp" ${rust_checker:+--rust "$rust_checker"} ${base:+--base "$base"}'
@@ -106,11 +113,14 @@ tests=(
 chosen=()
 for row in "${tests[@]}"; do
     IFS='|' read -r name row_tier entry _ <<<"$row"
+    if [[ $native && $entry != cli && $entry != worker ]]; then
+        continue
+    fi
     row_impl=python
     [[ $entry != port ]] || row_impl=rust
     if ((${#selected[@]})); then
         [[ " ${selected[*]} " == *" $name "* ]] || continue
-    elif [[ $tier != all && $tier != "$row_tier" ]] || [[ $impl != both && $impl != "$row_impl" ]]; then
+    elif [[ $tier != all && $tier != "$row_tier" ]] || [[ $impl != both && $impl != native && $impl != "$row_impl" ]]; then
         continue
     fi
     chosen+=("$row")
@@ -131,17 +141,32 @@ fail() { echo "run-differential: $*" >&2; exit 2; }
 [[ " ${chosen[*]} " != *'|port|'* || -x $probe ]] ||
     fail "missing $probe (cargo build --release --locked -p dive-symbolic --example probe)"
 
-# Python 3.11 with the dd wheel, which bundles CUDD.
-if [[ -z $python ]]; then
-    python=$target/symbolic-python/bin/python
-    if [[ ! -x $python ]]; then
-        python3.11 -m venv "$target/symbolic-python"
-        "$target/symbolic-python/bin/pip" install -q --only-binary=dd -r "$here/requirements.txt"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+if [[ $native ]]; then
+    unset PYTHONPATH PYTHONHOME PYTHONUSERBASE PYTHONOPTIMIZE
+    export PYTHONNOUSERSITE=1
+    python=${python:-python3.11}
+    "$python" -I -m venv --without-pip "$work/python"
+    py=$work/python/bin/python
+    "$py" -c 'import importlib.util, sys; sys.exit(
+        sys.version_info[:2] != (3, 11) or importlib.util.find_spec("dd") is not None
+    )' || fail "native regressions require Python 3.11 without dd"
+else
+    # The historical Python worker needs the dd wheel, which bundles CUDD.
+    python=${python:-${DIVE_SYMBOLIC_PYTHON:-}}
+    if [[ -z $python ]]; then
+        python=$target/symbolic-python/bin/python
+        if [[ ! -x $python ]]; then
+            python3.11 -m venv "$target/symbolic-python"
+            "$target/symbolic-python/bin/pip" install -q --only-binary=dd -r "$here/requirements.txt"
+        fi
     fi
+    py=$python
+    "$py" -c 'import sys; from dd import cudd; assert sys.version_info[:2] == (3, 11)' ||
+        fail "$py is not Python 3.11 with dd.cudd"
 fi
-py=$python
-"$py" -c 'import sys; from dd import cudd; assert sys.version_info[:2] == (3, 11)' ||
-    fail "$py is not Python 3.11 with dd.cudd"
 
 pin() { "$py" - "$repo/conformance/corpora.toml" <<'PY'
 import sys, tomllib
@@ -155,31 +180,45 @@ examples=$cache/git/examples/$(pin)/specifications
     fail "missing the pinned Examples corpus (dive-conformance corpus fetch --corpus examples)"
 recomp=$("$here/fetch-recomp-inputs.sh")
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-
-# The `cli` tests need `libexec/dive-symbolic` beside dive. Stage the files
-# package-worker.sh installs, with this Python in place of the bundled one.
-if [[ -n $install ]]; then
-    installed=$install/dive
-    [[ -x $installed && -d $install/libexec/dive-symbolic ]] || fail "$install is not an installation"
-else
-    pack=$work/install/libexec/dive-symbolic
-    mkdir -p "$pack/capabilities"
-    cp "$dive" "$work/install/dive"
-    installed=$work/install/dive
-    ln -s "$("$py" -c 'import sys; print(sys.prefix)')" "$pack/python"
-    ln -s "$exporter" "$pack/symbolic_input"
-    ln -s "$here/packed_worker.rs.in" "$pack/"
-    touch "$pack/capabilities/named-predicate-repair-v1"
-    modules=$(sed -n 's/^install -m 644 "\$source_dir"\/{\(.*\)}\.py worker\/$/\1/p' "$here/package-worker.sh")
-    [[ -n $modules ]] || fail "could not read the worker module list from package-worker.sh"
-    for module in ${modules//,/ }; do ln -s "$here/$module.py" "$pack/"; done
-fi
-[[ -z $checker ]] || export DIVE_SYMBOLIC_CHECKER=$checker
 # The Rust checker is the worker example once the port has one.
 if [[ -z $rust_checker && -x $target/release/examples/symbolic_worker ]]; then
-    rust_checker=$target/release/examples/symbolic_worker
+    printf -v rust_checker '%q' "$target/release/examples/symbolic_worker"
+fi
+if [[ $native ]]; then
+    [[ -n $rust_checker ]] ||
+        fail "missing Rust checker (cargo build --release --locked -p dive-api --example symbolic_worker)"
+    export DIVE_SYMBOLIC_CHECKER=$rust_checker
+    installed=${install:+$install/dive}
+    installed=${installed:-$dive}
+    [[ -x $installed ]] || fail "missing installed CLI at $installed"
+    help=$("$installed" check --help)
+    if [[ $help != *'--strategy symbolic'* ]]; then
+        # The pre-cutover binary needs the selector even when the installed
+        # regression invokes it with an empty environment and PATH.
+        mkdir "$work/install"
+        printf '#!/bin/bash\nexport DIVE_SYMBOLIC_ENGINE=rust\nexec %q "$@"\n' "$installed" > "$work/install/dive"
+        chmod +x "$work/install/dive"
+        installed=$work/install/dive
+    fi
+else
+    # Stage the companion layout only for the Python worker's CLI leg.
+    if [[ -n $install ]]; then
+        installed=$install/dive
+        [[ -x $installed && -d $install/libexec/dive-symbolic ]] || fail "$install is not an installation"
+    else
+        pack=$work/install/libexec/dive-symbolic
+        mkdir -p "$pack/capabilities"
+        cp "$dive" "$work/install/dive"
+        installed=$work/install/dive
+        ln -s "$("$py" -c 'import sys; print(sys.prefix)')" "$pack/python"
+        ln -s "$exporter" "$pack/symbolic_input"
+        ln -s "$here/packed_worker.rs.in" "$pack/"
+        touch "$pack/capabilities/named-predicate-repair-v1"
+        modules=$(sed -n 's/^install -m 644 "\$source_dir"\/{\(.*\)}\.py worker\/$/\1/p' "$here/package-worker.sh")
+        [[ -n $modules ]] || fail "could not read the worker module list from package-worker.sh"
+        for module in ${modules//,/ }; do ln -s "$here/$module.py" "$pack/"; done
+    fi
+    [[ -z $checker ]] || export DIVE_SYMBOLIC_CHECKER=$checker
 fi
 
 # Run one command; record its wall seconds and the largest resident set, in
