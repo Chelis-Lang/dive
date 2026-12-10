@@ -1,0 +1,633 @@
+# Slice W1: the whole-values model (finite_values.py), fresh checks.
+#
+# check_whole_values's module (test_fragment.py): the bit-level bind refuses
+# the record layout and the whole-values model takes over. Its fresh rows,
+# a violation of each invariant, and its seven unsupported sources; then a
+# module with record, set and dependent-domain variables. Rechecks of a kept
+# whole-values model are W2's.
+
+[[entry]]
+id = "whole-fresh"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (\/ UNCHANGED <<r, x>> \/ /\ x' = 1 /\ UNCHANGED <<r>>) /\ UNCHANGED <<flag>>
+Safe == x = x
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+
+[[entry]]
+id = "whole-no-deadlock"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (\/ UNCHANGED <<r, x>> \/ /\ x' = 1 /\ UNCHANGED <<r>>) /\ UNCHANGED <<flag>>
+Safe == x = x
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+CHECK_DEADLOCK FALSE
+'''
+
+[[entry]]
+id = "whole-bad"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (\/ UNCHANGED <<r, x>> \/ /\ x' = 1 /\ UNCHANGED <<r>>) /\ UNCHANGED <<flag>>
+Safe == x = x
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+INVARIANT Bad
+'''
+
+# The alphabet admits x = 1 but Init fixes x = 0; Bad fails at depth 2.
+[[entry]]
+id = "whole-strengthened"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (x = 0 /\ TypeInvariant)
+Next == /\ (x' = 1 /\ UNCHANGED <<r>>) /\ UNCHANGED <<flag>>
+Safe == x = x
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+INVARIANT Bad
+'''
+
+[[entry]]
+id = "whole-safe-violation"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (UNCHANGED <<r, x>>) /\ UNCHANGED <<flag>>
+Safe == x = 0
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+
+# check_whole_values's seven unsupported sources.
+[[entry]]
+id = "whole-unsupported-cap"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (UNCHANGED <<r, x>>) /\ UNCHANGED <<flag>>
+Safe == ({1} \cap "a") = {}
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+
+[[entry]]
+id = "whole-unsupported-minus"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (UNCHANGED <<r, x>>) /\ UNCHANGED <<flag>>
+Safe == ({1} \ "a") = {1}
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+
+[[entry]]
+id = "whole-unsupported-union"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (UNCHANGED <<r, x>>) /\ UNCHANGED <<flag>>
+Safe == UNION {"ab"} = {"a","b"}
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+
+[[entry]]
+id = "whole-unsupported-case-step"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ ((x' = (CASE x = 0 -> 1) /\ FALSE /\ UNCHANGED <<r>>) \/ UNCHANGED <<r, x>>) /\ UNCHANGED <<flag>>
+Safe == x = x
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+
+[[entry]]
+id = "whole-unsupported-case-init"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0,1}] /\ x \in {0}
+Init == /\ flag = 0 /\ (x \in {0,1} /\ (CASE x = 0 -> 0) = 0 /\ TypeInvariant)
+Next == /\ (UNCHANGED <<r, x>>) /\ UNCHANGED <<flag>>
+Safe == x = x
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+
+[[entry]]
+id = "whole-unsupported-init-disjunction"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant \/ TypeInvariant)
+Next == /\ (UNCHANGED <<r, x>>) /\ UNCHANGED <<flag>>
+Safe == x = x
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+
+[[entry]]
+id = "whole-unsupported-implication"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ ((x = 0 => (x = 0 \/ x = 0)) /\ UNCHANGED <<r, x>>) /\ UNCHANGED <<flag>>
+Safe == x = x
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+
+# Record, set and dependent-domain variables. Doors breaks its layout at
+# depth 2 (mode leaves {last}); Calm keeps it and closes at depth 3.
+[[entry]]
+id = "whole-doors"
+kind = "whole"
+revisions = [["Doors.tla", "Doors.cfg"]]
+[entry.files."Doors.tla"]
+text = '''
+---- MODULE Doors ----
+VARIABLES door, seen, last, mode, flag
+TypeInvariant == /\ door \in [pos : {"open", "shut"}, n : {0, 1}]
+                 /\ seen \subseteq {"open", "shut"}
+                 /\ \E v \in {0, 1} : last = v
+                 /\ mode \in {last}
+Init == /\ flag = 0
+        /\ seen = {}
+        /\ door = [pos |-> "shut", n |-> 0]
+        /\ TypeInvariant
+Next == /\ \/ /\ door.pos = "shut"
+              /\ door' = [door EXCEPT !.pos = "open"]
+              /\ seen' = UNION {seen, {door.pos}}
+              /\ mode' = CASE last = 0 -> 1 [] last = 1 -> 0
+              /\ UNCHANGED <<last>>
+           \/ /\ door.pos = "open"
+              /\ "shut" \in seen
+              /\ \E k \in {0, 1} : door' = [door EXCEPT !.n = k]
+              /\ UNCHANGED <<seen, last, mode>>
+        /\ UNCHANGED <<flag>>
+Safe == /\ seen \subseteq {"open", "shut"}
+        /\ door.pos = "shut" => door.n = 0
+        /\ "open" \notin seen
+        /\ door # [pos |-> "shut", n |-> 1]
+Bad == door.n = 1
+====
+'''
+[entry.files."Doors.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+
+[[entry]]
+id = "whole-calm"
+kind = "whole"
+revisions = [["Calm.tla", "Calm.cfg"]]
+[entry.files."Calm.tla"]
+text = '''
+---- MODULE Calm ----
+VARIABLES door, seen, last, mode, flag
+TypeInvariant == /\ door \in [pos : {"open", "shut"}, n : {0, 1}]
+                 /\ seen \subseteq {"open", "shut"}
+                 /\ \E v \in {0, 1} : last = v
+                 /\ mode \in {last}
+Init == /\ flag = 0
+        /\ seen = {}
+        /\ door = [pos |-> "shut", n |-> 0]
+        /\ TypeInvariant
+Next == /\ \/ /\ door.pos = "shut"
+              /\ door' = [door EXCEPT !.pos = "open"]
+              /\ seen' = UNION {seen, {door.pos}}
+              /\ mode' = CASE last = 0 -> 0 [] last = 1 -> 1
+              /\ UNCHANGED <<last>>
+           \/ /\ door.pos = "open"
+              /\ "shut" \in seen
+              /\ \E k \in {0, 1} : door' = [door EXCEPT !.n = k]
+              /\ UNCHANGED <<seen, last, mode>>
+        /\ UNCHANGED <<flag>>
+Safe == /\ seen \subseteq {"open", "shut"}
+        /\ door.pos = "shut" => door.n = 0
+        /\ "open" \notin seen
+        /\ door # [pos |-> "shut", n |-> 1]
+Bad == door.n = 1
+====
+'''
+[entry.files."Calm.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+
+[[entry]]
+id = "whole-calm-bad"
+kind = "whole"
+revisions = [["Calm.tla", "Calm.cfg"]]
+[entry.files."Calm.tla"]
+text = '''
+---- MODULE Calm ----
+VARIABLES door, seen, last, mode, flag
+TypeInvariant == /\ door \in [pos : {"open", "shut"}, n : {0, 1}]
+                 /\ seen \subseteq {"open", "shut"}
+                 /\ \E v \in {0, 1} : last = v
+                 /\ mode \in {last}
+Init == /\ flag = 0
+        /\ seen = {}
+        /\ door = [pos |-> "shut", n |-> 0]
+        /\ TypeInvariant
+Next == /\ \/ /\ door.pos = "shut"
+              /\ door' = [door EXCEPT !.pos = "open"]
+              /\ seen' = UNION {seen, {door.pos}}
+              /\ mode' = CASE last = 0 -> 0 [] last = 1 -> 1
+              /\ UNCHANGED <<last>>
+           \/ /\ door.pos = "open"
+              /\ "shut" \in seen
+              /\ \E k \in {0, 1} : door' = [door EXCEPT !.n = k]
+              /\ UNCHANGED <<seen, last, mode>>
+        /\ UNCHANGED <<flag>>
+Bad == door.n = 1
+====
+'''
+[entry.files."Calm.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Bad
+'''
+
+# Comparisons between values of different kinds, which TLC rejects with an
+# evaluation error: the whole-values model refuses them as the bit-level
+# model does.
+[[entry]]
+id = "whole-incomparable-eq"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (UNCHANGED <<r, x>>) /\ UNCHANGED <<flag>>
+Safe == x = "a"
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+
+[[entry]]
+id = "whole-incomparable-neq"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (UNCHANGED <<r, x>>) /\ UNCHANGED <<flag>>
+Safe == x # "a"
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+
+[[entry]]
+id = "whole-incomparable-in"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (UNCHANGED <<r, x>>) /\ UNCHANGED <<flag>>
+Safe == x \in {"a"}
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+
+[[entry]]
+id = "whole-incomparable-notin"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (UNCHANGED <<r, x>>) /\ UNCHANGED <<flag>>
+Safe == x \notin {"a", "b"}
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+
+# A record field against a string in an action guard, where Core stops on
+# an integer compared with a string.
+[[entry]]
+id = "whole-incomparable-field"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (\/ UNCHANGED <<r, x>> \/ /\ r.i = "on" /\ x' = 1 /\ UNCHANGED <<r>>) /\ UNCHANGED <<flag>>
+Safe == x = x
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+
+[[entry]]
+id = "whole-incomparable-set-int"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (UNCHANGED <<r, x>>) /\ UNCHANGED <<flag>>
+Safe == {x} # 0
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+
+[[entry]]
+id = "whole-incomparable-alphabet"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0, "a"}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (UNCHANGED <<r, x>>) /\ UNCHANGED <<flag>>
+Safe == x = x
+Bad == x = 0
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Safe
+'''
+
+# The first alternative leaves r and flag unassigned: the refusal comes
+# before the second alternative's 2^32 witnesses are enumerated. The
+# domains read x, so the exporter cannot evaluate them.
+[[entry]]
+id = "whole-lazy-incomplete"
+kind = "whole"
+revisions = [["Lazy.tla", "Lazy.cfg"]]
+[entry.files."Lazy.tla"]
+text = '''
+---- MODULE Lazy ----
+EXTENDS Naturals
+VARIABLES r,x,flag
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == \/ x' = 1
+        \/ \E a \in SUBSET UNION {{x}, 2..16} :
+             \E b \in SUBSET UNION {{x}, 2..16} :
+               x' = 0 /\ UNCHANGED <<r, flag>>
+====
+'''
+[entry.files."Lazy.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Definitions the whole-values model does not unfold: an instance's and a
+# recursive one.
+[[entry]]
+id = "whole-definition-instance"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Lib.tla"]
+text = '''
+---- MODULE Lib ----
+Zero == 0
+====
+'''
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+L == INSTANCE Lib
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (UNCHANGED <<r, x>>) /\ UNCHANGED <<flag>>
+Bad == x = L!Zero
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Bad
+'''
+
+[[entry]]
+id = "whole-definition-recursive"
+kind = "whole"
+revisions = [["Whole.tla", "Whole.cfg"]]
+[entry.files."Whole.tla"]
+text = '''
+---- MODULE Whole ----
+VARIABLES r,x,flag
+RECURSIVE Z
+Z == 0
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0,1}
+Init == /\ flag = 0 /\ (TypeInvariant)
+Next == /\ (UNCHANGED <<r, x>>) /\ UNCHANGED <<flag>>
+Bad == x = Z
+====
+'''
+[entry.files."Whole.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant Bad
+'''

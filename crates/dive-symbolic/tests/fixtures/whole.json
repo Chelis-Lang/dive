@@ -1,0 +1,2808 @@
+{
+ "cases": [
+  {
+   "id": "fresh",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (\\/ UNCHANGED <<r, x>> \\/ /\\ x' = 1 /\\ UNCHANGED <<r>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "row": {
+     "verdict": "success",
+     "distinct": 4,
+     "generated": 12,
+     "depth": 1,
+     "reused": false,
+     "initial": 4,
+     "reachable_bdd_nodes": 2,
+     "invariants": [
+      "TypeInvariant",
+      "Safe"
+     ],
+     "encoding": "whole-values"
+    },
+    "trace": null
+   }
+  },
+  {
+   "id": "reduced",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (\\/ UNCHANGED <<r, x>> \\/ /\\ x' = 1 /\\ UNCHANGED <<r>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "row": {
+     "verdict": "success",
+     "distinct": 4,
+     "generated": 12,
+     "depth": 1,
+     "reused": false,
+     "initial": 4,
+     "reachable_bdd_nodes": 2,
+     "invariants": [
+      "TypeInvariant"
+     ],
+     "encoding": "whole-values"
+    },
+    "trace": null
+   }
+  },
+  {
+   "id": "no-deadlock",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (\\/ UNCHANGED <<r, x>> \\/ /\\ x' = 1 /\\ UNCHANGED <<r>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": false,
+   "outcome": {
+    "row": {
+     "verdict": "success",
+     "distinct": 4,
+     "generated": 12,
+     "depth": 1,
+     "reused": false,
+     "initial": 4,
+     "reachable_bdd_nodes": 2,
+     "invariants": [
+      "TypeInvariant"
+     ],
+     "encoding": "whole-values"
+    },
+    "trace": null
+   }
+  },
+  {
+   "id": "bad",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (\\/ UNCHANGED <<r, x>> \\/ /\\ x' = 1 /\\ UNCHANGED <<r>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Bad"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "row": {
+     "verdict": "invariant-violation",
+     "depth": 1,
+     "ending": {
+      "kind": "invariant",
+      "name": "Bad"
+     },
+     "reused": false,
+     "encoding": "whole-values"
+    },
+    "trace": {
+     "format": "dive-trace",
+     "version": 1,
+     "variables": [
+      "r",
+      "x",
+      "flag"
+     ],
+     "states": [
+      {
+       "values": {
+        "r": {
+         "record": {
+          "i": 0
+         }
+        },
+        "x": 1,
+        "flag": 0
+       }
+      }
+     ],
+     "ending": {
+      "kind": "invariant",
+      "name": "Bad"
+     }
+    }
+   }
+  },
+  {
+   "id": "strengthened",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (x = 0 /\\ TypeInvariant)\nNext == /\\ (x' = 1 /\\ UNCHANGED <<r>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Bad"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "row": {
+     "verdict": "invariant-violation",
+     "depth": 2,
+     "ending": {
+      "kind": "invariant",
+      "name": "Bad"
+     },
+     "reused": false,
+     "encoding": "whole-values"
+    },
+    "trace": {
+     "format": "dive-trace",
+     "version": 1,
+     "variables": [
+      "r",
+      "x",
+      "flag"
+     ],
+     "states": [
+      {
+       "values": {
+        "r": {
+         "record": {
+          "i": 0
+         }
+        },
+        "x": 0,
+        "flag": 0
+       }
+      },
+      {
+       "values": {
+        "r": {
+         "record": {
+          "i": 0
+         }
+        },
+        "x": 1,
+        "flag": 0
+       }
+      }
+     ],
+     "ending": {
+      "kind": "invariant",
+      "name": "Bad"
+     }
+    }
+   }
+  },
+  {
+   "id": "safe-violation",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = 0\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "row": {
+     "verdict": "invariant-violation",
+     "depth": 1,
+     "ending": {
+      "kind": "invariant",
+      "name": "Safe"
+     },
+     "reused": false,
+     "encoding": "whole-values"
+    },
+    "trace": {
+     "format": "dive-trace",
+     "version": 1,
+     "variables": [
+      "r",
+      "x",
+      "flag"
+     ],
+     "states": [
+      {
+       "values": {
+        "r": {
+         "record": {
+          "i": 0
+         }
+        },
+        "x": 1,
+        "flag": 0
+       }
+      }
+     ],
+     "ending": {
+      "kind": "invariant",
+      "name": "Safe"
+     }
+    }
+   }
+  },
+  {
+   "id": "doors",
+   "module": "---- MODULE Doors ----\nVARIABLES door, seen, last, mode, flag\nTypeInvariant == /\\ door \\in [pos : {\"open\", \"shut\"}, n : {0, 1}]\n                 /\\ seen \\subseteq {\"open\", \"shut\"}\n                 /\\ \\E v \\in {0, 1} : last = v\n                 /\\ mode \\in {last}\nInit == /\\ flag = 0\n        /\\ seen = {}\n        /\\ door = [pos |-> \"shut\", n |-> 0]\n        /\\ TypeInvariant\nNext == /\\ \\/ /\\ door.pos = \"shut\"\n              /\\ door' = [door EXCEPT !.pos = \"open\"]\n              /\\ seen' = UNION {seen, {door.pos}}\n              /\\ mode' = CASE last = 0 -> 1 [] last = 1 -> 0\n              /\\ UNCHANGED <<last>>\n           \\/ /\\ door.pos = \"open\"\n              /\\ \"shut\" \\in seen\n              /\\ \\E k \\in {0, 1} : door' = [door EXCEPT !.n = k]\n              /\\ UNCHANGED <<seen, last, mode>>\n        /\\ UNCHANGED <<flag>>\nSafe == /\\ seen \\subseteq {\"open\", \"shut\"}\n        /\\ door.pos = \"shut\" => door.n = 0\n        /\\ \"open\" \\notin seen\n        /\\ door # [pos |-> \"shut\", n |-> 1]\nBad == door.n = 1\nShut == door.pos = \"shut\"\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "row": {
+     "verdict": "invariant-violation",
+     "depth": 2,
+     "ending": {
+      "kind": "invariant",
+      "name": "TypeInvariant"
+     },
+     "reused": false,
+     "encoding": "whole-values"
+    },
+    "trace": {
+     "format": "dive-trace",
+     "version": 1,
+     "variables": [
+      "door",
+      "seen",
+      "last",
+      "mode",
+      "flag"
+     ],
+     "states": [
+      {
+       "values": {
+        "door": {
+         "record": {
+          "n": 0,
+          "pos": "shut"
+         }
+        },
+        "seen": {
+         "set": []
+        },
+        "last": 0,
+        "mode": 0,
+        "flag": 0
+       }
+      },
+      {
+       "values": {
+        "door": {
+         "record": {
+          "n": 0,
+          "pos": "open"
+         }
+        },
+        "seen": {
+         "set": [
+          "shut"
+         ]
+        },
+        "last": 0,
+        "mode": 1,
+        "flag": 0
+       }
+      }
+     ],
+     "ending": {
+      "kind": "invariant",
+      "name": "TypeInvariant"
+     }
+    }
+   }
+  },
+  {
+   "id": "doors-bad",
+   "module": "---- MODULE Doors ----\nVARIABLES door, seen, last, mode, flag\nTypeInvariant == /\\ door \\in [pos : {\"open\", \"shut\"}, n : {0, 1}]\n                 /\\ seen \\subseteq {\"open\", \"shut\"}\n                 /\\ \\E v \\in {0, 1} : last = v\n                 /\\ mode \\in {last}\nInit == /\\ flag = 0\n        /\\ seen = {}\n        /\\ door = [pos |-> \"shut\", n |-> 0]\n        /\\ TypeInvariant\nNext == /\\ \\/ /\\ door.pos = \"shut\"\n              /\\ door' = [door EXCEPT !.pos = \"open\"]\n              /\\ seen' = UNION {seen, {door.pos}}\n              /\\ mode' = CASE last = 0 -> 1 [] last = 1 -> 0\n              /\\ UNCHANGED <<last>>\n           \\/ /\\ door.pos = \"open\"\n              /\\ \"shut\" \\in seen\n              /\\ \\E k \\in {0, 1} : door' = [door EXCEPT !.n = k]\n              /\\ UNCHANGED <<seen, last, mode>>\n        /\\ UNCHANGED <<flag>>\nSafe == /\\ seen \\subseteq {\"open\", \"shut\"}\n        /\\ door.pos = \"shut\" => door.n = 0\n        /\\ \"open\" \\notin seen\n        /\\ door # [pos |-> \"shut\", n |-> 1]\nBad == door.n = 1\nShut == door.pos = \"shut\"\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Bad"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "row": {
+     "verdict": "invariant-violation",
+     "depth": 1,
+     "ending": {
+      "kind": "invariant",
+      "name": "Bad"
+     },
+     "reused": false,
+     "encoding": "whole-values"
+    },
+    "trace": {
+     "format": "dive-trace",
+     "version": 1,
+     "variables": [
+      "door",
+      "seen",
+      "last",
+      "mode",
+      "flag"
+     ],
+     "states": [
+      {
+       "values": {
+        "door": {
+         "record": {
+          "n": 0,
+          "pos": "shut"
+         }
+        },
+        "seen": {
+         "set": []
+        },
+        "last": 0,
+        "mode": 0,
+        "flag": 0
+       }
+      }
+     ],
+     "ending": {
+      "kind": "invariant",
+      "name": "Bad"
+     }
+    }
+   }
+  },
+  {
+   "id": "doors-deadlock",
+   "module": "---- MODULE Doors ----\nVARIABLES door, seen, last, mode, flag\nTypeInvariant == /\\ door \\in [pos : {\"open\", \"shut\"}, n : {0, 1}]\n                 /\\ seen \\subseteq {\"open\", \"shut\"}\n                 /\\ \\E v \\in {0, 1} : last = v\n                 /\\ mode \\in {last}\nInit == /\\ flag = 0\n        /\\ seen = {}\n        /\\ door = [pos |-> \"shut\", n |-> 0]\n        /\\ TypeInvariant\nNext == /\\ \\/ /\\ door.pos = \"shut\"\n              /\\ door' = [door EXCEPT !.pos = \"open\"]\n              /\\ seen' = UNION {seen, {door.pos}}\n              /\\ mode' = CASE last = 0 -> 1 [] last = 1 -> 0\n              /\\ UNCHANGED <<last>>\n        /\\ UNCHANGED <<flag>>\nSafe == /\\ seen \\subseteq {\"open\", \"shut\"}\n        /\\ door.pos = \"shut\" => door.n = 0\n        /\\ \"open\" \\notin seen\n        /\\ door # [pos |-> \"shut\", n |-> 1]\nBad == door.n = 1\nShut == door.pos = \"shut\"\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "row": {
+     "verdict": "invariant-violation",
+     "depth": 2,
+     "ending": {
+      "kind": "invariant",
+      "name": "TypeInvariant"
+     },
+     "reused": false,
+     "encoding": "whole-values"
+    },
+    "trace": {
+     "format": "dive-trace",
+     "version": 1,
+     "variables": [
+      "door",
+      "seen",
+      "last",
+      "mode",
+      "flag"
+     ],
+     "states": [
+      {
+       "values": {
+        "door": {
+         "record": {
+          "n": 0,
+          "pos": "shut"
+         }
+        },
+        "seen": {
+         "set": []
+        },
+        "last": 0,
+        "mode": 0,
+        "flag": 0
+       }
+      },
+      {
+       "values": {
+        "door": {
+         "record": {
+          "n": 0,
+          "pos": "open"
+         }
+        },
+        "seen": {
+         "set": [
+          "shut"
+         ]
+        },
+        "last": 0,
+        "mode": 1,
+        "flag": 0
+       }
+      }
+     ],
+     "ending": {
+      "kind": "invariant",
+      "name": "TypeInvariant"
+     }
+    }
+   }
+  },
+  {
+   "id": "doors-shut",
+   "module": "---- MODULE Doors ----\nVARIABLES door, seen, last, mode, flag\nTypeInvariant == /\\ door \\in [pos : {\"open\", \"shut\"}, n : {0, 1}]\n                 /\\ seen \\subseteq {\"open\", \"shut\"}\n                 /\\ \\E v \\in {0, 1} : last = v\n                 /\\ mode \\in {last}\nInit == /\\ flag = 0\n        /\\ seen = {}\n        /\\ door = [pos |-> \"shut\", n |-> 0]\n        /\\ TypeInvariant\nNext == /\\ \\/ /\\ door.pos = \"shut\"\n              /\\ door' = [door EXCEPT !.pos = \"open\"]\n              /\\ seen' = UNION {seen, {door.pos}}\n              /\\ mode' = CASE last = 0 -> 1 [] last = 1 -> 0\n              /\\ UNCHANGED <<last>>\n        /\\ UNCHANGED <<flag>>\nSafe == /\\ seen \\subseteq {\"open\", \"shut\"}\n        /\\ door.pos = \"shut\" => door.n = 0\n        /\\ \"open\" \\notin seen\n        /\\ door # [pos |-> \"shut\", n |-> 1]\nBad == door.n = 1\nShut == door.pos = \"shut\"\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Shut"
+   ],
+   "check_deadlock": false,
+   "outcome": {
+    "row": {
+     "verdict": "invariant-violation",
+     "depth": 2,
+     "ending": {
+      "kind": "invariant",
+      "name": "TypeInvariant"
+     },
+     "reused": false,
+     "encoding": "whole-values"
+    },
+    "trace": {
+     "format": "dive-trace",
+     "version": 1,
+     "variables": [
+      "door",
+      "seen",
+      "last",
+      "mode",
+      "flag"
+     ],
+     "states": [
+      {
+       "values": {
+        "door": {
+         "record": {
+          "n": 0,
+          "pos": "shut"
+         }
+        },
+        "seen": {
+         "set": []
+        },
+        "last": 0,
+        "mode": 0,
+        "flag": 0
+       }
+      },
+      {
+       "values": {
+        "door": {
+         "record": {
+          "n": 0,
+          "pos": "open"
+         }
+        },
+        "seen": {
+         "set": [
+          "shut"
+         ]
+        },
+        "last": 0,
+        "mode": 1,
+        "flag": 0
+       }
+      }
+     ],
+     "ending": {
+      "kind": "invariant",
+      "name": "TypeInvariant"
+     }
+    }
+   }
+  },
+  {
+   "id": "calm",
+   "module": "---- MODULE Doors ----\nVARIABLES door, seen, last, mode, flag\nTypeInvariant == /\\ door \\in [pos : {\"open\", \"shut\"}, n : {0, 1}]\n                 /\\ seen \\subseteq {\"open\", \"shut\"}\n                 /\\ \\E v \\in {0, 1} : last = v\n                 /\\ mode \\in {last}\nInit == /\\ flag = 0\n        /\\ seen = {}\n        /\\ door = [pos |-> \"shut\", n |-> 0]\n        /\\ TypeInvariant\nNext == /\\ \\/ /\\ door.pos = \"shut\"\n              /\\ door' = [door EXCEPT !.pos = \"open\"]\n              /\\ seen' = UNION {seen, {door.pos}}\n              /\\ mode' = CASE last = 0 -> 0 [] last = 1 -> 1\n              /\\ UNCHANGED <<last>>\n           \\/ /\\ door.pos = \"open\"\n              /\\ \"shut\" \\in seen\n              /\\ \\E k \\in {0, 1} : door' = [door EXCEPT !.n = k]\n              /\\ UNCHANGED <<seen, last, mode>>\n        /\\ UNCHANGED <<flag>>\nSafe == /\\ seen \\subseteq {\"open\", \"shut\"}\n        /\\ door.pos = \"shut\" => door.n = 0\n        /\\ \"open\" \\notin seen\n        /\\ door # [pos |-> \"shut\", n |-> 1]\nBad == door.n = 1\nShut == door.pos = \"shut\"\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "row": {
+     "verdict": "success",
+     "distinct": 6,
+     "generated": 12,
+     "depth": 3,
+     "reused": false,
+     "initial": 2,
+     "reachable_bdd_nodes": 11,
+     "invariants": [
+      "TypeInvariant",
+      "Safe"
+     ],
+     "encoding": "whole-values"
+    },
+    "trace": null
+   }
+  },
+  {
+   "id": "cap-string",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == ({1} \\cap \"a\") = {}\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "expected a finite set"
+   }
+  },
+  {
+   "id": "minus-string",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == ({1} \\ \"a\") = {1}\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "expected a finite set"
+   }
+  },
+  {
+   "id": "union-string",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == UNION {\"ab\"} = {\"a\",\"b\"}\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "expected a finite set"
+   }
+  },
+  {
+   "id": "case-step",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ ((x' = (CASE x = 0 -> 1) /\\ FALSE /\\ UNCHANGED <<r>>) \\/ UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "obligation failed at BFS depth 1: invalid or undefined successor value"
+   }
+  },
+  {
+   "id": "case-init",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0,1}] /\\ x \\in {0}\nInit == /\\ flag = 0 /\\ (x \\in {0,1} /\\ (CASE x = 0 -> 0) = 0 /\\ TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "initial binding outside finite alphabet: x"
+   }
+  },
+  {
+   "id": "init-disjunction",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant \\/ TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "finite layout is not required by Init"
+   }
+  },
+  {
+   "id": "implication-step",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ ((x = 0 => (x = 0 \\/ x = 0)) /\\ UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "implication in Next requires a witness multiplicity proof"
+   }
+  },
+  {
+   "id": "implication-init",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant /\\ (x = 0 => x = 0))\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "implication in Init requires a witness multiplicity proof"
+   }
+  },
+  {
+   "id": "layout-outside-init",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (x = 0 => TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "finite layout is not required by Init"
+   }
+  },
+  {
+   "id": "layout-disjunction",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ (x \\in {0} \\/ x \\in {1})\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "expected conjunctive finite layout"
+   }
+  },
+  {
+   "id": "layout-unknown",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\notin {2}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "unknown finite domain"
+   }
+  },
+  {
+   "id": "layout-forall",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ \\A v \\in {0} : x = v\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "unrecognized quantified domain"
+   }
+  },
+  {
+   "id": "layout-not-equality",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ \\E v \\in {0, 1} : x \\in {v}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "expected singleton equality"
+   }
+  },
+  {
+   "id": "layout-variable-domain",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ \\E v \\in {x} : x = v\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "nonconstant layout expression"
+   }
+  },
+  {
+   "id": "layout-empty-quantifier",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ \\E v \\in {} : x = v\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "empty quantified layout"
+   }
+  },
+  {
+   "id": "layout-dynamic-subset",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\subseteq {flag}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "unsupported dynamic subset domain"
+   }
+  },
+  {
+   "id": "layout-unresolved",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {flag}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "unresolved dependent domain"
+   }
+  },
+  {
+   "id": "layout-non-set",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in 3\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "layout membership in a non-set"
+   }
+  },
+  {
+   "id": "layout-not-ground",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in (CASE FALSE -> {0} [] TRUE -> {1})\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "expected ground value"
+   }
+  },
+  {
+   "id": "layout-powerset",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\subseteq {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "whole-value powerset exceeds 65536 members"
+   }
+  },
+  {
+   "id": "layout-records",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, j : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, k : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, l : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "whole-value record domain exceeds 65536 members"
+   }
+  },
+  {
+   "id": "layout-field-domain",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : 0] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "record field domain is not a set"
+   }
+  },
+  {
+   "id": "reserved-name",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\ndeadlock == x = x\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "deadlock"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "ambiguous invariant name"
+   }
+  },
+  {
+   "id": "incomplete-action",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (x' = 1) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "incomplete action"
+   }
+  },
+  {
+   "id": "repeated-assignment",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (x' = 1 /\\ x' = 1 /\\ UNCHANGED <<r>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "repeated primed assignment"
+   }
+  },
+  {
+   "id": "repeated-frame",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>> /\\ UNCHANGED <<x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "repeated frame assignment"
+   }
+  },
+  {
+   "id": "frame-variable",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED x /\\ UNCHANGED <<r>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "expected UNCHANGED tuple"
+   }
+  },
+  {
+   "id": "overlapping-alternatives",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ ((x = 0 \\/ x \\in {0, 1}) /\\ UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "row": {
+     "verdict": "success",
+     "distinct": 4,
+     "generated": 10,
+     "depth": 1,
+     "reused": false,
+     "initial": 4,
+     "reachable_bdd_nodes": 2,
+     "invariants": [
+      "TypeInvariant"
+     ],
+     "encoding": "whole-values"
+    },
+    "trace": null
+   }
+  },
+  {
+   "id": "overlapping-witnesses",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ ((\\E v \\in {0, 1} : x \\in {0, 1}) /\\ UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "overlapping existential guard witnesses"
+   }
+  },
+  {
+   "id": "action-forall",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ ((\\A v \\in {0, 1} : x \\in {0, 1}) /\\ UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "unsupported action quantifier"
+   }
+  },
+  {
+   "id": "predicate-forall",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == \\A v \\in {0, 1} : x \\in {0, 1}\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "unsupported predicate quantifier"
+   }
+  },
+  {
+   "id": "predicate-if",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == IF x = 0 THEN TRUE ELSE TRUE\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "unsupported predicate If"
+   }
+  },
+  {
+   "id": "value-tuple",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == <<x>> = <<x>>\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "unsupported finite value Tuple"
+   }
+  },
+  {
+   "id": "value-cup",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == {x} \\cup {1} = {0, 1}\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "unsupported finite-value operator Cup"
+   }
+  },
+  {
+   "id": "value-std-definition",
+   "module": "---- MODULE Whole ----\nEXTENDS Naturals\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x \\in Nat\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "unsupported finite value Apply"
+   }
+  },
+  {
+   "id": "case-overlap",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == (CASE x \\in {0, 1} -> 0 [] x = 0 -> 0) = 0\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "overlapping CASE guards"
+   }
+  },
+  {
+   "id": "case-other",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == (CASE x = 0 -> 0 [] OTHER -> 1) = 0\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "unrecognized CASE default"
+   }
+  },
+  {
+   "id": "select-non-record",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x.i = 0\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "field selection from a non-record"
+   }
+  },
+  {
+   "id": "select-missing",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == r.j = 0\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "missing record field"
+   }
+  },
+  {
+   "id": "except-nested",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (r' = [r EXCEPT !.i.k = 0] /\\ UNCHANGED <<x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "nested EXCEPT"
+   }
+  },
+  {
+   "id": "except-overlap",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (r' = [r EXCEPT !.i = 0, !.i = 1] /\\ UNCHANGED <<x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "overlapping EXCEPT paths"
+   }
+  },
+  {
+   "id": "except-missing",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (r' = [r EXCEPT !.j = 0] /\\ UNCHANGED <<x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "missing EXCEPT field"
+   }
+  },
+  {
+   "id": "except-non-record",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (x' = [x EXCEPT !.i = 0] /\\ UNCHANGED <<r>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "EXCEPT on a non-record"
+   }
+  },
+  {
+   "id": "except-not-ground",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (r' = [r EXCEPT ![x] = 0] /\\ UNCHANGED <<x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "expected ground value"
+   }
+  },
+  {
+   "id": "subset-non-set",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == SUBSET 1 = {}\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "SUBSET of a non-set"
+   }
+  },
+  {
+   "id": "partial-predicate",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == (CASE x = 0 -> 0) = 0\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "partial finite value in predicate or quantifier domain"
+   }
+  },
+  {
+   "id": "quantifier-non-set",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == \\E v \\in 1 : TRUE\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "quantifier over a non-set"
+   }
+  },
+  {
+   "id": "quantifier-two-domains",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == \\E v \\in {0}, w \\in {1} : x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "expected a single existential domain"
+   }
+  },
+  {
+   "id": "quantifier-two-variables",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == \\E v, w \\in {0} : x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "expected a single local variable"
+   }
+  },
+  {
+   "id": "membership-non-set",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x \\in 1\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "membership or subset with a non-set"
+   }
+  },
+  {
+   "id": "subset-of-integer",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x \\subseteq {1}\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "subset with a non-set"
+   }
+  },
+  {
+   "id": "init-unbound-read",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (x = r.i /\\ TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "Init reads unbound variable r"
+   }
+  },
+  {
+   "id": "init-empty",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant /\\ x = 0 /\\ x = 1)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "empty initial set"
+   }
+  },
+  {
+   "id": "init-empty-quantifier",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant /\\ \\E v \\in {} : x = v)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "empty initial quantifier"
+   }
+  },
+  {
+   "id": "init-forall",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant /\\ \\A v \\in {0} : x \\in {0, 1})\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "unsupported Init quantifier"
+   }
+  },
+  {
+   "id": "init-outside-alphabet",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (x \\in {0, 2} /\\ TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "initial binding outside finite alphabet: x"
+   }
+  },
+  {
+   "id": "init-domain-non-set",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (x \\in 3 /\\ TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "expected a finite set"
+   }
+  },
+  {
+   "id": "definition-parameters",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nP(a) == a = 0\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == P(x)\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "unsupported predicate Apply"
+   }
+  },
+  {
+   "id": "layout-not-variable",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ 0 \\in {0, 1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "expected an unprimed variable"
+   }
+  },
+  {
+   "id": "layout-unbound",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}]\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "Init does not bound x"
+   }
+  },
+  {
+   "id": "layout-nonconstant-domain",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ \\E v \\in (CASE FALSE -> {0} [] TRUE -> {1}) : x = v\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "nonconstant quantified domain"
+   }
+  },
+  {
+   "id": "init-overlapping-witnesses",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant /\\ \\E v \\in {0, 1} : x \\in {0, 1})\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "overlapping initial witnesses"
+   }
+  },
+  {
+   "id": "init-overlapping-disjuncts",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant /\\ (x = 0 \\/ x \\in {0, 1}))\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "overlapping initial witnesses"
+   }
+  },
+  {
+   "id": "init-incomplete",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}]\nInit == /\\ flag = 0 /\\ (TypeInvariant /\\ (x = 0 \\/ flag = 0))\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "Init does not bound x"
+   }
+  },
+  {
+   "id": "overlapping-unassigned",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nGuard == x = 0 \\/ x \\in {0, 1}\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (Guard /\\ UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "overlapping unassigned action alternatives"
+   }
+  },
+  {
+   "id": "predicate-equivalence",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == (x = 0) <=> (x = 0)\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "unsupported predicate Equiv"
+   }
+  },
+  {
+   "id": "layout-bits",
+   "module": "---- MODULE Wide ----\nVARIABLES r, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31, v32, v33, v34, v35, v36, v37, v38, v39, v40, v41, v42, v43, v44, v45, v46, v47, v48, v49, v50, v51, v52, v53, v54, v55, v56, v57, v58, v59, v60, v61, v62, v63, v64, v65, v66, v67, v68, v69, v70, v71, v72, v73, v74, v75, v76, v77, v78, v79, v80, v81, v82, v83, v84, v85, v86, v87, v88, v89, v90, v91, v92, v93, v94, v95, v96, v97, v98, v99, v100, v101, v102, v103, v104, v105, v106, v107, v108, v109, v110, v111, v112, v113, v114, v115, v116, v117, v118, v119, v120, v121, v122, v123, v124, v125, v126, v127, v128, v129, v130, v131, v132, v133, v134, v135, v136, v137, v138, v139, v140, v141, v142, v143, v144, v145, v146, v147, v148, v149, v150, v151, v152, v153, v154, v155, v156, v157, v158, v159, v160, v161, v162, v163, v164, v165, v166, v167, v168, v169, v170, v171, v172, v173, v174, v175, v176, v177, v178, v179, v180, v181, v182, v183, v184, v185, v186, v187, v188, v189, v190, v191, v192, v193, v194, v195, v196, v197, v198, v199, v200, v201, v202, v203, v204, v205, v206, v207, v208, v209, v210, v211, v212, v213, v214, v215, v216, v217, v218, v219, v220, v221, v222, v223, v224, v225, v226, v227, v228, v229, v230, v231, v232, v233, v234, v235, v236, v237, v238, v239, v240, v241, v242, v243, v244, v245, v246, v247, v248, v249, v250, v251, v252, v253, v254, v255, v256, v257, v258, v259, v260, v261, v262, v263, v264, v265, v266, v267, v268, v269, v270, v271, v272, v273, v274, v275, v276, v277, v278, v279, v280, v281, v282, v283, v284, v285, v286, v287, v288, v289, v290, v291, v292, v293, v294, v295, v296, v297, v298, v299, v300, v301, v302, v303, v304, v305, v306, v307, v308, v309, v310, v311, v312, v313, v314, v315, v316, v317, v318, v319, v320, v321, v322, v323, v324, v325, v326, v327, v328, v329, v330, v331, v332, v333, v334, v335, v336, v337, v338, v339, v340, v341, v342, v343, v344, v345, v346, v347, v348, v349, v350, v351, v352, v353, v354, v355, v356, v357, v358, v359, v360, v361, v362, v363, v364, v365, v366, v367, v368, v369, v370, v371, v372, v373, v374, v375, v376, v377, v378, v379, v380, v381, v382, v383, v384, v385, v386, v387, v388, v389, v390, v391, v392, v393, v394, v395, v396, v397, v398, v399, v400, v401, v402, v403, v404, v405, v406, v407, v408, v409, v410, v411, v412, v413, v414, v415, v416, v417, v418, v419, v420, v421, v422, v423, v424, v425, v426, v427, v428, v429, v430, v431, v432, v433, v434, v435, v436, v437, v438, v439, v440, v441, v442, v443, v444, v445, v446, v447, v448, v449, v450, v451, v452, v453, v454, v455, v456, v457, v458, v459, v460, v461, v462, v463, v464, v465, v466, v467, v468, v469, v470, v471, v472, v473, v474, v475, v476, v477, v478, v479, v480, v481, v482, v483, v484, v485, v486, v487, v488, v489, v490, v491, v492, v493, v494, v495, v496, v497, v498, v499, v500, v501, v502, v503, v504, v505, v506, v507, v508, v509, v510, v511, v512\nTypeInvariant == r \\in [i : {0, 1}]\nInit == TypeInvariant /\\ v0 = 0 /\\ v1 = 0 /\\ v2 = 0 /\\ v3 = 0 /\\ v4 = 0 /\\ v5 = 0 /\\ v6 = 0 /\\ v7 = 0 /\\ v8 = 0 /\\ v9 = 0 /\\ v10 = 0 /\\ v11 = 0 /\\ v12 = 0 /\\ v13 = 0 /\\ v14 = 0 /\\ v15 = 0 /\\ v16 = 0 /\\ v17 = 0 /\\ v18 = 0 /\\ v19 = 0 /\\ v20 = 0 /\\ v21 = 0 /\\ v22 = 0 /\\ v23 = 0 /\\ v24 = 0 /\\ v25 = 0 /\\ v26 = 0 /\\ v27 = 0 /\\ v28 = 0 /\\ v29 = 0 /\\ v30 = 0 /\\ v31 = 0 /\\ v32 = 0 /\\ v33 = 0 /\\ v34 = 0 /\\ v35 = 0 /\\ v36 = 0 /\\ v37 = 0 /\\ v38 = 0 /\\ v39 = 0 /\\ v40 = 0 /\\ v41 = 0 /\\ v42 = 0 /\\ v43 = 0 /\\ v44 = 0 /\\ v45 = 0 /\\ v46 = 0 /\\ v47 = 0 /\\ v48 = 0 /\\ v49 = 0 /\\ v50 = 0 /\\ v51 = 0 /\\ v52 = 0 /\\ v53 = 0 /\\ v54 = 0 /\\ v55 = 0 /\\ v56 = 0 /\\ v57 = 0 /\\ v58 = 0 /\\ v59 = 0 /\\ v60 = 0 /\\ v61 = 0 /\\ v62 = 0 /\\ v63 = 0 /\\ v64 = 0 /\\ v65 = 0 /\\ v66 = 0 /\\ v67 = 0 /\\ v68 = 0 /\\ v69 = 0 /\\ v70 = 0 /\\ v71 = 0 /\\ v72 = 0 /\\ v73 = 0 /\\ v74 = 0 /\\ v75 = 0 /\\ v76 = 0 /\\ v77 = 0 /\\ v78 = 0 /\\ v79 = 0 /\\ v80 = 0 /\\ v81 = 0 /\\ v82 = 0 /\\ v83 = 0 /\\ v84 = 0 /\\ v85 = 0 /\\ v86 = 0 /\\ v87 = 0 /\\ v88 = 0 /\\ v89 = 0 /\\ v90 = 0 /\\ v91 = 0 /\\ v92 = 0 /\\ v93 = 0 /\\ v94 = 0 /\\ v95 = 0 /\\ v96 = 0 /\\ v97 = 0 /\\ v98 = 0 /\\ v99 = 0 /\\ v100 = 0 /\\ v101 = 0 /\\ v102 = 0 /\\ v103 = 0 /\\ v104 = 0 /\\ v105 = 0 /\\ v106 = 0 /\\ v107 = 0 /\\ v108 = 0 /\\ v109 = 0 /\\ v110 = 0 /\\ v111 = 0 /\\ v112 = 0 /\\ v113 = 0 /\\ v114 = 0 /\\ v115 = 0 /\\ v116 = 0 /\\ v117 = 0 /\\ v118 = 0 /\\ v119 = 0 /\\ v120 = 0 /\\ v121 = 0 /\\ v122 = 0 /\\ v123 = 0 /\\ v124 = 0 /\\ v125 = 0 /\\ v126 = 0 /\\ v127 = 0 /\\ v128 = 0 /\\ v129 = 0 /\\ v130 = 0 /\\ v131 = 0 /\\ v132 = 0 /\\ v133 = 0 /\\ v134 = 0 /\\ v135 = 0 /\\ v136 = 0 /\\ v137 = 0 /\\ v138 = 0 /\\ v139 = 0 /\\ v140 = 0 /\\ v141 = 0 /\\ v142 = 0 /\\ v143 = 0 /\\ v144 = 0 /\\ v145 = 0 /\\ v146 = 0 /\\ v147 = 0 /\\ v148 = 0 /\\ v149 = 0 /\\ v150 = 0 /\\ v151 = 0 /\\ v152 = 0 /\\ v153 = 0 /\\ v154 = 0 /\\ v155 = 0 /\\ v156 = 0 /\\ v157 = 0 /\\ v158 = 0 /\\ v159 = 0 /\\ v160 = 0 /\\ v161 = 0 /\\ v162 = 0 /\\ v163 = 0 /\\ v164 = 0 /\\ v165 = 0 /\\ v166 = 0 /\\ v167 = 0 /\\ v168 = 0 /\\ v169 = 0 /\\ v170 = 0 /\\ v171 = 0 /\\ v172 = 0 /\\ v173 = 0 /\\ v174 = 0 /\\ v175 = 0 /\\ v176 = 0 /\\ v177 = 0 /\\ v178 = 0 /\\ v179 = 0 /\\ v180 = 0 /\\ v181 = 0 /\\ v182 = 0 /\\ v183 = 0 /\\ v184 = 0 /\\ v185 = 0 /\\ v186 = 0 /\\ v187 = 0 /\\ v188 = 0 /\\ v189 = 0 /\\ v190 = 0 /\\ v191 = 0 /\\ v192 = 0 /\\ v193 = 0 /\\ v194 = 0 /\\ v195 = 0 /\\ v196 = 0 /\\ v197 = 0 /\\ v198 = 0 /\\ v199 = 0 /\\ v200 = 0 /\\ v201 = 0 /\\ v202 = 0 /\\ v203 = 0 /\\ v204 = 0 /\\ v205 = 0 /\\ v206 = 0 /\\ v207 = 0 /\\ v208 = 0 /\\ v209 = 0 /\\ v210 = 0 /\\ v211 = 0 /\\ v212 = 0 /\\ v213 = 0 /\\ v214 = 0 /\\ v215 = 0 /\\ v216 = 0 /\\ v217 = 0 /\\ v218 = 0 /\\ v219 = 0 /\\ v220 = 0 /\\ v221 = 0 /\\ v222 = 0 /\\ v223 = 0 /\\ v224 = 0 /\\ v225 = 0 /\\ v226 = 0 /\\ v227 = 0 /\\ v228 = 0 /\\ v229 = 0 /\\ v230 = 0 /\\ v231 = 0 /\\ v232 = 0 /\\ v233 = 0 /\\ v234 = 0 /\\ v235 = 0 /\\ v236 = 0 /\\ v237 = 0 /\\ v238 = 0 /\\ v239 = 0 /\\ v240 = 0 /\\ v241 = 0 /\\ v242 = 0 /\\ v243 = 0 /\\ v244 = 0 /\\ v245 = 0 /\\ v246 = 0 /\\ v247 = 0 /\\ v248 = 0 /\\ v249 = 0 /\\ v250 = 0 /\\ v251 = 0 /\\ v252 = 0 /\\ v253 = 0 /\\ v254 = 0 /\\ v255 = 0 /\\ v256 = 0 /\\ v257 = 0 /\\ v258 = 0 /\\ v259 = 0 /\\ v260 = 0 /\\ v261 = 0 /\\ v262 = 0 /\\ v263 = 0 /\\ v264 = 0 /\\ v265 = 0 /\\ v266 = 0 /\\ v267 = 0 /\\ v268 = 0 /\\ v269 = 0 /\\ v270 = 0 /\\ v271 = 0 /\\ v272 = 0 /\\ v273 = 0 /\\ v274 = 0 /\\ v275 = 0 /\\ v276 = 0 /\\ v277 = 0 /\\ v278 = 0 /\\ v279 = 0 /\\ v280 = 0 /\\ v281 = 0 /\\ v282 = 0 /\\ v283 = 0 /\\ v284 = 0 /\\ v285 = 0 /\\ v286 = 0 /\\ v287 = 0 /\\ v288 = 0 /\\ v289 = 0 /\\ v290 = 0 /\\ v291 = 0 /\\ v292 = 0 /\\ v293 = 0 /\\ v294 = 0 /\\ v295 = 0 /\\ v296 = 0 /\\ v297 = 0 /\\ v298 = 0 /\\ v299 = 0 /\\ v300 = 0 /\\ v301 = 0 /\\ v302 = 0 /\\ v303 = 0 /\\ v304 = 0 /\\ v305 = 0 /\\ v306 = 0 /\\ v307 = 0 /\\ v308 = 0 /\\ v309 = 0 /\\ v310 = 0 /\\ v311 = 0 /\\ v312 = 0 /\\ v313 = 0 /\\ v314 = 0 /\\ v315 = 0 /\\ v316 = 0 /\\ v317 = 0 /\\ v318 = 0 /\\ v319 = 0 /\\ v320 = 0 /\\ v321 = 0 /\\ v322 = 0 /\\ v323 = 0 /\\ v324 = 0 /\\ v325 = 0 /\\ v326 = 0 /\\ v327 = 0 /\\ v328 = 0 /\\ v329 = 0 /\\ v330 = 0 /\\ v331 = 0 /\\ v332 = 0 /\\ v333 = 0 /\\ v334 = 0 /\\ v335 = 0 /\\ v336 = 0 /\\ v337 = 0 /\\ v338 = 0 /\\ v339 = 0 /\\ v340 = 0 /\\ v341 = 0 /\\ v342 = 0 /\\ v343 = 0 /\\ v344 = 0 /\\ v345 = 0 /\\ v346 = 0 /\\ v347 = 0 /\\ v348 = 0 /\\ v349 = 0 /\\ v350 = 0 /\\ v351 = 0 /\\ v352 = 0 /\\ v353 = 0 /\\ v354 = 0 /\\ v355 = 0 /\\ v356 = 0 /\\ v357 = 0 /\\ v358 = 0 /\\ v359 = 0 /\\ v360 = 0 /\\ v361 = 0 /\\ v362 = 0 /\\ v363 = 0 /\\ v364 = 0 /\\ v365 = 0 /\\ v366 = 0 /\\ v367 = 0 /\\ v368 = 0 /\\ v369 = 0 /\\ v370 = 0 /\\ v371 = 0 /\\ v372 = 0 /\\ v373 = 0 /\\ v374 = 0 /\\ v375 = 0 /\\ v376 = 0 /\\ v377 = 0 /\\ v378 = 0 /\\ v379 = 0 /\\ v380 = 0 /\\ v381 = 0 /\\ v382 = 0 /\\ v383 = 0 /\\ v384 = 0 /\\ v385 = 0 /\\ v386 = 0 /\\ v387 = 0 /\\ v388 = 0 /\\ v389 = 0 /\\ v390 = 0 /\\ v391 = 0 /\\ v392 = 0 /\\ v393 = 0 /\\ v394 = 0 /\\ v395 = 0 /\\ v396 = 0 /\\ v397 = 0 /\\ v398 = 0 /\\ v399 = 0 /\\ v400 = 0 /\\ v401 = 0 /\\ v402 = 0 /\\ v403 = 0 /\\ v404 = 0 /\\ v405 = 0 /\\ v406 = 0 /\\ v407 = 0 /\\ v408 = 0 /\\ v409 = 0 /\\ v410 = 0 /\\ v411 = 0 /\\ v412 = 0 /\\ v413 = 0 /\\ v414 = 0 /\\ v415 = 0 /\\ v416 = 0 /\\ v417 = 0 /\\ v418 = 0 /\\ v419 = 0 /\\ v420 = 0 /\\ v421 = 0 /\\ v422 = 0 /\\ v423 = 0 /\\ v424 = 0 /\\ v425 = 0 /\\ v426 = 0 /\\ v427 = 0 /\\ v428 = 0 /\\ v429 = 0 /\\ v430 = 0 /\\ v431 = 0 /\\ v432 = 0 /\\ v433 = 0 /\\ v434 = 0 /\\ v435 = 0 /\\ v436 = 0 /\\ v437 = 0 /\\ v438 = 0 /\\ v439 = 0 /\\ v440 = 0 /\\ v441 = 0 /\\ v442 = 0 /\\ v443 = 0 /\\ v444 = 0 /\\ v445 = 0 /\\ v446 = 0 /\\ v447 = 0 /\\ v448 = 0 /\\ v449 = 0 /\\ v450 = 0 /\\ v451 = 0 /\\ v452 = 0 /\\ v453 = 0 /\\ v454 = 0 /\\ v455 = 0 /\\ v456 = 0 /\\ v457 = 0 /\\ v458 = 0 /\\ v459 = 0 /\\ v460 = 0 /\\ v461 = 0 /\\ v462 = 0 /\\ v463 = 0 /\\ v464 = 0 /\\ v465 = 0 /\\ v466 = 0 /\\ v467 = 0 /\\ v468 = 0 /\\ v469 = 0 /\\ v470 = 0 /\\ v471 = 0 /\\ v472 = 0 /\\ v473 = 0 /\\ v474 = 0 /\\ v475 = 0 /\\ v476 = 0 /\\ v477 = 0 /\\ v478 = 0 /\\ v479 = 0 /\\ v480 = 0 /\\ v481 = 0 /\\ v482 = 0 /\\ v483 = 0 /\\ v484 = 0 /\\ v485 = 0 /\\ v486 = 0 /\\ v487 = 0 /\\ v488 = 0 /\\ v489 = 0 /\\ v490 = 0 /\\ v491 = 0 /\\ v492 = 0 /\\ v493 = 0 /\\ v494 = 0 /\\ v495 = 0 /\\ v496 = 0 /\\ v497 = 0 /\\ v498 = 0 /\\ v499 = 0 /\\ v500 = 0 /\\ v501 = 0 /\\ v502 = 0 /\\ v503 = 0 /\\ v504 = 0 /\\ v505 = 0 /\\ v506 = 0 /\\ v507 = 0 /\\ v508 = 0 /\\ v509 = 0 /\\ v510 = 0 /\\ v511 = 0 /\\ v512 = 0\nNext == UNCHANGED <<r, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31, v32, v33, v34, v35, v36, v37, v38, v39, v40, v41, v42, v43, v44, v45, v46, v47, v48, v49, v50, v51, v52, v53, v54, v55, v56, v57, v58, v59, v60, v61, v62, v63, v64, v65, v66, v67, v68, v69, v70, v71, v72, v73, v74, v75, v76, v77, v78, v79, v80, v81, v82, v83, v84, v85, v86, v87, v88, v89, v90, v91, v92, v93, v94, v95, v96, v97, v98, v99, v100, v101, v102, v103, v104, v105, v106, v107, v108, v109, v110, v111, v112, v113, v114, v115, v116, v117, v118, v119, v120, v121, v122, v123, v124, v125, v126, v127, v128, v129, v130, v131, v132, v133, v134, v135, v136, v137, v138, v139, v140, v141, v142, v143, v144, v145, v146, v147, v148, v149, v150, v151, v152, v153, v154, v155, v156, v157, v158, v159, v160, v161, v162, v163, v164, v165, v166, v167, v168, v169, v170, v171, v172, v173, v174, v175, v176, v177, v178, v179, v180, v181, v182, v183, v184, v185, v186, v187, v188, v189, v190, v191, v192, v193, v194, v195, v196, v197, v198, v199, v200, v201, v202, v203, v204, v205, v206, v207, v208, v209, v210, v211, v212, v213, v214, v215, v216, v217, v218, v219, v220, v221, v222, v223, v224, v225, v226, v227, v228, v229, v230, v231, v232, v233, v234, v235, v236, v237, v238, v239, v240, v241, v242, v243, v244, v245, v246, v247, v248, v249, v250, v251, v252, v253, v254, v255, v256, v257, v258, v259, v260, v261, v262, v263, v264, v265, v266, v267, v268, v269, v270, v271, v272, v273, v274, v275, v276, v277, v278, v279, v280, v281, v282, v283, v284, v285, v286, v287, v288, v289, v290, v291, v292, v293, v294, v295, v296, v297, v298, v299, v300, v301, v302, v303, v304, v305, v306, v307, v308, v309, v310, v311, v312, v313, v314, v315, v316, v317, v318, v319, v320, v321, v322, v323, v324, v325, v326, v327, v328, v329, v330, v331, v332, v333, v334, v335, v336, v337, v338, v339, v340, v341, v342, v343, v344, v345, v346, v347, v348, v349, v350, v351, v352, v353, v354, v355, v356, v357, v358, v359, v360, v361, v362, v363, v364, v365, v366, v367, v368, v369, v370, v371, v372, v373, v374, v375, v376, v377, v378, v379, v380, v381, v382, v383, v384, v385, v386, v387, v388, v389, v390, v391, v392, v393, v394, v395, v396, v397, v398, v399, v400, v401, v402, v403, v404, v405, v406, v407, v408, v409, v410, v411, v412, v413, v414, v415, v416, v417, v418, v419, v420, v421, v422, v423, v424, v425, v426, v427, v428, v429, v430, v431, v432, v433, v434, v435, v436, v437, v438, v439, v440, v441, v442, v443, v444, v445, v446, v447, v448, v449, v450, v451, v452, v453, v454, v455, v456, v457, v458, v459, v460, v461, v462, v463, v464, v465, v466, v467, v468, v469, v470, v471, v472, v473, v474, v475, v476, v477, v478, v479, v480, v481, v482, v483, v484, v485, v486, v487, v488, v489, v490, v491, v492, v493, v494, v495, v496, v497, v498, v499, v500, v501, v502, v503, v504, v505, v506, v507, v508, v509, v510, v511, v512>>\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "whole-value layout exceeds 512 bits"
+   }
+  },
+  {
+   "id": "definition-recursive",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nRECURSIVE Z\nZ == 0\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = Z\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "unsupported finite-value definition Z"
+   }
+  },
+  {
+   "id": "incomparable-eq",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = \"a\"\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "incomparable finite values"
+   }
+  },
+  {
+   "id": "incomparable-neq",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x # \"a\"\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "incomparable finite values"
+   }
+  },
+  {
+   "id": "incomparable-in",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x \\in {\"a\"}\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "incomparable finite values"
+   }
+  },
+  {
+   "id": "incomparable-notin",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x \\notin {\"a\", \"b\"}\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "incomparable finite values"
+   }
+  },
+  {
+   "id": "incomparable-member",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x \\in (CASE x = x -> {\"a\"})\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "incomparable finite values"
+   }
+  },
+  {
+   "id": "incomparable-subset",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == {x} \\subseteq {\"a\"}\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "incomparable finite values"
+   }
+  },
+  {
+   "id": "incomparable-field",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (\\/ UNCHANGED <<r, x>> \\/ /\\ r.i = \"on\" /\\ x' = 1 /\\ UNCHANGED <<r>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "incomparable finite values"
+   }
+  },
+  {
+   "id": "incomparable-set-int",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == {x} # 0\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "incomparable finite values"
+   }
+  },
+  {
+   "id": "incomparable-nested",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == {r} = {[i |-> \"a\"]}\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "incomparable finite values"
+   }
+  },
+  {
+   "id": "incomparable-enum",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == {x, \"a\"} = {}\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "incomparable finite values"
+   }
+  },
+  {
+   "id": "incomparable-cap",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == ({x} \\cap {\"a\"}) = {}\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "incomparable finite values"
+   }
+  },
+  {
+   "id": "incomparable-alphabet",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0, \"a\"}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (UNCHANGED <<r, x>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant",
+    "Safe"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "incomparable finite values"
+   }
+  },
+  {
+   "id": "lazy-incomplete",
+   "module": "---- MODULE Lazy ----\nEXTENDS Naturals\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == \\/ x' = 1\n        \\/ \\E a \\in SUBSET UNION {{x}, 2..16} : \\E b \\in SUBSET UNION {{x}, 2..16} :\n             x' = 0 /\\ UNCHANGED <<r, flag>>\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "incomplete action"
+   }
+  },
+  {
+   "id": "successor-outside",
+   "module": "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0,1}\nInit == /\\ flag = 0 /\\ (TypeInvariant)\nNext == /\\ (\\/ UNCHANGED <<r, x>> \\/ /\\ x' = 2 /\\ UNCHANGED <<r>>) /\\ UNCHANGED <<flag>>\nSafe == x = x\nBad == x = 0\n====\n",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "check_deadlock": true,
+   "outcome": {
+    "refusal": "obligation failed at BFS depth 1: invalid or undefined successor value"
+   }
+  }
+ ],
+ "models": [
+  {
+   "id": "fresh",
+   "case": "fresh",
+   "body": {
+    "levels": 6,
+    "variables": [
+     {
+      "name": "v0b0",
+      "current": 0,
+      "next": 1
+     },
+     {
+      "name": "v1b0",
+      "current": 2,
+      "next": 3
+     },
+     {
+      "name": "v2b0",
+      "current": 4,
+      "next": 5
+     }
+    ],
+    "initial": -2,
+    "constraint": 1,
+    "initial_generated": "4",
+    "actions": [
+     {
+      "guard": 1,
+      "count_guard": 1,
+      "partitions": []
+     },
+     {
+      "guard": 1,
+      "count_guard": 1,
+      "partitions": [
+       0
+      ]
+     }
+    ],
+    "checks": [
+     {
+      "name": "invalid or undefined successor value",
+      "kind": "encoding",
+      "when": "layer",
+      "holds": 1
+     },
+     {
+      "name": "TypeInvariant",
+      "kind": "invariant",
+      "when": "layer",
+      "holds": 1
+     },
+     {
+      "name": "Safe",
+      "kind": "invariant",
+      "when": "layer",
+      "holds": 1
+     },
+     {
+      "name": "deadlock",
+      "kind": "deadlock",
+      "when": "layer",
+      "holds": 1
+     }
+    ],
+    "count": {
+     "permutations": [
+      []
+     ]
+    },
+    "partitions": [
+     {
+      "relation": 3,
+      "quantify": [
+       2
+      ],
+      "rename": [
+       [
+        3,
+        2
+       ]
+      ]
+     }
+    ],
+    "nodes": [
+     [
+      4,
+      -1,
+      1
+     ],
+     [
+      3,
+      -1,
+      1
+     ]
+    ]
+   },
+   "cells": [
+    {
+     "fixed": [],
+     "outcome": {
+      "result": {
+       "initial": 4,
+       "distinct": 4,
+       "generated": 12,
+       "depth": 1,
+       "bdd_nodes": 2,
+       "encoding_bits": 3,
+       "action_witnesses": 2,
+       "invariants": [
+        "TypeInvariant",
+        "Safe"
+       ],
+       "checked_deadlock": true,
+       "closed": true
+      }
+     }
+    },
+    {
+     "fixed": [
+      [
+       1,
+       [
+        "int",
+        0
+       ]
+      ]
+     ],
+     "outcome": {
+      "refusal": "obligation failed at BFS depth 2: partition changed"
+     }
+    },
+    {
+     "fixed": [
+      [
+       1,
+       [
+        "int",
+        1
+       ]
+      ]
+     ],
+     "outcome": {
+      "result": {
+       "initial": 2,
+       "distinct": 2,
+       "generated": 6,
+       "depth": 1,
+       "bdd_nodes": 3,
+       "encoding_bits": 3,
+       "action_witnesses": 2,
+       "invariants": [
+        "TypeInvariant",
+        "Safe"
+       ],
+       "checked_deadlock": true,
+       "closed": true
+      }
+     }
+    },
+    {
+     "fixed": [
+      [
+       0,
+       [
+        "record",
+        [
+         [
+          "i",
+          [
+           "int",
+           1
+          ]
+         ]
+        ]
+       ]
+      ]
+     ],
+     "outcome": {
+      "result": {
+       "initial": 2,
+       "distinct": 2,
+       "generated": 6,
+       "depth": 1,
+       "bdd_nodes": 3,
+       "encoding_bits": 3,
+       "action_witnesses": 2,
+       "invariants": [
+        "TypeInvariant",
+        "Safe"
+       ],
+       "checked_deadlock": true,
+       "closed": true
+      }
+     }
+    },
+    {
+     "fixed": [
+      [
+       0,
+       [
+        "record",
+        [
+         [
+          "i",
+          [
+           "int",
+           0
+          ]
+         ]
+        ]
+       ]
+      ],
+      [
+       1,
+       [
+        "int",
+        1
+       ]
+      ]
+     ],
+     "outcome": {
+      "result": {
+       "initial": 1,
+       "distinct": 1,
+       "generated": 3,
+       "depth": 1,
+       "bdd_nodes": 4,
+       "encoding_bits": 3,
+       "action_witnesses": 2,
+       "invariants": [
+        "TypeInvariant",
+        "Safe"
+       ],
+       "checked_deadlock": true,
+       "closed": true
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "doors",
+   "case": "doors",
+   "body": {
+    "levels": 14,
+    "variables": [
+     {
+      "name": "v0b0",
+      "current": 0,
+      "next": 1
+     },
+     {
+      "name": "v0b1",
+      "current": 2,
+      "next": 3
+     },
+     {
+      "name": "v1b0",
+      "current": 4,
+      "next": 5
+     },
+     {
+      "name": "v1b1",
+      "current": 6,
+      "next": 7
+     },
+     {
+      "name": "v2b0",
+      "current": 8,
+      "next": 9
+     },
+     {
+      "name": "v3b0",
+      "current": 10,
+      "next": 11
+     },
+     {
+      "name": "v4b0",
+      "current": 12,
+      "next": 13
+     }
+    ],
+    "initial": -9,
+    "constraint": 1,
+    "initial_generated": "2",
+    "actions": [
+     {
+      "guard": 10,
+      "count_guard": 10,
+      "partitions": [
+       0,
+       1,
+       2
+      ]
+     },
+     {
+      "guard": -24,
+      "count_guard": -24,
+      "partitions": [
+       3
+      ]
+     },
+     {
+      "guard": -24,
+      "count_guard": -24,
+      "partitions": [
+       4
+      ]
+     }
+    ],
+    "checks": [
+     {
+      "name": "invalid or undefined successor value",
+      "kind": "encoding",
+      "when": "layer",
+      "holds": 1
+     },
+     {
+      "name": "TypeInvariant",
+      "kind": "invariant",
+      "when": "layer",
+      "holds": 27
+     },
+     {
+      "name": "Safe",
+      "kind": "invariant",
+      "when": "layer",
+      "holds": -30
+     },
+     {
+      "name": "deadlock",
+      "kind": "deadlock",
+      "when": "layer",
+      "holds": 31
+     }
+    ],
+    "count": {
+     "permutations": [
+      []
+     ]
+    },
+    "partitions": [
+     {
+      "relation": 19,
+      "quantify": [
+       4,
+       6
+      ],
+      "rename": [
+       [
+        5,
+        4
+       ],
+       [
+        7,
+        6
+       ]
+      ]
+     },
+     {
+      "relation": -20,
+      "quantify": [
+       0
+      ],
+      "rename": [
+       [
+        1,
+        0
+       ]
+      ]
+     },
+     {
+      "relation": -22,
+      "quantify": [
+       10
+      ],
+      "rename": [
+       [
+        11,
+        10
+       ]
+      ]
+     },
+     {
+      "relation": -25,
+      "quantify": [
+       2
+      ],
+      "rename": [
+       [
+        3,
+        2
+       ]
+      ]
+     },
+     {
+      "relation": 25,
+      "quantify": [
+       2
+      ],
+      "rename": [
+       [
+        3,
+        2
+       ]
+      ]
+     }
+    ],
+    "nodes": [
+     [
+      12,
+      -1,
+      1
+     ],
+     [
+      10,
+      1,
+      2
+     ],
+     [
+      10,
+      2,
+      1
+     ],
+     [
+      8,
+      4,
+      3
+     ],
+     [
+      6,
+      5,
+      1
+     ],
+     [
+      4,
+      6,
+      1
+     ],
+     [
+      2,
+      7,
+      1
+     ],
+     [
+      0,
+      1,
+      8
+     ],
+     [
+      0,
+      -1,
+      1
+     ],
+     [
+      7,
+      -1,
+      1
+     ],
+     [
+      6,
+      -1,
+      11
+     ],
+     [
+      6,
+      -11,
+      1
+     ],
+     [
+      5,
+      -13,
+      12
+     ],
+     [
+      5,
+      -12,
+      13
+     ],
+     [
+      4,
+      -15,
+      14
+     ],
+     [
+      6,
+      11,
+      1
+     ],
+     [
+      5,
+      -12,
+      17
+     ],
+     [
+      0,
+      -18,
+      16
+     ],
+     [
+      1,
+      -1,
+      1
+     ],
+     [
+      11,
+      -1,
+      1
+     ],
+     [
+      8,
+      -21,
+      21
+     ],
+     [
+      6,
+      -1,
+      1
+     ],
+     [
+      0,
+      -23,
+      1
+     ],
+     [
+      3,
+      -1,
+      1
+     ],
+     [
+      10,
+      -1,
+      1
+     ],
+     [
+      8,
+      -26,
+      26
+     ],
+     [
+      4,
+      -23,
+      23
+     ],
+     [
+      2,
+      -28,
+      1
+     ],
+     [
+      0,
+      -28,
+      29
+     ],
+     [
+      0,
+      23,
+      1
+     ]
+    ]
+   },
+   "cells": [
+    {
+     "fixed": [],
+     "outcome": {
+      "refusal": "obligation failed at BFS depth 2: TypeInvariant"
+     }
+    },
+    {
+     "fixed": [
+      [
+       2,
+       [
+        "int",
+        0
+       ]
+      ]
+     ],
+     "outcome": {
+      "refusal": "obligation failed at BFS depth 2: TypeInvariant"
+     }
+    },
+    {
+     "fixed": [
+      [
+       2,
+       [
+        "int",
+        1
+       ]
+      ],
+      [
+       3,
+       [
+        "int",
+        1
+       ]
+      ]
+     ],
+     "outcome": {
+      "refusal": "obligation failed at BFS depth 2: TypeInvariant, partition changed"
+     }
+    }
+   ]
+  },
+  {
+   "id": "doors-bad",
+   "case": "doors-bad",
+   "body": {
+    "levels": 14,
+    "variables": [
+     {
+      "name": "v0b0",
+      "current": 0,
+      "next": 1
+     },
+     {
+      "name": "v0b1",
+      "current": 2,
+      "next": 3
+     },
+     {
+      "name": "v1b0",
+      "current": 4,
+      "next": 5
+     },
+     {
+      "name": "v1b1",
+      "current": 6,
+      "next": 7
+     },
+     {
+      "name": "v2b0",
+      "current": 8,
+      "next": 9
+     },
+     {
+      "name": "v3b0",
+      "current": 10,
+      "next": 11
+     },
+     {
+      "name": "v4b0",
+      "current": 12,
+      "next": 13
+     }
+    ],
+    "initial": -9,
+    "constraint": 1,
+    "initial_generated": "2",
+    "actions": [
+     {
+      "guard": 10,
+      "count_guard": 10,
+      "partitions": [
+       0,
+       1,
+       2
+      ]
+     },
+     {
+      "guard": -24,
+      "count_guard": -24,
+      "partitions": [
+       3
+      ]
+     },
+     {
+      "guard": -24,
+      "count_guard": -24,
+      "partitions": [
+       4
+      ]
+     }
+    ],
+    "checks": [
+     {
+      "name": "invalid or undefined successor value",
+      "kind": "encoding",
+      "when": "layer",
+      "holds": 1
+     },
+     {
+      "name": "TypeInvariant",
+      "kind": "invariant",
+      "when": "layer",
+      "holds": 27
+     },
+     {
+      "name": "Bad",
+      "kind": "invariant",
+      "when": "layer",
+      "holds": 28
+     },
+     {
+      "name": "deadlock",
+      "kind": "deadlock",
+      "when": "layer",
+      "holds": 29
+     }
+    ],
+    "count": {
+     "permutations": [
+      []
+     ]
+    },
+    "partitions": [
+     {
+      "relation": 19,
+      "quantify": [
+       4,
+       6
+      ],
+      "rename": [
+       [
+        5,
+        4
+       ],
+       [
+        7,
+        6
+       ]
+      ]
+     },
+     {
+      "relation": -20,
+      "quantify": [
+       0
+      ],
+      "rename": [
+       [
+        1,
+        0
+       ]
+      ]
+     },
+     {
+      "relation": -22,
+      "quantify": [
+       10
+      ],
+      "rename": [
+       [
+        11,
+        10
+       ]
+      ]
+     },
+     {
+      "relation": -25,
+      "quantify": [
+       2
+      ],
+      "rename": [
+       [
+        3,
+        2
+       ]
+      ]
+     },
+     {
+      "relation": 25,
+      "quantify": [
+       2
+      ],
+      "rename": [
+       [
+        3,
+        2
+       ]
+      ]
+     }
+    ],
+    "nodes": [
+     [
+      12,
+      -1,
+      1
+     ],
+     [
+      10,
+      1,
+      2
+     ],
+     [
+      10,
+      2,
+      1
+     ],
+     [
+      8,
+      4,
+      3
+     ],
+     [
+      6,
+      5,
+      1
+     ],
+     [
+      4,
+      6,
+      1
+     ],
+     [
+      2,
+      7,
+      1
+     ],
+     [
+      0,
+      1,
+      8
+     ],
+     [
+      0,
+      -1,
+      1
+     ],
+     [
+      7,
+      -1,
+      1
+     ],
+     [
+      6,
+      -1,
+      11
+     ],
+     [
+      6,
+      -11,
+      1
+     ],
+     [
+      5,
+      -13,
+      12
+     ],
+     [
+      5,
+      -12,
+      13
+     ],
+     [
+      4,
+      -15,
+      14
+     ],
+     [
+      6,
+      11,
+      1
+     ],
+     [
+      5,
+      -12,
+      17
+     ],
+     [
+      0,
+      -18,
+      16
+     ],
+     [
+      1,
+      -1,
+      1
+     ],
+     [
+      11,
+      -1,
+      1
+     ],
+     [
+      8,
+      -21,
+      21
+     ],
+     [
+      6,
+      -1,
+      1
+     ],
+     [
+      0,
+      -23,
+      1
+     ],
+     [
+      3,
+      -1,
+      1
+     ],
+     [
+      10,
+      -1,
+      1
+     ],
+     [
+      8,
+      -26,
+      26
+     ],
+     [
+      2,
+      -1,
+      1
+     ],
+     [
+      0,
+      23,
+      1
+     ]
+    ]
+   },
+   "cells": [
+    {
+     "fixed": [
+      [
+       2,
+       [
+        "int",
+        1
+       ]
+      ]
+     ],
+     "outcome": {
+      "refusal": "obligation failed at BFS depth 1: Bad"
+     }
+    }
+   ]
+  },
+  {
+   "id": "calm",
+   "case": "calm",
+   "body": {
+    "levels": 14,
+    "variables": [
+     {
+      "name": "v0b0",
+      "current": 0,
+      "next": 1
+     },
+     {
+      "name": "v0b1",
+      "current": 2,
+      "next": 3
+     },
+     {
+      "name": "v1b0",
+      "current": 4,
+      "next": 5
+     },
+     {
+      "name": "v1b1",
+      "current": 6,
+      "next": 7
+     },
+     {
+      "name": "v2b0",
+      "current": 8,
+      "next": 9
+     },
+     {
+      "name": "v3b0",
+      "current": 10,
+      "next": 11
+     },
+     {
+      "name": "v4b0",
+      "current": 12,
+      "next": 13
+     }
+    ],
+    "initial": -9,
+    "constraint": 1,
+    "initial_generated": "2",
+    "actions": [
+     {
+      "guard": 10,
+      "count_guard": 10,
+      "partitions": [
+       0,
+       1,
+       2
+      ]
+     },
+     {
+      "guard": -24,
+      "count_guard": -24,
+      "partitions": [
+       3
+      ]
+     },
+     {
+      "guard": -24,
+      "count_guard": -24,
+      "partitions": [
+       4
+      ]
+     }
+    ],
+    "checks": [
+     {
+      "name": "invalid or undefined successor value",
+      "kind": "encoding",
+      "when": "layer",
+      "holds": 1
+     },
+     {
+      "name": "TypeInvariant",
+      "kind": "invariant",
+      "when": "layer",
+      "holds": 27
+     },
+     {
+      "name": "Safe",
+      "kind": "invariant",
+      "when": "layer",
+      "holds": -30
+     },
+     {
+      "name": "deadlock",
+      "kind": "deadlock",
+      "when": "layer",
+      "holds": 31
+     }
+    ],
+    "count": {
+     "permutations": [
+      []
+     ]
+    },
+    "partitions": [
+     {
+      "relation": 19,
+      "quantify": [
+       4,
+       6
+      ],
+      "rename": [
+       [
+        5,
+        4
+       ],
+       [
+        7,
+        6
+       ]
+      ]
+     },
+     {
+      "relation": -20,
+      "quantify": [
+       0
+      ],
+      "rename": [
+       [
+        1,
+        0
+       ]
+      ]
+     },
+     {
+      "relation": 22,
+      "quantify": [
+       10
+      ],
+      "rename": [
+       [
+        11,
+        10
+       ]
+      ]
+     },
+     {
+      "relation": -25,
+      "quantify": [
+       2
+      ],
+      "rename": [
+       [
+        3,
+        2
+       ]
+      ]
+     },
+     {
+      "relation": 25,
+      "quantify": [
+       2
+      ],
+      "rename": [
+       [
+        3,
+        2
+       ]
+      ]
+     }
+    ],
+    "nodes": [
+     [
+      12,
+      -1,
+      1
+     ],
+     [
+      10,
+      1,
+      2
+     ],
+     [
+      10,
+      2,
+      1
+     ],
+     [
+      8,
+      4,
+      3
+     ],
+     [
+      6,
+      5,
+      1
+     ],
+     [
+      4,
+      6,
+      1
+     ],
+     [
+      2,
+      7,
+      1
+     ],
+     [
+      0,
+      1,
+      8
+     ],
+     [
+      0,
+      -1,
+      1
+     ],
+     [
+      7,
+      -1,
+      1
+     ],
+     [
+      6,
+      -1,
+      11
+     ],
+     [
+      6,
+      -11,
+      1
+     ],
+     [
+      5,
+      -13,
+      12
+     ],
+     [
+      5,
+      -12,
+      13
+     ],
+     [
+      4,
+      -15,
+      14
+     ],
+     [
+      6,
+      11,
+      1
+     ],
+     [
+      5,
+      -12,
+      17
+     ],
+     [
+      0,
+      -18,
+      16
+     ],
+     [
+      1,
+      -1,
+      1
+     ],
+     [
+      11,
+      -1,
+      1
+     ],
+     [
+      8,
+      -21,
+      21
+     ],
+     [
+      6,
+      -1,
+      1
+     ],
+     [
+      0,
+      -23,
+      1
+     ],
+     [
+      3,
+      -1,
+      1
+     ],
+     [
+      10,
+      -1,
+      1
+     ],
+     [
+      8,
+      -26,
+      26
+     ],
+     [
+      4,
+      -23,
+      23
+     ],
+     [
+      2,
+      -28,
+      1
+     ],
+     [
+      0,
+      -28,
+      29
+     ],
+     [
+      0,
+      23,
+      1
+     ]
+    ]
+   },
+   "cells": [
+    {
+     "fixed": [],
+     "outcome": {
+      "result": {
+       "initial": 2,
+       "distinct": 6,
+       "generated": 12,
+       "depth": 3,
+       "bdd_nodes": 11,
+       "encoding_bits": 7,
+       "action_witnesses": 3,
+       "invariants": [
+        "TypeInvariant",
+        "Safe"
+       ],
+       "checked_deadlock": true,
+       "closed": true
+      }
+     }
+    },
+    {
+     "fixed": [
+      [
+       2,
+       [
+        "int",
+        1
+       ]
+      ],
+      [
+       3,
+       [
+        "int",
+        1
+       ]
+      ]
+     ],
+     "outcome": {
+      "result": {
+       "initial": 1,
+       "distinct": 3,
+       "generated": 6,
+       "depth": 3,
+       "bdd_nodes": 10,
+       "encoding_bits": 7,
+       "action_witnesses": 3,
+       "invariants": [
+        "TypeInvariant",
+        "Safe"
+       ],
+       "checked_deadlock": true,
+       "closed": true
+      }
+     }
+    },
+    {
+     "fixed": [
+      [
+       1,
+       [
+        "set",
+        []
+       ]
+      ]
+     ],
+     "outcome": {
+      "refusal": "obligation failed at BFS depth 2: partition changed"
+     }
+    }
+   ]
+  }
+ ]
+}
