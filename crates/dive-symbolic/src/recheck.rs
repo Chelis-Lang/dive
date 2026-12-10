@@ -92,7 +92,7 @@ pub fn same_relation(cx: &mut Cx<'_>, other: &Bound) -> Result<bool, Error> {
 
 /// One effect whose enabling set changed: the effect, the states only the
 /// previous revision enables it in, and those only this one does.
-type Changed = (Effect, Bdd, Bdd);
+pub(crate) type Changed = (Effect, Bdd, Bdd);
 
 /// Guarded images: each guard with the partitions of its effect.
 pub type Images = Vec<(Bdd, Parts)>;
@@ -101,7 +101,7 @@ pub type Images = Vec<(Bdd, Parts)>;
 /// one revision but not the other carries, compared between the revisions
 /// independently of witness count: this revision's new effects first, then
 /// the previous one's, each in witness order.
-fn changed_guards(cx: &mut Cx<'_>, previous: &Bound) -> Result<Vec<Changed>, Error> {
+pub(crate) fn changed_guards(cx: &mut Cx<'_>, previous: &Bound) -> Result<Vec<Changed>, Error> {
     let mut affected: OrderedMap<Effect, ()> = OrderedMap::new();
     for (effects, other) in [
         (&cx.model.effects, &previous.model.effects),
