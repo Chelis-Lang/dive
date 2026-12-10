@@ -335,7 +335,8 @@ fn parse(args: &[String]) -> Result<CheckRequest, String> {
                 Some(BudgetSetting::Explicit(bytes)) if bytes >= 1 << 20 => {
                     max_memory = Some(bytes >> 20 << 20);
                 }
-                Some(BudgetSetting::Unlimited) => max_memory = None,
+                // An explicit `none` keeps auto from taking its default.
+                Some(BudgetSetting::Unlimited) => max_memory = Some(u64::MAX),
                 _ => {
                     return Err("symbolic memory budget must be at least 1 MiB, or none".to_owned());
                 }

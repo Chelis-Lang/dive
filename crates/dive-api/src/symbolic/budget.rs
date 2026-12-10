@@ -130,7 +130,7 @@ impl Watch {
 pub(super) fn limits(budget: &Budget) -> Result<Watch, Error> {
     let timed_out = Arc::new(AtomicBool::new(false));
     let mut limits = Limits::default();
-    if let Some(bytes) = budget.max_memory {
+    if let Some(bytes) = bounded(budget.max_memory) {
         let share = bytes / 2;
         let nodes = usize::try_from(share / NODE_BYTES).unwrap_or(usize::MAX);
         let estimate = usize::try_from(share)
@@ -162,8 +162,13 @@ pub(super) fn limits(budget: &Budget) -> Result<Watch, Error> {
     Ok(Watch {
         limits,
         timed_out,
-        max_memory: budget.max_memory,
+        max_memory: bounded(budget.max_memory),
     })
+}
+
+/// The memory budget of `max_memory`: `Some(u64::MAX)` is none.
+fn bounded(max_memory: Option<u64>) -> Option<u64> {
+    max_memory.filter(|bytes| *bytes != u64::MAX)
 }
 
 /// A strategy: runs `request`, delivering its rows.
@@ -225,9 +230,11 @@ fn auto_memory() -> Option<u64> {
 /// from this one: `check.py`'s `supervise`.
 ///
 /// The time limit counts from this call, so it covers binding and
-/// validation. The memory budget is the growth of the process's resident
-/// size (resident and swapped pages on Linux) over its size at this call;
-/// `--strategy auto` without one gets half of physical memory. The first
+/// validation. The memory budget is the growth of the whole process's
+/// resident size (resident and swapped pages on Linux) over its size at
+/// this call, so other work in the process counts against it. `auto`
+/// without a budget (`None`, not `Some(u64::MAX)`) gets half of physical
+/// memory. The first
 /// stop wins: an interrupt (`interrupted`), the deadline (`time limit`) or
 /// memory (`memory exhausted`). The budget is looked at before each row is
 /// delivered, so no row made after the stop is printed, and a check whose
@@ -252,7 +259,7 @@ pub(super) fn supervise(
             .budget
             .time_limit
             .and_then(|limit| started.checked_add(limit)),
-        ceiling: job.budget.max_memory.and_then(|bytes| {
+        ceiling: bounded(job.budget.max_memory).and_then(|bytes| {
             dive_runtime::budget::resident_bytes().map(|base| base.saturating_add(bytes))
         }),
     };
@@ -485,6 +492,54 @@ mod tests {
         );
         assert_eq!(result, Ok(Outcome::Done(Status::Success)));
         assert_eq!(printed, [r#"{"verdict": "success"}"#]);
+    }
+
+    #[allow(clippy::unnecessary_wraps, reason = "a strategy's signature")]
+    fn memory(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Outcome, Error> {
+        let mut row = Row::default();
+        match request.budget.max_memory {
+            Some(bytes) => row.insert("max_memory", bytes),
+            None => row.insert("max_memory", "none"),
+        };
+        rows(&row);
+        Ok(Outcome::Done(Status::Success))
+    }
+
+    fn budget_seen(strategy: Strategy, max_memory: Option<u64>) -> Vec<String> {
+        let mut checked = CheckRequest::new("M.tla".into(), "M.cfg".into(), strategy);
+        checked.budget.max_memory = max_memory;
+        let mut printed = Vec::new();
+        let _ = supervise(&checked, &mut |row| printed.extend(row.dumps()), memory);
+        printed
+    }
+
+    #[test]
+    fn only_auto_without_a_budget_gets_the_default() -> Result<(), Error> {
+        let Some(half) = super::auto_memory() else {
+            return Ok(());
+        };
+        assert_eq!(
+            budget_seen(Strategy::auto(1), None),
+            [format!(r#"{{"max_memory": {half}}}"#)]
+        );
+        let unlimited = format!(r#"{{"max_memory": {}}}"#, u64::MAX);
+        assert_eq!(
+            budget_seen(Strategy::auto(1), Some(u64::MAX)),
+            [unlimited.clone()]
+        );
+        assert_eq!(budget_seen(Strategy::Symbolic, Some(u64::MAX)), [unlimited]);
+        assert_eq!(
+            budget_seen(Strategy::Symbolic, None),
+            [r#"{"max_memory": "none"}"#]
+        );
+        // `Some(u64::MAX)` is no budget at all.
+        let watch = limits(&Budget {
+            max_memory: Some(u64::MAX),
+            ..Budget::default()
+        })?;
+        assert_eq!(watch.limits().node_budget, None);
+        assert!(watch.bitset(u64::MAX).is_ok());
+        Ok(())
     }
 
     #[test]

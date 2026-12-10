@@ -25,6 +25,13 @@ outgrows the budget."""
 #   "Dive frontend terminated by signal 11") where Rust checks it. Raised for
 #   the owner in docs/open-questions.md ("Symbolic `--max-memory` on tiny
 #   models").
+# - memory-budget-process-wide: the growth stop measures the whole
+#   process, so in an in-process caller that does other work (Sail, a test
+#   harness, several checks at once) that work counts against the budget and
+#   can stop a check that fits. Python isolates each check in a worker
+#   process. The budget is meant for one check per process
+#   (Budget::max_memory's rustdoc); a per-check count would need a tracking
+#   allocator.
 # - memory-stop-reason (also outside the rows): a model that outgrows its
 #   budget stops as `memory exhausted` on every route that has no named stop
 #   of its own. Python's reason depends on which allocation fails first:
