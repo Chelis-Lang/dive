@@ -92,7 +92,7 @@ fn primary_initial_invariant_and_implied_property_failures_are_level_one() {
 }
 
 #[test]
-fn bfs_deadlock_uses_the_expanded_states_level() {
+fn bfs_deadlock_requires_a_known_level_only_when_next_reads_it() {
     for compat_tlc in [false, true] {
         let opts = TraceOptions {
             compat_tlc,
@@ -112,15 +112,22 @@ fn bfs_deadlock_uses_the_expanded_states_level() {
             &opts,
         )
         .expect("model with a later deadlock");
+        let state_only = SpecModel::from_source(
+            "Lvl.tla",
+            &DEADLOCK_SPEC.replace("TLCGet(\"level\") < Limit", "x < Limit"),
+            "INIT Init\nNEXT Next\nCONSTANT Limit = 2\n",
+            &opts,
+        )
+        .expect("model with a state-dependent deadlock");
         for lossy in [false, true] {
             let initial = doc(&[1], lossy, Ending::Deadlock);
             assert_eq!(first.validate(&initial).validation, Validation::Valid);
-            assert_eq!(
-                later
-                    .validate(&doc(&[1, 2], lossy, Ending::Deadlock))
-                    .validation,
-                Validation::Valid
-            );
+            let second = doc(&[1, 2], lossy, Ending::Deadlock);
+            assert!(matches!(
+                later.validate(&second).validation,
+                Validation::Unsupported(reason) if reason.contains("proven BFS discovery level")
+            ));
+            assert_eq!(state_only.validate(&second).validation, Validation::Valid);
             assert!(matches!(
                 later.validate(&initial).validation,
                 Validation::Invalid(failure) if failure.state == 0 && failure.check == Check::Ending

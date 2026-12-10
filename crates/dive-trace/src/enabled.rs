@@ -15,6 +15,13 @@ use dive_value::{Ctx, Value};
 use crate::State;
 
 const DEADLOCK_PRINT: &str = "Print/PrintT executed during deadlock reconstruction";
+pub(crate) const DEADLOCK_LEVEL: &str =
+    "TLCGet(\"level\") in a deadlock claim without a proven BFS discovery level";
+
+enum Query {
+    Enabled,
+    Deadlock { unknown_level: bool },
+}
 
 /// Why `ENABLED` could not be decided. A refusal is never a decision.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,15 +92,16 @@ pub fn enabled(
     nonstuttering: Option<dive_ir::ExprId>,
     state: &State,
 ) -> Result<bool, EnabledError> {
-    enabled_query(model, action, nonstuttering, state, false)
+    enabled_query(model, action, nonstuttering, state, Query::Enabled)
 }
 
 pub(crate) fn deadlock_successor(
     model: &Model,
     action: &Pred,
     state: &State,
+    unknown_level: bool,
 ) -> Result<bool, EnabledError> {
-    enabled_query(model, action, None, state, true)
+    enabled_query(model, action, None, state, Query::Deadlock { unknown_level })
 }
 
 fn enabled_query(
@@ -101,7 +109,7 @@ fn enabled_query(
     action: &Pred,
     nonstuttering: Option<ExprId>,
     state: &State,
-    deadlock: bool,
+    query: Query,
 ) -> Result<bool, EnabledError> {
     let unsupported = |e: dive_eval::EvalError| {
         if e.class() == dive_eval::ErrorClass::Interrupted {
@@ -136,7 +144,7 @@ fn enabled_query(
             .effects
             .intersects(dive_ir::Effects::IMPURE)
     };
-    let guarded_prints = deadlock
+    let guarded_prints = matches!(query, Query::Deadlock { .. })
         && impure(action.expr)
         && crate::diagnostic::closed_action(model, action.expr, &action.scope);
     if (impure(action.expr) && !guarded_prints)
@@ -147,7 +155,8 @@ fn enabled_query(
             "side effects or dynamically bound constants in ENABLED".into(),
         ));
     }
-    let guard = ComposeGuard::with_print_guard(model, guarded_prints);
+    let unknown_level = matches!(query, Query::Deadlock { unknown_level: true });
+    let guard = ComposeGuard::with_guards(model, guarded_prints, unknown_level);
     let result =
         model
             .evaluator
@@ -157,6 +166,11 @@ fn enabled_query(
     let printed = guard
         .host
         .print_attempt
+        .as_ref()
+        .is_some_and(|flag| flag.load(Ordering::Relaxed));
+    let read_unknown_level = guard
+        .host
+        .level_attempt
         .as_ref()
         .is_some_and(|flag| flag.load(Ordering::Relaxed));
     drop(guard);
@@ -172,6 +186,9 @@ fn enabled_query(
     }
     if printed {
         return Err(EnabledError::Unsupported(DEADLOCK_PRINT.into()));
+    }
+    if read_unknown_level {
+        return Err(EnabledError::Unsupported(DEADLOCK_LEVEL.into()));
     }
     // A declined composition remains refused even if an inner query or label
     // swallowed its error; accepted bounded composition never sets this flag.
@@ -251,6 +268,7 @@ pub(crate) fn source_enabled(
 #[derive(Debug)]
 struct ComposeGuardHost {
     print_attempt: Option<AtomicBool>,
+    level_attempt: Option<AtomicBool>,
     inner: Option<Arc<dyn Host>>,
     composition: AtomicBool,
     /// A random operator was applied during the evaluation.
@@ -336,6 +354,10 @@ impl Host for ComposeGuardHost {
     }
 
     fn level(&self) -> Option<i64> {
+        if let Some(attempt) = &self.level_attempt {
+            attempt.store(true, Ordering::Relaxed);
+            return None;
+        }
         self.inner.as_ref().and_then(|h| h.level())
     }
 
@@ -375,10 +397,10 @@ pub(crate) struct ComposeGuard<'a> {
 
 impl<'a> ComposeGuard<'a> {
     pub(crate) fn install(model: &'a Model) -> Self {
-        Self::with_print_guard(model, false)
+        Self::with_guards(model, false, false)
     }
 
-    fn with_print_guard(model: &'a Model, refuse_prints: bool) -> Self {
+    fn with_guards(model: &'a Model, refuse_prints: bool, unknown_level: bool) -> Self {
         let inner = model.evaluator.host();
         let cache_domain = inner
             .as_ref()
@@ -387,6 +409,7 @@ impl<'a> ComposeGuard<'a> {
             .unwrap_or_else(crate::validate::next_cache_domain);
         let host = Arc::new(ComposeGuardHost {
             print_attempt: refuse_prints.then(|| AtomicBool::new(false)),
+            level_attempt: unknown_level.then(|| AtomicBool::new(false)),
             inner: inner.clone(),
             composition: AtomicBool::new(false),
             drew: AtomicBool::new(false),

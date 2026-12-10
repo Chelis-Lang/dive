@@ -36,6 +36,11 @@ a branch of Next can remain untaken. Replay checks the same successor search
 on the last state. If it reaches output or cannot decide the search, the
 deadlock claim is `unsupported`.
 
+A deadlock at an initial state evaluates `TLCGet("level")` at level 1. For a
+later deadlock, the trace records the path length. When `Next` reads the
+state's level, validation returns `unsupported` unless it knows the BFS
+discovery level.
+
 For a breadth-first deadlock, `TLCGet("level")` in the successor search uses
 the last state's one-based position in the trace. If the initial state
 deadlocks, its level is one.

@@ -797,14 +797,20 @@ impl<'a> Run<'a> {
                 if let DrawnEnding::Decided(decided) = drawn {
                     decided
                 } else if let Some(next) = &m.next {
-                    if self.finite_scope == FiniteScope::Behavior && matches!(goal, Goal::Deadlock)
-                    {
-                        // BFS expands Next at the final state's one-based level.
-                        self.host.set_replay_level(last.saturating_add(1));
+                    let bfs_deadlock = self.finite_scope == FiniteScope::Behavior
+                        && matches!(goal, Goal::Deadlock);
+                    if bfs_deadlock && last == 0 {
+                        self.host.set_replay_level(1);
                     }
                     self.seal(true);
-                    let successor =
-                        crate::enabled::deadlock_successor(m, next, &trace.states[last]);
+                    // The word gives the length of a path, which need not
+                    // be the depth at which BFS discovered its last state.
+                    let successor = crate::enabled::deadlock_successor(
+                        m,
+                        next,
+                        &trace.states[last],
+                        bfs_deadlock && last > 0,
+                    );
                     self.seal(false);
                     match successor {
                         Ok(false) => None,
@@ -815,10 +821,15 @@ impl<'a> Run<'a> {
                                 format!("the claimed {what} has a successor"),
                             ));
                         }
+                        Err(crate::enabled::EnabledError::Interrupted(error)) => {
+                            return Err(refused(&error).at(Some(last), Check::Ending));
+                        }
+                        Err(crate::enabled::EnabledError::Unsupported(reason))
+                            if reason == crate::enabled::DEADLOCK_LEVEL =>
+                        {
+                            Some(reason)
+                        }
                         Err(e) => {
-                            if let crate::enabled::EnabledError::Interrupted(error) = e {
-                                return Err(refused(&error).at(Some(last), Check::Ending));
-                            }
                             self.notes.insert(e.to_string());
                             Some(DEADLOCK_UNSUPPORTED.to_owned())
                         }
