@@ -97,7 +97,7 @@ tests=(
     'test_installed|fast|cli|"$here/test-installed.sh" "$installed"'
     'probe_selftest|fast|python|"$py" "$here/differential/compare.py" selftest --exporter "$exporter" --examples "$examples" --recomp "$recomp" ${base:+--base "$base"}'
     'probe_ladder|fast|port|"$py" "$here/differential/compare.py" run --mode port --right "$probe" --exporter "$exporter" --examples "$examples" --recomp "$recomp" ${base:+--base "$base"} ${allow_ahead:+--allow-ahead}'
-    'checker_rows|fast|port|"$py" "$here/differential/rowdiff.py" --dive "$dive" --exporter "$exporter" --examples "$examples" --recomp "$recomp" ${rust_checker:+--rust "$rust_checker"} ${base:+--base "$base"}'
+    'checker_rows|fast|port|"$py" "$here/differential/rowdiff.py" --complete --dive "$dive" --exporter "$exporter" --examples "$examples" --recomp "$recomp" ${rust_checker:+--rust "$rust_checker"} ${base:+--base "$base"}'
     'check_source_large|slow|worker|"$py" "$here/check_source.py" "$examples/KeyValueStore" --large --growth --dive "$dive" --exporter "$exporter"'
 )
 

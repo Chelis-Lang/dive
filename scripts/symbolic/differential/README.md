@@ -455,7 +455,11 @@ commands.
 ## Checker rows
 
 `rowdiff.py` compares what the two checkers print, where the probe compares
-how they got there. `rows/<slice>.toml` holds `[[row]]` tables:
+how they got there. `report-variants.toml` identifies the compared case
+for each strategy report variant. The full run checks that each of those
+cases produces its expected report shape on both engines and still compares
+the complete result and artifacts. Internal error rows are pinned by the
+Rust report tests. `rows/<slice>.toml` holds `[[row]]` tables:
 
 ```toml
 [[row]]
