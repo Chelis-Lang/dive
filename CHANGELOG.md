@@ -17,6 +17,7 @@ are in git history.
 
 ### Fixed
 
+- `dive check --strategy symbolic` no longer reports success for a specification that compares values of different kinds, such as an integer record field with a string (`r.i = "on"`), a set with an integer, or a variable whose type invariant mixes `{0, "a"}`. Core and TLC stop such a check with an evaluation error. The whole-values model, which takes over when the bit-level model refuses a record layout, treated the comparison as false. It now refuses with `incomparable finite values`, as the bit-level model does. See the [symbolic preview](docs/developer/symbolic-preview.md).
 - A temporal check whose first state fails while evaluating `Next` or a fairness condition now reports the same result at any `--workers` count, and that result is TLC's. See [errors on a source row](docs/user/temporal.md#errors-on-a-source-row).
   - With more than one worker, dive refused (exit 3) five `fairness-primary` models that one worker reports as GENERAL 1000, exit 255, with a validated trace.
   - With one worker, dive refused a model whose `Next` divides by zero or fails an `Assert` while its fairness condition would also fail. Every worker count now reports the `Next` error (2179, exit 255; 2132, exit 14).

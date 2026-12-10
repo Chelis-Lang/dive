@@ -25,6 +25,30 @@ def union_members(sets):
     return frozenset().union(*(as_set(member) for member in as_set(sets)))
 
 
+def comparable(*groups):
+    """Refuse a mixed comparison that TLC rejects, as SourceModel.comparable does.
+
+    Every value of every group must have one kind at each position: the
+    value itself, a record field, or a set element.
+    """
+    kinds = {}
+
+    def visit(value, path):
+        kind = ("int" if isinstance(value, int) else "str" if isinstance(value, str)
+                else "set" if isinstance(value, frozenset) else "record")
+        require(kinds.setdefault(path, kind) == kind, "incomparable finite values")
+        if kind == "record":
+            for field, member in value:
+                visit(member, (*path, field))
+        elif kind == "set":
+            for member in value:
+                visit(member, (*path, "element"))
+
+    for group in groups:
+        for value in group:
+            visit(value, ())
+
+
 def powerset(domain):
     require(isinstance(domain, frozenset), "SUBSET of a non-set")
     require(len(domain) <= 16, "whole-value powerset exceeds 65536 members")
@@ -108,6 +132,8 @@ class FiniteValueModel(SourceModel):
             <= 512,
             "whole-value layout exceeds 512 bits",
         )
+        for domain in self.domains.values():
+            comparable(domain)
         for index, domain in sorted(self.domains.items()):
             bits = []
             for position in range(max(1, (len(domain) - 1).bit_length())):
@@ -281,7 +307,9 @@ class FiniteValueModel(SourceModel):
         if tag == "Def":
             return sub(self.ir["defs"][term]["body"])
         if tag == "SetEnum":
-            return self.combine(lambda *items: frozenset(items), *map(sub, term))
+            items = [sub(child) for child in term]
+            comparable(*items)
+            return self.combine(lambda *items: frozenset(items), *items)
         if tag == "Builtin":
             operators = {
                 "PowerSet": powerset,
@@ -293,7 +321,12 @@ class FiniteValueModel(SourceModel):
                 term["op"] in operators,
                 "unsupported finite-value operator " + term["op"],
             )
-            return self.combine(operators[term["op"]], *map(sub, term["args"]))
+            operands = [sub(child) for child in term["args"]]
+            result = self.combine(operators[term["op"]], *operands)
+            if term["op"] in ("SetMinus", "Cap"):
+                comparable(*(value for operand in operands for value in operand
+                             if isinstance(value, frozenset)))
+            return result
         if tag in ("Record", "RecordSet"):
             fields = [field["name"] for field in term]
 
@@ -402,14 +435,15 @@ class FiniteValueModel(SourceModel):
         lhs, rhs = term["args"]
         left = self.total_value(lhs, env)
         if op in ("Eq", "Neq"):
-            equal = self.equal_values(left, self.total_value(rhs, env))
+            right = self.total_value(rhs, env)
+            comparable(left, right)
+            equal = self.equal_values(left, right)
             return equal if op == "Eq" else ~equal
         if op in ("In", "NotIn") and self.node(rhs)[0] == "SetEnum":
             # Avoid enumerating the product of several variable-valued members.
-            member = self.any(
-                self.equal_values(left, self.total_value(item, env))
-                for item in self.node(rhs)[1]
-            )
+            items = [self.total_value(item, env) for item in self.node(rhs)[1]]
+            comparable(left, *items)
+            member = self.any(self.equal_values(left, item) for item in items)
             return member if op == "In" else ~member
         require(op in ("In", "NotIn", "Subseteq"), "unrecognized predicate " + op)
         right = self.total_value(rhs, env)
@@ -421,6 +455,7 @@ class FiniteValueModel(SourceModel):
             require(
                 all(isinstance(x, frozenset) for x in left), "subset with a non-set"
             )
+        comparable(*(left if op == "Subseteq" else [left]), *right)
         result = self.any(
             a & b
             for x, a in left.items()
