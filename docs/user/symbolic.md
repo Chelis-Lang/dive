@@ -420,7 +420,8 @@ These codes differ from Core's: a stopped Core check exits 5.
 `--time-limit DURATION` bounds the whole invocation, including binding,
 every `--recheck` revision and counterexample validation. `--max-memory SIZE`
 bounds the check's growth in resident memory and must be at least 1 MiB.
-The decision diagrams or packed bitset use at most half of that budget. `none` removes either limit. A check that runs out ends with
+The decision diagrams or packed bitset get half of that budget. `none`
+removes either limit. A check that runs out ends with
 `verdict: "stopped"` and exit 4, and carries no counts. `SIGINT`, `SIGTERM`
 and `SIGHUP` stop a check the same way, with reason `interrupted`.
 
