@@ -134,14 +134,14 @@ fn session(request: &CheckRequest, rows: &mpsc::Sender<Row>) -> Result<Outcome, 
 }
 
 /// Hands `row` to the caller's thread.
-fn deliver(rows: &mpsc::Sender<Row>, row: Row) -> Result<(), Error> {
+pub(super) fn deliver(rows: &mpsc::Sender<Row>, row: Row) -> Result<(), Error> {
     rows.send(row)
         .map_err(|_| Error::Bug("the caller stopped taking rows".to_owned()))
 }
 
 /// `error`, or the stop of a deadline or interrupt that came first: Python's
 /// supervisor reports the stop whatever the worker was doing.
-fn settle(watch: &budget::Watch, error: Error) -> Error {
+pub(super) fn settle(watch: &budget::Watch, error: Error) -> Error {
     match watch.limits().check() {
         Err(stop) => watch.reason(stop),
         Ok(()) => watch.reason(error),
@@ -151,7 +151,7 @@ fn settle(watch: &budget::Watch, error: Error) -> Error {
 /// A revision's path as the rows print it. `check.py` reads the checked
 /// module and configuration as `Path`s, and the `--recheck` pairs as the
 /// strings given.
-fn printed(index: usize, path: &Path) -> String {
+pub(super) fn printed(index: usize, path: &Path) -> String {
     if index == 0 {
         python_path(path)
     } else {
@@ -160,7 +160,7 @@ fn printed(index: usize, path: &Path) -> String {
 }
 
 /// The engine options of `request`, the same for every revision.
-fn options(request: &CheckRequest) -> Result<Options, Error> {
+pub(super) fn options(request: &CheckRequest) -> Result<Options, Error> {
     let mut options = Options::default();
     options.mode = request.mode.clone();
     options.type_invariant.clone_from(&request.type_invariant);
@@ -180,7 +180,7 @@ fn options(request: &CheckRequest) -> Result<Options, Error> {
 }
 
 /// The document of `revision`, or the exporter's refusal.
-fn export(revision: &Revision) -> Result<dive_symbolic::SymbolicInput, Error> {
+pub(super) fn export(revision: &Revision) -> Result<dive_symbolic::SymbolicInput, Error> {
     export_file(&revision.module, &revision.config, InputFormat::Safety)
         .map_err(|error: ExportError| Error::refusal(format!("{FRONTEND}{}", error.message())))
 }
@@ -188,7 +188,7 @@ fn export(revision: &Revision) -> Result<dive_symbolic::SymbolicInput, Error> {
 /// The first bytes of the predicate file at `path`, one more than the file
 /// limit at most, as `induction.read` reads them; the engine refuses an
 /// oversized file by name.
-fn read_predicate(path: &Path) -> Result<Vec<u8>, Error> {
+pub(super) fn read_predicate(path: &Path) -> Result<Vec<u8>, Error> {
     let read = || -> io::Result<Vec<u8>> {
         let cap = u64::try_from(files::MAX_BYTES)
             .unwrap_or(u64::MAX)
@@ -253,7 +253,7 @@ fn validated(
 
 /// `str(Path(path))`: empty and `.` names dropped, separators collapsed, a
 /// trailing separator removed, and exactly two leading separators kept.
-fn python_path(path: &Path) -> String {
+pub(super) fn python_path(path: &Path) -> String {
     let text = path.to_string_lossy();
     let root = if text.starts_with("//") && !text.starts_with("///") {
         "//"
