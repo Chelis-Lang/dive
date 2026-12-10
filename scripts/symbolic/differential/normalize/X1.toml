@@ -1,7 +1,19 @@
 # Declared differences of slice X1 (budgets and cancellation) between the
-# Python checker (check.py) and the Rust one. They are outside the rows
-# rowdiff compares (rows/X1.toml agrees as it stands) and are listed for
-# X3's published list.
+# Python checker (check.py) and the Rust one. The rule drops the reason of
+# the rows where both engines stop under a memory budget; the differences
+# below it are outside the rows and are listed for X3's published list.
+
+[[rule]]
+id = "memory-stop-reason"
+rows = ["budget-exhausted-*"]
+drop = ["reason"]
+reason = """Both checkers stop with exit 4. Python's reason names whichever \
+allocation failed first under its address-space limit (here the exporter, \
+which cannot start below about 384 MiB); Rust's is `memory exhausted`, when \
+the decision diagrams outgrow their share of the budget or the process \
+outgrows the budget."""
+
+# Outside the rows:
 #
 # - memory-budget-meaning: --max-memory bounds what the check adds. The
 #   decision diagrams get half of it as a node budget, and the check stops
@@ -13,12 +25,12 @@
 #   "Dive frontend terminated by signal 11") where Rust checks it. Raised for
 #   the owner in docs/open-questions.md ("Symbolic `--max-memory` on tiny
 #   models").
-# - memory-stop-reason: a model that outgrows its budget stops as `memory
-#   exhausted` on every route that has no named stop of its own. Python's
-#   reason depends on which allocation fails first under its address-space
-#   limit: `memory exhausted` (MemoryError), a CUDD or helper failure (`...
-#   stopped under the memory budget: ...`, `native worker exited under its
-#   memory budget`), or an exporter that cannot start.
+# - memory-stop-reason (also outside the rows): a model that outgrows its
+#   budget stops as `memory exhausted` on every route that has no named stop
+#   of its own. Python's reason depends on which allocation fails first:
+#   `memory exhausted` (MemoryError), a CUDD or helper failure (`... stopped
+#   under the memory budget: ...`, `native worker exited under its memory
+#   budget`), or an exporter that cannot start.
 # - stop-is-prompt: a deadline, an interrupt or the memory budget ends the
 #   check within a few milliseconds wherever the strategy is (binding, a Core
 #   search, a trace replay), as Python's supervisor kills its worker. The

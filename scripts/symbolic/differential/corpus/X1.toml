@@ -1,8 +1,7 @@
 # Slice X1: budgets and cancellation.
 #
-# The probe checks KVS with one key, one value and two transactions; the
-# entry carries the three-transaction configuration that rows/X1.toml runs
-# under a memory budget too small for it.
+# KVS with one key, one value and two transactions, which rows/X1.toml
+# checks under a memory budget too small for the engine's first diagrams.
 [[entry]]
 id = "kvs-budget"
 kind = "source"
@@ -16,20 +15,6 @@ text = """CONSTANTS
     Key = {k1}
     Val = {v1}
     TxId = {t1, t2}
-    NoVal = NoVal
-
-SPECIFICATION
-    Spec
-
-INVARIANTS
-    TypeInvariant
-    TxLifecycle
-"""
-[entry.files."large.cfg"]
-text = """CONSTANTS
-    Key = {k1, k2, k3}
-    Val = {v1, v2, v3}
-    TxId = {t1, t2, t3}
     NoVal = NoVal
 
 SPECIFICATION

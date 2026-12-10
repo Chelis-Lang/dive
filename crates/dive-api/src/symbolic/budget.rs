@@ -55,7 +55,10 @@ pub(super) struct Watch {
     timed_out: Arc<AtomicBool>,
     #[cfg_attr(
         not(test),
-        allow(dead_code, reason = "read by `bitset`, which the compiled driver (P3) calls")
+        allow(
+            dead_code,
+            reason = "read by `bitset`, which the compiled driver (P3) calls"
+        )
     )]
     max_memory: Option<u64>,
 }
@@ -95,7 +98,10 @@ impl Watch {
     /// compiled worker's exit 4 under its address-space limit.
     #[cfg_attr(
         not(test),
-        allow(dead_code, reason = "the compiled driver (P3) calls it before its search")
+        allow(
+            dead_code,
+            reason = "the compiled driver (P3) calls it before its search"
+        )
     )]
     pub(super) fn bitset(&self, bytes: u64) -> Result<(), Error> {
         match self.max_memory {
@@ -376,6 +382,7 @@ mod tests {
         request
     }
 
+    #[allow(clippy::unnecessary_wraps, reason = "a strategy's signature")]
     fn rows_then_wait(
         request: &CheckRequest,
         rows: &mut dyn FnMut(&Row),
@@ -394,6 +401,7 @@ mod tests {
         Ok(Outcome::Done(Status::Success))
     }
 
+    #[allow(clippy::unnecessary_wraps, reason = "a strategy's signature")]
     fn finished(_: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Outcome, Error> {
         let mut row = Row::default();
         row.insert("verdict", "success");
@@ -412,8 +420,15 @@ mod tests {
             time_limit: Some(Duration::from_millis(30)),
             ..Budget::default()
         };
-        let result = supervise(&request(budget), &mut |row| printed.extend(row.dumps()), rows_then_wait);
-        assert_eq!(result, Err(Error::Stopped(StopReason::Budget("time limit".to_owned()))));
+        let result = supervise(
+            &request(budget),
+            &mut |row| printed.extend(row.dumps()),
+            rows_then_wait,
+        );
+        assert_eq!(
+            result,
+            Err(Error::Stopped(StopReason::Budget("time limit".to_owned())))
+        );
         assert_eq!(printed, [r#"{"verdict": "partial"}"#]);
 
         let flag = Arc::new(AtomicBool::new(false));
@@ -422,10 +437,14 @@ mod tests {
             ..Budget::default()
         };
         let mut printed = Vec::new();
-        let result = supervise(&request(budget), &mut |row| {
-            printed.extend(row.dumps());
-            flag.store(true, Ordering::Relaxed);
-        }, rows_then_wait);
+        let result = supervise(
+            &request(budget),
+            &mut |row| {
+                printed.extend(row.dumps());
+                flag.store(true, Ordering::Relaxed);
+            },
+            rows_then_wait,
+        );
         assert_eq!(result, Err(Error::Stopped(StopReason::Cancelled)));
         assert_eq!(printed, [r#"{"verdict": "partial"}"#]);
     }
@@ -437,7 +456,10 @@ mod tests {
             ..Budget::default()
         };
         let result = supervise(&request(budget), &mut |_| {}, never);
-        assert_eq!(result, Err(Error::Stopped(StopReason::Budget("time limit".to_owned()))));
+        assert_eq!(
+            result,
+            Err(Error::Stopped(StopReason::Budget("time limit".to_owned())))
+        );
         let budget = Budget {
             cancel: Some(Arc::new(AtomicBool::new(true))),
             time_limit: Some(Duration::ZERO),
@@ -456,7 +478,11 @@ mod tests {
             cancel: Some(Arc::new(AtomicBool::new(false))),
             ..Budget::default()
         };
-        let result = supervise(&request(budget), &mut |row| printed.extend(row.dumps()), finished);
+        let result = supervise(
+            &request(budget),
+            &mut |row| printed.extend(row.dumps()),
+            finished,
+        );
         assert_eq!(result, Ok(Outcome::Done(Status::Success)));
         assert_eq!(printed, [r#"{"verdict": "success"}"#]);
     }

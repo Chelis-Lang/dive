@@ -1,8 +1,7 @@
 # Slice X1: budgets and cancellation, check.py against
 # examples/symbolic_worker.rs. A spent time limit, checks well inside a
 # memory budget (check_property_proof's lockserv session runs under
-# --time-limit 90 --max-memory 4096), and a model that outgrows its budget
-# in both engines.
+# --time-limit 90 --max-memory 4096), and budgets both engines stop under.
 
 [[row]]
 id = "budget-time-limit"
@@ -27,8 +26,18 @@ argv = [
 ]
 exit = 0
 
+# A budget below what the engine needs for its first diagrams. Python stops
+# before binding (its exporter cannot start under the address-space limit);
+# Rust stops when the diagrams outgrow their node budget. The reasons differ
+# by design (normalize/X1.toml, memory-stop-reason).
 [[row]]
-id = "budget-exhausted"
+id = "budget-exhausted-medium"
+entry = "kvs-medium"
+argv = ["MCKVS.tla", "MCKVSSafetyMedium.cfg", "--max-memory", "1"]
+exit = 4
+
+[[row]]
+id = "budget-exhausted-tiny"
 entry = "kvs-budget"
-argv = ["MCKVS.tla", "large.cfg", "--max-memory", "MEM", "--time-limit", "200"]
+argv = ["MCKVS.tla", "tiny.cfg", "--max-memory", "1"]
 exit = 4

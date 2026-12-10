@@ -58,8 +58,10 @@ const NO_WRITES: &str = "NoWrites == \\A t \\in tx : written[t] = {}\n";
 /// The KVS modules of the dive-api fixtures with `NoWrites` defined, and
 /// the tiny, medium and bad configurations beside them.
 fn kvs(name: &str) -> std::io::Result<Directory> {
-    let folder =
-        std::env::temp_dir().join(format!("dive-symbolic-budget-{name}-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!(
+        "dive-symbolic-budget-{name}-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder)?;
     let folder = Directory(folder);
@@ -198,14 +200,24 @@ fn an_interrupt_keeps_the_rows_printed_before_it() -> Checked {
     let [first, stopped] = rows.as_slice() else {
         return Err(format!("{rows:?}").into());
     };
-    assert!(first.starts_with(r#"{"verdict": "success", "distinct": "#), "{first}");
-    assert_eq!(stopped, r#"{"verdict": "stopped", "reason": "interrupted"}"#);
+    assert!(
+        first.starts_with(r#"{"verdict": "success", "distinct": "#),
+        "{first}"
+    );
+    assert_eq!(
+        stopped,
+        r#"{"verdict": "stopped", "reason": "interrupted"}"#
+    );
     Ok(())
 }
 
 /// Runs `config` in one session whose cancel hook fires from its `after`th
 /// poll on, and returns the session's result and the polls it made.
-fn polled(folder: &Path, config: &str, after: usize) -> Result<(Result<String, Error>, usize), Error> {
+fn polled(
+    folder: &Path,
+    config: &str,
+    after: usize,
+) -> Result<(Result<String, Error>, usize), Error> {
     let input = symbolic::export_file(
         &folder.join("MCKVS.tla"),
         &folder.join(config),
@@ -214,8 +226,9 @@ fn polled(folder: &Path, config: &str, after: usize) -> Result<(Result<String, E
     .map_err(|error| Error::Bug(error.message().to_owned()))?;
     let polls = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&polls);
-    let limits = Limits::default()
-        .with_cancel(Arc::new(move || counted.fetch_add(1, Ordering::Relaxed) >= after));
+    let limits = Limits::default().with_cancel(Arc::new(move || {
+        counted.fetch_add(1, Ordering::Relaxed) >= after
+    }));
     let result = on_engine_stack(move || {
         let mut options = Options::default();
         options.type_invariant = Some("TypeInvariant".to_owned());
@@ -245,7 +258,11 @@ fn a_cancel_at_every_poll_is_a_clean_stop() -> Checked {
                 Err(Error::Stopped(StopReason::Cancelled)),
                 "{config}: a cancel at poll {after} of {total}"
             );
-            after += if after < 8 || total - after <= 8 { 1 } else { stride };
+            after += if after < 8 || total - after <= 8 {
+                1
+            } else {
+                stride
+            };
         }
         let (again, _) = polled(&folder.0, config, total)?;
         assert_eq!(again?, finished, "{config}");
