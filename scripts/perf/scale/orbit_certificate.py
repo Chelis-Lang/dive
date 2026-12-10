@@ -9,12 +9,8 @@ import resource
 import shutil
 import stat
 import subprocess
-import sys
 import tempfile
 import time
-
-
-FINITE_SOURCES = ("engine.py", "orbit_proof.py", "finite_relation.py", "worker_process.py", "induction.py")
 
 
 def pack(value):
@@ -88,13 +84,10 @@ def establish(args, folder, original, identity, reduced, ordinary):
                      layout=args.type_invariant if finite else None, workers=args.workers, platform=platform.machine(),
                      profile="tlc-exact-seed0-fp0")
     if finite:
-        source = Path(__file__).resolve().parents[2] / "symbolic"
-        verifier = folder / ".finite-proof"
-        verifier.mkdir()
-        for name in FINITE_SOURCES:
-            shutil.copyfile(source / name, verifier / name)
-        proof = verifier / "orbit_proof.py"
-        namespace["finite_implementation"] = json.loads(run([sys.executable, proof, "--identity"]))
+        proof = folder / ".finite-proof"
+        shutil.copyfile(args.exporter.resolve().with_name("orbit_proof"), proof)
+        proof.chmod(0o500)
+        namespace["finite_implementation"] = digest(proof)
     context = hashlib.sha256(pack(namespace)).hexdigest()
     cache = args.certificate_cache
     secret = authority() if cache else None
@@ -125,7 +118,7 @@ def establish(args, folder, original, identity, reduced, ordinary):
         raise ValueError("ordinary original safety disagrees with reduced counts or depth")
     if finite:
         doc = run([helper, "--orbit-proof", original, "input.cfg"])
-        report = json.loads(run([sys.executable, proof, "--layout", args.type_invariant,
+        report = json.loads(run([proof, "--layout", args.type_invariant,
                                  "--memory-mib", str(args.proof_memory_mib), *pins["atoms"]], doc))
         if report.get("method") != "finite-role-conjugacy":
             raise ValueError("incomplete finite proof")

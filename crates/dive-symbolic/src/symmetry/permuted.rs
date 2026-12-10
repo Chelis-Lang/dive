@@ -263,7 +263,7 @@ fn bind_permuted(
 /// The proofs of `PermutedModel.__init__` after the source pipeline: each
 /// generator's domains, every element's bit map, each generator's action on
 /// the bound model.
-fn prove(
+pub(crate) fn prove(
     manager: &mut Manager,
     bound: &mut Bound,
     group: &Group,
