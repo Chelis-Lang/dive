@@ -8,6 +8,43 @@ fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/core-liveness/GenError/GenError.tla")
 }
+
+#[test]
+fn a_later_next_error_behind_an_unproved_tableau_predicate_is_refused() -> TestResult {
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+        "../../conformance/corpus/next-error-temporal/specifications/LaterTableauNextError/LaterTableauNextError.tla",
+    );
+    for compat_tlc in [false, true] {
+        for workers in [1, 4] {
+            let report = check_file(&CheckRequest {
+                file: file.clone(),
+                config: Some(file.with_extension("cfg")),
+                compat_tlc,
+                seed: Some(0),
+                fp: Some(0),
+                workers: Some(workers),
+                ..CheckRequest::default()
+            })?;
+            assert_eq!(report.exit_code(), 3);
+            let json = report.to_json();
+            assert_eq!(json["verdict"], "unsupported", "{json}");
+            assert!(
+                json["message"].as_str().is_some_and(|message| {
+                    message.contains("a later Next error") && message.contains("not proved total")
+                }),
+                "{json}"
+            );
+            assert_eq!(json["statistics"]["distinct"], 2);
+            assert_eq!(json["statistics"]["generated"], 2);
+            assert_eq!(json["statistics"]["depth"], 2);
+            assert_eq!(json["statistics"]["reported_by_tlc"], false);
+            assert!(json["tlc"].is_null(), "{json}");
+            assert!(json["counterexample"].is_null(), "{json}");
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn primitive_temporal_next_words_require_fresh_execution_of_both_sources() -> TestResult {
     let file = fixture();

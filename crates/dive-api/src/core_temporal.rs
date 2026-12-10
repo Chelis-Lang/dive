@@ -650,6 +650,7 @@ fn check_configured_inner(
     }
     dive_runtime::capture::refuse_unproved_temporal_next_error(&model, &mut safety);
     dive_runtime::capture::refuse_next_error_behind_initial_tableau_error(&model, &mut safety);
+    refuse_next_error_behind_later_tableau(&model, &mut safety, &control);
     if safety.verdict != Verdict::Success {
         record_metrics(run, &graph, &values, &atoms);
         safety.symmetry_liveness = Some(model.symmetry_liveness().clone());
@@ -738,6 +739,74 @@ fn check_configured_inner(
         options,
         ir,
     )
+}
+
+/// A newly reached state's tableau predicates may fail before its own Next
+/// expansion. The observed Next error alone cannot establish which failed first.
+fn refuse_next_error_behind_later_tableau(
+    model: &dive_model::Model,
+    result: &mut CheckResult,
+    control: &Arc<EvaluationControl>,
+) {
+    let Verdict::EvaluationError {
+        site: dive_runtime::ErrorSite::Next,
+        cause,
+        ..
+    } = &result.verdict
+    else {
+        return;
+    };
+    let Some([_, .., terminal]) = result
+        .counterexample
+        .as_ref()
+        .map(|word| word.states.as_slice())
+    else {
+        return;
+    };
+    let total = if terminal.partial.is_none() && terminal.values.len() == result.var_names.len() {
+        later_tableau_state_total(model, terminal, control)
+    } else {
+        Ok(false)
+    };
+    let verdict = match total {
+        Ok(true) => return,
+        Ok(false) => Verdict::Unsupported {
+            feature: "a later Next error where the state predicates of the temporal properties are not proved total on the erroring state".into(),
+        },
+        Err(verdict) => verdict,
+    };
+    result.notes.push(format!(
+        "Observed Next evaluation error: {}",
+        cause.tool_text()
+    ));
+    result.verdict = verdict;
+    result.tlc_prints_stats = false;
+    result.counterexample = None;
+}
+
+fn later_tableau_state_total(
+    model: &dive_model::Model,
+    terminal: &dive_runtime::TraceState,
+    control: &Arc<EvaluationControl>,
+) -> Result<bool, Verdict> {
+    let _scope = control
+        .enter(&model.evaluator)
+        .map_err(|error| Verdict::InternalError {
+            message: format!("could not control later temporal state admission: {error}"),
+        })?;
+    let state = terminal.values.iter().cloned().map(Some).collect();
+    model
+        .evaluator
+        .poll_host_control()
+        .and_then(|()| model.temporal_state_parts_total(&state))
+        .and_then(|total| model.evaluator.poll_host_control().map(|()| total))
+        .map_err(|error| {
+            control
+                .verdict(&error)
+                .unwrap_or_else(|| Verdict::InternalError {
+                    message: format!("later temporal state admission failed: {error}"),
+                })
+        })
 }
 
 /// Stops retain their budget authority. A failed state label explains a
