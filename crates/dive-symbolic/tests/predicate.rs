@@ -1,5 +1,5 @@
-//! Predicate files (slice E5a): `dive_symbolic::predicate` against the
-//! Python engine's `induction.py`.
+//! Predicate files (slice E5a) and direct induction (slice E5b):
+//! `dive_symbolic::predicate` against the Python engine's `induction.py`.
 //!
 //! `fixtures/predicate.json` is what `induction.py` wrote and read on CUDD
 //! (`fixtures/make_predicate.py` documents the fields). Every file Python
@@ -9,6 +9,13 @@
 //! below and one above. The node lists of the Python preview under
 //! `crates/dive-api/tests/fixtures/symbolic-formats/` read and re-encode
 //! byte for byte too.
+//!
+//! The session tests at the end run `--prove-inductive`,
+//! `--verify-predicate` and `--write-predicate` through
+//! [`Session::step`] on small specifications: each failed obligation of
+//! `induction.verify` in its order (`Init inclusion`, an invariant's name,
+//! `deadlock`, `Next closure`), a written predicate verified again, a file
+//! refused by name, and the 2048-bit limit of direct induction.
 
 #![allow(
     clippy::expect_used,
@@ -16,15 +23,23 @@
     reason = "test code: a failed expectation is a test failure"
 )]
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use dive_bdd::Var;
+use dive_ir::Ir;
 use dive_symbolic::bdd::{Bdd, Bit, Manager};
+use dive_symbolic::induction::{INIT_INCLUSION, NEXT_CLOSURE};
 use dive_symbolic::predicate::{
     self, FILE_LIMIT, INVALID_EDGE, MAX_BYTES, MAX_DEPTH, MAX_INT_DIGITS, MAX_NODES, NODE_LIMIT,
     UNKNOWN_BIT, UNSUPPORTED,
 };
-use dive_symbolic::{Error, Json, Limits, formats};
+use dive_symbolic::probe::Silent;
+use dive_symbolic::{
+    Constant, Error, Flow, InputFormat, Json, Limits, Mode, NamedExpr, Options, Session, Status,
+    Step, SymbolicInput, formats,
+};
 use num_bigint::BigInt;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -526,6 +541,248 @@ fn preview_predicates_read_and_write_back_byte_for_byte() -> Result<(), Error> {
     assert_eq!(
         predicate::load_signed(&mut m, 5, &raw).map(|_| ()),
         Err(Error::refusal(UNKNOWN_BIT))
+    );
+    Ok(())
+}
+
+// Direct induction through the session (slice E5b).
+
+/// The lowered module of `source`, whose name is its third word.
+fn lowered(source: &str) -> Arc<Ir> {
+    let module = source.split_whitespace().nth(2).expect("a module name");
+    let analysis = dive_sema::analyze_source(
+        &format!("{module}.tla"),
+        source,
+        &dive_sema::Options::default(),
+    );
+    Arc::new(dive_ir::lower(&analysis).expect("a lowered module"))
+}
+
+/// The document the exporter would write for `source` with these
+/// constants, configured invariants and deadlock check; `Init` and `Next`
+/// are the module's.
+fn document(
+    source: &str,
+    constants: Vec<Constant>,
+    invariants: &[&str],
+    check_deadlock: bool,
+) -> SymbolicInput {
+    let ir = lowered(source);
+    let body = |name: &str| {
+        ir.def(ir.root_def(name).unwrap_or_else(|| panic!("no {name}")))
+            .body
+    };
+    SymbolicInput {
+        assumptions: Vec::new(),
+        check_deadlock,
+        constants,
+        constraints: Vec::new(),
+        explicit_deadlock: false,
+        format: InputFormat::Safety,
+        init: body("Init"),
+        invariants: invariants
+            .iter()
+            .map(|name| NamedExpr {
+                name: (*name).to_owned(),
+                expr: body(name),
+            })
+            .collect(),
+        next: body("Next"),
+        overrides: BTreeMap::new(),
+        specification: None,
+        step_properties: None,
+        symmetry: None,
+        ir: Arc::clone(&ir),
+    }
+}
+
+/// One bit that alternates.
+const FLIP: &str = r"---- MODULE Flip ----
+EXTENDS Naturals
+VARIABLE x
+TypeInvariant == x \in 0..1
+Off == x = 0
+Init == x = 0
+Next == x' = 1 - x
+====
+";
+
+/// One bit that is stuck once it is set.
+const STUCK: &str = r"---- MODULE Stuck ----
+EXTENDS Naturals
+VARIABLE x
+TypeInvariant == x \in 0..1
+Init == x = 0
+Next == x = 0 /\ x' = 1
+====
+";
+
+/// One revision in a fresh session.
+fn step(doc: &SymbolicInput, options: &Options) -> Result<Step, Error> {
+    Session::new(Limits::default()).step(doc, options, &mut Silent)
+}
+
+fn inductive() -> Options {
+    let mut options = Options::default();
+    options.mode = Mode::ProveInductive;
+    options
+}
+
+fn verifying(bytes: &[u8]) -> Options {
+    let mut options = Options::default();
+    options.verify_predicate = Some(bytes.to_vec());
+    options
+}
+
+/// The `failed_obligation` of a proof row, checked against its `proof` and
+/// the session's flow: an inconclusive proof stops with `unsupported`.
+fn failed(step: &Step) -> Option<String> {
+    let failed = match step.row.get("failed_obligation") {
+        Some(Json::Str(name)) => Some(name.clone()),
+        Some(Json::Null) => None,
+        other => panic!("not a failed obligation: {other:?}"),
+    };
+    let (proof, flow) = if failed.is_some() {
+        ("inconclusive", Flow::Stop(Status::Unsupported))
+    } else {
+        ("inductive-safety", Flow::Continue)
+    };
+    assert_eq!(step.row.get("proof"), Some(&Json::from(proof)));
+    assert_eq!(step.flow, flow);
+    assert!(step.finding.is_none() && step.predicate.is_none());
+    failed
+}
+
+const TRUE_FILE: &[u8] = b"{\"format\":\"finite-state-predicate-v1\",\"nodes\":[],\"root\":1}\n";
+const FALSE_FILE: &[u8] = b"{\"format\":\"finite-state-predicate-v1\",\"nodes\":[],\"root\":-1}\n";
+
+#[test]
+fn induction_reports_each_obligation_in_pythons_order() -> Result<(), Error> {
+    // The invariants hold on every encoded state and are closed under Next.
+    let doc = document(FLIP, Vec::new(), &["TypeInvariant"], false);
+    assert_eq!(failed(&step(&doc, &inductive())?), None);
+    // `Off` holds initially, but Next leaves it.
+    let doc = document(FLIP, Vec::new(), &["TypeInvariant", "Off"], false);
+    assert_eq!(
+        failed(&step(&doc, &inductive())?),
+        Some(NEXT_CLOSURE.to_owned())
+    );
+    // A supplied predicate is checked against the invariants first.
+    assert_eq!(
+        failed(&step(&doc, &verifying(TRUE_FILE))?),
+        Some("Off".to_owned())
+    );
+    // And before both, it must contain Init.
+    assert_eq!(
+        failed(&step(&doc, &verifying(FALSE_FILE))?),
+        Some(INIT_INCLUSION.to_owned())
+    );
+    // A state the predicate holds that has no successor is a deadlock.
+    let doc = document(STUCK, Vec::new(), &["TypeInvariant"], true);
+    assert_eq!(
+        failed(&step(&doc, &inductive())?),
+        Some("deadlock".to_owned())
+    );
+    let doc = document(STUCK, Vec::new(), &["TypeInvariant"], false);
+    assert_eq!(failed(&step(&doc, &inductive())?), None);
+    Ok(())
+}
+
+#[test]
+fn the_row_of_a_proof_has_pythons_keys() -> Result<(), Error> {
+    let doc = document(FLIP, Vec::new(), &["TypeInvariant", "Off"], false);
+    let mut row = step(&doc, &inductive())?.row;
+    row.envelope(formats::REPORT, "Flip.tla", "Flip.cfg")
+        .seconds(0.5);
+    assert_eq!(
+        row.dumps()?,
+        "{\"format\": \"dive-symbolic-report-v1\", \"module\": \"Flip.tla\", \"config\": \
+         \"Flip.cfg\", \"proof\": \"inconclusive\", \"failed_obligation\": \"Next closure\", \
+         \"seconds\": 0.5}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_written_predicate_verifies_again() -> Result<(), Error> {
+    let doc = document(FLIP, Vec::new(), &["TypeInvariant"], false);
+    let mut options = Options::default();
+    options.write_predicate = true;
+    let written = step(&doc, &options)?
+        .predicate
+        .expect("the closed set of a successful search");
+    // The reachable set is both states: closed, and it contains Init.
+    assert_eq!(failed(&step(&doc, &verifying(&written))?), None);
+    let doc = document(FLIP, Vec::new(), &["TypeInvariant", "Off"], false);
+    assert_eq!(
+        failed(&step(&doc, &verifying(&written))?),
+        Some("Off".to_owned())
+    );
+    Ok(())
+}
+
+#[test]
+fn a_predicate_file_is_refused_by_name() {
+    let doc = document(FLIP, Vec::new(), &["TypeInvariant"], false);
+    let oversized = vec![b' '; MAX_BYTES + 1];
+    for (file, refusal) in [
+        (
+            &b"{\"format\":\"finite-state-predicate-v1\",\"nodes\":[],\"root\":2}"[..],
+            INVALID_EDGE,
+        ),
+        (
+            b"{\"format\":\"finite-state-predicate-v1\",\"nodes\":[[1,-1,1]],\"root\":2}",
+            UNKNOWN_BIT,
+        ),
+        (
+            b"{\"format\":\"other\",\"nodes\":[],\"root\":1}",
+            UNSUPPORTED,
+        ),
+        (&oversized, FILE_LIMIT),
+    ] {
+        assert_eq!(
+            step(&doc, &verifying(file)).map(|step| step.row),
+            Err(Error::refusal(refusal))
+        );
+    }
+}
+
+/// `got \subseteq IDs` over `ids` model values: one state bit each.
+fn receipts(ids: usize) -> SymbolicInput {
+    let source = r"---- MODULE Receipts ----
+CONSTANT IDs
+VARIABLE got
+TypeInvariant == got \subseteq IDs
+Init == got = {}
+Next == UNCHANGED got
+====
+";
+    let members: Vec<Value> = (0..ids)
+        .map(|id| serde_json::json!({ "model": format!("p{id}") }))
+        .collect();
+    document(
+        source,
+        vec![Constant::Value(serde_json::json!({ "set": members }))],
+        &["TypeInvariant"],
+        false,
+    )
+}
+
+/// The refusal reason of a step that must be refused.
+fn reason(refused: Result<Step, Error>) -> String {
+    match refused {
+        Err(Error::Refusal(reason)) => reason,
+        other => panic!("not refused: {:?}", other.map(|step| step.row)),
+    }
+}
+
+#[test]
+fn direct_induction_proves_at_2048_bits_and_refuses_2049() -> Result<(), Error> {
+    assert_eq!(failed(&step(&receipts(2048), &inductive())?), None);
+    let refused = reason(step(&receipts(2049), &inductive()));
+    assert!(
+        refused.starts_with("finite layout exceeds 2048 state bits"),
+        "{refused}"
     );
     Ok(())
 }
