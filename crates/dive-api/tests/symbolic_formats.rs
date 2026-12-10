@@ -253,3 +253,30 @@ fn to_json(value: &serde_json::Value) -> dive_symbolic::Json {
         ),
     }
 }
+
+#[test]
+fn replay_tiny_finds_the_expected_violation_with_independent_validation() {
+    let work = std::env::temp_dir().join(format!("dive-replay-tiny-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).expect("a scratch folder");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/symbolic/fixtures");
+    let module = work.join("ReplayTiny.tla");
+    let config = work.join("ReplayTiny.cfg");
+    std::fs::copy(fixtures.join("ReplayTiny.tla"), &module).expect("model");
+    let source = std::fs::read_to_string(fixtures.join("ReplayTiny.cfg")).expect("configuration");
+    std::fs::write(&config, format!("{source}\nINVARIANT NeverDone\n")).expect("bad invariant");
+    let (outcome, printed) = rows(&symbolic::CheckRequest::new(
+        module,
+        config,
+        symbolic::Strategy::Symbolic,
+    ));
+    assert_eq!(outcome, symbolic::Outcome::Done(symbolic::Status::Violation));
+    let [row] = printed.as_slice() else {
+        panic!("one row: {printed:?}")
+    };
+    assert_eq!(row["verdict"], "invariant-violation");
+    assert_eq!(row["ending"], serde_json::json!({"kind": "invariant", "name": "NeverDone"}));
+    assert_eq!(row["depth"], 3);
+    assert_eq!(row["trace_validated"], true);
+    let _ = std::fs::remove_dir_all(work);
+}

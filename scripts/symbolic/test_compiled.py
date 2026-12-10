@@ -145,7 +145,10 @@ Restricted == got = {}
     cfg.write_text(base + 'NEXT Next\nCONSTRAINT Restricted\n')
     row = check(compiled, 2)
     assert row["verdict"] == "unsupported" and "state constraints" in row["reason"]
-    cfg.write_text(base + 'NEXT Next\n')
+    # A powerset of 28 values exceeds the packed membership budget. The
+    # same question cannot finish before the short wall limit.
+    domain = ", ".join(f"p{index}" for index in range(28))
+    cfg.write_text(base.replace("red, green, blue", domain) + 'NEXT Next\n')
     row = check([*compiled, "--time-limit", "1ms"], 4)
     assert row["verdict"] == "stopped" and row["reason"] == "time limit" and "distinct" not in row
     row = check([*compiled, "--max-memory", "32m"], 4)
