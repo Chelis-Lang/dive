@@ -1,0 +1,164 @@
+# Slice P3: the models and configurations test_compiled.py checks with
+# `--strategy compiled`. The probe checks each first revision with the
+# symbolic engine; rows/P3.toml runs every configuration through the
+# compiled driver of both engines.
+
+[[entry]]
+id = "compiled-receipts"
+kind = "source"
+revisions = [["Receipts.tla", "Receipts.cfg"]]
+[entry.files."Receipts.tla"]
+text = '''
+---- MODULE Receipts ----
+CONSTANT IDs
+VARIABLE got
+TypeInvariant == got \subseteq IDs
+Init == got = {}
+Receive == \E i \in IDs \ got : got' = got \union {i}
+Next == \/ Receive
+        \/ Receive
+        \/ UNCHANGED got
+Empty == got = {}
+DeadEnd == Receive
+Restricted == got = {}
+====
+'''
+[entry.files."Receipts.cfg"]
+text = '''
+CONSTANT IDs = {red, green, blue}
+INIT Init
+INVARIANT TypeInvariant
+NEXT Next
+'''
+[entry.files."Empty.cfg"]
+text = '''
+CONSTANT IDs = {red, green, blue}
+INIT Init
+INVARIANT TypeInvariant
+NEXT Next
+INVARIANT Empty
+'''
+[entry.files."DeadEnd.cfg"]
+text = '''
+CONSTANT IDs = {red, green, blue}
+INIT Init
+INVARIANT TypeInvariant
+NEXT DeadEnd
+'''
+[entry.files."Restricted.cfg"]
+text = '''
+CONSTANT IDs = {red, green, blue}
+INIT Init
+INVARIANT TypeInvariant
+NEXT Next
+CONSTRAINT Restricted
+'''
+
+[[entry]]
+id = "compiled-wide-receipts"
+kind = "source"
+revisions = [["WideReceipts.tla", "OnlyRed.cfg"]]
+[entry.files."WideReceipts.tla"]
+text = '''
+---- MODULE WideReceipts ----
+EXTENDS TLC
+CONSTANT IDs
+VARIABLE got
+Tokens == {"red", "blue", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j"}
+TypeInvariant == got \in [IDs -> SUBSET Tokens]
+OnlyRed == \A id \in IDs : got[id] \subseteq {"red"}
+OnlyBlue == \A id \in IDs : got[id] \subseteq {"blue"}
+OnlyColors == \A id \in IDs : got[id] \subseteq {"red", "blue"}
+SomeEmpty == \E id \in IDs : got[id] = {}
+Never == \E id \in IDs : got[id] = {"red"} /\ got[id] = {"blue"}
+Symmetric == Permutations(IDs)
+Init == got = [id \in IDs |-> {}]
+Receive(token) == \E id \in IDs :
+    /\ got[id] = {}
+    /\ got' = [got EXCEPT ![id] = {token}]
+Next == \/ Receive("red")
+        \/ Receive("red")
+        \/ UNCHANGED got
+NextBad == \/ Next
+           \/ Receive("blue")
+Mixed == \/ /\ \A id \in IDs : got[id] = {}
+            /\ Receive("red")
+         \/ /\ \A id \in IDs : got[id] = {}
+            /\ Receive("blue")
+         \/ /\ ~(\A id \in IDs : got[id] /= {"red"})
+            /\ Receive("a")
+====
+'''
+[entry.files."OnlyRed.cfg"]
+text = '''
+CONSTANT IDs = {p1, p2, p3}
+INIT Init
+INVARIANT TypeInvariant
+SYMMETRY Symmetric
+NEXT Next
+INVARIANT OnlyRed
+'''
+[entry.files."NextBad.cfg"]
+text = '''
+CONSTANT IDs = {p1, p2, p3}
+INIT Init
+INVARIANT TypeInvariant
+SYMMETRY Symmetric
+NEXT NextBad
+INVARIANT OnlyRed
+'''
+[entry.files."OnlyBlue.cfg"]
+text = '''
+CONSTANT IDs = {p1, p2, p3}
+INIT Init
+INVARIANT TypeInvariant
+SYMMETRY Symmetric
+NEXT Next
+INVARIANT OnlyBlue
+'''
+[entry.files."Never.cfg"]
+text = '''
+CONSTANT IDs = {p1, p2, p3}
+INIT Init
+INVARIANT TypeInvariant
+SYMMETRY Symmetric
+NEXT Next
+INVARIANT Never
+'''
+[entry.files."SomeEmpty.cfg"]
+text = '''
+CONSTANT IDs = {p1, p2, p3}
+INIT Init
+INVARIANT TypeInvariant
+SYMMETRY Symmetric
+NEXT Next
+INVARIANT OnlyRed
+INVARIANT SomeEmpty
+'''
+[entry.files."Competing.cfg"]
+text = '''
+CONSTANT IDs = {p1, p2, p3}
+INIT Init
+INVARIANT TypeInvariant
+SYMMETRY Symmetric
+NEXT NextBad
+INVARIANT OnlyRed
+INVARIANT OnlyBlue
+'''
+[entry.files."Mixed.cfg"]
+text = '''
+CONSTANT IDs = {p1, p2, p3}
+INIT Init
+INVARIANT TypeInvariant
+SYMMETRY Symmetric
+NEXT Mixed
+INVARIANT OnlyColors
+'''
+[entry.files."Asymmetric.cfg"]
+text = '''
+CONSTANT IDs = {p1, p2, p3}
+INIT Init
+INVARIANT TypeInvariant
+NEXT Next
+INVARIANT OnlyRed
+'''

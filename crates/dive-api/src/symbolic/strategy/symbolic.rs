@@ -253,7 +253,7 @@ fn validated(
 
 /// `str(Path(path))`: empty and `.` names dropped, separators collapsed, a
 /// trailing separator removed, and exactly two leading separators kept.
-pub(super) fn python_path(path: &Path) -> String {
+pub(in crate::symbolic) fn python_path(path: &Path) -> String {
     let text = path.to_string_lossy();
     let root = if text.starts_with("//") && !text.starts_with("///") {
         "//"
