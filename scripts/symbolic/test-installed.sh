@@ -30,6 +30,8 @@ CFG
 run() { env -i PATH=/nonexistent "$dive" check Receipts.tla --strategy symbolic --output json "$@"; }
 run --write-predicate closed.json > fresh
 jq -e '.verdict=="success" and .distinct==8 and .generated==21 and .depth==4' fresh >/dev/null
+run --workers 4 > parallel
+jq -e '.verdict=="success" and .distinct==8 and .generated==21 and .depth==4' parallel >/dev/null
 env -i PATH=/nonexistent "$dive" check Receipts.tla --strategy compiled --workers 2 > compiled.json
 jq -e '.verdict=="success" and .distinct==8 and .generated==21 and .depth==4' compiled.json >/dev/null
 env -i PATH=/nonexistent "$dive" check Receipts.tla --strategy symbolic-path --path-bound 2 > bounded
@@ -181,10 +183,10 @@ CFG
 rc=0
 env -i PATH=/nonexistent "$dive" check MCKVS.tla --strategy symbolic --max-memory 1m > limited || rc=$?
 test "$rc" = 4
-jq -e '.verdict=="stopped" and .reason=="memory exhausted"' limited >/dev/null
+jq -e '.verdict=="stopped" and .reason=="memory exhausted" and (has("distinct")|not)' limited >/dev/null
 rc=0; auto MCKVS.tla --time-limit 1ms >auto-stop || rc=$?
 test "$rc" = 4
-jq -e '.verdict=="stopped" and .reason=="time limit"' auto-stop >/dev/null
+jq -e '.verdict=="stopped" and .reason=="time limit" and (has("distinct")|not)' auto-stop >/dev/null
 
 # A failed or malformed hypothesis and an ordinary fresh search share one bound
 # source. Each successful result stages its own proved replacement.
