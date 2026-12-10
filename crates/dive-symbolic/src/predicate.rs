@@ -5,7 +5,7 @@
 //! as `[bit, low, high]`, children before parents, and a root reference. A
 //! reference is 1 for true, `i + 2` for node `i`, and negative for the
 //! complement. The receiver never trusts the file: it checks the predicate
-//! for induction against its own relation (slice E5b). The engine works on
+//! for induction against its own relation ([`step`]). The engine works on
 //! bytes; `dive-api` reads at most [`MAX_BYTES`] + 1 bytes of the file and
 //! publishes the bytes [`store`] and [`file`](fn@file) return.
 //!
@@ -27,8 +27,8 @@
 //! lists those texts and the two corners where the readers differ.
 //!
 //! Ported from `scripts/symbolic/induction.py` (`encode`, `store`, `read`,
-//! `decode`, `load`). The predicate branch of `engine.py`'s
-//! `check_revisions` ([`step`]) is slice E5b.
+//! `decode`, `load`) and the bit-level predicate branch of `engine.py`'s
+//! `check_revisions` ([`step`]).
 
 use std::borrow::Cow;
 
@@ -38,6 +38,7 @@ use num_bigint::BigInt;
 use crate::bdd::{Bdd, Bit, Manager};
 use crate::error::Error;
 use crate::formats;
+use crate::induction;
 use crate::model::Cx;
 use crate::ordered::OrderedMap;
 use crate::pyjson::{self, Json, Style};
@@ -437,16 +438,24 @@ pub fn load_signed(
     Ok((states, receipt))
 }
 
-/// Checks a predicate for induction: the one in `verify`, or with none the
-/// conjunction of the configured invariants. Returns the obligation that
-/// failed.
+/// The predicate branch of `engine.py`'s `check_revisions` for a bit-level
+/// model: checks a predicate for induction ([`induction::verify`]) and
+/// returns the obligation that failed. The predicate is the file in
+/// `verify` (`--verify-predicate`), read over the model's bits; with none
+/// it is the conjunction of the configured invariants
+/// (`--prove-inductive`).
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice E5b lands.
+/// As [`load`] for the file, and as [`induction::verify`].
 pub fn step(cx: &mut Cx<'_>, verify: Option<&[u8]>) -> Result<Option<String>, Error> {
-    let _ = (cx, verify);
-    Err(Error::not_ported(AREA))
+    let states = match verify {
+        Some(bytes) => load(cx, bytes)?,
+        None => cx
+            .manager
+            .conjunction(cx.model.properties.iter().map(|(_, property)| property))?,
+    };
+    induction::verify(cx, &states)
 }
 
 /// The text of a file as `json.loads` decodes bytes:
