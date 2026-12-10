@@ -60,6 +60,7 @@ pub mod induction;
 pub mod path;
 pub mod permuted;
 pub mod property;
+pub mod property_infer;
 pub mod recheck;
 pub mod refine;
 pub mod search;
