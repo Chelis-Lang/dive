@@ -303,7 +303,7 @@ fn check(answers: &Value) -> usize {
 #[test]
 fn the_cpython_vectors_are_reproduced() {
     let answers: Value = serde_json::from_str(VECTORS).expect("the vector file");
-    assert_eq!(check(&answers), 902);
+    assert_eq!(check(&answers), 906);
 }
 
 #[test]
