@@ -101,7 +101,13 @@ pub(crate) fn deadlock_successor(
     state: &State,
     unknown_level: bool,
 ) -> Result<bool, EnabledError> {
-    enabled_query(model, action, None, state, Query::Deadlock { unknown_level })
+    enabled_query(
+        model,
+        action,
+        None,
+        state,
+        Query::Deadlock { unknown_level },
+    )
 }
 
 fn enabled_query(
@@ -144,7 +150,11 @@ fn enabled_query(
             .effects
             .intersects(dive_ir::Effects::IMPURE)
     };
-    let guarded_prints = matches!(query, Query::Deadlock { .. })
+    let (deadlock, unknown_level) = match query {
+        Query::Enabled => (false, false),
+        Query::Deadlock { unknown_level } => (true, unknown_level),
+    };
+    let guarded_prints = deadlock
         && impure(action.expr)
         && crate::diagnostic::closed_action(model, action.expr, &action.scope);
     if (impure(action.expr) && !guarded_prints)
@@ -155,7 +165,6 @@ fn enabled_query(
             "side effects or dynamically bound constants in ENABLED".into(),
         ));
     }
-    let unknown_level = matches!(query, Query::Deadlock { unknown_level: true });
     let guard = ComposeGuard::with_guards(model, guarded_prints, unknown_level);
     let result =
         model
