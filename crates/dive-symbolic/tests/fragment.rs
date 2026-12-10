@@ -624,14 +624,12 @@ fn replay_tiny_binds_to_the_python_fixture() -> Result<(), String> {
         .find(",\"nodes\":")
         .map(|at| expected + at)
         .ok_or("replay-tiny.json has no nodes after expected")?;
-    let body = format!(
-        "{{{}{}",
-        &python[levels..expected],
-        &python[nodes..]
-    );
+    let body = format!("{{{}{}", &python[levels..expected], &python[nodes..]);
     if rust == body {
         Ok(())
     } else {
-        Err(format!("the Rust fixture differs:\n{rust}\nexpected:\n{body}"))
+        Err(format!(
+            "the Rust fixture differs:\n{rust}\nexpected:\n{body}"
+        ))
     }
 }
