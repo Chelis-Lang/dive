@@ -42,7 +42,7 @@ entry, and fill every TBD comment from docs/developer/release-0.3-gains.md
 ### Highlights
 
 - Symbolic checking is part of dive. `dive check --strategy auto`, `symbolic`, `compiled`, `occupancy`, `finite-induction` and `symbolic-path` run in the `dive` process from `cargo install dive-cli --locked`, the Linux and macOS release archives and the Rust API (`dive_api::symbolic`), with nothing else to install. They count reachable states exactly, prove safety by induction, recheck edited models, prove one invariant with `--property-proof`, and answer bounded path queries. Every counterexample is replayed by the independent trace validator. See [symbolic checking](docs/user/symbolic.md).
-- A new verdict, `inductive-safety`, reports safety proved without enumerating states. TLC has no counterpart; see [inductive-safety proofs](docs/tlc-differences.md#d-0xx-inductive-safety-proofs).
+- A new verdict, `inductive-safety`, reports safety proved without enumerating states. TLC has no counterpart; see [inductive-safety proofs](docs/tlc-differences.md#d-049-inductive-safety-proofs).
 - KVS: <!-- TBD: largest KVS row, distinct states and wall time, from the gains ledger -->
 - Transaction commit: <!-- TBD: TCommit managers proved and time, from the gains ledger -->
 - EmergencyCall: <!-- TBD: full-Init distinct states and time, from the gains ledger -->
