@@ -22,6 +22,8 @@ use crate::walk::{file_modules, inner_modules};
 
 pub(crate) type R<T> = Result<T, crate::control::StepError>;
 
+type StartupEvaluation = (dive_eval::Result<Option<Value>>, Option<String>);
+
 /// How the binding stage runs.
 #[derive(Clone, Debug)]
 pub struct BindOptions {
@@ -878,11 +880,7 @@ impl<'a> Binder<'a> {
     /// A pure symmetry dependency can be left uncached on a work-limit
     /// refusal. When the definition itself serves both configured roles,
     /// refuse before configuration can use it without the symmetry bound.
-    fn startup_precompute(
-        &self,
-        def: DefId,
-        symmetry_work: usize,
-    ) -> R<(Result<Option<Value>, dive_eval::EvalError>, Option<String>)> {
+    fn startup_precompute(&self, def: DefId, symmetry_work: usize) -> R<StartupEvaluation> {
         let ev = self.ev();
         let prior = ev.take_external_input_refusal();
         let shared = self.symmetry_startup.shared_role == Some(def);
