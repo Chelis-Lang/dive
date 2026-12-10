@@ -116,7 +116,8 @@ fn certify(
     let job = Job::new(request, revision, limits, sender)?;
     if request.compat_tlc {
         let mut row = job.row();
-        row.insert("verdict", "unsupported").insert("reason", PROFILE);
+        row.insert("verdict", "unsupported")
+            .insert("reason", PROFILE);
         return job.report(row, Status::Unsupported);
     }
     let result = match &request.verify_predicate {
@@ -139,7 +140,8 @@ fn certify(
         }
         Err(Error::Refusal(reason)) => {
             let mut row = job.row();
-            row.insert("verdict", "unsupported").insert("reason", reason);
+            row.insert("verdict", "unsupported")
+                .insert("reason", reason);
             job.report(row, Status::Unsupported)
         }
         other => other,
@@ -261,7 +263,9 @@ impl<'a> Job<'a> {
         let Value::Object(mut artifact) = artifact else {
             return Err(Error::refusal(FORMAT));
         };
-        if artifact.get("format").and_then(Value::as_str) != Some(formats::FINITE_INDUCTION_CERTIFICATE) {
+        if artifact.get("format").and_then(Value::as_str)
+            != Some(formats::FINITE_INDUCTION_CERTIFICATE)
+        {
             return Err(Error::refusal(FORMAT));
         }
         if artifact.get("boundary").and_then(Value::as_str) != Some(BOUNDARY_RULE)
@@ -711,7 +715,9 @@ mod tests {
     }
 
     fn contains(row: &Value, field: &str, text: &str) -> bool {
-        row[field].as_str().is_some_and(|value| value.contains(text))
+        row[field]
+            .as_str()
+            .is_some_and(|value| value.contains(text))
     }
 
     #[test]
@@ -803,7 +809,11 @@ mod tests {
 
     #[test]
     fn the_tlc_profile_is_refused() -> Checked {
-        let folder = Folder::new("profile", BOUNDED, &format!("{BASE}INVARIANT Nonnegative\n"))?;
+        let folder = Folder::new(
+            "profile",
+            BOUNDED,
+            &format!("{BASE}INVARIANT Nonnegative\n"),
+        )?;
         for mut request in [written(&folder), verified(&folder, "certificate.json")] {
             request.compat_tlc = true;
             let (status, row) = one(&request)?;
@@ -835,7 +845,11 @@ mod tests {
 
     #[test]
     fn every_certificate_refusal_has_its_text() -> Checked {
-        let folder = Folder::new("refusals", BOUNDED, &format!("{BASE}INVARIANT Nonnegative\n"))?;
+        let folder = Folder::new(
+            "refusals",
+            BOUNDED,
+            &format!("{BASE}INVARIANT Nonnegative\n"),
+        )?;
         one(&written(&folder))?;
         let certificate: Value =
             serde_json::from_slice(&std::fs::read(folder.path("certificate.json"))?)?;
@@ -873,7 +887,11 @@ mod tests {
                 edited("variables", serde_json::json!(["y"])),
                 LAYOUT,
             ),
-            ("actions.json", edited("actions", serde_json::json!([])), ACTIONS),
+            (
+                "actions.json",
+                edited("actions", serde_json::json!([])),
+                ACTIONS,
+            ),
         ];
         for (name, text, reason) in cases {
             folder.write(name, &text)?;
