@@ -88,7 +88,7 @@ fn a_complete_search_reports_exact_counts_in_the_occupancy_format() -> Checked {
         r#"{"verdict": "success", "distinct": 4, "generated": 9, "distinct_decimal": "4", "generated_decimal": "9", "depth": 3, "occupancies": 3, "invariants": ["TypeInvariant"], "format": "dive-occupancy-report-v1"}"#
     );
     assert_eq!(
-        keys(&row)[9..],
+        keys(&row)[8..],
         ["format", "module", "config", "seconds"],
         "the envelope follows the result fields"
     );
