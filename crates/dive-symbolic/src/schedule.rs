@@ -17,7 +17,6 @@ const HISTORY_NODES: usize = 1 << 20;
 #[derive(Default)]
 pub(crate) struct Forward {
     actions: Option<Vec<ImageAction<Bdd>>>,
-    clustered: bool,
     raw_only: bool,
 }
 
@@ -40,10 +39,7 @@ impl Forward {
                 Some(raw)
             } else {
                 match cx.manager.native_mut().cluster(&raw, CLUSTER_NODES) {
-                    Ok(clustered) => {
-                        self.clustered = true;
-                        Some(clustered)
-                    }
+                    Ok(clustered) => Some(clustered),
                     Err(BddError::NodeBudgetExceeded { .. }) => Some(raw),
                     Err(error) => return Err(error.into()),
                 }
@@ -51,9 +47,8 @@ impl Forward {
         }
         let actions = self.actions.as_deref().unwrap_or_default();
         match cx.manager.image(sources, actions, cx.image_threads.max(1)) {
-            Err(Error::Stopped(StopReason::NodeBudget { .. })) if self.clustered => {
+            Err(Error::Stopped(StopReason::NodeBudget { .. })) => {
                 self.actions = None;
-                self.clustered = false;
                 self.raw_only = true;
                 cx.manager.collect_garbage();
                 forward(cx, sources)

@@ -471,3 +471,70 @@ fn replay_layers(
         )),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    use crate::bind;
+    use crate::input::{InputFormat, NamedExpr, SymbolicInput};
+    use crate::probe::Silent;
+    use crate::Limits;
+
+    use super::{Cx, Manager, Walk, failure, replay_layers, schedule, walk};
+
+    #[test]
+    fn discarding_history_keeps_the_first_witness_reproducible() -> Result<(), Box<dyn std::error::Error>> {
+        let analysis = dive_sema::analyze_source(
+            "Flag.tla",
+            "---- MODULE Flag ----\nVARIABLE on\nInit == on = FALSE\nNext == on' = ~on\nTypeInvariant == on \\in BOOLEAN\nSafe == ~on\n====\n",
+            &dive_sema::Options::default(),
+        );
+        let ir = Arc::new(dive_ir::lower(&analysis).map_err(|error| format!("{error:?}"))?);
+        let expr = |name: &str| ir.root_def(name).map(|id| ir.def(id).body).ok_or("missing definition");
+        let input = SymbolicInput {
+            format: InputFormat::Safety,
+            ir: Arc::clone(&ir),
+            init: expr("Init")?,
+            next: expr("Next")?,
+            invariants: vec![
+                NamedExpr { name: "TypeInvariant".to_owned(), expr: expr("TypeInvariant")? },
+                NamedExpr { name: "Safe".to_owned(), expr: expr("Safe")? },
+            ],
+            assumptions: Vec::new(),
+            check_deadlock: true,
+            constants: Vec::new(),
+            constraints: Vec::new(),
+            explicit_deadlock: false,
+            overrides: BTreeMap::new(),
+            specification: None,
+            step_properties: None,
+            symmetry: None,
+        };
+        let limits = Limits::default();
+        let mut manager = Manager::new(&limits)?;
+        let mut probe = Silent;
+        let request = bind::Request {
+            input: &input,
+            type_invariant: Some("TypeInvariant"),
+            order_by_path: false,
+            single_partition: false,
+            learned: None,
+            direct_induction: false,
+        };
+        let mut bound = bind::step(&mut manager, &request, &limits, &mut probe)?;
+        let mut cx = Cx::new(&ir, &mut manager, &mut bound.model, &*bound.dialect, &limits, &mut probe);
+        let mut forward = schedule::Forward::default();
+        let Walk::Violation { layers: None, depth, target, ending } =
+            walk(&mut cx, &mut forward, &mut |_, _| Ok(()), Some(0), None)?
+        else {
+            return Err("expected a finding after releasing the first layer".into());
+        };
+        assert_eq!(depth, 2);
+        let retained = replay_layers(&mut cx, &mut forward, depth, &target, &ending)?;
+        let (_, trace) = failure(&mut cx, &retained, &target, &ending, false)?;
+        assert_eq!(trace.ok_or("expected a candidate trace")?.states.len(), 2);
+        Ok(())
+    }
+}
