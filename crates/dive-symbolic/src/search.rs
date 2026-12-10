@@ -207,12 +207,19 @@ pub fn layered(
 ) -> Result<Outcome, Error> {
     cx.model.complete = None;
     match walk(cx, &mut schedule::Forward::default(), observe, None, None)? {
-        Walk::Violation { layers, target, ending, .. } => Ok(Outcome::Violation {
+        Walk::Violation {
+            layers,
+            target,
+            ending,
+            ..
+        } => Ok(Outcome::Violation {
             layers: retained(layers)?,
             target,
             ending,
         }),
-        Walk::Closed { reached, layers, .. } => {
+        Walk::Closed {
+            reached, layers, ..
+        } => {
             let (_, counts) = closure_counts(cx, &reached)?;
             cx.model.complete = Some(Complete {
                 reached,
@@ -262,7 +269,12 @@ fn walk(
         }
         if let Some((ending, bad)) = first_violation(cx, &frontier)? {
             let target = cx.manager.and(&frontier, &bad)?;
-            return Ok(Walk::Violation { layers, depth, target, ending });
+            return Ok(Walk::Violation {
+                layers,
+                depth,
+                target,
+                ending,
+            });
         }
         if stop_at == Some(depth) {
             break;
@@ -280,7 +292,13 @@ fn walk(
         }
         observe(
             cx.manager,
-            &Expansion { depth, frontier: &frontier, reached: &reached, source, source_nodes },
+            &Expansion {
+                depth,
+                frontier: &frontier,
+                reached: &reached,
+                source,
+                source_nodes,
+            },
         )?;
         let successors = forward.image(cx, &sources)?;
         let unseen = cx.manager.not(&reached)?;
@@ -293,9 +311,15 @@ fn walk(
         }
     }
     if stop_at.is_some() {
-        return Err(Error::Bug("the bounded rerun did not reproduce the finding".to_owned()));
+        return Err(Error::Bug(
+            "the bounded rerun did not reproduce the finding".to_owned(),
+        ));
     }
-    Ok(Walk::Closed { layers, depth: admitted_depth, reached })
+    Ok(Walk::Closed {
+        layers,
+        depth: admitted_depth,
+        reached,
+    })
 }
 
 fn closure_counts(cx: &mut Cx<'_>, reached: &Bdd) -> Result<(Bdd, Counts), Error> {
@@ -384,7 +408,12 @@ pub fn step_observed(
     let mut forward = schedule::Forward::default();
     let history_budget = schedule::history_budget(cx);
     match walk(cx, &mut forward, observe, history_budget, None)? {
-        Walk::Violation { layers, depth, target, ending } => {
+        Walk::Violation {
+            layers,
+            depth,
+            target,
+            ending,
+        } => {
             let layers = match layers {
                 Some(layers) => layers,
                 None => replay_layers(cx, &mut forward, depth, &target, &ending)?,
@@ -394,7 +423,11 @@ pub fn step_observed(
             crate::probe::search::layers(cx, &layers)?;
             Ok(result)
         }
-        Walk::Closed { layers, depth, reached } => {
+        Walk::Closed {
+            layers,
+            depth,
+            reached,
+        } => {
             drop(forward);
             let (admitted, counts) = closure_counts(cx, &reached)?;
             let row = success(
@@ -407,7 +440,11 @@ pub fn step_observed(
             )?;
             if let Some(layers) = layers {
                 crate::probe::search::layers(cx, &layers)?;
-                cx.model.complete = Some(Complete { reached, layers, counts });
+                cx.model.complete = Some(Complete {
+                    reached,
+                    layers,
+                    counts,
+                });
             }
             Ok((row, None))
         }
@@ -423,11 +460,14 @@ fn replay_layers(
 ) -> Result<Vec<Bdd>, Error> {
     cx.manager.collect_garbage();
     match walk(cx, forward, &mut |_, _| Ok(()), None, Some(depth))? {
-        Walk::Violation { layers, depth: replayed, target: found, ending: property }
-            if replayed == depth && &found == target && &property == ending =>
-        {
-            retained(layers)
-        }
-        _ => Err(Error::Bug("the bounded rerun found a different violation".to_owned())),
+        Walk::Violation {
+            layers,
+            depth: replayed,
+            target: found,
+            ending: property,
+        } if replayed == depth && &found == target && &property == ending => retained(layers),
+        _ => Err(Error::Bug(
+            "the bounded rerun found a different violation".to_owned(),
+        )),
     }
 }

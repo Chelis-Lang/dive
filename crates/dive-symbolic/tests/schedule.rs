@@ -15,7 +15,7 @@ VARIABLES x, marks
 TypeInvariant == /\ x \in 0..31 /\ marks \subseteq 0..4
 Init == /\ x = 0 /\ marks = {}
 Next == \/ \E i \in 0..4 :
-              /\ x < 31
+              /\ x # 31
               /\ x' = x + 1
               /\ marks' = marks \cup {i}
         \/ UNCHANGED <<x, marks>>
@@ -25,10 +25,13 @@ Safe == x < 15
 ";
 
 fn input(checked: bool) -> Checked<SymbolicInput> {
-    let analysis = dive_sema::analyze_source("Scheduled.tla", SOURCE, &dive_sema::Options::default());
+    let analysis =
+        dive_sema::analyze_source("Scheduled.tla", SOURCE, &dive_sema::Options::default());
     let ir = Arc::new(dive_ir::lower(&analysis).map_err(|error| format!("{error:?}"))?);
     let body = |name: &str| -> Checked<ExprId> {
-        Ok(ir.def(ir.root_def(name).ok_or_else(|| format!("no {name}"))?).body)
+        Ok(ir
+            .def(ir.root_def(name).ok_or_else(|| format!("no {name}"))?)
+            .body)
     };
     let names = if checked {
         &["TypeInvariant", "Safe"][..]
@@ -37,7 +40,12 @@ fn input(checked: bool) -> Checked<SymbolicInput> {
     };
     let invariants = names
         .iter()
-        .map(|&name| Ok(NamedExpr { name: name.to_owned(), expr: body(name)? }))
+        .map(|&name| {
+            Ok(NamedExpr {
+                name: name.to_owned(),
+                expr: body(name)?,
+            })
+        })
         .collect::<Checked<Vec<_>>>()?;
     Ok(SymbolicInput {
         assumptions: Vec::new(),

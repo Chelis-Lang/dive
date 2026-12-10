@@ -81,8 +81,9 @@ pub(crate) fn history_budget(cx: &Cx<'_>) -> Option<usize> {
     if !cx.adaptive_layers || cx.probe.enabled() {
         return None;
     }
-    let cap = cx.limits.node_budget.map_or(HISTORY_NODES, |nodes| {
-        HISTORY_NODES.min((nodes / 2).max(1))
-    });
+    let cap = cx
+        .limits
+        .node_budget
+        .map_or(HISTORY_NODES, |nodes| HISTORY_NODES.min((nodes / 2).max(1)));
     Some(cap)
 }
