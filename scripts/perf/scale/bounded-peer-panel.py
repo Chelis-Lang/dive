@@ -20,6 +20,7 @@ APALACHE_MODULE_SHA256 = "a9115b404e72c58fd085f81bc59cc918f8adac49feabfb57f8e285
 COMMUNITY = "202611060952"
 BOUND = 5
 PEER_RECORD = Path(__file__).resolve().parents[3] / "conformance/reports/perf/2026-11-22-bounded-peers.json"
+COMPARABLE_OUTCOME = re.compile(r"NoError|ExecutionsTooShort|Error \w+ [1-9][0-9]*")
 
 
 def digest(path):
@@ -146,6 +147,8 @@ def dive_outcome(report, code, row, replay, ending):
     depth = report.get("path_depth")
     finding = report.get("ending") or {}
     name = finding.get("name")
+    if replay is not None and replay["exit"] in (124, 137):
+        return "inconclusive", f"independent trace replay resource cutoff (exit {replay['exit']})"
     if (report.get("trace_validated") is not True or replay is None or replay["exit"] != 0
             or replay["result"] != "valid" or finding != ending):
         return "unclassified", "independent trace replay did not certify the reported ending"
@@ -167,13 +170,15 @@ def run_dive(dive, engine, row, directory, temp, seconds, peers):
     environment = {**os.environ, "DIVE_SYMBOLIC_ENGINE": engine, "LC_ALL": "C"}
     output, diagnostics, timing = measure(command, directory, temp, seconds, environment, separate_stderr=True)
     report = json_report(output)
+    if isinstance(report.get("trace"), dict) and not trace.exists():
+        trace.write_text(json.dumps(report["trace"]))
     replay, ending = replay_word(dive, module, cfg, directory, trace, seconds) if trace.is_file() else (None, None)
     outcome, reason = dive_outcome(report, timing["exit"], row, replay, ending)
     if not report and outcome == "unclassified" and (diagnostics.strip() or output.strip()):
         reason = (diagnostics.strip() or output.strip()).splitlines()[0]
-    comparable = re.fullmatch(r"NoError|ExecutionsTooShort|Error \w+ [1-9][0-9]*", outcome)
+    comparable = COMPARABLE_OUTCOME.fullmatch(outcome)
     agreement = {tool: outcome == peer for tool, peer in peers.items()
-                 if comparable and re.fullmatch(r"NoError|ExecutionsTooShort|Error \w+ [1-9][0-9]*", peer)}
+                 if comparable and COMPARABLE_OUTCOME.fullmatch(peer)}
     result = {"outcome": outcome, **timing, "agreement": agreement}
     if reason:
         result["reason"] = reason.replace(str(temp), "<scratch>")[:700]
@@ -270,7 +275,8 @@ def main():
                       peer_record=PEER_RECORD.name, peer_record_sha256=digest(PEER_RECORD),
                       apalache_module_sha256=APALACHE_MODULE_SHA256,
                       dive_version=subprocess.check_output([paths["dive"], "--version"], text=True).strip(),
-                      dive_engine=args.dive_engine, address_space_limit_mib=8192 if args.dive_engine == "python" else None,
+                      dive_engine=args.dive_engine, checker_max_memory="8g",
+                      address_space_limit_mib=8192 if args.dive_engine == "python" else None,
                       checker_workers="symbolic-path default (one worker)",
                       measurement=report["measurement"] + "; independent replay outside the measurement")
         if args.dive_engine == "python":

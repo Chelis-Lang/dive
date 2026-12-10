@@ -2264,6 +2264,20 @@ existing fixtures. Run it with a Python environment that has `dd==0.6.0`.
 python3 scripts/perf/scale/replay_reference.py fixture.json
 ```
 
+For the length-five peer panel, set `MANYAN` to the pinned checkout with its
+CommunityModules, TLAPS library and Examples. Set `DIVE` to an installed Linux
+companion. The Dive column uses one fresh check process per original CFG and
+replays each word independently. It compares outcomes with the existing peer
+record and reports resource cutoffs as inconclusive.
+[Pinned peer setup](../internal/survey/verification-workloads.md#reproduce-the-comparisons).
+
+```sh
+mkdir -p "$MANYAN/.obj/Apalache-0.63.0"
+curl -fsSL https://raw.githubusercontent.com/apalache-mc/apalache/v0.63.0/src/tla/Apalache.tla \
+  -o "$MANYAN/.obj/Apalache-0.63.0/Apalache.tla"
+python3 scripts/perf/scale/bounded-peer-panel.py "$MANYAN" t2a.json --dive "$DIVE"
+```
+
 Build the checker's exporter and validator and install the Python dependencies
 using the [source-checkout instructions](symbolic-preview.md#run-a-check).
 The ordinary Core comparisons used release builds with LTO disabled and 16
