@@ -156,16 +156,13 @@ fn two_transaction_counts(keys: u32) -> (u64, u64) {
 #[test]
 #[ignore = "widened KVS is part of the symbolic slow tier"]
 fn widened_kvs_matches_two_transaction_history() -> Checked {
-    let configs: Vec<(String, String)> = [4, 5, 7]
-        .into_iter()
-        .map(|keys| {
-            let names = (1..=keys).map(|n| format!("k{n}")).collect::<Vec<_>>();
-            (format!("keys-{keys}.cfg"), MEDIUM.replace("k1, k2, k3", &names.join(", ")))
-        })
-        .collect();
-    let named: Vec<(&str, String)> = configs.iter().map(|(name, cfg)| (name.as_str(), cfg.clone())).collect();
-    let folder = kvs("history", &named)?;
-    for (keys, (cfg, _)) in [4, 5, 7].into_iter().zip(&configs) {
+    let configs = [(4, "keys-4.cfg"), (5, "keys-5.cfg"), (7, "keys-7.cfg")];
+    let prepared = configs.map(|(keys, cfg)| {
+        let names = (1..=keys).map(|n| format!("k{n}")).collect::<Vec<_>>();
+        (cfg, MEDIUM.replace("k1, k2, k3", &names.join(", ")))
+    });
+    let folder = kvs("history", &prepared)?;
+    for (keys, cfg) in configs {
         let (outcome, rows) = run(&request(&folder.0, "MCKVS.tla", cfg))?;
         let [row] = rows.as_slice() else {
             return Err(format!("{cfg}: {rows:?}").into());
