@@ -842,7 +842,12 @@ def command_run(args):
 # Paths whose change cannot alter what `selftest` checks: the Rust engine (except the
 # input format the exporter writes), the BDD engine, prose, and the port-only
 # declarations in normalize/. Corpus and gate files are compared table by table. Any other changed path reruns the whole selftest.
-SELFTEST_INERT = ("crates/dive-symbolic/", "crates/dive-bdd/", "docs/")
+# selftest runs only probe.py and the exporter; `export_file` in dive-api's
+# symbolic.rs never reaches the engine modules under symbolic/, and the CLI,
+# dive-api's tests and its other examples are not in the exporter at all.
+SELFTEST_INERT = ("crates/dive-symbolic/", "crates/dive-bdd/", "docs/",
+                  "crates/dive-api/src/symbolic/", "crates/dive-api/tests/", "crates/dive-cli/")
+SELFTEST_EXPORTER = "crates/dive-api/examples/symbolic_input.rs"
 
 
 def selftest_scope(base, corpus):
@@ -854,7 +859,8 @@ def selftest_scope(base, corpus):
         # Checker rows feed checker_rows, never the probe streams.
         if path.startswith(tables) or path.startswith((f"{here}/normalize/", f"{here}/rows/")):
             continue
-        inert = path.startswith(SELFTEST_INERT) or path.endswith(".md")
+        inert = (path.startswith(SELFTEST_INERT) or path.endswith(".md")
+                 or (path.startswith("crates/dive-api/examples/") and path != SELFTEST_EXPORTER))
         if not inert or path == "crates/dive-symbolic/src/input.rs":
             return commit, None, f"{path} changed"
 
