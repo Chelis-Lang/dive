@@ -194,10 +194,9 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
   symbolic:
-    # The whole symbolic differential suite, fast and slow tiers, on the
-    # release worker layout: package-worker.sh's bundled CPython with CUDD
-    # built from source. ci.yml runs the fast tier with the dd wheel.
-    name: Symbolic differential suite (release layout)
+    # Fast and slow tiers use the installed Rust CLI and a separate
+    # Python oracle with CUDD built from source.
+    name: Symbolic differential suite and installed Rust CLI
     needs: [freshness]
     if: >-
       ${{ !cancelled() && (
@@ -239,18 +238,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: target/release/dive-conformance corpus fetch --corpus examples
-      - name: Package the worker beside dive
+      - name: Prepare the Python oracle separately from the installed CLI
         env:
           DIVE_SYMBOLIC_RUNTIME_CACHE: ${{ runner.temp }}/symbolic-runtime
         run: |
-          mkdir "$RUNNER_TEMP/install"
-          cp target/release/dive "$RUNNER_TEMP/install/dive"
           scripts/symbolic/package-worker.sh target/release/examples/symbolic_input \
-            "$RUNNER_TEMP/install/libexec/dive-symbolic"
+            "$RUNNER_TEMP/python-oracle"
       - name: Symbolic differential suite (fast and slow tiers)
         run: |
-          scripts/symbolic/run-differential.sh --tier all --impl both --base 'HEAD^1' --install "$RUNNER_TEMP/install" \
-            --python "$RUNNER_TEMP/install/libexec/dive-symbolic/python/bin/python3.11" \
+          scripts/symbolic/run-differential.sh --tier all --impl both --base 'HEAD^1' --install "${CARGO_TARGET_DIR:-target}/release" \
+            --python "$RUNNER_TEMP/python-oracle/python/bin/python3.11" \
             --logs "$RUNNER_TEMP/symbolic-differential"
       - name: Set up Python for the native symbolic regressions
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -259,7 +256,7 @@ jobs:
       - name: Native symbolic regressions without the Python worker
         run: |
           scripts/symbolic/run-differential.sh --tier all --impl native \
-            --python "$(command -v python3.11)" --logs "$RUNNER_TEMP/symbolic-native"
+            --install "${CARGO_TARGET_DIR:-target}/release" --python "$(command -v python3.11)" --logs "$RUNNER_TEMP/symbolic-native"
       - name: Rust symbolic KVS growth controls
         run: |
           cargo test --release --locked -p dive-api --test symbolic_kvs \

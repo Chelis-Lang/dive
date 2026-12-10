@@ -222,8 +222,8 @@ jobs:
           key: recomp-verify-${{ hashFiles('scripts/symbolic/fetch-recomp-inputs.sh') }}
       # The fast tier of the symbolic differential suite: every test_*.py and
       # check script against exact Core, TLC goldens and independent trace
-      # validation. The slow tier and the release worker layout run nightly
-      # (conformance.yml). The pip cache above holds the dd wheel with CUDD.
+      # validation. Installed checks run the Rust CLI. The Python oracle and
+      # comparisons use the dd wheel with CUDD. The slow tier runs nightly.
       # `--impl both` adds the port's ladder: the Rust probe against the
       # Python probe on every corpus entry, each held to its gate, and the
       # rows of both checkers once the Rust worker exists
@@ -241,6 +241,7 @@ jobs:
           "$RUNNER_TEMP/dive-symbolic/bin/pip" install --only-binary=dd -r scripts/symbolic/requirements.txt
           # shellcheck disable=SC2086  # ALLOW_AHEAD is one flag or nothing
           scripts/symbolic/run-differential.sh --tier fast --impl both --base 'HEAD^1' $ALLOW_AHEAD \
+            --install "${CARGO_TARGET_DIR:-target}/release" \
             --python "$RUNNER_TEMP/dive-symbolic/bin/python" --logs "$RUNNER_TEMP/symbolic-differential"
       - name: Check frozen Rust probe digests and declarations
         run: |
