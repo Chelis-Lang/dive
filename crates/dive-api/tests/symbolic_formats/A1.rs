@@ -5,15 +5,16 @@ use serde_json::json;
 
 #[test]
 fn auto_symbolic_report() -> Result<(), Box<dyn std::error::Error>> {
-    let folder = std::env::temp_dir().join(format!("dive-symbolic-formats-auto-{}", std::process::id()));
+    let folder =
+        std::env::temp_dir().join(format!("dive-symbolic-formats-auto-{}", std::process::id()));
     std::fs::create_dir_all(&folder)?;
     let module = folder.join("Flag.tla");
     let config = folder.join("Flag.cfg");
     std::fs::write(
         &module,
-        "---- MODULE Flag ----\nVARIABLE flag\nBounds == flag \\in BOOLEAN\nInit == flag = FALSE\nNext == flag' = ~flag\n====",
+        "---- MODULE Flag ----\nCONSTANT IDs\nVARIABLE got\nBounds == got \\subseteq IDs\nInit == got = {}\nNext == \\E id \\in IDs : got' = got \\cup {id}\n====",
     )?;
-    std::fs::write(&config, "INIT Init NEXT Next INVARIANT Bounds")?;
+    std::fs::write(&config, "CONSTANT IDs = {first, second}\nINIT Init NEXT Next INVARIANT Bounds")?;
     let request = CheckRequest::new(module.clone(), config.clone(), Strategy::auto(1));
     let mut rows = Vec::new();
     let outcome = symbolic::check(&request, &mut |row| rows.push(row.dumps()))?;
@@ -22,14 +23,18 @@ fn auto_symbolic_report() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(rows.len(), 1);
     let mut row: serde_json::Value = serde_json::from_str(&rows.remove(0)?)?;
     let fields = row.as_object_mut().expect("report object");
-    assert!(fields.remove("seconds").is_some_and(|seconds| seconds.is_number()));
+    assert!(
+        fields
+            .remove("seconds")
+            .is_some_and(|seconds| seconds.is_number())
+    );
     assert_eq!(
         row,
         json!({
             "verdict": "success",
-            "distinct": 2,
-            "generated": 3,
-            "depth": 2,
+            "distinct": 4,
+            "generated": 9,
+            "depth": 3,
             "reused": false,
             "reachable_bdd_nodes": 1,
             "invariants": ["Bounds"],
