@@ -120,6 +120,11 @@ including those outside the configured state constraint. Each retained
 destination must also satisfy every strengthening and the typed representation.
 [Measurements, peer controls and reproduction commands](../../conformance/reports/perf/2026-11-22-asyncraft-channel-sets.json).
 
+The in-process Rust checker accepts `--workers 1` through `--workers 8` with
+`--strategy symbolic`. It uses up to that many threads for bit-level forward
+images. The default is one. This option does not affect the whole-values or
+direct-induction routes.
+
 ## Choose a strategy automatically
 
 Run `dive check Model.tla --strategy auto --workers 8 --output json` to check

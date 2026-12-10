@@ -29,6 +29,7 @@ are in git history.
 
 ### Performance
 
+- The in-process symbolic checker clusters forward relations once per check. `--strategy symbolic --workers N` allows up to N threads for each bit-level image. The default is one thread.
 - Fairness checks with `--workers` above 1 now answer `ENABLED` from a state's recorded successors, as one-worker checks already did. ElevatorLivenessLarge and ElevatorLivenessMedium were slower with 4 or 8 workers than with 1 in 0.2.0 for this reason.
 
 ## 0.2.1

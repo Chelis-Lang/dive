@@ -19,7 +19,9 @@
 //! ```sh
 //! scripts/symbolic/differential/digest.py documents --out target/probe-documents
 //! cargo build -p dive-symbolic --example probe
-//! DIVE_PROBE_DOCUMENTS=$PWD/target/probe-documents cargo test -p dive-symbolic --test probes
+//! for width in 1 4; do
+//!   DIVE_TEST_IMAGE_THREADS=$width DIVE_PROBE_DOCUMENTS=$PWD/target/probe-documents cargo test -p dive-symbolic --test probes
+//! done
 //! ```
 //!
 //! Without `DIVE_PROBE_DOCUMENTS` it says so and checks nothing. The probe is

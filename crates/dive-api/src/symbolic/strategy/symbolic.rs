@@ -176,6 +176,7 @@ pub(super) fn options(request: &CheckRequest) -> Result<Options, Error> {
     options.keep_refined_layers = recheck;
     options.proof_key = keyfile::proof_key(&request.proof_key)?;
     options.image_threads = request.budget.image_threads;
+    options.adaptive_layers = !recheck;
     Ok(options)
 }
 

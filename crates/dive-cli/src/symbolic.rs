@@ -361,6 +361,13 @@ fn parse(args: &[String]) -> Result<CheckRequest, String> {
     };
     let module = module.ok_or_else(|| "missing TLA+ module".to_owned())?;
     let config = config.unwrap_or_else(|| module.with_extension("cfg"));
+    // Only the in-process engine supports parallel BDD images. The preview
+    // worker's option table still treats --workers as a packed-search flag.
+    let image_threads = if flags.strategy == StrategyKind::Symbolic {
+        flags.workers.take().and_then(|workers| usize::try_from(workers).ok()).unwrap_or(1)
+    } else {
+        1
+    };
     symbolic::usage(&flags).map_err(|error| error.message().to_owned())?;
 
     let workers = flags
@@ -410,6 +417,7 @@ fn parse(args: &[String]) -> Result<CheckRequest, String> {
     request.trace = trace;
     request.budget.time_limit = time_limit;
     request.budget.max_memory = max_memory;
+    request.budget.image_threads = image_threads;
     Ok(request)
 }
 

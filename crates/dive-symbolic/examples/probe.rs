@@ -125,7 +125,12 @@ fn session<W: Write>(
     settings.single_partition = flag(options, "single_partition");
     settings.retain = revisions.len() > 1;
     settings.keep_refined_layers = revisions.len() > 1;
-    settings.image_threads = 1;
+    // Keep the request and its events identical to the oracle's.
+    settings.image_threads = std::env::var("DIVE_TEST_IMAGE_THREADS")
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .filter(|count| (1..=8).contains(count))
+        .unwrap_or(1);
 
     let mut session = Session::new(Limits::default());
     for (index, revision) in revisions.iter().enumerate() {

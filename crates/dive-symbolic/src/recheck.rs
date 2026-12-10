@@ -402,6 +402,7 @@ pub fn step(cx: &mut Cx<'_>, previous: &Bound) -> Result<(Row, Option<Trace>), E
     let mut frontier = reached.clone();
     let mut layers: Vec<Bdd> = Vec::new();
     let mut reused_images = 0usize;
+    let mut forward = schedule::Forward::default();
     while !cx.manager.is_false(&frontier) {
         layers.push(frontier.clone());
         if let Some((ending, bad)) = search::first_violation(cx, &frontier)? {
@@ -441,8 +442,7 @@ pub fn step(cx: &mut Cx<'_>, previous: &Bound) -> Result<(Row, Option<Trace>), E
                     let not_current = cx.manager.not(current)?;
                     let early = cx.manager.and(&sources, &not_current)?;
                     if !cx.manager.is_false(&early) {
-                        let actions = search::actions(cx)?;
-                        let expanded = images(cx, &early, &actions)?;
+                        let expanded = forward.image(cx, &early)?;
                         extra = cx.manager.or(&extra, &expanded)?;
                     }
                 }
@@ -480,8 +480,7 @@ pub fn step(cx: &mut Cx<'_>, previous: &Bound) -> Result<(Row, Option<Trace>), E
             let mut successors = if cx.manager.is_false(&inside) {
                 cx.manager.constant(false)
             } else {
-                let actions = search::actions(cx)?;
-                images(cx, &inside, &actions)?
+                forward.image(cx, &inside)?
             };
             let entering = images(cx, &sources, &incoming)?;
             successors = cx.manager.or(&successors, &entering)?;
@@ -502,7 +501,7 @@ pub fn step(cx: &mut Cx<'_>, previous: &Bound) -> Result<(Row, Option<Trace>), E
         if cx.manager.dag_size(&admitted)? < cx.manager.dag_size(&sources)? {
             sources = admitted;
         }
-        let successors = schedule::forward(cx, &sources)?;
+        let successors = forward.image(cx, &sources)?;
         let unseen = cx.manager.not(&reached)?;
         frontier = cx.manager.and(&successors, &unseen)?;
         reached = cx.manager.or(&reached, &frontier)?;
