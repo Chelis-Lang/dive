@@ -470,6 +470,7 @@ pub fn reference(row: &Row) -> Result<Json, Error> {
 
 /// Writes the identity of the exporting engine and its measurements. Bounds
 /// and optional reference results are recorded separately from the capture.
+#[must_use]
 pub fn engine_metadata(memory: usize, bind_seconds: f64, check: Option<(f64, Json)>) -> Json {
     let mut engine = Row::new();
     engine
