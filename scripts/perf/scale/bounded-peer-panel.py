@@ -39,20 +39,21 @@ def core_prefix(output):
             "workers_used": (report.get("options") or {}).get("workers", {}).get("used")}
 
 
-def measure(command, directory, temp, seconds, environment):
+def measure(command, directory, temp, seconds, environment, separate_stderr=False):
     out = temp / "log"
+    err = temp / "stderr"
     rss = temp / "rss"
     start = time.monotonic()
-    with out.open("wb") as stream:
+    with out.open("wb") as stream, err.open("wb") as diagnostics:
         process = subprocess.run(
             ["/usr/bin/time", "-qf", "%M", "-o", rss, "timeout", "-k", "5s", f"{seconds}s", *command],
             cwd=directory, env=environment,
-            stdout=stream, stderr=subprocess.STDOUT, check=False)
+            stdout=stream, stderr=diagnostics if separate_stderr else subprocess.STDOUT, check=False)
     elapsed = time.monotonic() - start
     code = process.returncode
     output = out.read_text(errors="replace")
     timing = {"exit": code, "wall_s": round(elapsed, 5), "peak_rss_kib": int(rss.read_text().strip())}
-    return output, timing
+    return output, err.read_text(errors="replace"), timing
 
 
 def run_peer(tool, path, cfg, module, directory, temp, seconds):
@@ -67,8 +68,8 @@ def run_peer(tool, path, cfg, module, directory, temp, seconds):
     else:
         command = [path, "check", f"--length={BOUND}", f"--config={cfg}",
                    f"--out-dir={temp}/out", module.name]
-    output, timing = measure(command, directory, temp, seconds,
-                             {**os.environ, "JVM_ARGS": "-Xmx2g", "LC_ALL": "C"})
+    output, _, timing = measure(command, directory, temp, seconds,
+                                {**os.environ, "JVM_ARGS": "-Xmx2g", "LC_ALL": "C"})
     code = timing["exit"]
     if tool == "core_prefix":
         detail = {"outcome": "timeout" if code == 124 else "killed"} if code in (124, 137) else core_prefix(output)
@@ -130,6 +131,7 @@ def dive_outcome(report, code, row, replay, ending):
     query = report.get("query") or {}
     expected_sources = [row["module_sha256"], row["cfg_sha256"]]
     if (report.get("strategy") != "symbolic-path" or query.get("bounds") != [BOUND]
+            or query.get("k_induction") is not None
             or query.get("source_sha256") != expected_sources or report.get("model_proved") is not False
             or report.get("active_properties") != row["invariants"] or row["properties"]):
         return "wrong-question", "report does not bind the original length-five invariant question"
@@ -155,17 +157,19 @@ def dive_outcome(report, code, row, replay, ending):
 def run_dive(dive, engine, row, directory, temp, seconds, peers):
     cfg = Path(row["cfg"]).name
     module = Path(row["module"]).name
+    if digest(directory / cfg) != row["cfg_sha256"] or digest(directory / module) != row["module_sha256"]:
+        raise ValueError(f"staged source differs from the peer record: {row['cfg']}")
     trace = temp / "word.json"
     command = [dive, "check", module, "--config", cfg, "--strategy", "symbolic-path",
                "--path-bound", str(BOUND), "--trace", trace, "--output", "json",
                "--time-limit", f"{seconds}s", "--max-memory", "8g"]
     environment = {**os.environ, "DIVE_SYMBOLIC_ENGINE": engine, "LC_ALL": "C"}
-    output, timing = measure(command, directory, temp, seconds, environment)
+    output, diagnostics, timing = measure(command, directory, temp, seconds, environment, separate_stderr=True)
     report = json_report(output)
     replay, ending = replay_word(dive, module, cfg, directory, trace, seconds) if trace.is_file() else (None, None)
     outcome, reason = dive_outcome(report, timing["exit"], row, replay, ending)
-    if not report and outcome == "unclassified" and output.strip():
-        reason = output.strip().splitlines()[0]
+    if not report and outcome == "unclassified" and (diagnostics.strip() or output.strip()):
+        reason = (diagnostics.strip() or output.strip()).splitlines()[0]
     comparable = re.fullmatch(r"NoError|ExecutionsTooShort|Error \w+ [1-9][0-9]*", outcome)
     agreement = {tool: outcome == peer for tool, peer in peers.items()
                  if comparable and re.fullmatch(r"NoError|ExecutionsTooShort|Error \w+ [1-9][0-9]*", peer)}
@@ -252,6 +256,11 @@ def main():
     }
     if args.dive:
         recorded = pinned_peers()
+        selected_paths = {model["path"] for _, model in selected}
+        if len(selected_paths) != len(selected) or (not args.only and selected_paths != set(recorded)):
+            parser.error("selected configurations differ from the peer record")
+        if any(not path.is_dir() for path in libraries):
+            parser.error("missing a pinned CommunityModules or TLAPS library directory")
         report.update(schema="dive-bounded-peer-column-v1",
                       peer_record=PEER_RECORD.name, peer_record_sha256=digest(PEER_RECORD),
                       dive_version=subprocess.check_output([paths["dive"], "--version"], text=True).strip(),
