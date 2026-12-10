@@ -89,10 +89,11 @@ through = "variables"
 entries = ["limits-mixed", "truth-pairs-bad-type", "truth-pairs-partial"]
 through = "constraint"
 
-# The ASSUME is FALSE.
+# The ASSUME is FALSE; the oracle's retry is located at assume, so the
+# position is input, constants and assume[0].
 [[gate]]
 entries = ["limits-cap"]
-through = "assume"
+events = 3
 
 # 2048 state bits exceed the search's 512.
 [[gate]]
