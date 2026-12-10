@@ -364,7 +364,11 @@ fn parse(args: &[String]) -> Result<CheckRequest, String> {
     // Only the in-process engine supports parallel BDD images. The preview
     // worker's option table still treats --workers as a packed-search flag.
     let image_threads = if flags.strategy == StrategyKind::Symbolic {
-        flags.workers.take().and_then(|workers| usize::try_from(workers).ok()).unwrap_or(1)
+        flags
+            .workers
+            .take()
+            .and_then(|workers| usize::try_from(workers).ok())
+            .unwrap_or(1)
     } else {
         1
     };

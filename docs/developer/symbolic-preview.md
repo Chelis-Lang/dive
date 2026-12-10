@@ -26,6 +26,10 @@ reachable set, check a new invariant against that set, or prove safety by
 induction. It reads the original TLA+ module and configuration through Dive's
 binder.
 
+With `DIVE_SYMBOLIC_ENGINE=rust`, `dive check --strategy symbolic --workers N`
+uses up to N threads for each bit-level forward image. N may be 1 through 8
+and defaults to 1. Whole-values and direct-induction checks use one thread.
+
 ## Check the AsyncRaft log invariant
 
 The source-checkout command below checks whether a leader contains every entry
@@ -119,11 +123,6 @@ The same membership proof checks all generated destinations for safety,
 including those outside the configured state constraint. Each retained
 destination must also satisfy every strengthening and the typed representation.
 [Measurements, peer controls and reproduction commands](../../conformance/reports/perf/2026-11-22-asyncraft-channel-sets.json).
-
-The in-process Rust checker accepts `--workers 1` through `--workers 8` with
-`--strategy symbolic`. It uses up to that many threads for bit-level forward
-images. The default is one. This option does not affect the whole-values or
-direct-induction routes.
 
 ## Choose a strategy automatically
 
