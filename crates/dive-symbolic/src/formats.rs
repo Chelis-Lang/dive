@@ -20,8 +20,12 @@ pub const OCCUPANCY_SUPPORT: &str = "dive-occupancy-support-v1";
 pub const FINITE_INDUCTION_REPORT: &str = "dive-finite-induction-report-v1";
 /// The finite-induction certificate.
 pub const FINITE_INDUCTION_CERTIFICATE: &str = "dive-finite-induction-certificate-v1";
-/// The receipt of a symbolic-path query.
-pub const PATH_RECEIPT: &str = "dive-symbolic-path-receipt-v1";
+/// The receipt of a symbolic-path query, bound to the canonical digest of
+/// the document ([`path::input_digest`](crate::path::input_digest)).
+pub const PATH_RECEIPT: &str = "dive-symbolic-path-receipt-v2";
+/// The receipt the Python preview wrote, bound to its exporter's bytes and
+/// binary. Read, and verified by a full check ([`crate::path::bound_by`]).
+pub const PATH_RECEIPT_V1: &str = "dive-symbolic-path-receipt-v1";
 /// A transferred Boolean state predicate, as a node list.
 pub const PREDICATE: &str = dive_bdd::PREDICATE_FORMAT;
 /// The whole-values predicate.
@@ -44,7 +48,7 @@ pub const TRACE_VERSION: u32 = 1;
 /// The single source of [`EPOCH`], so that [`IMPLEMENTATION`] can spell it.
 macro_rules! epoch {
     () => {
-        15
+        16
     };
 }
 
@@ -99,7 +103,7 @@ pub const EPOCH_EXCLUDES: &str = "crates/dive-symbolic/src/formats.rs";
 /// `seal::digest` of the `[path, text]` pairs in path order.
 /// `crates/dive-symbolic/tests/formats.rs` recomputes it and prints the new
 /// value when a covered file changes.
-pub const EPOCH_SOURCES: &str = "8266b7c4dea5fb92e56442735349a853bcebd2da93c3c595437837dca39a2adf";
+pub const EPOCH_SOURCES: &str = "488ce8ac365272af6ad670e05e61fa3ba1c3ddc0d633ca8c10208c1597b03cf4";
 
 /// The capabilities callers may probe for: the names the Python worker's
 /// installation listed under `libexec/dive-symbolic/capabilities/`.

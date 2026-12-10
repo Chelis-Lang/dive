@@ -1,23 +1,557 @@
 //! Bounded paths and k-induction: `--strategy symbolic-path`.
 //!
-//! Solves the path bounds over one relation and reads and writes the
-//! path receipt.
+//! Exports the revision, solves the path bounds over one relation
+//! ([`dive_symbolic::path`]), replays a counterexample with
+//! [`Replay::Tlc`], and verifies and writes the path receipt
+//! ([`dive_symbolic::formats::PATH_RECEIPT`]). The row is `bounded_path.py`'s: the
+//! solver's result, `receipt_rechecked` or the validated trace, then the
+//! query and the size and timings of the relation. It has no `format`,
+//! `module`, `config` or `seconds`.
 //!
-//! Slice T1 fills this file. Ported from `scripts/symbolic/bounded_path.py`
-//! (`check`, `main`).
+//! Ported from `scripts/symbolic/bounded_path.py` (`check`, `main`).
 
-use dive_symbolic::{Error, Row};
+use std::fs;
+use std::io;
+use std::path::Path;
+use std::time::Instant;
 
-use super::super::request::{CheckRequest, Outcome};
+use dive_symbolic::bdd::Manager;
+use dive_symbolic::limits::on_engine_stack;
+use dive_symbolic::path::{self as engine, Query};
+use dive_symbolic::predicate;
+use dive_symbolic::probe::{self, Silent};
+use dive_symbolic::session::DEFAULT_TYPE_INVARIANT;
+use dive_symbolic::{Error, InputFormat, Row, Status, SymbolicInput, pyjson, pyrepr};
 
-/// The area the refusal names until this strategy is ported.
-const AREA: &str = "symbolic path";
+use super::super::budget::{self, Watch};
+use super::super::request::{CheckRequest, Outcome, PathReceipt, Replay, Revision, Strategy};
+use super::super::{ExportError, export_file, files, validate};
 
-/// Runs the strategy, delivering its rows.
+/// The prefix of an exporter refusal, as `bounded_path.py` labels its
+/// exporter.
+const FRONTEND: &str = "Dive frontend: ";
+
+/// Refusal: the module or configuration changed while it was exported.
+pub(in crate::symbolic) const CHANGED: &str = "source or CFG changed during binding";
+
+/// Runs the strategy, delivering its row.
 pub(in crate::symbolic) fn run(
     request: &CheckRequest,
     rows: &mut dyn FnMut(&Row),
 ) -> Result<Outcome, Error> {
-    let _ = (request, rows);
-    Err(Error::not_ported(AREA))
+    let Strategy::SymbolicPath {
+        bounds,
+        k_induction,
+        receipt,
+    } = &request.strategy
+    else {
+        return Err(Error::Bug(
+            "the symbolic-path strategy ran another strategy".to_owned(),
+        ));
+    };
+    // Engine values are not `Send`: the whole check runs on the engine's
+    // stack and only the finished row comes back.
+    let (row, status) =
+        on_engine_stack(move || check(request, bounds, *k_induction, receipt)).and_then(|r| r)?;
+    rows(&row);
+    Ok(Outcome::Done(status))
+}
+
+/// `bounded_path.py`'s `main` and `check`, on the engine stack.
+fn check(
+    request: &CheckRequest,
+    bounds: &[u32],
+    k_induction: Option<u32>,
+    receipt: &PathReceipt,
+) -> Result<(Row, Status), Error> {
+    let watch = budget::limits(&request.budget)?;
+    let stop = |error| settle(&watch, error);
+    let revision = request
+        .revisions
+        .first()
+        .ok_or_else(|| Error::Bug("a check without a revision".to_owned()))?;
+    let sources = digests(revision).map_err(stop)?;
+    let input = export(revision).map_err(stop)?;
+    let again = digests(revision).map_err(stop)?;
+    if again != sources {
+        return Err(stop(Error::refusal(CHANGED)));
+    }
+    watch.limits().check().map_err(stop)?;
+    let query = Query {
+        type_invariant: request
+            .type_invariant
+            .as_deref()
+            .unwrap_or(DEFAULT_TYPE_INVARIANT),
+        bounds,
+        k_induction,
+    };
+    solve(request, revision, &input, &query, &sources, receipt, &watch).map_err(stop)
+}
+
+/// The part of `check` after the export: the query, the receipt, the
+/// solver, the validated trace and the files.
+fn solve(
+    request: &CheckRequest,
+    revision: &Revision,
+    input: &SymbolicInput,
+    query: &Query<'_>,
+    sources: &[String],
+    receipt: &PathReceipt,
+    watch: &Watch,
+) -> Result<(Row, Status), Error> {
+    engine::admit(input)?;
+    let binding = engine::binding(input, query, sources)?;
+    let expect = match &receipt.verify {
+        Some(path) => {
+            let expect = engine::read_receipt(&read_receipt_file(path)?)?;
+            if !engine::bound_by(&expect, &binding) {
+                return Err(Error::refusal(engine::BINDING_MISMATCH));
+            }
+            Some(expect)
+        }
+        None => None,
+    };
+    let mut manager = Manager::new(watch.limits())?;
+    let started = Instant::now();
+    let answer = engine::check(
+        &mut manager,
+        input,
+        query,
+        watch.limits(),
+        &mut Silent,
+        &mut || started.elapsed().as_secs_f64(),
+    )?;
+    let mut row = answer.result.clone();
+    if let Some(expect) = &expect {
+        if answer.trace.is_some() || !engine::same_receipt(expect, &binding, &answer.result) {
+            return Err(Error::refusal(engine::RECEIPT_DIFFERS));
+        }
+        row.insert("receipt_rechecked", true);
+    }
+    if let Some(trace) = &answer.trace {
+        let trace = trace.to_json();
+        if let Err(report) = validate::validate_trace(revision, &trace, Replay::Tlc) {
+            return Err(Error::refusal(format!(
+                "{}{}",
+                validate::FAILED,
+                validate::tail(&report)
+            )));
+        }
+        match &request.trace {
+            Some(path) => {
+                let mut raw = pyjson::dumps(&trace)?;
+                raw.push('\n');
+                files::write_atomic(path, raw.as_bytes())
+                    .map_err(|error| Error::refusal(error.to_string()))?;
+                row.validated(Some(&python_path(path)), trace);
+            }
+            None => {
+                row.validated(None, trace);
+            }
+        }
+    } else if let Some(path) = &receipt.write {
+        let bytes = engine::receipt_bytes(&engine::receipt(&binding, &answer.result))?;
+        files::write_atomic(path, &bytes).map_err(|error| Error::refusal(error.to_string()))?;
+    }
+    for (key, value) in answer.tail(&binding).iter() {
+        row.insert(key, value.clone());
+    }
+    watch.limits().check()?;
+    let status = if answer.trace.is_some() {
+        Status::Violation
+    } else {
+        Status::Success
+    };
+    Ok((row, status))
+}
+
+/// `error`, or the stop of a deadline or interrupt that came first: Python's
+/// supervisor reports the stop whatever the worker was doing.
+fn settle(watch: &Watch, error: Error) -> Error {
+    match watch.limits().check() {
+        Err(stop) => watch.reason(stop),
+        Ok(()) => watch.reason(error),
+    }
+}
+
+/// The bytes of the receipt file at `path`. At most one byte more than
+/// [`predicate::MAX_BYTES`] is read, so a huge or endless file (`/dev/zero`)
+/// is refused without being read whole.
+fn read_receipt_file(path: &Path) -> Result<Vec<u8>, Error> {
+    files::read_capped(path, predicate::MAX_BYTES)
+        .map_err(|error| Error::refusal(os_error(&error, path)))?
+        .ok_or_else(|| Error::refusal(engine::RECEIPT_FILE_LIMIT))
+}
+
+/// The SHA-256 of the module and of the configuration, in that order.
+fn digests(revision: &Revision) -> Result<Vec<String>, Error> {
+    [&revision.module, &revision.config]
+        .into_iter()
+        .map(|path| {
+            fs::read(path)
+                .map(|bytes| probe::digest(&bytes))
+                .map_err(|error| Error::refusal(os_error(&error, path)))
+        })
+        .collect()
+}
+
+/// The document of `revision`, or the exporter's refusal.
+fn export(revision: &Revision) -> Result<SymbolicInput, Error> {
+    export_file(&revision.module, &revision.config, InputFormat::Safety)
+        .map_err(|error: ExportError| Error::refusal(format!("{FRONTEND}{}", error.message())))
+}
+
+/// `str(OSError)` for an error on `path`: `[Errno 2] No such file or
+/// directory: 'p.json'`. An error without an errno, or a path Python would
+/// quote with characters `pyrepr` does not write, keeps Rust's text. The
+/// same rule as the symbolic strategy's.
+fn os_error(error: &io::Error, path: &Path) -> String {
+    let text = error.to_string();
+    let Some(code) = error.raw_os_error() else {
+        return text;
+    };
+    let suffix = format!(" (os error {code})");
+    let Some(message) = text.strip_suffix(&suffix) else {
+        return text;
+    };
+    match pyrepr::str_repr(&python_path(path)) {
+        Ok(name) => format!("[Errno {code}] {message}: {name}"),
+        Err(_) => text,
+    }
+}
+
+/// `str(Path(path))`: empty and `.` names dropped, separators collapsed, a
+/// trailing separator removed, and exactly two leading separators kept.
+fn python_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    let root = if text.starts_with("//") && !text.starts_with("///") {
+        "//"
+    } else if text.starts_with('/') {
+        "/"
+    } else {
+        ""
+    };
+    let names: Vec<&str> = text
+        .split('/')
+        .filter(|name| !name.is_empty() && *name != ".")
+        .collect();
+    let joined = format!("{root}{}", names.join("/"));
+    if joined.is_empty() {
+        ".".to_owned()
+    } else {
+        joined
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "test code: a failed expectation is a test failure"
+    )]
+
+    use std::path::{Path, PathBuf};
+
+    use dive_symbolic::{Json, Row, formats};
+
+    use super::super::super::check;
+    use super::super::super::request::{CheckRequest, Outcome, PathReceipt, Status, Strategy};
+
+    const SOURCE: &str = r"---- MODULE PathControls ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == \/ /\ x = 0 /\ x' = 0
+        \/ /\ x \in 1..2 /\ x' = x + 1
+TypeOK == x \in 0..3
+Safe == x # 3
+Weaker == x \in 0..3
+Admitted == x # 3
+====
+";
+    const CFG: &str = "INIT Init\nNEXT Next\nINVARIANTS TypeOK Safe\nCHECK_DEADLOCK FALSE\n";
+
+    /// A directory of its own for one test, removed afterwards.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("dive-symbolic-path-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("a test directory");
+            Self(path)
+        }
+
+        fn file(&self, name: &str) -> PathBuf {
+            self.0.join(name)
+        }
+
+        fn write(&self, source: &str, cfg: &str) {
+            std::fs::write(self.file("PathControls.tla"), source).expect("the module");
+            std::fs::write(self.file("PathControls.cfg"), cfg).expect("the configuration");
+        }
+
+        fn run(
+            &self,
+            k_induction: Option<u32>,
+            receipt: PathReceipt,
+            trace: Option<PathBuf>,
+        ) -> (Status, Row) {
+            let mut request = CheckRequest::new(
+                self.file("PathControls.tla"),
+                self.file("PathControls.cfg"),
+                Strategy::symbolic_path(vec![0, 2, 5], k_induction, receipt),
+            );
+            request.type_invariant = Some("TypeOK".to_owned());
+            request.trace = trace;
+            let mut printed = Vec::new();
+            let outcome =
+                check(&request, &mut |row| printed.push(row.clone())).expect("a valid request");
+            let Outcome::Done(status) = outcome else {
+                panic!("no row: {outcome:?}");
+            };
+            assert_eq!(printed.len(), 1, "{printed:?}");
+            (status, printed.remove(0))
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn text(row: &Row, key: &str) -> String {
+        row.get(key)
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    fn int(json: Option<&Json>) -> u64 {
+        json.and_then(Json::as_int)
+            .and_then(|int| u64::try_from(int).ok())
+            .expect("an integer")
+    }
+
+    fn reason(row: &Row) -> String {
+        text(row, "reason")
+    }
+
+    fn verify(path: &Path) -> PathReceipt {
+        PathReceipt::new(None, Some(path.to_owned()))
+    }
+
+    #[test]
+    fn bounds_receipts_and_refusals_follow_bounded_path() {
+        let folder = Folder::new("controls");
+        folder.write(SOURCE, CFG);
+        let (status, row) = folder.run(None, PathReceipt::default(), None);
+        assert_eq!(status, Status::Success, "{row:?}");
+        assert_eq!(text(&row, "verdict"), "bounded-safe");
+        assert_eq!(row.get("model_proved"), Some(&Json::Bool(false)));
+        let Some(Json::Array(completed)) = row.get("completed_bounds") else {
+            panic!("no completed bounds: {row:?}");
+        };
+        let admitted: Vec<u64> = completed
+            .iter()
+            .map(|bound| int(bound.get("admitted_states")))
+            .collect();
+        assert_eq!(admitted, [1, 1, 1]);
+        assert_eq!(text(&row, "strategy"), "symbolic-path");
+        assert!(row.get("format").is_none() && row.get("seconds").is_none());
+
+        let receipt = folder.file("path-receipt.json");
+        let (status, row) =
+            folder.run(Some(2), PathReceipt::new(Some(receipt.clone()), None), None);
+        assert_eq!(status, Status::Success, "{row:?}");
+        assert_eq!(text(&row, "verdict"), "induction-inconclusive");
+        let induction = row.get("induction").expect("an induction step");
+        assert_eq!(induction.get("base").and_then(Json::as_str), Some("unsat"));
+        assert_eq!(induction.get("step").and_then(Json::as_str), Some("sat"));
+        assert!(row.get("trace").is_none());
+        let written = std::fs::read_to_string(&receipt).expect("a receipt");
+        assert!(written.contains(formats::PATH_RECEIPT) && written.ends_with("}\n"));
+
+        let (status, row) = folder.run(Some(2), verify(&receipt), None);
+        assert_eq!(status, Status::Success, "{row:?}");
+        assert_eq!(row.get("receipt_rechecked"), Some(&Json::Bool(true)));
+
+        let forged = folder.file("forged-receipt.json");
+        std::fs::write(
+            &forged,
+            written.replace("\"model_proved\": false", "\"model_proved\": true"),
+        )
+        .expect("a forged receipt");
+        let (status, row) = folder.run(Some(2), verify(&forged), None);
+        assert_eq!(status, Status::Unsupported);
+        assert_eq!(
+            reason(&row),
+            "path receipt differs from freshly checked obligations"
+        );
+        let (_, row) = folder.run(Some(1), verify(&receipt), None);
+        assert_eq!(reason(&row), "path receipt does not match the bound query");
+        folder.write(SOURCE, &CFG.replace("TypeOK Safe", "TypeOK Weaker"));
+        let (_, row) = folder.run(Some(2), verify(&receipt), None);
+        assert_eq!(reason(&row), "path receipt does not match the bound query");
+        folder.write(&SOURCE.replacen("x # 3", "x # 2", 1), CFG);
+        let (_, row) = folder.run(Some(2), verify(&receipt), None);
+        assert_eq!(reason(&row), "path receipt does not match the bound query");
+
+        let (_, row) = folder.run(Some(2), verify(&folder.file("missing.json")), None);
+        assert!(
+            reason(&row).starts_with("[Errno 2] No such file or directory: '"),
+            "{row:?}"
+        );
+        let broken = folder.file("broken.json");
+        std::fs::write(&broken, "{").expect("a broken receipt");
+        let (_, row) = folder.run(Some(2), verify(&broken), None);
+        assert!(
+            reason(&row).starts_with("unreadable path receipt: "),
+            "{row:?}"
+        );
+    }
+
+    #[test]
+    fn a_violation_is_validated_at_its_path_depth() {
+        let folder = Folder::new("violation");
+        folder.write(
+            &SOURCE.replace("x' = 0", "x' = 1"),
+            &format!("{CFG}CONSTRAINT Admitted\n"),
+        );
+        let trace = folder.file("word.json");
+        let (status, row) = folder.run(None, PathReceipt::default(), Some(trace.clone()));
+        assert_eq!(status, Status::Violation, "{row:?}");
+        assert_eq!(int(row.get("path_depth")), 3);
+        assert_eq!(
+            row.get("ending").and_then(|ending| ending.get("name")),
+            Some(&Json::from("Safe"))
+        );
+        assert_eq!(row.get("trace_validated"), Some(&Json::Bool(true)));
+        assert!(std::fs::read_to_string(&trace).is_ok_and(|text| text.contains("dive-trace")));
+        // A counterexample is never a receipt.
+        let receipt = folder.file("receipt.json");
+        let (_, row) = folder.run(None, PathReceipt::new(Some(receipt.clone()), None), None);
+        assert_eq!(text(&row, "verdict"), "invariant-violation");
+        assert!(!receipt.exists());
+    }
+
+    #[test]
+    fn short_executions_and_proved_induction() {
+        let folder = Folder::new("short");
+        folder.write(&SOURCE.replace("x' = 0", r"x' = 0 /\ FALSE"), CFG);
+        let (status, row) = folder.run(None, PathReceipt::default(), None);
+        assert_eq!(status, Status::Success, "{row:?}");
+        assert_eq!(text(&row, "verdict"), "executions-too-short");
+        let Some(Json::Array(completed)) = row.get("completed_bounds") else {
+            panic!("no completed bounds: {row:?}");
+        };
+        let executions: Vec<&str> = completed
+            .iter()
+            .filter_map(|bound| bound.get("executions").and_then(Json::as_str))
+            .collect();
+        assert_eq!(executions, ["sat", "unsat", "unsat"]);
+
+        folder.write(&SOURCE.replace("x \\in 1..2", "x = 1"), CFG);
+        let (_, row) = folder.run(Some(2), PathReceipt::default(), None);
+        assert_eq!(text(&row, "verdict"), "inductive-safety");
+        assert_eq!(row.get("model_proved"), Some(&Json::Bool(true)));
+    }
+
+    #[test]
+    fn refusals_before_binding_name_the_configuration() {
+        let folder = Folder::new("refusals");
+        for (cfg, refusal) in [
+            (
+                "INIT Init\nNEXT Next\nINVARIANTS TypeOK Safe\nCHECK_DEADLOCK TRUE\n",
+                "symbolic paths with explicit CHECK_DEADLOCK TRUE",
+            ),
+            (
+                "INIT Init\nNEXT Next\nCHECK_DEADLOCK FALSE\n",
+                "symbolic paths require a configured invariant",
+            ),
+        ] {
+            folder.write(SOURCE, cfg);
+            let (status, row) = folder.run(None, PathReceipt::default(), None);
+            assert_eq!(status, Status::Unsupported);
+            assert_eq!(reason(&row), refusal);
+        }
+        let fixtures =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/symbolic/fixtures");
+        let request = CheckRequest::new(
+            fixtures.join("ReplayTiny.tla"),
+            fixtures.join("ReplayTiny.cfg"),
+            Strategy::symbolic_path(vec![1], None, PathReceipt::default()),
+        );
+        let mut printed = Vec::new();
+        let outcome = check(&request, &mut |row| printed.push(row.clone()));
+        assert_eq!(outcome, Ok(Outcome::Done(Status::Unsupported)));
+        assert_eq!(reason(&printed[0]), "symbolic paths with SYMMETRY");
+        // x = 2 is admitted and steps to 3, outside the layout.
+        folder.write(
+            &SOURCE
+                .replace("x' = 0", "x' = 1")
+                .replace("x \\in 0..3", "x \\in 0..2"),
+            "INIT Init\nNEXT Next\nINVARIANT TypeOK\nCHECK_DEADLOCK FALSE\n",
+        );
+        let (_, row) = folder.run(None, PathReceipt::default(), None);
+        assert_eq!(
+            reason(&row),
+            "symbolic path source emits outside the finite layout"
+        );
+        std::fs::remove_file(folder.file("PathControls.tla")).expect("the module");
+        let (_, row) = folder.run(None, PathReceipt::default(), None);
+        assert!(
+            reason(&row).starts_with("[Errno 2] No such file or directory: '"),
+            "{row:?}"
+        );
+    }
+
+    #[test]
+    fn an_oversized_or_endless_receipt_is_refused_without_reading_it_whole() {
+        let folder = Folder::new("oversized");
+        folder.write(SOURCE, CFG);
+        let limit = "path receipt exceeds the file limit";
+        // One byte over the limit, as a sparse file.
+        let large = folder.file("large.json");
+        std::fs::File::create(&large)
+            .and_then(|file| {
+                file.set_len(u64::try_from(dive_symbolic::predicate::MAX_BYTES + 1).unwrap_or(0))
+            })
+            .expect("a sparse receipt");
+        let (status, row) = folder.run(Some(2), verify(&large), None);
+        assert_eq!(status, Status::Unsupported);
+        assert_eq!(reason(&row), limit);
+        // An endless file: the read stops one byte past the limit, so this
+        // returns at all only because the read is bounded.
+        let endless = Path::new("/dev/zero");
+        if endless.exists() {
+            assert_eq!(
+                super::read_receipt_file(endless).map_err(|error| error.to_string()),
+                Err(limit.to_owned())
+            );
+            let (status, row) = folder.run(Some(2), verify(endless), None);
+            assert_eq!(status, Status::Unsupported);
+            assert_eq!(reason(&row), limit);
+        }
+    }
+
+    #[test]
+    fn a_deadline_stops_the_check() {
+        let folder = Folder::new("deadline");
+        folder.write(SOURCE, CFG);
+        let mut request = CheckRequest::new(
+            folder.file("PathControls.tla"),
+            folder.file("PathControls.cfg"),
+            Strategy::symbolic_path(vec![0, 2, 5], None, PathReceipt::default()),
+        );
+        request.type_invariant = Some("TypeOK".to_owned());
+        request.budget.time_limit = Some(std::time::Duration::from_nanos(1));
+        let mut printed = Vec::new();
+        let outcome = check(&request, &mut |row| printed.push(row.clone()));
+        assert_eq!(outcome, Ok(Outcome::Done(Status::Stopped)));
+        assert_eq!(reason(&printed[0]), "time limit");
+    }
 }

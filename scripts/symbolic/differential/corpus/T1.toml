@@ -1,0 +1,141 @@
+# Slice T1: symbolic paths. H1 has the controls (path-controls), a
+# violation at path depth 3 (path-violation) and the SYMMETRY refusal
+# (path-symmetry); these are the other verdicts and refusals of
+# bounded_path.py, on the same PathControls module.
+
+# Every execution stops at depth 0: the only step from x = 0 is disabled.
+[[entry]]
+id = "path-short"
+kind = "path"
+revisions = [["PathControls.tla", "PathControls.cfg"]]
+[entry.options]
+type_invariant = "TypeOK"
+path_bound = [0, 2, 5]
+[entry.files."PathControls.tla"]
+text = '''
+---- MODULE PathControls ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == \/ /\ x = 0 /\ x' = 0 /\ FALSE
+        \/ /\ x \in 1..2 /\ x' = x + 1
+TypeOK == x \in 0..3
+Safe == x # 3
+====
+'''
+[entry.files."PathControls.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS TypeOK Safe
+CHECK_DEADLOCK FALSE
+'''
+
+# The 2-induction step closes: no safe chain of two steps ends unsafe.
+# The induction length passes the largest bound, so the layers run on to 3.
+[[entry]]
+id = "path-inductive"
+kind = "path"
+revisions = [["PathControls.tla", "PathControls.cfg"]]
+[entry.options]
+type_invariant = "TypeOK"
+path_bound = [0, 1]
+k_induction = 3
+[entry.files."PathControls.tla"]
+text = '''
+---- MODULE PathControls ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == \/ /\ x = 0 /\ x' = 0
+        \/ /\ x = 1 /\ x' = x + 1
+TypeOK == x \in 0..3
+Safe == x # 3
+====
+'''
+[entry.files."PathControls.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS TypeOK Safe
+CHECK_DEADLOCK FALSE
+'''
+
+# x = 2 is reached and steps to 3, outside the layout 0..2: refused at the
+# image of layer 2.
+[[entry]]
+id = "path-outside"
+kind = "path"
+revisions = [["PathControls.tla", "PathControls.cfg"]]
+[entry.options]
+type_invariant = "TypeOK"
+path_bound = [0, 2, 5]
+[entry.files."PathControls.tla"]
+text = '''
+---- MODULE PathControls ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == \/ /\ x = 0 /\ x' = 1
+        \/ /\ x \in 1..2 /\ x' = x + 1
+TypeOK == x \in 0..2
+====
+'''
+[entry.files."PathControls.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeOK
+CHECK_DEADLOCK FALSE
+'''
+
+# Refused before binding: an explicit CHECK_DEADLOCK TRUE.
+[[entry]]
+id = "path-deadlock"
+kind = "path"
+revisions = [["PathControls.tla", "PathControls.cfg"]]
+[entry.options]
+type_invariant = "TypeOK"
+path_bound = [1]
+[entry.files."PathControls.tla"]
+text = '''
+---- MODULE PathControls ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == x < 3 /\ x' = x + 1
+TypeOK == x \in 0..3
+====
+'''
+[entry.files."PathControls.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeOK
+CHECK_DEADLOCK TRUE
+'''
+
+# Refused before binding: no configured invariant.
+[[entry]]
+id = "path-no-invariant"
+kind = "path"
+revisions = [["PathControls.tla", "PathControls.cfg"]]
+[entry.options]
+type_invariant = "TypeOK"
+path_bound = [1]
+[entry.files."PathControls.tla"]
+text = '''
+---- MODULE PathControls ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == x < 3 /\ x' = x + 1
+TypeOK == x \in 0..3
+====
+'''
+[entry.files."PathControls.cfg"]
+text = '''
+INIT Init
+NEXT Next
+CHECK_DEADLOCK FALSE
+'''
