@@ -2,22 +2,95 @@
 //!
 //! Exact-depth layers of one relation answer several path bounds, and a
 //! k-induction step can close the question for every depth. The `path`
-//! dialect records action escapes on their exact source guards.
+//! dialect records action escapes on their exact source guards, so only an
+//! admitted source state that takes such an action refuses the query.
 //!
-//! Slice T1 fills this file. Ported from `scripts/symbolic/bounded_path.py`
-//! (`PathModel`, `image`, `induction_step`, `solve`, and the pure part of
-//! `check`).
+//! A layer here is every state at exactly that depth, revisits and
+//! stuttering included, not the states first reached there: a path bound
+//! asks whether some execution of exactly that length exists.
+//!
+//! The query is bound in a receipt ([`formats::PATH_RECEIPT`]): the
+//! canonical digest of the document ([`input_digest`]), the digests of the
+//! module and configuration, the layout invariant, the bounds and the
+//! induction length. A receipt is never trusted. Verifying one is a full
+//! check whose result must equal the stored one ([`bound_by`],
+//! [`same_receipt`]). A receipt of the Python preview
+//! ([`formats::PATH_RECEIPT_V1`]) bound the exporter's bytes and binary,
+//! which no Rust build reproduces; it is read with the parts of its binding
+//! a reader can recompute and the same full check.
+//!
+//! Ported from `scripts/symbolic/bounded_path.py` (`PathModel`, `image`,
+//! `induction_step`, `solve`, and the pure part of `check`).
 
-use crate::bdd::Manager;
-use crate::error::Error;
+use std::any::Any;
+use std::sync::Arc;
+
+use num_bigint::BigInt;
+use num_traits::{FromPrimitive as _, Zero as _};
+
+use crate::allocate::{Plan, TableOrder};
+use crate::bdd::{Bdd, Manager};
+use crate::bind::{self, SEARCH_BIT_LIMIT};
+use crate::count;
+use crate::dialect::{self, Dialect};
+use crate::error::{Error, require};
+use crate::formats;
 use crate::input::SymbolicInput;
 use crate::limits::Limits;
-use crate::probe::Probe;
-use crate::report::Row;
+use crate::model::{Bound, Cx, Path};
+use crate::ordered::OrderedMap;
+use crate::predicate;
+use crate::probe::{self, Probe};
+use crate::pyjson::{self, Json, Style};
+use crate::pyrepr::Key;
+use crate::report::{Count, Ending, Row};
+use crate::schedule;
+use crate::search;
+use crate::seal;
 use crate::witness::Trace;
 
-/// The area [`Error::NotPorted`] names for this module.
+/// The area [`Error::NotPorted`] once named for this module.
 pub const AREA: &str = "symbolic path";
+
+/// The `strategy` of a symbolic-path row.
+pub const STRATEGY: &str = "symbolic-path";
+
+/// Refusal: the configuration declares a `SYMMETRY`.
+pub const SYMMETRY: &str = "symbolic paths with SYMMETRY";
+/// Refusal: the configuration sets `CHECK_DEADLOCK TRUE`.
+pub const EXPLICIT_DEADLOCK: &str = "symbolic paths with explicit CHECK_DEADLOCK TRUE";
+/// Refusal: the configuration names no invariant.
+pub const NO_INVARIANT: &str = "symbolic paths require a configured invariant";
+/// Refusal: an admitted state of a layer takes an action whose assignment
+/// leaves the layout.
+pub const OUTSIDE_LAYOUT: &str = "symbolic path source emits outside the finite layout";
+/// Refusal: the receipt to verify binds another query.
+pub const BINDING_MISMATCH: &str = "path receipt does not match the bound query";
+/// Refusal: the receipt to verify states another result than the fresh
+/// check, or the fresh check found a counterexample.
+pub const RECEIPT_DIFFERS: &str = "path receipt differs from freshly checked obligations";
+/// Refusal: the path bounds are empty. `max()` of an empty set in Python;
+/// `dive-api` refuses the request before it gets here.
+pub const NO_BOUNDS: &str = "max() arg is an empty sequence";
+/// Refusal: the receipt file is larger than [`predicate::MAX_BYTES`].
+pub const RECEIPT_FILE_LIMIT: &str = "path receipt exceeds the file limit";
+
+/// The prefix of a receipt file that is not JSON.
+const UNREADABLE: &str = "unreadable path receipt: ";
+
+/// The members of a Python preview receipt's binding.
+const V1_BINDING: &[&str] = &[
+    "format",
+    "input_sha256",
+    "exporter_sha256",
+    "source_sha256",
+    "type_invariant",
+    "bounds",
+    "k_induction",
+];
+
+/// The members of the binding both versions share and a reader recomputes.
+const SHARED_BINDING: &[&str] = &["source_sha256", "type_invariant", "bounds", "k_induction"];
 
 /// One symbolic-path query.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,12 +103,594 @@ pub struct Query<'a> {
     pub k_induction: Option<u32>,
 }
 
-/// Answers `query`: the row, and a counterexample candidate when a bound
-/// is violated.
+impl Query<'_> {
+    /// The bounds in increasing order, each once: `sorted(set(bounds))`.
+    #[must_use]
+    pub fn sorted_bounds(&self) -> Vec<u32> {
+        let mut bounds = self.bounds.to_vec();
+        bounds.sort_unstable();
+        bounds.dedup();
+        bounds
+    }
+
+    /// The induction length when a step is asked for: Python's `if
+    /// induction`, so a length of 0 asks for none.
+    fn induction(&self) -> Option<u32> {
+        self.k_induction.filter(|length| *length > 0)
+    }
+}
+
+/// The dialect of `PathModel`: an action that leaves the layout is recorded
+/// on its exact source guard instead of refusing the model. Reading `Init`
+/// still refuses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PathDialect;
+
+impl Dialect for PathDialect {
+    fn kind(&self) -> &'static str {
+        "path"
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn layout_escape(
+        &self,
+        cx: &mut Cx<'_>,
+        path: &Path,
+        outside: &OrderedMap<Key, Bdd>,
+        guard: Option<&Bdd>,
+        reason: &'static str,
+    ) -> Result<bool, Error> {
+        let _ = (path, reason);
+        let Some(guard) = guard else {
+            return Ok(false);
+        };
+        let invalid = cx.manager.any(outside.values())?;
+        let emitted = cx.manager.and(guard, &invalid)?;
+        cx.model.invalid_sources = cx.manager.or(&cx.model.invalid_sources, &emitted)?;
+        Ok(true)
+    }
+}
+
+/// What a symbolic-path check found, before `dive-api` validates a trace,
+/// verifies or writes a receipt and finishes the row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    /// The row `solve` returns: the `result` a receipt stores.
+    pub result: Row,
+    /// The counterexample candidate of a violated bound.
+    pub trace: Option<Trace>,
+    /// The state bits of the layout.
+    pub state_bits: u32,
+    /// The merged actions of the relation.
+    pub relation_actions: usize,
+    /// The configured invariants, in check order.
+    pub active_properties: Vec<String>,
+    /// Seconds to bind the model and build its relation.
+    pub relation_build_seconds: f64,
+    /// Seconds of each completed depth, rounded to nanoseconds.
+    pub depth_seconds: Vec<f64>,
+    /// Seconds of the layers and the induction step.
+    pub query_seconds: f64,
+}
+
+impl Answer {
+    /// The fields every row of the strategy ends with: `strategy`, the
+    /// `query` it answered (`binding`), the size of the relation, the
+    /// invariants checked and the timings.
+    #[must_use]
+    pub fn tail(&self, binding: &Json) -> Row {
+        let names: Vec<Json> = self
+            .active_properties
+            .iter()
+            .map(|name| Json::from(name.as_str()))
+            .collect();
+        let depths: Vec<Json> = self.depth_seconds.iter().map(|&s| Json::Float(s)).collect();
+        let mut row = Row::new();
+        row.insert("strategy", STRATEGY)
+            .insert("query", binding.clone())
+            .insert("state_bits", u64::from(self.state_bits))
+            .insert("relation_actions", self.relation_actions)
+            .insert("active_properties", Json::Array(names))
+            .insert(
+                "relation_build_seconds",
+                Json::Float(self.relation_build_seconds),
+            )
+            .insert("depth_seconds", Json::Array(depths))
+            .insert("query_seconds", Json::Float(self.query_seconds));
+        row
+    }
+}
+
+/// The refusals `check` makes before it binds the document.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice T1 lands.
+/// [`SYMMETRY`], [`EXPLICIT_DEADLOCK`] or [`NO_INVARIANT`], in that order.
+pub fn admit(input: &SymbolicInput) -> Result<(), Error> {
+    require(input.symmetry.is_none(), SYMMETRY)?;
+    require(!input.explicit_deadlock, EXPLICIT_DEADLOCK)?;
+    require(!input.invariants.is_empty(), NO_INVARIANT)
+}
+
+/// The canonical digest of a document: the SHA-256 of its JSON form packed
+/// with sorted keys, compact separators and ASCII escapes
+/// ([`seal::digest`]). In Python,
+/// `sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")))` of the
+/// exporter's document gives the same digest. The document names its
+/// files as they were given, so the digest changes when they move.
+///
+/// # Errors
+///
+/// [`Error::Bug`] when the document has no JSON form.
+pub fn input_digest(input: &SymbolicInput) -> Result<String, Error> {
+    let value = serde_json::to_value(input)
+        .map_err(|error| Error::Bug(format!("a document without a JSON form: {error}")))?;
+    seal::digest(&json(&value))
+}
+
+/// The document's JSON as the engine's JSON. The exporter writes integers
+/// only; a float is kept as one.
+fn json(value: &serde_json::Value) -> Json {
+    use serde_json::Value;
+    match value {
+        Value::Null => Json::Null,
+        Value::Bool(flag) => Json::Bool(*flag),
+        Value::Number(number) => number
+            .as_i64()
+            .map(Json::from)
+            .or_else(|| number.as_u64().map(Json::from))
+            .unwrap_or_else(|| Json::Float(number.as_f64().unwrap_or(f64::NAN))),
+        Value::String(text) => Json::from(text.as_str()),
+        Value::Array(items) => Json::Array(items.iter().map(json).collect()),
+        Value::Object(members) => {
+            Json::object(members.iter().map(|(key, item)| (key.clone(), json(item))))
+        }
+    }
+}
+
+/// The binding of `query` on `input`: what a receipt of it is bound to and
+/// what the row reports as `query`. `sources` are the SHA-256 digests of
+/// the module and the configuration as the checker read them.
+///
+/// # Errors
+///
+/// [`input_digest`]'s error.
+pub fn binding(input: &SymbolicInput, query: &Query<'_>, sources: &[String]) -> Result<Json, Error> {
+    let bounds: Vec<Json> = query
+        .sorted_bounds()
+        .into_iter()
+        .map(|bound| Json::from(u64::from(bound)))
+        .collect();
+    Ok(Json::object([
+        ("format", Json::from(formats::PATH_RECEIPT)),
+        ("input_sha256", Json::from(input_digest(input)?)),
+        (
+            "source_sha256",
+            Json::Array(sources.iter().map(|s| Json::from(s.as_str())).collect()),
+        ),
+        ("type_invariant", Json::from(query.type_invariant)),
+        ("bounds", Json::Array(bounds)),
+        ("k_induction", Json::from(query.k_induction.map(u64::from))),
+    ]))
+}
+
+/// The receipt of a check: its binding and the result it found.
+#[must_use]
+pub fn receipt(binding: &Json, result: &Row) -> Json {
+    Json::object([("binding", binding.clone()), ("result", result.to_json())])
+}
+
+/// The bytes of a receipt file: `json.dumps(receipt, sort_keys=True)` and a
+/// newline.
+///
+/// # Errors
+///
+/// None for a receipt [`receipt`] built.
+pub fn receipt_bytes(receipt: &Json) -> Result<Vec<u8>, Error> {
+    let mut text = pyjson::dumps_with(receipt, Style::SORTED)?;
+    text.push('\n');
+    Ok(text.into_bytes())
+}
+
+/// The JSON document of a receipt file, read as `json.loads` reads it, with
+/// integers exact.
+///
+/// # Errors
+///
+/// [`RECEIPT_FILE_LIMIT`] for more than [`predicate::MAX_BYTES`], and a
+/// refusal that starts `unreadable path receipt: ` for bytes that are not
+/// JSON.
+pub fn read_receipt(bytes: &[u8]) -> Result<Json, Error> {
+    if bytes.len() > predicate::MAX_BYTES {
+        return Err(Error::refusal(RECEIPT_FILE_LIMIT));
+    }
+    predicate::read(bytes).map_err(|error| match error {
+        Error::Refusal(reason) => match reason.strip_prefix("unreadable predicate file: ") {
+            Some(rest) => Error::refusal(format!("{UNREADABLE}{rest}")),
+            None => Error::Refusal(reason),
+        },
+        other => other,
+    })
+}
+
+/// Whether the receipt `expect` binds the query whose binding is `binding`:
+/// Python's `isinstance(expect, dict) and expect.get("binding") == binding`.
+/// A preview receipt binds when its binding has exactly the preview's
+/// members and the ones a reader can recompute are equal; its exporter
+/// digests cannot be recomputed, and the full check that follows stands in
+/// for them.
+#[must_use]
+pub fn bound_by(expect: &Json, binding: &Json) -> bool {
+    let Some(stored) = expect.get("binding") else {
+        return false;
+    };
+    if python_equal(stored, binding) {
+        return true;
+    }
+    let Json::Object(members) = stored else {
+        return false;
+    };
+    stored.get("format").and_then(Json::as_str) == Some(formats::PATH_RECEIPT_V1)
+        && members.len() == V1_BINDING.len()
+        && V1_BINDING.iter().all(|key| members.contains_key(&(*key).to_owned()))
+        && SHARED_BINDING
+            .iter()
+            .all(|key| match (stored.get(key), binding.get(key)) {
+                (Some(left), Some(right)) => python_equal(left, right),
+                _ => false,
+            })
+}
+
+/// Whether the receipt `expect`, already [`bound_by`] `binding`, states
+/// `result`: Python's `receipt == expect`. A preview receipt's binding is
+/// not compared again.
+#[must_use]
+pub fn same_receipt(expect: &Json, binding: &Json, result: &Row) -> bool {
+    let fresh = receipt(binding, result);
+    if python_equal(expect, &fresh) {
+        return true;
+    }
+    let (Json::Object(members), Some(stored)) = (expect, expect.get("result")) else {
+        return false;
+    };
+    members.len() == 2
+        && members.contains_key(&"binding".to_owned())
+        && expect
+            .get("binding")
+            .and_then(|binding| binding.get("format"))
+            .and_then(Json::as_str)
+            == Some(formats::PATH_RECEIPT_V1)
+        && python_equal(stored, &result.to_json())
+}
+
+/// A number as Python compares it: `bool` is an `int`, and an `int` equals
+/// a `float` of the same value.
+enum Number<'a> {
+    Int(std::borrow::Cow<'a, BigInt>),
+    Float(f64),
+}
+
+fn number(value: &Json) -> Option<Number<'_>> {
+    match value {
+        Json::Bool(flag) => Some(Number::Int(std::borrow::Cow::Owned(BigInt::from(
+            u8::from(*flag),
+        )))),
+        Json::Int(int) => Some(Number::Int(std::borrow::Cow::Borrowed(int))),
+        Json::Float(float) => Some(Number::Float(*float)),
+        _ => None,
+    }
+}
+
+/// Python's `==` on two values `json.loads` returns.
+#[allow(
+    clippy::float_cmp,
+    reason = "Python compares floats exactly; NaN equals nothing"
+)]
+fn python_equal(left: &Json, right: &Json) -> bool {
+    if let (Some(a), Some(b)) = (number(left), number(right)) {
+        return match (a, b) {
+            (Number::Int(a), Number::Int(b)) => a == b,
+            (Number::Float(a), Number::Float(b)) => a == b,
+            (Number::Int(int), Number::Float(float)) | (Number::Float(float), Number::Int(int)) => {
+                float.is_finite()
+                    && float.fract().is_zero()
+                    && BigInt::from_f64(float).is_some_and(|whole| whole == *int)
+            }
+        };
+    }
+    match (left, right) {
+        (Json::Null, Json::Null) => true,
+        (Json::Str(a), Json::Str(b)) => a == b,
+        (Json::Array(a), Json::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| python_equal(x, y))
+        }
+        (Json::Object(a), Json::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(key, x)| b.get(key).is_some_and(|y| python_equal(x, y)))
+        }
+        _ => false,
+    }
+}
+
+/// The admitted states of `layer` and their successors under every action:
+/// `bounded_path`'s `image`. Each image is reported to the probe as the
+/// event of `stage`.
+fn image(cx: &mut Cx<'_>, layer: &Bdd, stage: Stage) -> Result<Bdd, Error> {
+    let constraint = cx.model.constraint.clone();
+    let admitted = cx.manager.and(layer, &constraint)?;
+    let invalid = cx.manager.and(&admitted, &cx.model.invalid_sources)?;
+    require(cx.manager.is_false(&invalid), OUTSIDE_LAYOUT)?;
+    let next = schedule::forward(cx, &admitted)?;
+    match stage {
+        Stage::Layer => probe::path::layer(cx, &next)?,
+        Stage::Induction => probe::path::induction(cx, &next)?,
+    }
+    Ok(next)
+}
+
+/// The probe stage an image belongs to.
+#[derive(Clone, Copy)]
+enum Stage {
+    Layer,
+    Induction,
+}
+
+/// The k-induction step of `length`: from every legal state that satisfies
+/// the invariants, `length` constrained steps through safe states, then
+/// one unsafe state, or none. The base case is the layers up to `length`.
+fn induction_step(cx: &mut Cx<'_>, length: u32) -> Result<Json, Error> {
+    cx.probe.stage("induction");
+    let predicates: Vec<Bdd> = cx
+        .model
+        .properties
+        .iter()
+        .map(|(_, term)| term.clone())
+        .collect();
+    let safe = cx.manager.conjunction(&predicates)?;
+    // No field takes one of its padding codes.
+    let mut terms = Vec::new();
+    let leaves: Vec<_> = cx.model.layout.values().cloned().collect();
+    for leaf in leaves {
+        let Some(choices) = leaf.choices.as_ref().filter(|choices| !choices.is_empty()) else {
+            continue;
+        };
+        let bits = leaf
+            .bits
+            .iter()
+            .map(|&bit| cx.manager.current(bit))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (index, key) in choices.iter().enumerate() {
+            if key.is_padding() {
+                let code = u64::try_from(index)
+                    .map_err(|_| Error::Bug("a padding code past 64 bits".to_owned()))?;
+                let padded = cx.manager.encoding(&bits, code)?;
+                terms.push(cx.manager.not(&padded)?);
+            }
+        }
+    }
+    let legal = cx.manager.conjunction(&terms)?;
+    let mut frontier = cx.manager.and(&legal, &safe)?;
+    for depth in 1..=length {
+        cx.limits.check()?;
+        frontier = image(cx, &frontier, Stage::Induction)?;
+        if depth < length {
+            frontier = cx.manager.and(&frontier, &safe)?;
+        }
+    }
+    let unsafe_states = cx.manager.not(&safe)?;
+    let bad = cx.manager.and(&frontier, &unsafe_states)?;
+    let mut result = OrderedMap::new();
+    result.insert("bound".to_owned(), Json::from(u64::from(length)));
+    result.insert("base".to_owned(), Json::from("unsat"));
+    result.insert("step".to_owned(), Json::from("unsat"));
+    if !cx.manager.is_false(&bad) {
+        result.insert("step".to_owned(), Json::from("sat"));
+        let bits: Vec<_> = cx.model.variables().collect();
+        let point = cx
+            .manager
+            .pick(&bad, &bits)?
+            .ok_or_else(|| Error::Bug("a nonempty set without a state".to_owned()))?;
+        let values = dialect::decode(cx, &point)?;
+        result.insert("final_assignment".to_owned(), Json::Object(values));
+    }
+    Ok(Json::Object(result))
+}
+
+/// The layers, the bounds they answer and the induction step:
+/// `bounded_path`'s `solve`. Returns the row, a counterexample candidate and the seconds of
+/// each completed depth.
+fn layers(
+    cx: &mut Cx<'_>,
+    query: &Query<'_>,
+    clock: &mut dyn FnMut() -> f64,
+) -> Result<(Row, Option<Trace>, Vec<f64>), Error> {
+    cx.probe.stage("layer");
+    let initial = cx.model.initial.clone();
+    probe::path::layer(cx, &initial)?;
+    let bounds = query.sorted_bounds();
+    let last = bounds
+        .last()
+        .copied()
+        .ok_or_else(|| Error::refusal(NO_BOUNDS))?
+        .max(query.k_induction.unwrap_or(0));
+    let mut layers = vec![initial];
+    let mut completed: Vec<Json> = Vec::new();
+    let mut timings = Vec::new();
+    let properties = cx.model.properties.clone();
+    for depth in 0..=last {
+        cx.limits.check()?;
+        let started = clock();
+        if depth > 0 {
+            // Keeping the full exact-depth image preserves explicit
+            // stuttering and revisits. Only admitted states take a step.
+            let previous = layers
+                .last()
+                .cloned()
+                .ok_or_else(|| Error::Bug("a path without layers".to_owned()))?;
+            let next = image(cx, &previous, Stage::Layer)?;
+            layers.push(next);
+        }
+        let layer = layers
+            .last()
+            .cloned()
+            .ok_or_else(|| Error::Bug("a path without layers".to_owned()))?;
+        for (name, safe) in &properties {
+            let unsafe_states = cx.manager.not(safe)?;
+            let bad = cx.manager.and(&layer, &unsafe_states)?;
+            if !cx.manager.is_false(&bad) {
+                let ending = Ending::Invariant { name: name.clone() };
+                let (mut row, trace) = search::failure(cx, &layers, &bad, &ending, false)?;
+                row.insert("path_depth", u64::from(depth))
+                    .insert("completed_bounds", Json::Array(completed))
+                    .insert("model_proved", false);
+                return Ok((row, trace, timings));
+            }
+        }
+        if bounds.binary_search(&depth).is_ok() {
+            let constraint = cx.model.constraint.clone();
+            let admitted = cx.manager.and(&layer, &constraint)?;
+            let states = count::state_count(cx, &admitted)?;
+            let executions = if states.is_zero() { "unsat" } else { "sat" };
+            completed.push(Json::object([
+                ("path_bound", Json::from(u64::from(depth))),
+                ("admitted_states", Json::from(Count(states))),
+                ("bad_prefix", Json::from("unsat")),
+                ("executions", Json::from(executions)),
+            ]));
+        }
+        timings.push(((clock() - started) * 1e9).round() / 1e9);
+    }
+    let admitted_last = completed
+        .last()
+        .and_then(|bound| bound.get("admitted_states"))
+        .and_then(Json::as_int)
+        .is_some_and(|states| !states.is_zero());
+    let mut row = Row::new();
+    row.insert(
+        "verdict",
+        if admitted_last {
+            "bounded-safe"
+        } else {
+            "executions-too-short"
+        },
+    )
+    .insert("completed_bounds", Json::Array(completed))
+    .insert("model_proved", false);
+    if let Some(length) = query.induction() {
+        let step = induction_step(cx, length)?;
+        let proved = step.get("step").and_then(Json::as_str) == Some("unsat");
+        row.insert("induction", step)
+            .insert("model_proved", proved)
+            .insert(
+                "verdict",
+                if proved {
+                    "inductive-safety"
+                } else {
+                    "induction-inconclusive"
+                },
+            );
+    }
+    Ok((row, None, timings))
+}
+
+/// Binds `input` with the path dialect and answers `query`: everything of
+/// `bounded_path`'s `check` that needs no file. `clock` reads seconds from
+/// any fixed origin; the engine reads no clock of its own.
+///
+/// The probe sees the bind, each exact-depth layer (`layer[d]`, the initial
+/// states at 0) and each image of the induction chain (`induction[d]`).
+///
+/// # Errors
+///
+/// A refusal of [`admit`], of the bind or of a layer ([`OUTSIDE_LAYOUT`]),
+/// a stop, or the witness reconstruction's error.
+pub fn check(
+    manager: &mut Manager,
+    input: &SymbolicInput,
+    query: &Query<'_>,
+    limits: &Limits,
+    probe: &mut dyn Probe,
+    clock: &mut dyn FnMut() -> f64,
+) -> Result<Answer, Error> {
+    admit(input)?;
+    let started = clock();
+    probe.begin("path");
+    let request = bind::Request {
+        input,
+        type_invariant: Some(query.type_invariant),
+        order_by_path: false,
+        single_partition: false,
+        learned: None,
+        direct_induction: false,
+    };
+    let plan = Plan {
+        order_by_path: false,
+        table_order: Some(TableOrder::Inner),
+        state_bit_limit: SEARCH_BIT_LIMIT,
+    };
+    let bound = bind::source_model(manager, &request, Box::new(PathDialect), &plan, limits, probe)
+        .and_then(|mut model: Bound| {
+            bind::bound(manager, &mut model, limits, probe)?;
+            Ok(model)
+        });
+    let mut bound = match bound {
+        Ok(bound) => bound,
+        Err(error) => {
+            probe.failed(&error);
+            return Err(error);
+        }
+    };
+    let ir = Arc::clone(&bound.model.doc.ir);
+    let mut cx = Cx::new(
+        &ir,
+        manager,
+        &mut bound.model,
+        &*bound.dialect,
+        limits,
+        probe,
+    );
+    // The relation's partitions are built once, for every layer and the
+    // induction step.
+    let relation_actions = search::actions(&mut cx)?.len();
+    let built = clock();
+    let (result, trace, depth_seconds) = match layers(&mut cx, query, clock) {
+        Ok(solved) => solved,
+        Err(error) => {
+            cx.probe.failed(&error);
+            return Err(error);
+        }
+    };
+    cx.probe.stage("result");
+    let finished = clock();
+    Ok(Answer {
+        result,
+        trace,
+        state_bits: cx.model.width,
+        relation_actions,
+        active_properties: cx
+            .model
+            .properties
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect(),
+        relation_build_seconds: built - started,
+        depth_seconds,
+        query_seconds: finished - built,
+    })
+}
+
+/// Answers `query`: the row, and a counterexample candidate when a bound
+/// is violated. The row's `query` binds no source files and every timing is
+/// zero; `dive-api` reads the files, the clock and the receipts
+/// ([`check`]).
+///
+/// # Errors
+///
+/// As [`check`].
 pub fn solve(
     manager: &mut Manager,
     input: &SymbolicInput,
@@ -43,6 +698,60 @@ pub fn solve(
     limits: &Limits,
     probe: &mut dyn Probe,
 ) -> Result<(Row, Option<Trace>), Error> {
-    let _ = (manager, input, query, limits, probe);
-    Err(Error::not_ported(AREA))
+    let answer = check(manager, input, query, limits, probe, &mut || 0.0)?;
+    let binding = binding(input, query, &[])?;
+    let mut row = answer.result.clone();
+    for (key, value) in answer.tail(&binding).iter() {
+        row.insert(key, value.clone());
+    }
+    Ok((row, answer.trace))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Json, python_equal, read_receipt};
+
+    fn parsed(text: &str) -> Json {
+        read_receipt(text.as_bytes()).unwrap_or(Json::Null)
+    }
+
+    #[test]
+    fn values_compare_as_python_compares_them() {
+        for (left, right, equal) in [
+            ("1", "1.0", true),
+            ("true", "1", true),
+            ("false", "0.0", true),
+            ("1", "1.5", false),
+            ("NaN", "NaN", false),
+            ("123456789012345678901234567890", "123456789012345678901234567890", true),
+            ("9007199254740993", "9007199254740992.0", false),
+            ("{\"a\": 1, \"b\": [2]}", "{\"b\": [2.0], \"a\": true}", true),
+            ("{\"a\": 1}", "{\"a\": 1, \"b\": 2}", false),
+            ("[1, 2]", "[1]", false),
+            ("null", "0", false),
+            ("\"1\"", "1", false),
+        ] {
+            assert_eq!(
+                python_equal(&parsed(left), &parsed(right)),
+                equal,
+                "{left} == {right}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unreadable_receipt_is_named() {
+        let refused = read_receipt(b"{").map_err(|error| error.to_string());
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|reason| reason.starts_with("unreadable path receipt: ")),
+            "{refused:?}"
+        );
+        let large = vec![b' '; crate::predicate::MAX_BYTES + 1];
+        assert_eq!(
+            read_receipt(&large).map_err(|error| error.to_string()),
+            Err(super::RECEIPT_FILE_LIMIT.to_owned())
+        );
+    }
 }

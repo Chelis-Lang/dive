@@ -201,7 +201,7 @@ fn preview_files_carry_the_current_format_names() {
     }
     // The path receipt keeps its query under "binding".
     let (_, path) = artifact("path");
-    assert_eq!(path["binding"]["format"], formats::PATH_RECEIPT);
+    assert_eq!(path["binding"]["format"], formats::PATH_RECEIPT_V1);
 }
 
 #[test]

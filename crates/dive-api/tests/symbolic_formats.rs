@@ -19,6 +19,9 @@ use std::path::{Path, PathBuf};
 use dive_api::symbolic::{self, InputFormat};
 use dive_symbolic::occupancy::{predicate, source};
 
+#[path = "symbolic_formats/T1.rs"]
+mod t1;
+
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/symbolic-formats")
 }
