@@ -308,7 +308,10 @@ fn malformed_files_are_refused_by_name() {
         });
         assert_eq!(refused(&bit), predicate::UNKNOWN_BIT);
         let format = edited(python, |members| {
-            members.insert("format".to_owned(), Value::from("finite-state-predicate-v1"));
+            members.insert(
+                "format".to_owned(),
+                Value::from("finite-state-predicate-v1"),
+            );
         });
         assert_eq!(refused(&format), predicate::UNSUPPORTED);
         let mut large = python.to_vec();
@@ -383,14 +386,7 @@ fn six_revisions_reuse_the_closure_while_only_invariants_change() {
         let reduced = document(&source, &["TypeInvariant"], true);
         let no_deadlock = document(&source, &["TypeInvariant"], false);
         let failing = document(&source, &["TypeInvariant", "Bad"], true);
-        let steps = session(&[
-            cfg.clone(),
-            reduced,
-            cfg.clone(),
-            no_deadlock,
-            failing,
-            cfg,
-        ]);
+        let steps = session(&[cfg.clone(), reduced, cfg.clone(), no_deadlock, failing, cfg]);
         assert_eq!(reused(&steps), [false, true, true, false, false, false]);
         let row = |at: usize| &steps[at].as_ref().expect("a row").row;
         let names = |names: &[&str]| {
@@ -479,10 +475,7 @@ fn an_added_invariant_holds_on_exactly_the_reached_states() {
             &["TypeInvariant", "Bad"],
             true,
         );
-        let steps = session(&[
-            document(&stuck, &["TypeInvariant", "Bad"], true),
-            moved,
-        ]);
+        let steps = session(&[document(&stuck, &["TypeInvariant", "Bad"], true), moved]);
         assert_eq!(reused(&steps), [false, false]);
         let row = &steps[1].as_ref().expect("a row").row;
         assert_eq!(row.get("depth"), Some(&Json::from(2_u64)));
