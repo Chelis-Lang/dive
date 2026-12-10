@@ -180,7 +180,7 @@ pub(super) fn search_bound(
     workers: u8,
     cx: &mut Cx<'_>,
     program: &Program,
-) -> Result<(Row, Status), Error> {
+) -> Result<(Row, Status, Option<files::StagedWrite>), Error> {
     let searched = Instant::now();
     let found = search::search(program, workers, cx.limits)?;
     let search_seconds = searched.elapsed().as_secs_f64();
@@ -238,7 +238,7 @@ pub(super) fn search_bound(
                 let row = finding(&found.verdict, &ending, states, replayed)?;
                 (row, trace, "core")
             };
-            limits.check()?;
+            cx.limits.check()?;
             let staged = stage_trace(request.trace.as_deref(), &mut row, trace)?;
             row.insert("witness_strategy", strategy)
                 .insert("witness_seconds", rounded(started.elapsed().as_secs_f64()));

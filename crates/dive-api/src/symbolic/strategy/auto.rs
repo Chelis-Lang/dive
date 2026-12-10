@@ -98,7 +98,8 @@ fn check(
                 &mut probe,
             );
             if let Some(program) = program {
-                let (row, status) =
+                // Auto's request validation keeps its witness in the report.
+                let (row, status, _) =
                     super::compiled::search_bound(request, revision, workers, &mut cx, &program)?;
                 return Ok(Checked::Finite("compiled", row, status));
             }
