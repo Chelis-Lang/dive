@@ -18,6 +18,7 @@ use std::time::Instant;
 use dive_symbolic::bdd::Manager;
 use dive_symbolic::limits::on_engine_stack;
 use dive_symbolic::path::{self as engine, Query};
+use dive_symbolic::predicate;
 use dive_symbolic::probe::{self, Silent};
 use dive_symbolic::session::DEFAULT_TYPE_INVARIANT;
 use dive_symbolic::{Error, InputFormat, Row, Status, SymbolicInput, pyjson, pyrepr};
@@ -102,8 +103,7 @@ fn solve(
     let binding = engine::binding(input, query, sources)?;
     let expect = match &receipt.verify {
         Some(path) => {
-            let bytes = fs::read(path).map_err(|error| Error::refusal(os_error(&error, path)))?;
-            let expect = engine::read_receipt(&bytes)?;
+            let expect = engine::read_receipt(&read_receipt_file(path)?)?;
             if !engine::bound_by(&expect, &binding) {
                 return Err(Error::refusal(engine::BINDING_MISMATCH));
             }
@@ -172,6 +172,15 @@ fn settle(watch: &Watch, error: Error) -> Error {
         Err(stop) => watch.reason(stop),
         Ok(()) => watch.reason(error),
     }
+}
+
+/// The bytes of the receipt file at `path`. At most one byte more than
+/// [`predicate::MAX_BYTES`] is read, so a huge or endless file (`/dev/zero`)
+/// is refused without being read whole.
+fn read_receipt_file(path: &Path) -> Result<Vec<u8>, Error> {
+    files::read_capped(path, predicate::MAX_BYTES)
+        .map_err(|error| Error::refusal(os_error(&error, path)))?
+        .ok_or_else(|| Error::refusal(engine::RECEIPT_FILE_LIMIT))
 }
 
 /// The SHA-256 of the module and of the configuration, in that order.
@@ -498,6 +507,35 @@ Admitted == x # 3
             reason(&row).starts_with("[Errno 2] No such file or directory: '"),
             "{row:?}"
         );
+    }
+
+    #[test]
+    fn an_oversized_or_endless_receipt_is_refused_without_reading_it_whole() {
+        let folder = Folder::new("oversized");
+        folder.write(SOURCE, CFG);
+        let limit = "path receipt exceeds the file limit";
+        // One byte over the limit, as a sparse file.
+        let large = folder.file("large.json");
+        std::fs::File::create(&large)
+            .and_then(|file| {
+                file.set_len(u64::try_from(dive_symbolic::predicate::MAX_BYTES + 1).unwrap_or(0))
+            })
+            .expect("a sparse receipt");
+        let (status, row) = folder.run(Some(2), verify(&large), None);
+        assert_eq!(status, Status::Unsupported);
+        assert_eq!(reason(&row), limit);
+        // An endless file: the read stops one byte past the limit, so this
+        // returns at all only because the read is bounded.
+        let endless = Path::new("/dev/zero");
+        if endless.exists() {
+            assert_eq!(
+                super::read_receipt_file(endless).map_err(|error| error.to_string()),
+                Err(limit.to_owned())
+            );
+            let (status, row) = folder.run(Some(2), verify(endless), None);
+            assert_eq!(status, Status::Unsupported);
+            assert_eq!(reason(&row), limit);
+        }
     }
 
     #[test]
