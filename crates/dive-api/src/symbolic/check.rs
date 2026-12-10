@@ -76,8 +76,8 @@ fn dispatch(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Outcom
 /// use dive_api::symbolic::{self, CheckOptions, InputFormat, Status};
 /// let analysis = dive_api::dive_sema::analyze_source(
 ///     "Flag.tla",
-///     "---- MODULE Flag ----\nVARIABLE on\nTypeInvariant == on \\in BOOLEAN\n\
-///      Init == on = FALSE\nNext == on' = ~on\n====\n",
+///     "---- MODULE Flag ----\nVARIABLE on\nTypeInvariant == on \\in {\"no\", \"yes\"}\n\
+///      Init == on = \"no\"\nNext == on' = IF on = \"no\" THEN \"yes\" ELSE \"no\"\n====\n",
 ///     &dive_api::dive_sema::Options::default(),
 /// );
 /// let input = symbolic::export(&analysis, "INIT Init\nNEXT Next\nINVARIANT TypeInvariant\n", InputFormat::Safety)?;
@@ -103,11 +103,7 @@ fn in_memory(
     request: &CheckOptions,
     budget: &Budget,
 ) -> Result<(Status, Row), Error> {
-    if input.format != InputFormat::Safety {
-        return Err(Error::refusal(
-            "in-memory checking requires a bound safety document",
-        ));
-    }
+    validate_input(input)?;
     let flags = Flags {
         property_proof: match &request.mode {
             Mode::PropertyProof { property } => Some(property.clone()),
@@ -145,4 +141,27 @@ fn in_memory(
         Flow::Stop(status) => status,
     };
     Ok((status, step.row))
+}
+
+fn validate_input(input: &SymbolicInput) -> Result<(), Error> {
+    if input.format != InputFormat::Safety {
+        return Err(Error::refusal(
+            "in-memory checking requires a bound safety document",
+        ));
+    }
+    dive_eval::validate_ir(&input.ir).map_err(|error| Error::refusal(error.to_string()))?;
+    let predicates = [input.init, input.next]
+        .into_iter()
+        .chain(input.constraints.iter().copied())
+        .chain(input.assumptions.iter().chain(&input.invariants).map(|entry| entry.expr));
+    if predicates.into_iter().any(|id| id.index() >= input.ir.nodes().len()) {
+        return Err(Error::refusal("in-memory predicate does not belong to its IR"));
+    }
+    if input.overrides.keys().any(|id| id.index() >= input.ir.defs().len()) {
+        return Err(Error::refusal("in-memory override does not belong to its IR"));
+    }
+    if input.constants.len() != input.ir.consts().len() || input.step_properties.is_some() {
+        return Err(Error::refusal("in-memory bindings do not describe a safety question"));
+    }
+    Ok(())
 }
