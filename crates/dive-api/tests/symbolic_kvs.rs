@@ -123,6 +123,61 @@ fn golden(config: &str) -> Result<(String, u64, u64, u64), Box<dyn std::error::E
     ))
 }
 
+/// Symmetric two-transaction histories, with three values plus `NoVal`.
+/// The missed-key sets are nested, and the younger of two open transactions
+/// cannot have missed a commit. For a fixed missed set, half the local
+/// histories write each missed key, as required for `Close` to be enabled.
+fn two_transaction_counts(keys: u32) -> (u64, u64) {
+    let stores = 4_u64.pow(keys);
+    let no_misses = 5_u64.pow(keys);
+    // Both open, neither missed a commit. Symmetry identifies the two
+    // local histories, so count an unordered multiset of size two.
+    let both_no_misses = stores * (no_misses * (no_misses + 1) / 2);
+    let writes = 3 * u64::from(keys);
+    let mut distinct = stores + both_no_misses;
+    let mut generated = 1 + 2 * stores + both_no_misses * (4 + 2 * writes);
+    let mut masks = 1;
+    for missed in 0..=keys {
+        let histories = stores * masks * 8_u64.pow(missed) * 5_u64.pow(keys - missed);
+        let closes = histories >> missed;
+        distinct += histories;
+        generated += histories * (2 + writes) + closes;
+        if missed > 0 {
+            // Both open with distinct missed sets. The younger one has an
+            // empty missed set, so its histories vary without restriction.
+            distinct += histories * no_misses;
+            generated += no_misses * (histories * (3 + 2 * writes) + closes);
+        }
+        masks = masks * u64::from(keys - missed) / u64::from(missed + 1);
+    }
+    (distinct, generated)
+}
+
+#[test]
+#[ignore = "widened KVS is part of the symbolic slow tier"]
+fn widened_kvs_matches_two_transaction_history() -> Checked {
+    let configs: Vec<(String, String)> = [4, 5, 7]
+        .into_iter()
+        .map(|keys| {
+            let names = (1..=keys).map(|n| format!("k{n}")).collect::<Vec<_>>();
+            (format!("keys-{keys}.cfg"), MEDIUM.replace("k1, k2, k3", &names.join(", ")))
+        })
+        .collect();
+    let named: Vec<(&str, String)> = configs.iter().map(|(name, cfg)| (name.as_str(), cfg.clone())).collect();
+    let folder = kvs("history", &named)?;
+    for (keys, (cfg, _)) in [4, 5, 7].into_iter().zip(&configs) {
+        let (outcome, rows) = run(&request(&folder.0, "MCKVS.tla", cfg))?;
+        let [row] = rows.as_slice() else {
+            return Err(format!("{cfg}: {rows:?}").into());
+        };
+        assert_eq!(outcome, Outcome::Done(Status::Success), "{cfg}: {row:?}");
+        let (distinct, generated) = two_transaction_counts(keys);
+        assert_eq!(field(row, "distinct")?, &Json::from(distinct), "{cfg}");
+        assert_eq!(field(row, "generated")?, &Json::from(generated), "{cfg}");
+    }
+    Ok(())
+}
+
 #[test]
 fn kvs_small_and_medium_have_the_golden_counts() -> Checked {
     let folder = kvs(
@@ -139,6 +194,9 @@ fn kvs_small_and_medium_have_the_golden_counts() -> Checked {
             return Err(format!("{config}: {rows:?}").into());
         };
         let (verdict, distinct, generated, depth) = golden(config)?;
+        if config == "MCKVSSafetyMedium.cfg" {
+            assert_eq!((distinct, generated), two_transaction_counts(3));
+        }
         assert_eq!(field(row, "verdict")?, &Json::from(verdict.as_str()));
         assert_eq!(field(row, "distinct")?, &Json::from(distinct));
         assert_eq!(field(row, "generated")?, &Json::from(generated));
