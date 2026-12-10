@@ -28,6 +28,12 @@
 #   predicate.rs's, which also reads UTF-16 and UTF-32 text where Python's
 #   read_text() refuses it; such a certificate still differs from the
 #   proof unless its contents are the same.
+#   A leading UTF-8 byte order mark keeps Python's text, "Unexpected UTF-8
+#   BOM (decode using utf-8-sig): line 1 column 1 (char 0)".
+# - non-utf8-name: a --layout, --candidate or --property value that is not
+#   UTF-8 is refused before the export as "--<option> is not UTF-8"; Python
+#   carries it through surrogateescape and refuses it as naming no
+#   definition. Paths that are not UTF-8 are taken as Python takes them.
 # - cache-identity: the obligation cache is bound to formats::IMPLEMENTATION
 #   instead of the Python version, platform and file hashes, so a cache
 #   either engine wrote is "incompatible" to the other.

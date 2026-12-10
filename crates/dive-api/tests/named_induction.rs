@@ -13,6 +13,9 @@
 #[path = "../examples/named_induction.rs"]
 mod example;
 
+use example::Refusal;
+
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use dive_api::symbolic::{
@@ -283,6 +286,14 @@ fn the_python_scenarios_hold() {
         "certificate belongs to a different source or configuration"
     );
 
+    let marked = write(&folder.0, "bom.json", &format!("\u{feff}{text}"));
+    verify.verify = Some(marked);
+    let (_, row) = run(&verify);
+    assert_eq!(
+        reason(&row),
+        "Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)"
+    );
+
     let oversize = write(&folder.0, "oversize.json", &" ".repeat((1 << 20) + 1));
     verify.verify = Some(oversize);
     let (_, row) = run(&verify);
@@ -356,11 +367,13 @@ fn source_obligations_report_the_proof_and_its_refusals() {
     assert!(reason(&failed).starts_with("undischarged initiation"));
 
     let mut aliased = request(&module, &config, "Layout", "All", "Safety");
-    aliased.obligation_cache = Some(config.clone());
-    assert_eq!(
-        reason(&symbolic::source_obligations(&aliased)),
-        "source obligation receipt aliases an input"
-    );
+    for cache in [config.clone(), folder.0.join("missing/../Bounds.cfg")] {
+        aliased.obligation_cache = Some(cache);
+        assert_eq!(
+            reason(&symbolic::source_obligations(&aliased)),
+            "source obligation receipt aliases an input"
+        );
+    }
 
     let mut unnamed = request(&module, &config, "Layout", "All", "Safety");
     unnamed.candidate = None;
@@ -382,7 +395,7 @@ fn source_obligations_report_the_proof_and_its_refusals() {
 fn the_example_takes_the_python_command_line() {
     let words = |line: &str| {
         line.split_whitespace()
-            .map(str::to_owned)
+            .map(OsString::from)
             .collect::<Vec<_>>()
     };
     let run = example::parse(&words(
@@ -406,6 +419,37 @@ fn the_example_takes_the_python_command_line() {
             "unrecognized arguments: --bogus",
         ),
     ] {
-        assert_eq!(example::parse(&words(line)).err().as_deref(), Some(message));
+        assert_eq!(
+            example::parse(&words(line)).err(),
+            Some(Refusal::Usage(message.to_owned()))
+        );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_example_takes_paths_and_refuses_names_that_are_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
+    let line = |candidate: &[u8], cache: &[u8]| {
+        let mut words: Vec<OsString> = "M.tla M.cfg --exporter x --layout L --property P"
+            .split_whitespace()
+            .map(OsString::from)
+            .collect();
+        words.push(OsString::from("--candidate"));
+        words.push(OsStr::from_bytes(candidate).to_owned());
+        let mut inline = b"--obligation-cache=".to_vec();
+        inline.extend_from_slice(cache);
+        words.push(OsStr::from_bytes(&inline).to_owned());
+        words
+    };
+    let run = example::parse(&line(b"C", b"c\xff.json")).expect("a command line");
+    assert_eq!(
+        run.request.obligation_cache.as_deref(),
+        Some(Path::new(OsStr::from_bytes(b"c\xff.json")))
+    );
+    assert_eq!(
+        example::parse(&line(b"C\xff", b"c.json")).err(),
+        Some(Refusal::Name("--candidate is not UTF-8".to_owned()))
+    );
 }

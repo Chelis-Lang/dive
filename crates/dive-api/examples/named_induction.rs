@@ -18,33 +18,52 @@
 //! A test seam, not shipped. The engine exports the module itself, so
 //! `--exporter` is required, as Python requires it, and not used. A
 //! command line Python's `argparse` refuses is refused with exit status 2.
+//! Paths need not be UTF-8; a layout, candidate or property name that is
+//! not UTF-8 names no definition and gets an inconclusive line, exit 2.
 
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use dive_api::symbolic::{self, NamedInduction, ObligationRequest, Revision};
+use dive_api::symbolic::{self, NamedInduction, ObligationRequest, Revision, Row};
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match parse(&args) {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let (status, row) = match parse(&args) {
         Ok(run) => {
             let (status, row) = symbolic::named_induction(&run);
-            match row.dumps() {
-                Ok(line) => {
-                    println!("{line}");
-                    ExitCode::from(status.exit_code())
-                }
-                Err(error) => {
-                    eprintln!("named_induction: {error}");
-                    ExitCode::from(3)
-                }
-            }
+            (status.exit_code(), row)
         }
-        Err(message) => {
+        Err(Refusal::Name(reason)) => {
+            let mut row = Row::new();
+            row.insert("result", "inconclusive")
+                .insert("reason", reason);
+            (2, row)
+        }
+        Err(Refusal::Usage(message)) => {
             eprintln!("named_induction: error: {message}");
-            ExitCode::from(2)
+            return ExitCode::from(2);
+        }
+    };
+    match row.dumps() {
+        Ok(line) => {
+            println!("{line}");
+            ExitCode::from(status)
+        }
+        Err(error) => {
+            eprintln!("named_induction: {error}");
+            ExitCode::from(3)
         }
     }
+}
+
+/// Why [`parse`] runs no proof.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// `argparse`'s complaint about a command line it refuses.
+    Usage(String),
+    /// The reason of the inconclusive line for a name that is not UTF-8.
+    Name(String),
 }
 
 /// The options `check_named_induction.py` takes a value for.
@@ -58,14 +77,38 @@ const VALUED: [&str; 7] = [
     "--obligation-cache",
 ];
 
+/// `--option=value` split at the first `=`, when the option part is UTF-8
+/// and starts with `--`.
+#[cfg(unix)]
+fn split_inline(word: &OsStr) -> Option<(&str, OsString)> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let bytes = word.as_bytes();
+    let at = bytes.iter().position(|&byte| byte == b'=')?;
+    let name = std::str::from_utf8(&bytes[..at]).ok()?;
+    name.starts_with("--")
+        .then(|| (name, OsStr::from_bytes(&bytes[at + 1..]).to_owned()))
+}
+
+/// `--option=value` split at the first `=`, when the word is Unicode and
+/// the option part starts with `--`.
+#[cfg(not(unix))]
+fn split_inline(word: &OsStr) -> Option<(&str, OsString)> {
+    let (name, value) = word.to_str()?.split_once('=')?;
+    name.starts_with("--")
+        .then(|| (name, OsString::from(value)))
+}
+
 /// The run `args` asks for.
 ///
 /// # Errors
 ///
-/// `argparse`'s complaint about a command line it refuses.
-pub fn parse(args: &[String]) -> Result<NamedInduction, String> {
-    let mut positional = Vec::new();
-    let mut values: Vec<(&str, String)> = Vec::new();
+/// [`Refusal::Usage`] for a command line `argparse` refuses, and
+/// [`Refusal::Name`] for a layout, candidate or property name that is not
+/// UTF-8.
+pub fn parse(args: &[OsString]) -> Result<NamedInduction, Refusal> {
+    let usage = |message: String| Err(Refusal::Usage(message));
+    let mut positional: Vec<&OsString> = Vec::new();
+    let mut values: Vec<(&str, OsString)> = Vec::new();
     let mut rebind = false;
     let mut words = args.iter();
     while let Some(word) = words.next() {
@@ -73,23 +116,26 @@ pub fn parse(args: &[String]) -> Result<NamedInduction, String> {
             rebind = true;
             continue;
         }
-        let (name, inline) = match word.split_once('=') {
-            Some((name, value)) if name.starts_with("--") => (name, Some(value.to_owned())),
-            _ => (word.as_str(), None),
+        let (name, inline) = match split_inline(word) {
+            Some((name, value)) => (Some(name), Some(value)),
+            None => (word.to_str(), None),
         };
-        if let Some(&option) = VALUED.iter().find(|&&option| option == name) {
+        if let Some(&option) = VALUED.iter().find(|&&option| Some(option) == name) {
             let value = match inline {
                 Some(value) => value,
-                None => words
-                    .next()
-                    .cloned()
-                    .ok_or_else(|| format!("argument {option}: expected one argument"))?,
+                None => match words.next() {
+                    Some(value) => value.clone(),
+                    None => return usage(format!("argument {option}: expected one argument")),
+                },
             };
             values.push((option, value));
-        } else if word.starts_with('-') && word.len() > 1 {
-            return Err(format!("unrecognized arguments: {word}"));
+        } else if word.as_encoded_bytes().first() == Some(&b'-') && word.len() > 1 {
+            return usage(format!(
+                "unrecognized arguments: {}",
+                word.to_string_lossy()
+            ));
         } else {
-            positional.push(word.clone());
+            positional.push(word);
         }
     }
     let value = |option: &str| {
@@ -101,7 +147,7 @@ pub fn parse(args: &[String]) -> Result<NamedInduction, String> {
     };
     let (save, verify) = (value("--save"), value("--verify"));
     if save.is_some() && verify.is_some() {
-        return Err("argument --verify: not allowed with argument --save".to_owned());
+        return usage("argument --verify: not allowed with argument --save".to_owned());
     }
     let required = ["--exporter", "--layout", "--candidate", "--property"];
     let mut missing: Vec<&str> = Vec::new();
@@ -110,23 +156,29 @@ pub fn parse(args: &[String]) -> Result<NamedInduction, String> {
         1 => missing.push("config"),
         2 => {}
         _ => {
-            return Err(format!(
-                "unrecognized arguments: {}",
-                positional[2..].join(" ")
-            ));
+            let extra: Vec<_> = positional[2..]
+                .iter()
+                .map(|word| word.to_string_lossy())
+                .collect();
+            return usage(format!("unrecognized arguments: {}", extra.join(" ")));
         }
     }
     missing.extend(required.iter().filter(|option| value(option).is_none()));
     if !missing.is_empty() {
-        return Err(format!(
+        return usage(format!(
             "the following arguments are required: {}",
             missing.join(", ")
         ));
     }
-    let mut request = ObligationRequest::new(Revision::new(&positional[0], &positional[1]));
-    request.layout = value("--layout");
-    request.candidate = value("--candidate");
-    request.property = value("--property");
+    let name = |option: &str| match value(option).map(OsString::into_string) {
+        Some(Ok(name)) => Ok(Some(name)),
+        Some(Err(_)) => Err(Refusal::Name(format!("{option} is not UTF-8"))),
+        None => Ok(None),
+    };
+    let mut request = ObligationRequest::new(Revision::new(positional[0], positional[1]));
+    request.layout = name("--layout")?;
+    request.candidate = name("--candidate")?;
+    request.property = name("--property")?;
     request.obligation_cache = value("--obligation-cache").map(PathBuf::from);
     let mut run = NamedInduction::new(request);
     run.save = save.map(PathBuf::from);

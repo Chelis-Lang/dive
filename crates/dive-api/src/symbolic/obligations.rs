@@ -15,7 +15,7 @@
 
 use std::fs::File;
 use std::io::{self, Read as _};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use dive_symbolic::bdd::Manager;
 use dive_symbolic::limits::on_engine_stack;
@@ -50,6 +50,9 @@ const ALIASED: &str = "source obligation receipt aliases an input";
 const NAMES: &str = "BDD induction requires a layout, candidate and property";
 /// The prefix of an exporter refusal.
 const FRONTEND: &str = "Dive frontend: ";
+/// Refusal: the certificate starts with a UTF-8 byte order mark, which
+/// Python's `json.loads` refuses after `read_text()`.
+const BOM: &str = "Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)";
 /// The prefix the predicate reader gives a document that is not JSON.
 const UNREADABLE: &str = "unreadable predicate file: ";
 
@@ -335,6 +338,7 @@ fn certificate(path: &Path, input_sha256: &str, config_sha256: &str) -> Result<J
     let bytes = files::read_capped(path, MAX_CERTIFICATE)
         .map_err(|error| Error::refusal(os_error(&error, path)))?
         .ok_or_else(|| Error::refusal(OVERSIZE))?;
+    require(!bytes.starts_with(b"\xef\xbb\xbf"), BOM)?;
     let old = predicate::read(&bytes).map_err(|error| match error {
         Error::Refusal(text) => Error::refusal(format!(
             "unreadable named induction certificate: {}",
@@ -358,19 +362,25 @@ fn absolute(path: &Path) -> PathBuf {
     std::env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(path))
 }
 
-/// `Path.resolve()` for the alias rule: the canonical path, or the
-/// canonical parent and the name of a file that does not exist yet.
+/// `Path.resolve()` for the alias rule (`os.path.realpath`, not strict):
+/// each existing prefix is canonicalized, a missing component is kept as
+/// written, and `..` drops the component before it, even a missing one.
 fn resolve(path: &Path) -> PathBuf {
-    let path = absolute(path);
-    if let Ok(found) = std::fs::canonicalize(&path) {
-        return found;
-    }
-    match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => {
-            std::fs::canonicalize(parent).map_or_else(|_| path.clone(), |parent| parent.join(name))
+    let mut resolved = PathBuf::new();
+    for component in absolute(path).components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                resolved.pop();
+            }
+            Component::Normal(name) => {
+                let next = resolved.join(name);
+                resolved = std::fs::canonicalize(&next).unwrap_or(next);
+            }
+            Component::RootDir | Component::Prefix(_) => resolved.push(component),
         }
-        _ => path,
     }
+    resolved
 }
 
 /// `str(OSError)` for an error on `path`: `[Errno 2] No such file or
