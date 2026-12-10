@@ -525,7 +525,7 @@ mod tests {
         let unlimited = format!(r#"{{"max_memory": {}}}"#, u64::MAX);
         assert_eq!(
             budget_seen(Strategy::auto(1), Some(u64::MAX)),
-            [unlimited.clone()]
+            std::slice::from_ref(&unlimited)
         );
         assert_eq!(budget_seen(Strategy::Symbolic, Some(u64::MAX)), [unlimited]);
         assert_eq!(
