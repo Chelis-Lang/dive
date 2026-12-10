@@ -141,6 +141,29 @@ fn oversized_permutation_declarations_stop_before_startup_allocates_their_maps()
 }
 
 #[test]
+fn optional_symmetry_precomputation_does_not_follow_ordinary_role_demand() {
+    let config = "CONSTANT S = {a,b,c,d,e,f,g,h,i,j,k,l}\nINIT Init\nNEXT Next\nSYMMETRY Sym\n";
+    for used in ["FALSE", "TRUE"] {
+        let source = format!(
+            "---- MODULE M ----\nEXTENDS TLC, FiniteSets\nCONSTANT S\nVARIABLE x\n\
+             Via(T) == Permutations(T)\nShared == Via(S)\n\
+             Init == IF {used} THEN x = Cardinality(Shared) ELSE x = TRUE\n\
+             Next == UNCHANGED x\nSym == Shared\n====\n"
+        );
+        let model = model("M", &source, config);
+        let shared = model.ir.root_def("Shared").unwrap();
+        assert!(model.evaluator.precomputed(shared).is_none());
+        let error = model.symmetry_declaration().unwrap_err();
+        assert_eq!(
+            error.kind,
+            ErrorKind::Unsupported {
+                feature: "SYMMETRY generator work limit".to_owned(),
+            }
+        );
+    }
+}
+
+#[test]
 fn oversized_permutation_interval_is_refused_before_enumerating_its_domain() {
     let source = "---- MODULE M ----\nEXTENDS TLC, Naturals\nCONSTANT N\nVARIABLE x\n\
                   Init == x = TRUE\nNext == UNCHANGED x\nSym == Permutations(1..N)\n====\n";

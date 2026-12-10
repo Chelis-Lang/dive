@@ -64,64 +64,14 @@ pub(crate) fn candidates(b: &Binder<'_>, mode: Mode) -> Option<Deferral> {
     Some(reachable_candidates(b, mode))
 }
 
-/// Startup roots whose pure evaluation belongs to the configured declaration.
-/// Calling a helper from another root does not inherit the symmetry limit.
+/// Pure definitions whose optional startup evaluation can be bounded. Their
+/// ordinary users can still evaluate them on demand if no value was kept.
 pub(crate) fn symmetry_startup_defs(b: &Binder<'_>, definition: DefId) -> HashSet<DefId> {
-    let symmetry = Walk::effective(b, &[definition], true).value;
-    let mut startup = startup_defs(b);
-    for i in 0..b.ir().consts().len() {
-        if let Some(Look::Def(def)) =
-            b.t.const_look(dive_ir::ConstId(u32::try_from(i).unwrap_or(u32::MAX)))
-            && b.ir().def(def).params.is_empty()
-        {
-            startup.insert(def);
-        }
-    }
-    let mut ordinary: Vec<DefId> = role_names(b.cfg)
-        .chain(evaluator_names(b.cfg))
-        .filter_map(|name| match b.defn(&name.text) {
-            Some(Look::Def(def)) => Some(def),
-            _ => None,
-        })
-        .collect();
-    ordinary.extend(
-        b.ir()
-            .modules()
-            .iter()
-            .flat_map(|m| m.assumptions.iter().copied()),
-    );
-    ordinary.extend(
-        startup
-            .iter()
-            .copied()
-            .filter(|d| !symmetry.contains(d) || !crate::reach::pure(b, *d)),
-    );
-    let ordinary = Walk::effective(b, &ordinary, false).value;
-    startup
+    Walk::effective(b, &[definition])
+        .value
         .into_iter()
-        .filter(|def| symmetry.contains(def) && !ordinary.contains(def))
+        .filter(|d| b.ir().def(*d).params.is_empty() && crate::reach::pure(b, *d))
         .collect()
-}
-
-fn role_names(cfg: &dive_config::ModelConfig) -> impl Iterator<Item = &dive_config::Name> {
-    cfg.init
-        .iter()
-        .chain(cfg.next.iter())
-        .chain(cfg.specification.iter())
-        .chain(cfg.invariants.iter())
-        .chain(cfg.properties.iter())
-        .chain(cfg.constraints.iter())
-        .chain(cfg.action_constraints.iter())
-}
-
-fn evaluator_names(cfg: &dive_config::ModelConfig) -> impl Iterator<Item = &dive_config::Name> {
-    cfg.view
-        .iter()
-        .chain(cfg.alias.iter())
-        .chain(cfg.periodic.iter())
-        .chain(cfg.rl_reward.iter())
-        .chain(cfg.postconditions.iter())
-        .chain(cfg.possible.iter())
 }
 
 fn reachable_candidates(b: &Binder<'_>, mode: Mode) -> Deferral {
@@ -130,10 +80,28 @@ fn reachable_candidates(b: &Binder<'_>, mode: Mode) -> Deferral {
     let mut named: HashSet<DefId> = HashSet::new();
     let mut roles = Vec::new();
     let mut evaluator_roots = Vec::new();
-    for n in role_names(cfg) {
+    let role_names = cfg
+        .init
+        .iter()
+        .chain(cfg.next.iter())
+        .chain(cfg.specification.iter())
+        .chain(cfg.invariants.iter())
+        .chain(cfg.properties.iter())
+        .chain(cfg.constraints.iter())
+        .chain(cfg.action_constraints.iter());
+    for n in role_names {
         resolve(b, &n.text, &mut roles, &mut named);
     }
-    for n in evaluator_names(cfg).chain(cfg.symmetry.iter()) {
+    let evaluator_names = cfg
+        .view
+        .iter()
+        .chain(cfg.symmetry.iter())
+        .chain(cfg.alias.iter())
+        .chain(cfg.periodic.iter())
+        .chain(cfg.rl_reward.iter())
+        .chain(cfg.postconditions.iter())
+        .chain(cfg.possible.iter());
+    for n in evaluator_names {
         resolve(b, &n.text, &mut evaluator_roots, &mut named);
     }
     for e in &cfg.constants {
@@ -388,12 +356,12 @@ impl Walk {
         Self::default().visit(b, roots, position, constant)
     }
 
-    fn effective(b: &Binder<'_>, roots: &[DefId], constant: bool) -> Self {
+    fn effective(b: &Binder<'_>, roots: &[DefId]) -> Self {
         Self {
             effective: true,
             ..Self::default()
         }
-        .visit(b, roots, false, constant)
+        .visit(b, roots, false, true)
     }
 
     #[allow(
@@ -483,7 +451,7 @@ impl Walk {
     fn def(&mut self, b: &Binder<'_>, d: DefId, position: bool, work: &mut Vec<(ExprId, bool)>) {
         let target = if self.effective {
             let r = b.ev().redirected(d);
-            if r == d && b.ev().is_value_override(d) {
+            if b.ir().def(r).std.is_some() || r == d && b.ev().is_value_override(d) {
                 return;
             }
             r

@@ -111,7 +111,7 @@ pub(crate) struct Binder<'a> {
     pub(crate) startup_refusals: Vec<StartupRefusal>,
     /// Pure definitions the selected startup policy can leave unevaluated.
     pub(crate) defer: Option<crate::defer::Deferral>,
-    /// Pure startup work reached only by the configured symmetry declaration.
+    /// Pure symmetry dependencies whose startup caching can be skipped.
     pub(crate) symmetry_startup: HashSet<DefId>,
     /// The left definitions a configured role uses, which the core
     /// evaluates.
@@ -876,8 +876,9 @@ impl<'a> Binder<'a> {
 
     /// Precomputes `def` at start-up, returning the external-input refusal
     /// this evaluation recorded separately. A successful evaluation's refusal
-    /// is restored at once; a failed one's goes to
-    /// [`Binder::note_startup_failure`].
+    /// is restored at once. An exceeded symmetry work limit leaves the pure
+    /// value unevaluated. Its ordinary callers may still compute it, and the
+    /// configured declaration is checked under its own limit.
     fn startup_precompute(
         &self,
         def: DefId,
@@ -885,10 +886,21 @@ impl<'a> Binder<'a> {
     ) -> (Result<Option<Value>, dive_eval::EvalError>, Option<String>) {
         let ev = self.ev();
         let prior = ev.take_external_input_refusal();
-        let result = if self.symmetry_startup.contains(&def) {
+        let bounded = self.symmetry_startup.contains(&def);
+        let result = if bounded {
             ev.with_permutation_work_limit(symmetry_work, || ev.precompute(def))
         } else {
             ev.precompute(def)
+        };
+        let result = match result {
+            Err(error)
+                if bounded
+                    && error.class() == ErrorClass::ResourceLimit
+                    && error.message() == Evaluator::PERMUTATION_WORK_LIMIT =>
+            {
+                Ok(None)
+            }
+            result => result,
         };
         let mine = ev.take_external_input_refusal();
         ev.restore_external_input_refusal(prior);
@@ -1086,17 +1098,18 @@ Sym == Shared \cup OnlyForSymmetry
         binder.process_spec().unwrap();
         binder.build_evaluator().unwrap();
         let id = |name| binder.ir().root_def(name).unwrap();
-        let (sym, ordinary, stale, shared, exclusive) = (
+        let (sym, ordinary, stale, shared, other, exclusive) = (
             id("Sym"),
             id("Ordinary"),
             id("Stale"),
             id("Shared"),
+            id("Other"),
             id("OnlyForSymmetry"),
         );
         binder.symmetry_startup = crate::defer::symmetry_startup_defs(&binder, sym);
         assert!(binder.symmetry_startup.contains(&sym));
         assert!(binder.symmetry_startup.contains(&exclusive));
-        assert!(!binder.symmetry_startup.contains(&shared));
+        assert!(binder.symmetry_startup.contains(&shared));
         assert!(!binder.symmetry_startup.contains(&stale));
         assert_eq!(
             binder.startup_precompute(ordinary, 1).0.unwrap(),
@@ -1114,8 +1127,14 @@ Sym == Shared \cup OnlyForSymmetry
                 .unwrap(),
             6
         );
-        let error = binder.startup_precompute(exclusive, 1).0.unwrap_err();
-        assert_eq!(error.class(), ErrorClass::ResourceLimit);
-        assert_eq!(error.message(), Evaluator::PERMUTATION_WORK_LIMIT);
+        for def in [sym, shared, exclusive] {
+            assert_eq!(binder.startup_precompute(def, 1).0.unwrap(), None);
+            assert!(binder.ev().precomputed(def).is_none());
+        }
+        // A live ordinary use still performs the work after the soft defer.
+        assert_eq!(
+            binder.startup_precompute(other, 1).0.unwrap(),
+            Some(Value::Bool(true))
+        );
     }
 }

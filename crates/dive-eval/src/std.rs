@@ -84,6 +84,17 @@ impl crate::Evaluator {
 }
 
 impl Core {
+    pub(crate) fn permutation_work_limit(&self) -> Option<usize> {
+        PERMUTATION_LIMITS.with(|limits| {
+            limits
+                .borrow()
+                .iter()
+                .filter(|limit| std::ptr::eq(self, limit.core.as_ptr()))
+                .map(|limit| limit.work)
+                .min()
+        })
+    }
+
     /// Evaluates an application of a Java-overridden operator.
     pub(crate) fn eval_std(
         self: &Arc<Self>,
@@ -922,17 +933,9 @@ impl Core {
                 ));
             }
         };
-        let limit = PERMUTATION_LIMITS.with(|limits| {
-            limits
-                .borrow()
-                .iter()
-                .filter(|limit| std::ptr::eq(self, limit.core.as_ptr()))
-                .map(|limit| limit.work)
-                .min()
-        });
         // Every permutation has `len` entries. Size the domain before
         // enumerating it so a large interval does not allocate either.
-        if let Some(limit) = limit {
+        if let Some(limit) = self.permutation_work_limit() {
             let len = usize::try_from(set.size(self.ctx)?).ok();
             let work = len.and_then(|len| {
                 (1..=len).try_fold(len, |work, factor| {
