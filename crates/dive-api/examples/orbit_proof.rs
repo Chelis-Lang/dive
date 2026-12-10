@@ -2,7 +2,8 @@
 //!
 //! Pass `--layout NAME`, optionally `--memory-mib N`, and two to six
 //! carrier atoms. This companion to `symbolic_input --orbit-proof` serves
-//! the source-bound orbit certificate driver.
+//! the source-bound orbit certificate driver. `--identity` prints the
+//! executable's SHA-256 digest as the sole member of a JSON array.
 
 use std::io::{self, Read as _};
 use std::process::ExitCode;
@@ -12,9 +13,10 @@ use dive_symbolic::limits::on_engine_stack;
 use dive_symbolic::probe::Silent;
 use dive_symbolic::{Limits, Row, SymbolicInput, orbit};
 
-const USAGE: &str = "Usage: orbit_proof --layout NAME [--memory-mib N] ATOM ATOM ...";
+const USAGE: &str = "Usage: orbit_proof --identity | --layout NAME [--memory-mib N] ATOM ATOM ...";
 
 struct Args {
+    identity: bool,
     layout: Option<String>,
     memory_mib: usize,
     atoms: Vec<String>,
@@ -23,6 +25,7 @@ struct Args {
 impl Args {
     fn parse() -> Result<Option<Self>, String> {
         let mut args = Self {
+            identity: false,
             layout: None,
             memory_mib: 2048,
             atoms: Vec::new(),
@@ -37,6 +40,7 @@ impl Args {
                 .map_or((word.as_str(), None), |(name, value)| (name, Some(value)));
             match option {
                 "--help" | "-h" if value.is_none() => return Ok(None),
+                "--identity" if value.is_none() => args.identity = true,
                 "--" if value.is_none() => {
                     for atom in words {
                         args.atoms
@@ -61,6 +65,12 @@ impl Args {
         }
         Ok(Some(args))
     }
+}
+
+fn identity() -> io::Result<String> {
+    let executable = std::env::current_exe()?;
+    let bytes = std::fs::read(executable)?;
+    Ok(format!("[\"{}\"]", dive_symbolic::probe::digest(&bytes)))
 }
 
 fn check(args: &Args) -> Result<Row, String> {
@@ -106,10 +116,14 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let output = on_engine_stack(move || check(&args))
-        .map_err(|error| error.to_string())
-        .and_then(|result| result)
-        .and_then(|row| row.dumps().map_err(|error| error.to_string()));
+    let output = if args.identity {
+        identity().map_err(|error| error.to_string())
+    } else {
+        on_engine_stack(move || check(&args))
+            .map_err(|error| error.to_string())
+            .and_then(|result| result)
+            .and_then(|row| row.dumps().map_err(|error| error.to_string()))
+    };
     match output {
         Ok(row) => {
             println!("{row}");

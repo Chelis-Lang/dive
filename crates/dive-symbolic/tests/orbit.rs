@@ -116,6 +116,30 @@ fn refuses_a_read_of_an_inactive_declaration() -> Test<()> {
 }
 
 #[test]
+fn refuses_whole_function_equality() -> Test<()> {
+    let input = BODY.replace("x = x", r"[a \in Actors |-> x] = [a \in Actors |-> x]");
+    assert_eq!(
+        prove(&input)?,
+        Err(Error::refusal("unproved whole-function comparison shape"))
+    );
+    Ok(())
+}
+
+#[test]
+fn formats_the_refusal_of_a_standard_operator_like_the_oracle() -> Test<()> {
+    let input = BODY
+        .replace("CONSTANT Actors", "EXTENDS Sequences\nCONSTANT Actors")
+        .replace("x = x", "Len(<<x>>) = 1");
+    assert_eq!(
+        prove(&input)?,
+        Err(Error::refusal(
+            "unproved definedness for {'Std': 'SequencesLen'}"
+        ))
+    );
+    Ok(())
+}
+
+#[test]
 fn refuses_asymmetric_initial_occurrences_with_the_same_initial_set() -> Test<()> {
     let input = BODY.replace("x = Fixed", r"(x \in Actors) \/ (x = First)");
     assert_eq!(
