@@ -925,7 +925,14 @@ On the mimalloc 3.7.0 build, the four-node Core capture reached the same two-mil
 
 Ordinary Core now looks up a function entry from one borrowed table view and uses stack scratch when copying a small table for `EXCEPT`. On the original four-node model, the first two million states and 10,444,327 generated occurrences took **61.91 to 58.87 s** at one worker and **59.91 to 58.74 s** at eight (medians of two per version). All eight runs stopped at depth seven with 1,150,143 states queued. The full small ring also agreed on 1,520,618 distinct states and depth 59. Inlining single integer increments on top of these changes added little at eight workers. The measurement separates the default traversal from the TLC-profile preflight. [All source and binary identities, timings and controls](../../conformance/reports/perf/2026-11-21-ewd998-function-entries.json).
 
-With Python 3.12 and `dd==0.6.0`, run `python3 scripts/perf/scale/ewd998.py EWD998_DIRECTORY --modules COMMUNITY_MODULES_DIRECTORY --nodes 4`. This is a source-specific benchmark. Extending it to different actions requires a new translation or general source lowering. [Pins, commands, controls, and all measurements](../../conformance/reports/perf/2026-11-21-ewd998-fair-ring.json).
+Run the pinned four-node ring with the native example below. Extending the
+benchmark to different actions requires a new translation or general source
+lowering. [Pins, commands, controls, and all measurements](../../conformance/reports/perf/2026-11-21-ewd998-fair-ring.json).
+
+```sh
+cargo run --release --locked -p dive-symbolic --example ewd998_ring -- \
+  EWD998_DIRECTORY --modules COMMUNITY_MODULES_DIRECTORY --nodes 4
+```
 
 ### Verify Sailfish from its immutable graph
 
@@ -2237,6 +2244,25 @@ control. The four-writer safety proof remains open.
 · [Reproducer](../../scripts/perf/scale/slatedb_history.py).
 
 ## Reproduce the comparisons
+
+Build the native checker and ring example. The KVS cell runner expects
+`INPUT/dive` and the pinned model under `INPUT/KVS`.
+
+```sh
+cargo build --release --locked -p dive-cli --bin dive
+cargo build --release --locked -p dive-symbolic --example ewd998_ring
+scripts/perf/scale/kvs-large-cell.sh symbolic 1 "$INPUT" "$OUT/kvs-symbolic"
+python3 scripts/perf/scale/test_ewd998_probe.py
+python3 scripts/perf/scale/ewd998_graph.py ewd2.dot
+```
+
+Generate `ewd2.dot` with the pinned TLC and the two-node configuration using
+`-dump dot,actionlabels ewd2.dot`. The CUDD replay is a standalone baseline for
+existing fixtures. Run it with a Python environment that has `dd==0.6.0`.
+
+```sh
+python3 scripts/perf/scale/replay_reference.py fixture.json
+```
 
 Build the checker's exporter and validator and install the Python dependencies
 using the [source-checkout instructions](symbolic-preview.md#run-a-check).
