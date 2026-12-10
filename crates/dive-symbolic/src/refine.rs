@@ -56,9 +56,6 @@ use crate::session::{Flow, Mode, Options, Session, Step};
 use crate::value::{Members, Value};
 use crate::witness::Trace;
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "set-domain refinement";
-
 /// The refusal of `refined_search` for an option set-domain refinement
 /// does not combine with.
 pub const REFINE_ONLY: &str = "set-domain refinement supports reachability and validated traces";
@@ -230,7 +227,7 @@ fn restartable(error: &Error) -> bool {
 /// # Errors
 ///
 /// [`REFINE_ONLY`] with a predicate or induction option; [`NO_PROGRESS`] and
-/// [`TOO_WIDE`]; a cancellation; [`Error::NotPorted`]; or a bug. A refusal
+/// [`TOO_WIDE`]; a cancellation; or a bug. A refusal
 /// or a stop of the revision's model is the step's row, with
 /// [`Flow::Stop`].
 pub fn step(
@@ -282,7 +279,7 @@ pub fn step(
                 learned.clear();
                 discarded = true;
             }
-            error @ (Error::NotPorted(_) | Error::Stopped(StopReason::Cancelled)) => {
+            error @ Error::Stopped(StopReason::Cancelled) => {
                 return Err(error);
             }
             error => {
@@ -727,6 +724,5 @@ mod tests {
         })));
         assert!(!restartable(&Error::Stopped(StopReason::Cancelled)));
         assert!(!restartable(&Error::Bug("missing predecessor".into())));
-        assert!(!restartable(&Error::not_ported("records")));
     }
 }

@@ -21,9 +21,6 @@ use crate::pyjson::Json;
 use crate::report::{Count, Ending, Row};
 use crate::witness::{StateValues, Trace};
 
-/// The area this module covers.
-pub const AREA: &str = "occupancy";
-
 /// The owners an exact search admits. Proofs on supports have no such
 /// bound.
 pub const OWNER_LIMIT: usize = 8192;

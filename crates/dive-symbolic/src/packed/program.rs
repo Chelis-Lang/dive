@@ -20,10 +20,6 @@
 //! Ported from `scripts/symbolic/packed_codegen.py` and the constants of
 //! `packed_worker.rs.in`.
 
-/// The area [`Error::NotPorted`](crate::Error::NotPorted) names for this
-/// module.
-pub const AREA: &str = "packed search";
-
 /// An edge of a [`Dag`]: a constant, or a node, possibly complemented.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Edge {

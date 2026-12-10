@@ -24,9 +24,6 @@ use crate::model::{Cx, Effect};
 use crate::report::Ending;
 use crate::search;
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "property proof";
-
 /// One transition obligation: a guarded effect of the model, the key of
 /// [`Model::effects`](crate::model::Model::effects).
 pub type Obligation = (Bdd, Effect);

@@ -29,9 +29,6 @@ use crate::bdd::{Bdd, Bit};
 use crate::error::{Error, require};
 use crate::ordered::OrderedMap;
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "whole-values model";
-
 /// The variables a branch assigns, in assignment order: the values of a
 /// primed equality, or `None` for an `UNCHANGED` variable.
 pub type Assigned = OrderedMap<usize, Option<Rc<Choices>>>;

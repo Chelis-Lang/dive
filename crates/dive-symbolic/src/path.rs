@@ -49,9 +49,6 @@ use crate::seal;
 use crate::search;
 use crate::witness::Trace;
 
-/// The area [`Error::NotPorted`] once named for this module.
-pub const AREA: &str = "symbolic path";
-
 /// The `strategy` of a symbolic-path row.
 pub const STRATEGY: &str = "symbolic-path";
 

@@ -20,12 +20,6 @@
 //! The default probe, [`Silent`], ignores all of it, and an emitter asks
 //! [`Probe::enabled`] before it spends diagram walks on an event.
 //!
-//! Until the slice that owns a stage writes its emitter, the emitter is
-//! [`unported`]: nothing without a probe, and with one the run stops there
-//! with [`Error::NotPorted`], which the driver reports as the `unported`
-//! event at the stage in progress. So the stream of a partly ported engine
-//! agrees with the oracle's up to the first stage it cannot emit.
-//!
 //! [`Stream`] is the probe that writes the protocol's JSON lines. It adds
 //! the envelope (`seq`, `index`, `entry`, `kind`, `revision`, `attempt`,
 //! `trial`) to every event, and the driver of a run reports through it the
@@ -194,26 +188,6 @@ pub struct Silent;
 
 impl Probe for Silent {}
 
-/// The body of a stage emitter whose slice has not landed: nothing without
-/// a probe; with one, the stream stops at this stage.
-///
-/// ```
-/// use dive_symbolic::probe::{self, Silent};
-///
-/// assert!(probe::unported(&Silent, "probe event constants").is_ok());
-/// ```
-///
-/// # Errors
-///
-/// [`Error::NotPorted`] naming `area` when the probe wants events.
-pub fn unported(probe: &dyn Probe, area: &'static str) -> Result<(), Error> {
-    if probe.enabled() {
-        Err(Error::not_ported(area))
-    } else {
-        Ok(())
-    }
-}
-
 /// The lowercase hex SHA-256 of `bytes`: the `sha256` of an `input` event.
 ///
 /// ```
@@ -244,7 +218,7 @@ pub fn digest(bytes: &[u8]) -> String {
 ///
 /// let mut stream = Stream::new(Vec::new(), "flag", "source");
 /// stream.revision(0, b"{}", &Json::Null);
-/// stream.failure(&Error::not_ported("values"));
+/// stream.failure(&Error::refusal("values"));
 /// let text = String::from_utf8(stream.end(2)?)?;
 /// let lines: Vec<&str> = text.lines().collect();
 /// assert!(lines[0].starts_with(
@@ -252,7 +226,7 @@ pub fn digest(bytes: &[u8]) -> String {
 /// ));
 /// assert_eq!(
 ///     lines[1],
-///     r#"{"seq": 1, "stage": "unported", "entry": "flag", "kind": "source", "revision": 0, "attempt": 0, "trial": 0, "at": "constants", "feature": "values"}"#
+///     r#"{"seq": 1, "stage": "refusal", "entry": "flag", "kind": "source", "revision": 0, "attempt": 0, "trial": 0, "at": "constants", "verdict": "unsupported", "reason": "values", "class": "named"}"#
 /// );
 /// assert!(lines[2].ends_with(r#""exit": 2}"#));
 /// assert_eq!(lines.len(), 3);
@@ -493,18 +467,9 @@ impl<W: Write> Stream<W> {
         }
     }
 
-    /// The driver gave up with `error`: the `unported` event when a part of
-    /// the engine is missing, else `refusal` with `verdict`. Both are located
-    /// at the stage that was in progress.
+    /// Reports a refusal at the stage in progress.
     pub fn refuse(&mut self, verdict: &str, error: &Error) {
-        if let Error::NotPorted(area) = error {
-            let at = self.pending.take().map_or(self.stage, |(at, _)| at);
-            let mut fields = Row::new();
-            fields.insert("at", at).insert("feature", *area);
-            self.write("unported", &fields);
-        } else {
-            self.refusal(verdict, Json::from(error.to_string()), None);
-        }
+        self.refusal(verdict, Json::from(error.to_string()), None);
     }
 
     /// [`Stream::refuse`] with the verdict of the error's status, as the
@@ -595,7 +560,7 @@ impl<W: Write> Probe for Stream<W> {
 mod tests {
     use std::rc::Rc;
 
-    use super::{CONTROL, INDEXED, ORDER, Probe, Stream, encode, unported};
+    use super::{CONTROL, INDEXED, ORDER, Probe, Stream, encode};
     use crate::bdd::{Bit, Manager};
     use crate::error::{Coord, Error};
     use crate::limits::Limits;
@@ -604,20 +569,8 @@ mod tests {
     use crate::report::Row;
     use crate::value::{Atom, Enumeration, Members, Value};
 
-    struct Wanted;
-
-    impl Probe for Wanted {
-        fn enabled(&self) -> bool {
-            true
-        }
-    }
-
     #[test]
-    fn a_missing_emitter_stops_a_probed_run_only() {
-        assert!(matches!(
-            unported(&Wanted, "probe event constants"),
-            Err(Error::NotPorted("probe event constants"))
-        ));
+    fn stage_order_covers_the_stream() {
         assert_eq!(ORDER.first(), Some(&"input"));
         assert_eq!(ORDER.last(), Some(&"end"));
         assert!(CONTROL.iter().all(|stage| !ORDER.contains(stage)));

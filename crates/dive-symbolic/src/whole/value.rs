@@ -28,9 +28,6 @@ use crate::error::{Error, require};
 use crate::ordered::OrderedMap;
 use crate::pyjson::Json;
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "whole-values model";
-
 /// The largest set whose subsets the model enumerates.
 pub const MAX_POWERSET: usize = 16;
 

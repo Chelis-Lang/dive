@@ -582,11 +582,7 @@ fn same_encoding_needs_the_same_group() -> Outcome<()> {
         };
         assert!(!dialect::same_encoding_and_admission(cx, &other).map_err(text)?);
         // The same group defers to the base body (multi-revision recheck).
-        let same = dialect::same_encoding_and_admission(cx, reference);
-        assert!(
-            matches!(same, Ok(true) | Err(Error::NotPorted(_))),
-            "{same:?}"
-        );
+        assert!(dialect::same_encoding_and_admission(cx, reference).map_err(text)?);
         Ok(())
     })
 }

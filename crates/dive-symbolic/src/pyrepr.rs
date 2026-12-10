@@ -37,9 +37,6 @@ use crate::pyjson::Json;
 
 mod printable;
 
-/// The area this module covers.
-pub const AREA: &str = "Python repr order";
-
 /// One finite scalar: an alternative of an atom, a member of a set or an
 /// index of a function.
 ///

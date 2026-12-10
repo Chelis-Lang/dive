@@ -26,9 +26,6 @@ use crate::bdd::{Bdd, Bit, Manager};
 use crate::error::Error;
 use crate::model::{Counts, Cx};
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "exact counts";
-
 /// The number of current-state assignments in `root`: the Python engine's
 /// `self.state_count(root)` over the model's `variables`.
 ///

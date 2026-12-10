@@ -27,9 +27,6 @@ use crate::pyjson::Json;
 use crate::value::IntegerUpdate;
 use crate::witness::Trace;
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "property proof";
-
 /// The counter assignments of one witness, in state-variable order.
 pub type Updates = OrderedMap<VarId, IntegerUpdate>;
 

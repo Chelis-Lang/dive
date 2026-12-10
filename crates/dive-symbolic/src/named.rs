@@ -58,9 +58,6 @@ use crate::seal::{CacheFile, Finished, ObligationCache};
 use crate::value::{Atom, Value};
 use crate::witness::{StateValues, Trace};
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "named induction";
-
 /// Refusal: the layout leaves a state variable out, so the property model
 /// would project it as a counter.
 pub const INCOMPLETE_LAYOUT: &str = "the layout must cover every original variable";

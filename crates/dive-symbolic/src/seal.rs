@@ -38,9 +38,6 @@ use crate::formats;
 use crate::ordered::OrderedMap;
 use crate::pyjson::{self, Json};
 
-/// The area this module covers.
-pub const AREA: &str = "receipts and seals";
-
 /// The length of a proof key, in bytes.
 pub const KEY_BYTES: usize = 32;
 /// The most rows (action digests or obligation tokens) a receipt or a cache

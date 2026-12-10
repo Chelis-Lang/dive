@@ -86,8 +86,9 @@ Regenerate this document with `python3 scripts/symbolic/differential/declared.py
 - `compile-seconds`. `compile_seconds` is 0, since nothing is compiled; it is a timing field and rowdiff drops it (volatile.toml).
 - `sixty-four-bit`. compiled.py refuses a Python whose sys.maxsize is below 2^32 ("compiled checking requires 64-bit Linux"); the Rust search uses u64 rows on every target.
 - `witness-rebind`. the witness is decoded with the model the search bound, where compiled.py binds the document again in a fresh manager. The bind is deterministic, so the decoded states are the same.
-- `core-witness-deadline`. Core's search for a deadlock or competing- invariant word and the trace replay do not poll the deadline or the cancel flag; a stop that comes during them is reported as `stopped` once they return, as check.py's supervisor reports it.
+- `core-witness-deadline`. Core's search and witness reconstruction poll the symbolic supervisor's cancel flag. Independent trace validation can finish after the supervisor has reported a stop.
 - `publish-error-text`. a trace file that cannot be published is an `error` row reading "OSError: " and Rust's io::Error text; Python names the OSError subclass and its temporary file.
+- `cancelled-publication`. Rust commits a staged trace only after accepting the completed result. A stop preserves the destination even if the worker finished preparing the trace (#1557).
 
 ## [T1](../../scripts/symbolic/differential/normalize/T1.toml)
 

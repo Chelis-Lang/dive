@@ -207,8 +207,7 @@ impl Row {
     ///
     /// # Errors
     ///
-    /// [`Error::NotPorted`] for a row that holds a float, until slice F1
-    /// lands.
+    /// A value in the row cannot be serialized as JSON.
     pub fn dumps(&self) -> Result<String, Error> {
         pyjson::dumps(&self.to_json())
     }
@@ -227,10 +226,10 @@ impl Row {
     /// use dive_symbolic::report::Row;
     /// use dive_symbolic::Error;
     ///
-    /// let row = Row::terminal(&Error::not_ported("records"));
+    /// let row = Row::terminal(&Error::refusal("outside finite layout"));
     /// assert_eq!(
     ///     row.dumps()?,
-    ///     r#"{"verdict": "unsupported", "reason": "not ported to the Rust engine: records"}"#
+    ///     r#"{"verdict": "unsupported", "reason": "outside finite layout"}"#
     /// );
     /// # Ok::<(), dive_symbolic::Error>(())
     /// ```

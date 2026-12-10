@@ -12,9 +12,6 @@ use crate::model::Cx;
 use crate::report::Ending;
 use crate::search;
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "induction check";
-
 /// The failed obligation of a predicate that does not contain `Init`.
 pub const INIT_INCLUSION: &str = "Init inclusion";
 

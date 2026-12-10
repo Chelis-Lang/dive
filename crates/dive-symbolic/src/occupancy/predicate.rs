@@ -23,9 +23,6 @@ use crate::error::{Error, StopReason};
 use crate::formats;
 use crate::pyjson::{self, Json, Style};
 
-/// The area this module covers.
-pub const AREA: &str = "occupancy";
-
 /// The largest support file, in bytes.
 pub const MAX_BYTES: usize = 1 << 20;
 

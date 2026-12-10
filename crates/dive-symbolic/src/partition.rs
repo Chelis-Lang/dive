@@ -24,9 +24,6 @@ use crate::error::Error;
 use crate::model::{Bits, Cx, Effect, Parts};
 use crate::ordered::OrderedMap;
 
-/// The area [`Error::NotPorted`] names for this module.
-pub const AREA: &str = "relation partitions";
-
 /// The name of `bit` as the Python engine spells it.
 fn bit_name(bit: Bit) -> String {
     format!("b{}", bit.0)
