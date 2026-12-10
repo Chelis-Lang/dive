@@ -370,11 +370,14 @@ fn names_above_latin_1_follow_python_3_11() {
     // A printable character above U+00FF sorts by its code point, after
     // every Latin-1 character; an escaped one sorts by its backslash.
     let model = |name: &str| Key::Model(name.to_owned());
-    let keys = pyrepr::sorted([model("\u{101}"), model("\u{200b}"), model("\u{ff}"), model("a")]);
-    assert_eq!(
-        keys,
-        Ok(vec![model("\u{200b}"), model("a"), model("\u{ff}"), model("\u{101}")])
+    let (above, escaped, latin, plain) = (
+        model("\u{101}"),
+        model("\u{200b}"),
+        model("\u{ff}"),
+        model("a"),
     );
+    let keys = pyrepr::sorted([above.clone(), escaped.clone(), latin.clone(), plain.clone()]);
+    assert_eq!(keys, Ok(vec![escaped, plain, latin, above]));
     let mut interner = Interner::new();
     let id = interner.intern(&model("\u{e0001}")).expect("a repr");
     assert_eq!(interner.repr(id), Some(r"'\U000e0001'"));
