@@ -2011,7 +2011,9 @@ impl Expander<'_> {
         name: ActionName,
     ) -> std::result::Result<(), Split1> {
         self.remaining = self.remaining.checked_sub(1).ok_or_else(|| {
-            Split1::Fatal(EvalError::resource_limit("next-state action expansion limit"))
+            Split1::Fatal(EvalError::resource_limit(
+                "next-state action expansion limit",
+            ))
         })?;
         let params = match name {
             ActionName::Def(d) => self

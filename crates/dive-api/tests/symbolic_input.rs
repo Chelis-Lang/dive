@@ -346,7 +346,9 @@ Next == \/ x' = 1
         return Err("the exporter accepted an oversized action expansion".into());
     };
     assert!(
-        reason.message().contains("next-state action expansion limit"),
+        reason
+            .message()
+            .contains("next-state action expansion limit"),
         "{reason}"
     );
     Ok(())
