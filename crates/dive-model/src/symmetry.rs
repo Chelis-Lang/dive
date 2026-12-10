@@ -68,11 +68,10 @@ impl Model {
     /// parameterized declarations. Domain/range
     /// validation, warning construction and kernel exceptions are later stages.
     pub fn symmetry_declaration(&self) -> Result<Option<Declaration>, BindError> {
-        self.evaluator
-            .with_permutation_work_limit(Limits::default().work, None, || self.read_symmetry())
+        self.read_symmetry(Limits::default().work)
     }
 
-    fn read_symmetry(&self) -> Result<Option<Declaration>, BindError> {
+    fn read_symmetry(&self, work: usize) -> Result<Option<Declaration>, BindError> {
         let Some(name) = self.symmetry.as_ref() else {
             return Ok(None);
         };
@@ -107,34 +106,34 @@ impl Model {
                 .scope(definition)
                 .map_err(|e| BindError::unsupported(e.to_string()))?,
         );
-        let value =
-            self.eval(&predicate, &St::constant())
-                .map_err(|error| match error.class() {
-                    ErrorClass::ResourceLimit
-                        if error.message() == Evaluator::PERMUTATION_WORK_LIMIT =>
-                    {
-                        BindError::unsupported(Evaluator::PERMUTATION_WORK_LIMIT)
-                    }
-                    ErrorClass::Unsupported | ErrorClass::ResourceLimit => {
-                        BindError::unsupported(format!("SYMMETRY {name}: {}", error.message()))
-                    }
-                    ErrorClass::Bug | ErrorClass::Interrupted => {
-                        BindError::bug(format!("SYMMETRY {name}: {}", error.message()))
-                    }
-                    ErrorClass::Eval
-                        if error.ec() == dive_eval::Ec::DivisionByZero
-                            && error.is_eval_exception() =>
-                    {
-                        // Tool.getSymmetryPerms evaluates before assumptions;
-                        // TLC's outer catch reports this EvalException as GENERAL.
-                        symmetry_exception("tlc2.tool.EvalException", &error.tool_text())
-                    }
-                    ErrorClass::Eval => BindError::unsupported(format!(
-                        "SYMMETRY {name} declaration evaluation error ({}): {}",
-                        error.ec().code(),
-                        error.message()
-                    )),
-                })?;
+        let value = self
+            .evaluator
+            .with_permutation_work_limit(work, || self.eval(&predicate, &St::constant()))
+            .map_err(|error| match error.class() {
+                ErrorClass::ResourceLimit
+                    if error.message() == Evaluator::PERMUTATION_WORK_LIMIT =>
+                {
+                    BindError::unsupported(Evaluator::PERMUTATION_WORK_LIMIT)
+                }
+                ErrorClass::Unsupported | ErrorClass::ResourceLimit => {
+                    BindError::unsupported(format!("SYMMETRY {name}: {}", error.message()))
+                }
+                ErrorClass::Bug | ErrorClass::Interrupted => {
+                    BindError::bug(format!("SYMMETRY {name}: {}", error.message()))
+                }
+                ErrorClass::Eval
+                    if error.ec() == dive_eval::Ec::DivisionByZero && error.is_eval_exception() =>
+                {
+                    // Tool.getSymmetryPerms evaluates before assumptions;
+                    // TLC's outer catch reports this EvalException as GENERAL.
+                    symmetry_exception("tlc2.tool.EvalException", &error.tool_text())
+                }
+                ErrorClass::Eval => BindError::unsupported(format!(
+                    "SYMMETRY {name} declaration evaluation error ({}): {}",
+                    error.ec().code(),
+                    error.message()
+                )),
+            })?;
         let Value::Set(set) = value else {
             return Err(symmetry_runtime_error(
                 "The symmetry operator must specify a set of functions.",

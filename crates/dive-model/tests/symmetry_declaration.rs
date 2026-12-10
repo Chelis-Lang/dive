@@ -141,6 +141,21 @@ fn oversized_permutation_declarations_stop_before_startup_allocates_their_maps()
 }
 
 #[test]
+fn oversized_permutation_interval_is_refused_before_enumerating_its_domain() {
+    let source = "---- MODULE M ----\nEXTENDS TLC, Naturals\nCONSTANT N\nVARIABLE x\n\
+                  Init == x = TRUE\nNext == UNCHANGED x\nSym == Permutations(1..N)\n====\n";
+    let config = "CONSTANT N = 50000000\nINIT Init\nNEXT Next\nSYMMETRY Sym\n";
+    let model = model("M", source, config);
+    let error = model.symmetry_declaration().unwrap_err();
+    assert_eq!(
+        error.kind,
+        ErrorKind::Unsupported {
+            feature: "SYMMETRY generator work limit".to_owned(),
+        }
+    );
+}
+
+#[test]
 fn permutation_declaration_uses_the_preparation_work_limit() {
     let source = "---- MODULE M ----\nEXTENDS TLC\nCONSTANT S\nVARIABLE x\n\
                   Init == x = TRUE\nNext == UNCHANGED x\nSym == Permutations(S)\n====\n";

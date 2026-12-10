@@ -177,19 +177,7 @@ impl Model {
         mode: Mode,
         limits: Limits,
     ) -> Result<Option<Prepared>, BindError> {
-        self.evaluator
-            .with_permutation_work_limit(limits.work, None, || {
-                self.prepare_symmetry_scoped(cfg, mode, limits)
-            })
-    }
-
-    fn prepare_symmetry_scoped(
-        &self,
-        cfg: &ModelConfig,
-        mode: Mode,
-        limits: Limits,
-    ) -> Result<Option<Prepared>, BindError> {
-        let Some(declaration) = self.read_symmetry()? else {
+        let Some(declaration) = self.read_symmetry(limits.work)? else {
             return Ok(None);
         };
         let args = argument_nodes(self.ir.expr(declaration.predicate.expr))?;

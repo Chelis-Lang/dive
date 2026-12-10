@@ -64,13 +64,64 @@ pub(crate) fn candidates(b: &Binder<'_>, mode: Mode) -> Option<Deferral> {
     Some(reachable_candidates(b, mode))
 }
 
+/// Startup roots whose pure evaluation belongs to the configured declaration.
+/// Calling a helper from another root does not inherit the symmetry limit.
 pub(crate) fn symmetry_startup_defs(b: &Binder<'_>, definition: DefId) -> HashSet<DefId> {
-    Walk {
-        include_local_definitions: true,
-        ..Walk::default()
+    let symmetry = Walk::effective(b, &[definition], true).value;
+    let mut startup = startup_defs(b);
+    for i in 0..b.ir().consts().len() {
+        if let Some(Look::Def(def)) =
+            b.t.const_look(dive_ir::ConstId(u32::try_from(i).unwrap_or(u32::MAX)))
+            && b.ir().def(def).params.is_empty()
+        {
+            startup.insert(def);
+        }
     }
-    .visit(b, &[definition], false, true)
-    .value
+    let mut ordinary: Vec<DefId> = role_names(b.cfg)
+        .chain(evaluator_names(b.cfg))
+        .filter_map(|name| match b.defn(&name.text) {
+            Some(Look::Def(def)) => Some(def),
+            _ => None,
+        })
+        .collect();
+    ordinary.extend(
+        b.ir()
+            .modules()
+            .iter()
+            .flat_map(|m| m.assumptions.iter().copied()),
+    );
+    ordinary.extend(
+        startup
+            .iter()
+            .copied()
+            .filter(|d| !symmetry.contains(d) || !crate::reach::pure(b, *d)),
+    );
+    let ordinary = Walk::effective(b, &ordinary, false).value;
+    startup
+        .into_iter()
+        .filter(|def| symmetry.contains(def) && !ordinary.contains(def))
+        .collect()
+}
+
+fn role_names(cfg: &dive_config::ModelConfig) -> impl Iterator<Item = &dive_config::Name> {
+    cfg.init
+        .iter()
+        .chain(cfg.next.iter())
+        .chain(cfg.specification.iter())
+        .chain(cfg.invariants.iter())
+        .chain(cfg.properties.iter())
+        .chain(cfg.constraints.iter())
+        .chain(cfg.action_constraints.iter())
+}
+
+fn evaluator_names(cfg: &dive_config::ModelConfig) -> impl Iterator<Item = &dive_config::Name> {
+    cfg.view
+        .iter()
+        .chain(cfg.alias.iter())
+        .chain(cfg.periodic.iter())
+        .chain(cfg.rl_reward.iter())
+        .chain(cfg.postconditions.iter())
+        .chain(cfg.possible.iter())
 }
 
 fn reachable_candidates(b: &Binder<'_>, mode: Mode) -> Deferral {
@@ -79,28 +130,10 @@ fn reachable_candidates(b: &Binder<'_>, mode: Mode) -> Deferral {
     let mut named: HashSet<DefId> = HashSet::new();
     let mut roles = Vec::new();
     let mut evaluator_roots = Vec::new();
-    let role_names = cfg
-        .init
-        .iter()
-        .chain(cfg.next.iter())
-        .chain(cfg.specification.iter())
-        .chain(cfg.invariants.iter())
-        .chain(cfg.properties.iter())
-        .chain(cfg.constraints.iter())
-        .chain(cfg.action_constraints.iter());
-    for n in role_names {
+    for n in role_names(cfg) {
         resolve(b, &n.text, &mut roles, &mut named);
     }
-    let evaluator_names = cfg
-        .view
-        .iter()
-        .chain(cfg.symmetry.iter())
-        .chain(cfg.alias.iter())
-        .chain(cfg.periodic.iter())
-        .chain(cfg.rl_reward.iter())
-        .chain(cfg.postconditions.iter())
-        .chain(cfg.possible.iter());
-    for n in evaluator_names {
+    for n in evaluator_names(cfg).chain(cfg.symmetry.iter()) {
         resolve(b, &n.text, &mut evaluator_roots, &mut named);
     }
     for e in &cfg.constants {
@@ -345,7 +378,7 @@ fn resolve(b: &Binder<'_>, name: &str, out: &mut Vec<DefId>, named: &mut HashSet
 struct Walk {
     position: HashSet<DefId>,
     value: HashSet<DefId>,
-    include_local_definitions: bool,
+    effective: bool,
 }
 
 impl Walk {
@@ -355,10 +388,22 @@ impl Walk {
         Self::default().visit(b, roots, position, constant)
     }
 
+    fn effective(b: &Binder<'_>, roots: &[DefId], constant: bool) -> Self {
+        Self {
+            effective: true,
+            ..Self::default()
+        }
+        .visit(b, roots, false, constant)
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "expression and substitution traversal"
+    )]
     fn visit(mut self, b: &Binder<'_>, roots: &[DefId], position: bool, constant: bool) -> Self {
         let mut work: Vec<(ExprId, bool)> = Vec::new();
         for &d in roots {
-            self.def(b, d, position, &mut work);
+            self.body(b, d, position, &mut work);
         }
         let ir = &*b.t.ir;
         while let Some((e, pos)) = work.pop() {
@@ -376,6 +421,9 @@ impl Walk {
                         Arg::Op {
                             op: OpRef::Def(d), ..
                         } => self.def(b, *d, inner, &mut work),
+                        Arg::Op { op, .. } if self.effective => {
+                            self.operator(b, op, inner, &mut work);
+                        }
                         Arg::Op { .. } => {}
                     }
                 }
@@ -388,7 +436,10 @@ impl Walk {
                         self.def(b, d, pos, &mut work);
                     }
                 }
-                Expr::Let { defs, .. } if self.include_local_definitions => {
+                Expr::SubstRef { decl, .. } if self.effective => {
+                    self.operator(b, &OpRef::Subst(*decl), pos, &mut work);
+                }
+                Expr::Let { defs, .. } if self.effective => {
                     for &d in defs {
                         self.def(b, d, inner, &mut work);
                     }
@@ -396,15 +447,7 @@ impl Walk {
                 _ => {}
             }
             for r in expr.op_refs() {
-                match r {
-                    OpRef::Def(d) => self.def(b, *d, inner, &mut work),
-                    OpRef::Const(c) => {
-                        if let Some(Look::Def(d) | Look::Java(_, d)) = b.t.const_look(*c) {
-                            self.def(b, d, inner, &mut work);
-                        }
-                    }
-                    _ => {}
-                }
+                self.operator(b, r, inner, &mut work);
             }
             if let Expr::Apply { args, .. } = expr {
                 for a in args {
@@ -419,7 +462,38 @@ impl Walk {
         self
     }
 
+    fn operator(
+        &mut self,
+        b: &Binder<'_>,
+        op: &OpRef,
+        position: bool,
+        work: &mut Vec<(ExprId, bool)>,
+    ) {
+        let constant = match op {
+            OpRef::Def(d) => return self.def(b, *d, position, work),
+            OpRef::Const(c) => Some(*c),
+            OpRef::Subst(decl) if self.effective => b.ir().decl(*decl).constant,
+            _ => None,
+        };
+        if let Some(Look::Def(d) | Look::Java(_, d)) = constant.and_then(|c| b.t.const_look(c)) {
+            self.def(b, d, position, work);
+        }
+    }
+
     fn def(&mut self, b: &Binder<'_>, d: DefId, position: bool, work: &mut Vec<(ExprId, bool)>) {
+        let target = if self.effective {
+            let r = b.ev().redirected(d);
+            if r == d && b.ev().is_value_override(d) {
+                return;
+            }
+            r
+        } else {
+            d
+        };
+        self.body(b, target, position, work);
+    }
+
+    fn body(&mut self, b: &Binder<'_>, d: DefId, position: bool, work: &mut Vec<(ExprId, bool)>) {
         let set = if position {
             &mut self.position
         } else {
@@ -430,7 +504,8 @@ impl Walk {
         }
         let ir = &*b.t.ir;
         work.push((ir.def(d).body, position));
-        if let Look::Def(r) | Look::Java(_, r) = b.t.lookup_def(d)
+        if !self.effective
+            && let Look::Def(r) | Look::Java(_, r) = b.t.lookup_def(d)
             && r != d
         {
             self.def(b, r, position, work);

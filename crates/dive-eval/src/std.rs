@@ -20,10 +20,9 @@
 )]
 
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::sync::{Arc, Weak};
 
-use dive_ir::{Arg, DefId, Expr, ExprId, StdKind, StdOp, StdSupport};
+use dive_ir::{Arg, Expr, ExprId, StdKind, StdOp, StdSupport};
 use dive_value::{Atom, Int, Set, SetKind, Value, print, tlc};
 
 use crate::core::{Core, is_enumerable, java_class};
@@ -39,7 +38,6 @@ pub(crate) enum StdArg {
 struct PermutationLimit {
     core: Weak<Core>,
     work: usize,
-    definitions: Option<Arc<HashSet<DefId>>>,
 }
 
 thread_local! {
@@ -62,30 +60,22 @@ impl crate::Evaluator {
     pub const PERMUTATION_WORK_LIMIT: &'static str = "SYMMETRY generator work limit";
 
     /// Bounds the number of function entries a `TLC!Permutations` call may
-    /// construct on this evaluator during `evaluate`. Startup can restrict the
-    /// limit to definitions reached from the configured symmetry operator.
-    /// With no definition filter, the limit applies to every such call in the
-    /// closure. The limit is local to this thread and ends with the closure.
+    /// construct on this evaluator during `evaluate`. The limit is local to
+    /// this thread and ends with the closure.
     ///
     /// ```
     /// # use dive_eval::{Evaluator, St};
     /// # use dive_ir::DefId;
     /// # use dive_value::Value;
     /// # fn symmetry(ev: &Evaluator, def: DefId) -> dive_eval::Result<Value> {
-    /// ev.with_permutation_work_limit(32_000_000, None, || ev.eval_def(def, &St::constant()))
+    /// ev.with_permutation_work_limit(32_000_000, || ev.eval_def(def, &St::constant()))
     /// # }
     /// ```
-    pub fn with_permutation_work_limit<T>(
-        &self,
-        work: usize,
-        definitions: Option<Arc<HashSet<DefId>>>,
-        evaluate: impl FnOnce() -> T,
-    ) -> T {
+    pub fn with_permutation_work_limit<T>(&self, work: usize, evaluate: impl FnOnce() -> T) -> T {
         PERMUTATION_LIMITS.with(|limits| {
             limits.borrow_mut().push(PermutationLimit {
                 core: Arc::downgrade(&self.core),
                 work,
-                definitions,
             });
         });
         let _guard = PermutationLimitGuard;
@@ -582,7 +572,7 @@ impl Core {
                 }
                 Ok(Value::tuple(out))
             }
-            StdOp::TlcPermutations => self.permutations(v(0)?, env.frame.def),
+            StdOp::TlcPermutations => self.permutations(v(0)?),
             StdOp::TlcTLCSet => {
                 let (key, value) = (v(0)?, v(1)?);
                 if st.is(control::PRECOMPUTE) {
@@ -919,9 +909,9 @@ impl Core {
     }
 
     /// `TLC.Permutations`.
-    fn permutations(&self, s: &Value, definition: DefId) -> Result<Value> {
-        let elems = match s {
-            Value::Set(set) if is_enumerable(s) => set.elements(self.ctx)?,
+    fn permutations(&self, s: &Value) -> Result<Value> {
+        let set = match s {
+            Value::Set(set) if is_enumerable(s) => set,
             _ => {
                 return Err(EvalError::eval_exception(
                     Ec::ApplyingToWrongValue,
@@ -936,22 +926,18 @@ impl Core {
             limits
                 .borrow()
                 .iter()
-                .filter(|limit| {
-                    std::ptr::eq(self, limit.core.as_ptr())
-                        && limit
-                            .definitions
-                            .as_ref()
-                            .is_none_or(|defs| defs.contains(&definition))
-                })
+                .filter(|limit| std::ptr::eq(self, limit.core.as_ptr()))
                 .map(|limit| limit.work)
                 .min()
         });
-        // Every permutation has `len` entries. The symmetry kernel charges
-        // one unit per entry, so reject `len * len!` before allocating maps.
+        // Every permutation has `len` entries. Size the domain before
+        // enumerating it so a large interval does not allocate either.
         if let Some(limit) = limit {
-            let len = elems.len();
-            let work = (1..=len).try_fold(len, |work, factor| {
-                work.checked_mul(factor).filter(|&work| work <= limit)
+            let len = usize::try_from(set.size(self.ctx)?).ok();
+            let work = len.and_then(|len| {
+                (1..=len).try_fold(len, |work, factor| {
+                    work.checked_mul(factor).filter(|&work| work <= limit)
+                })
             });
             if work.is_none() {
                 return Err(EvalError::resource_limit(
@@ -959,6 +945,7 @@ impl Core {
                 ));
             }
         }
+        let elems = set.elements(self.ctx)?;
         let mut domain = elems.to_vec();
         if self.ctx.order != crate::core::TLC_ORDER {
             domain.sort_by(|a, b| a.cmp_with(b, crate::core::TLC_ORDER));
