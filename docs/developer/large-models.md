@@ -1807,7 +1807,7 @@ The type predicate is a conjunct of Init. The one variable missing from that pre
 
 The authors' four logs and the earlier 16 ordinary Core and pinned TLC runs agree with these rows. An alternate symbolic search over the full initial predicate used strict BFS layers and simultaneous assignments in reversed action order. It shared the expression evaluator and independently reproduced both full counts, the depth and the count in each of 64 fixed-policy cells. Sixty-four separate symbolic BFS runs also agreed for every cell. Ordinary exact Core independently closed 64 of the 64 cells, totaling 49,911,672,768 distinct states and 328,063,574,184 generated occurrences. Each native cell matched the symbolic count of initial states, distinct states, generated occurrences and depth and ended with an empty queue. The JSON records each cell’s depth, counts and available native timings. Its ordinary records distinguish a memory stop with states still queued from a complete search. [Partition data and evidence scope](../../conformance/reports/perf/2026-11-21-emergencycall-finite-values.json).
 
-Use the published module from the checkout above. The first command after creating the CFG runs the general checker in a Linux installation. The final command reproduces the benchmark using the helper in the Dive source tree and the bundled worker directory.
+Use the published module from the checkout above. Run the general checker on `full.cfg`, then build the two Rust examples that the source-pinned benchmark uses. The benchmark driver uses the Python standard library.
 
 ```sh
 cat > full.cfg <<'CFG'
@@ -1816,9 +1816,11 @@ NEXT Next
 INVARIANTS TypeInvariant SetInvariant
 CFG
 dive check "$MODEL/EmergencyCall_Model_auto.tla" --config full.cfg --strategy symbolic --output json
-export PYTHONHASHSEED=0 PYTHONPATH="$WORKER"
-"$WORKER/python/bin/python3" scripts/perf/scale/emergencycall.py \
-    "$MODEL/EmergencyCall_Model_auto.tla" full.cfg --exporter "$WORKER/symbolic_input"
+cargo build --release --locked -p dive-api --example symbolic_input
+cargo build --release --locked -p dive-symbolic --example whole_cells
+examples="${CARGO_TARGET_DIR:-target}/release/examples"
+python3 scripts/perf/scale/emergencycall.py "$MODEL/EmergencyCall_Model_auto.tla" full.cfg \
+    --exporter "$examples/symbolic_input" --checker "$examples/whole_cells"
 ```
 
 Use `"$MODEL/config/f3.cfg"` in place of `full.cfg` for the published f3 comparison. Add `--cell 0` through `--cell 63` for the six-bit partition of the selected Init. Each partition search retains unrestricted Next and checks its defining predicate at every layer. To save a shortest counterexample from the selected initial set for a failed source invariant or a deadlock, add `--trace witness.json --validator /path/to/dive`. The helper replays the concrete states against the same module and CFG in the independent validator before it writes the file. A failed internal encoding obligation still stops the search.
@@ -1846,8 +1848,8 @@ To reproduce the two-extra-local-numbers row from the published module and the `
 mkdir -p local-2
 sed 's/^LOCAL_EMERGENCY_NUMBER_CANDIDATES_SET == {"120"}$/LOCAL_EMERGENCY_NUMBER_CANDIDATES_SET == {"120", "local-test-2", "local-test-3"}/' \
     "$MODEL/EmergencyCall_Model_auto.tla" > local-2/EmergencyCall_Model_auto.tla
-"$WORKER/python/bin/python3" scripts/perf/scale/emergencycall.py \
-    local-2/EmergencyCall_Model_auto.tla full.cfg --variant local-2 --exporter "$WORKER/symbolic_input"
+python3 scripts/perf/scale/emergencycall.py local-2/EmergencyCall_Model_auto.tla full.cfg \
+    --variant local-2 --exporter "$examples/symbolic_input" --checker "$examples/whole_cells"
 ```
 
 For the ordinary edits change `NON_EMERGENCY_NUMBER_CANDIDATES_SET` from `{"224"}` by appending `"ordinary-test-2"` and optionally `"ordinary-test-3"`. For a single local addition append only `"local-test-2"`. The corresponding switches are `--variant ordinary-1`, `ordinary-2` and `local-1`. Each variant verifies the complete module digest before binding. The domain and initial-count arguments cover precisely these sources. The general symbolic CLI and this specialized benchmark have different admission criteria.
