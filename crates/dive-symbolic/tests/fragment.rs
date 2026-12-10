@@ -1,4 +1,4 @@
-//! The Dialect audit (slice K8a).
+//! The Dialect audit (slices K8a and K8b).
 //!
 //! The Python engine specialises `SourceModel` by subclassing. A scan of
 //! `scripts/symbolic/*.py` lists every member a subclass of `SourceModel`
@@ -7,8 +7,13 @@
 //! `dive_symbolic::dialect::Dialect`, or the whole-values model, which is
 //! not a dialect. The tests check that the table and the scan agree in both
 //! directions, that every hook exists in the trait with its dispatcher, that
-//! every hook serves an override, and that a hook without a call site on
-//! the base path yet is one the base body has not been ported for.
+//! every hook serves an override, and that every hook is asked on the base
+//! path outside `dialect.rs`.
+//!
+//! `replay_tiny_binds_to_the_python_fixture` binds `ReplayTiny` through the
+//! whole pipeline and compares its replay fixture with
+//! `scripts/symbolic/fixtures/replay-tiny.json`, the full-fragment control
+//! of slice K8b; the probe ladder gates the rest (`corpus/K8b.toml`).
 //!
 //! The scan reads the Python source as text: class headers, then `def`s and
 //! attribute assignments at the class body's indentation, skipping
@@ -17,6 +22,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use dive_ir::ExprId;
+use dive_symbolic::bdd::Manager;
+use dive_symbolic::bind::{self, Request};
+use dive_symbolic::input::{Constant, InputFormat, NamedExpr, SymbolicInput, Symmetry};
+use dive_symbolic::model::Cx;
+use dive_symbolic::probe::Silent;
+use dive_symbolic::pyjson::{self, Style};
+use dive_symbolic::{Error, Limits, fixture};
+use serde_json::json;
 
 /// Where an overridden Python member lives in Rust.
 #[derive(Clone, Copy, Debug)]
@@ -125,31 +141,6 @@ const OVERRIDES: &[(&str, &str, Home)] = &[
     ("PropertyModel", "witness", hook("witness")),
     ("PropertyModel", "build_initial", hook("build_initial")),
     ("PropertyModel", "branches", hook("branches")),
-];
-
-/// Hooks whose base-path caller is not ported yet, with the Python caller.
-/// A hook leaves this list when its caller lands; K8b empties it.
-const PENDING_CALL_SITES: &[(&str, &str)] = &[
-    ("cluster_record_fields", "SourceModel.allocate"),
-    ("layout_expression", "SourceModel.layout_types"),
-    ("complete_layout", "SourceModel.infer_types"),
-    ("layout_escape", "SourceModel.encode"),
-    (
-        "member_domain",
-        "SourceModel.bindings, SourceModel.eval, SourceModel.branches",
-    ),
-    ("initial_choices", "SourceModel.branches"),
-    ("bindings", "SourceModel.eval, SourceModel.branches"),
-    (
-        "static_set",
-        "SourceModel.infer_types, SourceModel.allocate, PermutedModel.verify_domain",
-    ),
-    ("record_initial", "SourceModel.build_initial"),
-    ("decode", "SourceModel.witness"),
-    (
-        "same_encoding_and_admission",
-        "SourceModel.same_relation, SourceModel.recheck_refined, SourceModel.check",
-    ),
 ];
 
 /// The hooks that are not overrides: the model kind and the downcast.
@@ -476,11 +467,10 @@ fn every_hook_serves_an_override() -> Result<(), String> {
 }
 
 #[test]
-fn every_hook_has_a_base_path_call_site_or_is_pending() -> Result<(), String> {
+fn every_hook_has_a_base_path_call_site() -> Result<(), String> {
     let mut sources = String::new();
     engine_sources(&crate_dir().join("src"), &mut sources)?;
     let mut errors = Vec::new();
-    let pending: BTreeSet<&str> = PENDING_CALL_SITES.iter().map(|&(hook, _)| hook).collect();
     let mut checked = BTreeSet::new();
     for &(_, _, home) in OVERRIDES {
         let Home::Hook { hook, dispatcher } = home else {
@@ -492,17 +482,8 @@ fn every_hook_has_a_base_path_call_site_or_is_pending() -> Result<(), String> {
         let called = sources.contains(&format!("dialect.{hook}("))
             || dispatcher
                 .is_some_and(|function| sources.contains(&format!("dialect::{function}(")));
-        if !called && !pending.contains(hook) {
-            errors.push(format!(
-                "hook `{hook}` has no call site outside dialect.rs and is not pending"
-            ));
-        }
-    }
-    for hook in &pending {
-        if !checked.contains(hook) {
-            errors.push(format!(
-                "pending hook `{hook}` is not a hook of any override"
-            ));
+        if !called {
+            errors.push(format!("hook `{hook}` has no call site outside dialect.rs"));
         }
     }
     if errors.is_empty() {
@@ -543,5 +524,112 @@ fn the_scanner_reads_members_and_skips_strings() -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("{summary:?}"))
+    }
+}
+
+/// `ReplayTiny`, the full fragment in one model: a function-valued and a
+/// set-valued variable, index symmetry, a `Cardinality` constraint and a
+/// parameterised action.
+const REPLAY_TINY: &str = include_str!("../../../scripts/symbolic/fixtures/ReplayTiny.tla");
+
+/// `export_replay.py`'s fixture of `ReplayTiny`.
+const REPLAY_TINY_FIXTURE: &str =
+    include_str!("../../../scripts/symbolic/fixtures/replay-tiny.json");
+
+/// `ReplayTiny.cfg` as the exporter reads it.
+fn replay_tiny() -> Result<SymbolicInput, String> {
+    let analysis = dive_sema::analyze_source(
+        "ReplayTiny.tla",
+        REPLAY_TINY,
+        &dive_sema::Options::default(),
+    );
+    let ir = Arc::new(dive_ir::lower(&analysis).map_err(|error| format!("{error:?}"))?);
+    let body = |name: &str| -> Result<ExprId, String> {
+        ir.root_def(name)
+            .map(|def| ir.def(def).body)
+            .ok_or_else(|| format!("no {name}"))
+    };
+    let procs = ["p1", "p2", "p3"];
+    Ok(SymbolicInput {
+        assumptions: Vec::new(),
+        check_deadlock: false,
+        constants: vec![Constant::Value(json!({
+            "set": procs.iter().map(|name| json!({ "model": name })).collect::<Vec<_>>()
+        }))],
+        constraints: vec![body("Bound")?],
+        explicit_deadlock: false,
+        format: InputFormat::Safety,
+        init: body("Init")?,
+        invariants: vec![NamedExpr {
+            name: "TypeInvariant".to_owned(),
+            expr: body("TypeInvariant")?,
+        }],
+        next: body("Next")?,
+        overrides: BTreeMap::new(),
+        specification: None,
+        step_properties: None,
+        symmetry: Some(Symmetry {
+            atoms: procs.iter().map(|&name| name.to_owned()).collect(),
+            maps: vec![
+                vec![0, 2, 1],
+                vec![1, 0, 2],
+                vec![1, 2, 0],
+                vec![2, 0, 1],
+                vec![2, 1, 0],
+            ],
+        }),
+        ir,
+    })
+}
+
+#[test]
+fn replay_tiny_binds_to_the_python_fixture() -> Result<(), String> {
+    let text = |error: Error| format!("{error:?}");
+    let doc = replay_tiny()?;
+    let limits = Limits::default();
+    let mut manager = Manager::new(&limits).map_err(text)?;
+    let request = Request {
+        input: &doc,
+        type_invariant: Some("TypeInvariant"),
+        order_by_path: false,
+        single_partition: false,
+        learned: None,
+        direct_induction: false,
+    };
+    let mut bound = bind::step(&mut manager, &request, &limits, &mut Silent).map_err(text)?;
+    let ir = Arc::clone(&bound.model.doc.ir);
+    let mut probe = Silent;
+    let mut cx = Cx::new(
+        &ir,
+        &mut manager,
+        &mut bound.model,
+        &*bound.dialect,
+        &limits,
+        &mut probe,
+    );
+    let exported = fixture::export(&mut cx).map_err(text)?;
+    let rust = pyjson::dumps_with(&exported, Style::COMPACT).map_err(text)?;
+    // The fixture without what is not the bind's: the header (`format`,
+    // `model`, `engine` with the Python package and timings, `schedule`)
+    // before `levels`, and the search's `expected` before `nodes`. Compared
+    // as text, so the key order and the number formatting count too.
+    let python = REPLAY_TINY_FIXTURE.trim_end();
+    let levels = python
+        .find("\"levels\":")
+        .ok_or("replay-tiny.json has no levels")?;
+    let expected = python
+        .find(",\"expected\":")
+        .ok_or("replay-tiny.json has no expected")?;
+    let nodes = python[expected..]
+        .find(",\"nodes\":")
+        .map(|at| expected + at)
+        .ok_or("replay-tiny.json has no nodes after expected")?;
+    let body = format!("{{{}{}", &python[levels..expected], &python[nodes..]);
+    if rust == body {
+        Ok(())
+    } else {
+        Err(format!(
+            "the Rust fixture differs:\n{rust}\nexpected:\n{body}"
+        ))
     }
 }

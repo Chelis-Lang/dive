@@ -7,7 +7,8 @@ dive_symbolic::pyrepr and dive_symbolic::pyjson.
     python3 -I make_python_text.py --check    fail if the committed file differs
     python3 -I make_python_text.py --answer   read inputs on stdin, write answers on stdout
 
-The output is the same on CPython 3.11 to 3.14. Standard library only.
+Write and --check need CPython 3.11 (Unicode 14.0.0): repr of a character
+above U+00FF follows the Unicode database. Standard library only.
 
 Inputs
   A key of the engine's alphabet is written
@@ -28,8 +29,8 @@ Inputs
 
 Answers, one list per case
   strings  [s, repr(s), json.dumps(s), json.dumps(s, ensure_ascii=False)]
-           repr is null when s has a character above U+00FF: the port refuses
-           such names, because str.isprintable follows the Unicode version.
+           repr is null when s has a character above U+00FF and the interpreter
+           is not CPython 3.11 (Unicode 14.0.0), whose table the port carries.
   keys     [K, repr(key), json.dumps(key)]
   orders   [[K, ...], positions in sorted(keys, key=repr) order]
   paths    [[[K, ...], ...], positions in sorted(paths, key=lambda p: tuple(map(repr, p))) order]
@@ -46,10 +47,15 @@ import json
 import random
 import struct
 import sys
+import unicodedata
 from pathlib import Path
 
 TARGET = Path(__file__).with_name("python-text.json")
 COMPACT = (",", ":")
+# repr of a character above U+00FF follows the Unicode database: the
+# committed answers come from CPython 3.11 (Unicode 14.0.0), and another
+# version answers null for such a text.
+PINNED = sys.version_info[:2] == (3, 11) and unicodedata.unidata_version == "14.0.0"
 
 
 def key(enc):
@@ -102,7 +108,8 @@ def canonical(document):
 def answer(inputs):
     out = {}
     out["strings"] = [
-        [s, repr(s) if all(ord(c) <= 0xFF for c in s) else None, json.dumps(s), json.dumps(s, ensure_ascii=False)]
+        [s, repr(s) if PINNED or all(ord(c) <= 0xFF for c in s) else None, json.dumps(s),
+         json.dumps(s, ensure_ascii=False)]
         for s in inputs.get("strings", [])
     ]
     out["keys"] = [[enc, repr(key(enc)), json.dumps(key(enc))] for enc in inputs.get("keys", [])]
@@ -198,6 +205,7 @@ def inputs():
         nest = [{"t": [nest]}, {"u": [nest, "a"]}, {"r": [["f", nest]]}][layer % 3]
     keys = [
         "a", "p1", "p10", "p2", "it's", 'say "hi"', "both ' and \"", "", "\\", "\n", "\x7f", "caf\xe9", "\xa0\xad",
+        "\u0101", "\U000e0001", {"s": "\u20ac"}, {"s": "\u200b"},
         {"s": "a"}, {"s": ""}, {"s": "it's"}, {"s": 'q"'}, {"s": "int"},
         {"i": 0}, {"i": 2}, {"i": 10}, {"i": -1}, {"i": 2**31}, {"i": 2**63 - 1}, {"i": -(2**63)},
         {"b": True}, {"b": False}, {"p": 0}, {"p": 3}, {"p": 255},
@@ -297,6 +305,9 @@ def main(argv):
     if argv == ["--answer"]:
         sys.stdout.write(json.dumps(answer(json.load(sys.stdin)), separators=COMPACT) + "\n")
         return 0
+    if not PINNED:
+        print("writing or checking the vectors needs CPython 3.11 (Unicode 14.0.0)", file=sys.stderr)
+        return 2
     text = render(answer(inputs()))
     if argv == ["--check"]:
         if TARGET.read_text(encoding="ascii") != text:

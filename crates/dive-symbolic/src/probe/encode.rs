@@ -163,7 +163,8 @@ pub fn function(manager: &mut Manager, probe: &mut dyn Probe, f: &Bdd) -> Result
 ///
 /// # Errors
 ///
-/// [`Error::Refusal`] when a name has a character above U+00FF.
+/// None: every key has a `repr`. The `Result` is kept for callers that
+/// propagate it.
 pub fn keys<'a>(keys: impl IntoIterator<Item = &'a Key>) -> Result<Json, Error> {
     let reprs: Result<Vec<Json>, Error> = keys
         .into_iter()
@@ -195,7 +196,7 @@ fn keyed(
 ///
 /// # Errors
 ///
-/// A stop, a name with a character above U+00FF, or [`Error::Bug`] for a
+/// A stop, or [`Error::Bug`] for a
 /// handle of another manager.
 pub fn value(manager: &mut Manager, probe: &mut dyn Probe, value: &Value) -> Result<Json, Error> {
     Ok(match value {
