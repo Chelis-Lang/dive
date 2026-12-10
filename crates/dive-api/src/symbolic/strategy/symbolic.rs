@@ -95,7 +95,11 @@ fn session(request: &CheckRequest, rows: &mpsc::Sender<Row>) -> Result<Outcome, 
                     .insert("config", config)
                     .insert(
                         "refinement_rounds",
-                        if index == 0 || engine.violated() { 1_u64 } else { 2 },
+                        if index == 0 || engine.violated() {
+                            1_u64
+                        } else {
+                            2
+                        },
                     )
                     .insert("learned_members", 0_u64)
                     .insert("initial_hint_members", 0_u64)
