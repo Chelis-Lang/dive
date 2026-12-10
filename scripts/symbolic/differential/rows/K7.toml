@@ -94,3 +94,10 @@ id = "refine-verify-missing"
 entry = "frontend-view"
 argv = ["Flag.tla", "Flag.cfg", "--refine-domains", "--verify-predicate", "q.json"]
 exit = 2
+
+# After a violation the refinement worker has no retained hints to retry.
+[[row]]
+id = "refused-refinement-after-violation"
+entry = "kvs-small-nowrites"
+argv = ["MCKVS.tla", "bad.cfg", "--refine-domains", "--recheck", "MCKVS.tla", "missing.cfg"]
+exit = 2
