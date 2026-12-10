@@ -373,7 +373,7 @@ impl Session {
                     return Err(error);
                 }
                 if let Some(previous) = self.previous_whole.as_mut() {
-                    cached = whole::recheck(previous, input, layout)?;
+                    cached = whole::recheck(previous, input, layout, probe)?;
                 }
                 self.previous = None;
                 let model = match self.previous_whole.take() {

@@ -14,8 +14,8 @@
 //! Ported from `scripts/symbolic/finite_values.py` (`FiniteValueModel`:
 //! `__init__`, `check`, `check_values`, `decode`; `supported_configuration`
 //! is in [`layout`](super::layout)), `engine.py` (`witness`, `image`) and
-//! `export_replay.py` (`whole_problem`, `Encoder`, `encode`). Slice W2 adds
-//! [`recheck`] (`recheck_invariants`).
+//! `export_replay.py` (`whole_problem`, `Encoder`, `encode`). [`recheck`] is
+//! `recheck_invariants`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
@@ -723,20 +723,91 @@ pub fn step(
     }
 }
 
-/// Discharges the invariants of an edited revision over the previous
-/// closure. `None` when the revision changed more than its invariants or
-/// one of them fails; a fresh search then answers.
+/// `recheck_invariants`: discharges the invariants of an edited revision
+/// over the previous revision's retained closure. `None` when there is no
+/// retained closure, the layout is another one, the revision changed
+/// anything besides its invariants, or one of them fails in a reached
+/// state; a fresh search then answers, and finds the first violating
+/// layer and its trace. Otherwise the previous row with `reused` true and
+/// the new invariant names.
+///
+/// The probe sees a `whole` bind begin at `whole.checks`: a revision
+/// answered here emits only its `retry` and its `result`.
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice W2 lands.
+/// `ambiguous invariant name`, an invariant's refusal, or a stop.
 pub fn recheck(
     previous: &mut Model,
     input: &SymbolicInput,
     layout: ExprId,
+    probe: &mut dyn Probe,
 ) -> Result<Option<Row>, Error> {
-    let _ = (previous, input, layout);
-    Err(Error::not_ported(AREA))
+    probe.begin("whole");
+    probe.stage("whole.checks");
+    let model = previous.state_mut();
+    let Some((reached, mut row)) = model.completed.clone() else {
+        return Ok(None);
+    };
+    if layout != model.layout_expr || !same_relation(&model.doc, input) {
+        return Ok(None);
+    }
+    check_property_names(input)?;
+    for invariant in &input.invariants {
+        model.limits.check()?;
+        let holds = eval::predicate(model, invariant.expr)?;
+        let fails = model.manager.not(&holds)?;
+        let bad = model.manager.and(&reached, &fails)?;
+        if !model.manager.is_false(&bad) {
+            // Fresh BFS supplies the first violating layer and replayable word.
+            return Ok(None);
+        }
+    }
+    row.insert("reused", true).insert(
+        "invariants",
+        Json::Array(
+            input
+                .invariants
+                .iter()
+                .map(|invariant| Json::from(invariant.name.as_str()))
+                .collect(),
+        ),
+    );
+    Ok(Some(row))
+}
+
+/// Whether two documents differ at most in their invariants: Python's
+/// equal keys and equal values but for `invariants`.
+fn same_relation(kept: &SymbolicInput, input: &SymbolicInput) -> bool {
+    let SymbolicInput {
+        assumptions,
+        check_deadlock,
+        constants,
+        constraints,
+        explicit_deadlock,
+        format,
+        init,
+        invariants: _,
+        ir,
+        next,
+        overrides,
+        specification,
+        step_properties,
+        symmetry,
+    } = input;
+    *assumptions == kept.assumptions
+        && *check_deadlock == kept.check_deadlock
+        && *constants == kept.constants
+        && *constraints == kept.constraints
+        && *explicit_deadlock == kept.explicit_deadlock
+        && *format == kept.format
+        && *init == kept.init
+        && *next == kept.next
+        && *overrides == kept.overrides
+        && *specification == kept.specification
+        && *step_properties == kept.step_properties
+        && *symmetry == kept.symmetry
+        && (Arc::ptr_eq(ir, &kept.ir) || **ir == *kept.ir)
 }
 
 /// The shared node list of every diagram of a fixture.
