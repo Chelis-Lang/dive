@@ -509,14 +509,26 @@ fn check_configured_inner(
     }
     if let Some(rows) =
         source_rows.filter(dive_liveness::analyze::owned::SourceRowDriver::has_error)
-        && !matches!(
-            safety.verdict,
-            Verdict::Stopped(_) | Verdict::BudgetMeasurement { .. }
-        )
     {
         if !matches!(&graph_error, Some(Verdict::Unsupported { feature }) if feature == crate::core_native_graph::SOURCE_ROW_STOP)
         {
             return internal("native source row lost its actual graph stop", options, ir);
+        }
+        // Trace reconstruction can stop after the native checker produced
+        // its source row. Preserve the budget outcome before handling the
+        // internal source-row marker below.
+        if matches!(
+            safety.verdict,
+            Verdict::Stopped(_) | Verdict::BudgetMeasurement { .. }
+        ) {
+            record_metrics(run, &graph, &values, &atoms);
+            return CoreOutcome::TemporalFailure(Box::new(crate::temporal::core_capture_stop(
+                safety.verdict.clone(),
+                &safety,
+                false,
+                started,
+                graph_check.periodic_checks(),
+            )));
         }
         let word = match source_trace {
             Some(Ok(trace)) => {
