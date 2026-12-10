@@ -68,7 +68,7 @@ impl Completion {
         if let Some(trace) = self.trace
             && let Err(error) = trace.commit()
         {
-            let error = trace_io(error);
+            let error = trace_io(&error);
             self.row = failure(&error);
             self.status = error.status();
         }
@@ -330,7 +330,7 @@ fn stage_trace(
     let staged = if let Some(path) = path {
         let mut raw = pyjson::dumps(&trace)?;
         raw.push('\n');
-        Some(files::stage_write(path, raw.as_bytes()).map_err(trace_io)?)
+        Some(files::stage_write(path, raw.as_bytes()).map_err(|error| trace_io(&error))?)
     } else {
         None
     };
@@ -338,7 +338,7 @@ fn stage_trace(
     Ok(staged)
 }
 
-fn trace_io(error: std::io::Error) -> Error {
+fn trace_io(error: &std::io::Error) -> Error {
     Error::Bug(format!("OSError: {error}"))
 }
 
@@ -620,7 +620,7 @@ Mixed == \/ /\ \A id \in IDs : got[id] = {}
         model.configure(&format!("{RECEIPTS_BASE}NEXT DeadEnd\n"))?;
         let mut inline = None;
         let outcome = check(&model.request(1), &mut |row| {
-            inline = row.get("trace").cloned()
+            inline = row.get("trace").cloned();
         })?;
         assert_eq!(outcome, Outcome::Done(Status::Violation));
         let raw = pyjson::dumps(&inline.ok_or("the deadlock has no inline word")?)? + "\n";
@@ -657,7 +657,7 @@ Mixed == \/ /\ \A id \in IDs : got[id] = {}
                 stopped,
                 Err(Error::Stopped(StopReason::Cancelled))
             ));
-            assert!(rows.is_empty());
+            assert_eq!(rows, [] as [dive_symbolic::Row; 0]);
             assert_eq!(std::fs::read(&trace).as_deref().ok(), previous);
 
             request.budget.cancel = None;
