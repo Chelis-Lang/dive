@@ -71,18 +71,34 @@ pub(in crate::symbolic) fn run(
     request: &CheckRequest,
     rows: &mut dyn FnMut(&Row),
 ) -> Result<Outcome, Error> {
+    started(request, rows).0
+}
+
+/// [`run`], and the gate the check's thread holds until it exits.
+fn started(
+    request: &CheckRequest,
+    rows: &mut dyn FnMut(&Row),
+) -> (Result<Outcome, Error>, Arc<Gate>) {
+    let gate = Arc::new(Gate::default());
+    (watched(request, rows, &gate), gate)
+}
+
+fn watched(
+    request: &CheckRequest,
+    rows: &mut dyn FnMut(&Row),
+    gate: &Arc<Gate>,
+) -> Result<Outcome, Error> {
     let watch = budget::limits(&request.budget)?;
     let (sender, receiver) = mpsc::channel();
     let job = request.clone();
     let control = Control {
         limits: watch.limits().clone(),
-        gate: Arc::new(Gate::default()),
+        gate: Arc::clone(gate),
         deadline: request
             .budget
             .time_limit
             .and_then(|limit| Instant::now().checked_add(limit)),
     };
-    let gate = Arc::clone(&control.gate);
     std::thread::Builder::new()
         .name("dive-finite-induction".to_owned())
         .stack_size(dive_eval::RECOMMENDED_STACK)
@@ -484,7 +500,10 @@ impl<'a> Job<'a> {
     /// states, and the word it finds is replayed independently before it is
     /// reported.
     fn reachable_failure(&self) -> Result<Status, Error> {
-        let found = core_search::reachable_failure(self.revision, self.control.remaining());
+        let found =
+            core_search::reachable_failure(self.revision, self.control.remaining(), &|| {
+                self.checkpoint()
+            });
         self.checkpoint()?;
         let found = found?;
         let trace = json(&found.trace);
@@ -1084,6 +1103,61 @@ mod tests {
             ))
         );
         assert!(!folder.path("after.json").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_stopped_check_ends_its_thread_promptly() -> Checked {
+        // 90000 states to enumerate before Core searches for the failure
+        // of `Small`: the deadline lands while the question enumerates.
+        let module = "---- MODULE Bounded ----\nEXTENDS Naturals\nVARIABLE x\n\
+            Init == x = 0\nNext == x' = x + 1\nInDomain == x < 90000\nSmall == x < 89999\n====\n";
+        let folder = Folder::new(
+            "prompt",
+            module,
+            "INIT Init\nNEXT Next\nCONSTRAINT InDomain\nCHECK_DEADLOCK FALSE\nINVARIANT Small\n",
+        )?;
+        let mut request = folder.request();
+        request.trace = Some(folder.path("trace.json"));
+        request.budget.time_limit = Some(Duration::from_millis(150));
+        let mut rows = Vec::new();
+        let (outcome, gate) = super::started(&request, &mut |row| {
+            rows.push(row.dumps().unwrap_or_default());
+        });
+        let returned = std::time::Instant::now();
+        assert_eq!(
+            outcome,
+            Err(dive_symbolic::Error::Stopped(
+                dive_symbolic::StopReason::Budget("time limit".to_owned())
+            ))
+        );
+        assert!(rows.is_empty(), "{rows:?}");
+        while Arc::strong_count(&gate) > 1 {
+            assert!(
+                returned.elapsed() < Duration::from_millis(50),
+                "the check's thread outlived the stop"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!folder.path("trace.json").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn the_replay_after_core_waits_for_the_checkpoint() -> Checked {
+        let folder = Folder::new("replay", BOUNDED, &format!("{BASE}INVARIANT Small\n"))?;
+        let revision = folder.request().revisions.remove(0);
+        let stopped = || -> Result<(), dive_symbolic::Error> {
+            Err(dive_symbolic::Error::Stopped(
+                dive_symbolic::StopReason::Cancelled,
+            ))
+        };
+        assert_eq!(
+            super::core_search::reachable_failure(&revision, None, &stopped),
+            Err(dive_symbolic::Error::Stopped(
+                dive_symbolic::StopReason::Cancelled
+            ))
+        );
         Ok(())
     }
 

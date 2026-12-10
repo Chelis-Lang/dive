@@ -48,12 +48,13 @@ Neither engine authenticates the other's seal."""
 #   the same answer.
 # - deadline: the caller's thread reports a deadline or interrupt at once,
 #   as Python's supervisor kills its worker. The abandoned thread sees the
-#   stop at its next stage and in the question's enumeration (polled every
-#   1024 generated states), and a lock shared with the caller keeps it from
-#   publishing a file once the stop is reported. Core's reachable-failure
-#   search gets the time left as its time limit; it cannot see an
-#   interrupt, so an interrupted check's Core search runs to its own budget
-#   in the background.
+#   stop at its next stage and at every state the question generates, and a
+#   lock shared with the caller keeps it from publishing a file once the
+#   stop is reported. Core's reachable-failure search gets the time left as
+#   its time limit and the replay after it is skipped once the check is
+#   stopped; Core's check has no interrupt input and does not bound the
+#   phase after its search, so a stop during Core's search runs on in the
+#   background until Core returns.
 # - certificate-read: a certificate is read as UTF-8 JSON (files.rs, see
 #   normalize/K7.toml's capped-json-read). Python's json.loads also reads a
 #   UTF-8 BOM, UTF-16 and UTF-32, and NaN or Infinity, so a certificate

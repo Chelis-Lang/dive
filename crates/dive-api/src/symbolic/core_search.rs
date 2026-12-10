@@ -156,17 +156,20 @@ pub(super) fn core_witness(
 /// `finite_certificate.py`'s `reachable_failure`: the invariant violation
 /// Core finds from the original initial states in the default profile,
 /// replayed independently in the same profile. The search stops at
-/// `time_limit`, the time left of the check, when there is one.
+/// `time_limit`, the time left of the check, when there is one, and
+/// `checkpoint` is asked before the replay, which has no budget of its own.
 ///
 /// # Errors
 ///
-/// A stop when Core stopped, and a refusal when Core finds no invariant
-/// violation or its trace does not replay.
+/// A stop when Core stopped or `checkpoint` stops, and a refusal when Core
+/// finds no invariant violation or its trace does not replay.
 pub(super) fn reachable_failure(
     revision: &Revision,
     time_limit: Option<Duration>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Finding, Error> {
     let checked = search_within(revision, Replay::Default, time_limit)?;
+    checkpoint()?;
     let (verdict, trace) = counterexample(&checked.report);
     if verdict == "stopped" {
         let message = checked
@@ -299,7 +302,7 @@ pub(super) mod tests {
     #[test]
     fn finite_induction_gets_a_validated_reachable_failure() -> Checked {
         let revision = kvs("finite", Some(KEEPS_WRITES))?;
-        let found = reachable_failure(&revision, None)?;
+        let found = reachable_failure(&revision, None, &|| Ok(()))?;
         assert_eq!(found.verdict, "invariant-violation");
         assert_eq!(states(&found.trace), 4);
         assert_eq!(
@@ -310,7 +313,7 @@ pub(super) mod tests {
 
         let revision = kvs("finite-safe", None)?;
         assert_eq!(
-            reachable_failure(&revision, None),
+            reachable_failure(&revision, None, &|| Ok(())),
             Err(Error::refusal(
                 "no independently replayable reachable invariant failure"
             ))
@@ -322,7 +325,7 @@ pub(super) mod tests {
     #[test]
     fn a_rejected_candidate_gives_the_validators_report() -> Checked {
         let revision = kvs("rejected", Some(KEEPS_WRITES))?;
-        let mut found = reachable_failure(&revision, None)?;
+        let mut found = reachable_failure(&revision, None, &|| Ok(()))?;
         found.trace["ending"]["name"] = "TypeInvariant".into();
         let report = replay_value(&revision, &found.trace, Replay::Default)
             .err()

@@ -54,8 +54,6 @@ use super::{
 
 const MAX_STATES: usize = 100_000;
 const MAX_GENERATED: u64 = 5_000_000;
-/// How many generated states pass between two polls of the cancel hook.
-const POLL_EVERY: u64 = 1024;
 /// The limit reported when the cancel hook asks the question to stop.
 const INTERRUPTED: &str = "finite induction interrupted";
 
@@ -290,10 +288,7 @@ impl Coverage {
         if self.generated > MAX_GENERATED {
             return Err(limit("finite induction generated-state limit"));
         }
-        if self.generated.is_multiple_of(POLL_EVERY) {
-            cancelled(self.cancel.as_ref())?;
-        }
-        Ok(())
+        cancelled(self.cancel.as_ref())
     }
 }
 
