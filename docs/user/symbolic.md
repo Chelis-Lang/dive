@@ -91,8 +91,12 @@ classes.
 ## Search the reachable states
 
 ```sh
-dive check Model.tla --strategy symbolic --output json
+dive check Receipts.tla --strategy symbolic --workers 4 --output json
 ```
+
+`--workers N` uses up to N threads for each bit-level forward image.
+Choose 1 through 8 (default 1). Whole-value searches and direct induction
+use one thread.
 
 A completed search reports exact `distinct` and `generated` counts and the
 breadth-first `depth`, as Core does. `generated` counts every initial state
@@ -314,7 +318,9 @@ dive check Model.tla --strategy auto --workers 8 --output json
 status table are interchangeable, compiled for an eligible packed layout of
 22 to 32 state bits, and otherwise the symbolic search. The search can use
 whole values when the bit layout refuses the model. The row's `strategy`
-field names the choice.
+field names the choice. `--workers` sets the worker count for compiled
+search or Core. If `auto` picks symbolic or occupancy, the search uses one
+thread.
 
 When no finite strategy admits the model, `auto` prints
 `dive: auto selected Core (REASON)` on standard error and runs ordinary
@@ -454,8 +460,9 @@ feature:
   for `compiled` or symmetry for `symbolic-path`;
 - `DIVE_COMPAT=tlc` with `--strategy finite-induction`;
 - option combinations that ask for two different checks, such as
-  `--prove-inductive` with `--write-predicate`, or `--workers` without
-  `compiled` or `auto`. These print the reason and exit 2 before any check.
+  `--prove-inductive` with `--write-predicate`. A worker count is accepted
+  with `symbolic`, `compiled` and `auto`. Invalid combinations print the
+  reason and exit 2 before any check.
 
 An exporter refusal starts with `Dive frontend:`.
 
@@ -476,7 +483,9 @@ let outcome = symbolic::check(&request, &mut |row| {
 
 `CheckRequest` holds the revisions, the `Strategy`, the `Mode` (search,
 `ProveInductive` or `PropertyProof`), predicate and trace paths, a `Budget`
-with an optional cancel flag, and the `ProofKey`. `check` returns
+with an optional cancel flag, and the `ProofKey`. Set
+`request.budget.image_threads` to bound bit-level symbolic image threads.
+`check` returns
 `Outcome::Done(status)`, whose `exit_code()` is the code above, or, for
 `Strategy::Auto`, `Outcome::UseCore` when Core should run. `check_input` checks
 an exported `SymbolicInput` in memory for reachability counts or proofs. Use
