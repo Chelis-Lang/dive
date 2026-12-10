@@ -90,6 +90,12 @@ jobs:
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           python3 scripts/publish-crates.py --dry-run --version "$version"
+      - name: Smoke the Cargo-installed candidate with an empty PATH
+        run: |
+          smoke=$(mktemp -d)
+          export CARGO_HOME="$smoke/cargo"
+          cargo install --locked --path crates/dive-cli --root "$smoke/install"
+          scripts/symbolic/test-installed.sh "$smoke/install/bin/dive"
 
   publish:
     needs: [build, crates]

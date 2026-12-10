@@ -399,9 +399,7 @@ module and configuration paths where defined by the strategy. A refusal, error o
 
 `inductive-safety` is a verdict TLC never gives: the model is safe for its
 configured constants, established without enumerating its states. See
-[how symbolic results differ from TLC](../tlc-differences.md#d-0xx-inductive-safety-proofs).
-<!-- sync with K7b/A1 help goldens: D-number taken at X5 -->
-
+[how symbolic results differ from TLC](../tlc-differences.md#d-049-inductive-safety-proofs).
 ### Exit codes
 
 | Exit | Meaning |
