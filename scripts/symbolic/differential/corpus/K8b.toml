@@ -35,11 +35,69 @@ NEXT Next
 INVARIANT TypeInvariant
 '''
 
+# The same domain under set-domain refinement.
+[[entry]]
+id = "init-domain-01-refined"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in ({[a |-> 0], [a |-> 1]})
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
 # Safe: Init == x \in ({[a |-> 0], [a |-> 1], [a |-> 0]}).
 [[entry]]
 id = "init-domain-02"
 kind = "source"
 revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in ({[a |-> 0], [a |-> 1], [a |-> 0]})
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# The same domain under set-domain refinement.
+[[entry]]
+id = "init-domain-02-refined"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.options]
+refine_domains = true
 [entry.files."Choice.tla"]
 text = '''
 ---- MODULE Choice ----
@@ -89,11 +147,69 @@ NEXT Next
 INVARIANT TypeInvariant
 '''
 
+# The same domain under set-domain refinement.
+[[entry]]
+id = "init-domain-03-refined"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in ([a : {1,0,1}])
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
 # Safe: Init == x \in ([a : {0}] \cup [a : {1}]).
 [[entry]]
 id = "init-domain-04"
 kind = "source"
 revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in ([a : {0}] \cup [a : {1}])
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# The same domain under set-domain refinement.
+[[entry]]
+id = "init-domain-04-refined"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.options]
+refine_domains = true
 [entry.files."Choice.tla"]
 text = '''
 ---- MODULE Choice ----
@@ -143,11 +259,69 @@ NEXT Next
 INVARIANT TypeInvariant
 '''
 
+# The same domain under set-domain refinement.
+[[entry]]
+id = "init-domain-05-refined"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in ({v : v \in Lazy})
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
 # Safe: Init == x \in (Product \cap Lazy).
 [[entry]]
 id = "init-domain-06"
 kind = "source"
 revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in (Product \cap Lazy)
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# The same domain under set-domain refinement.
+[[entry]]
+id = "init-domain-06-refined"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.options]
+refine_domains = true
 [entry.files."Choice.tla"]
 text = '''
 ---- MODULE Choice ----
@@ -197,6 +371,35 @@ NEXT Next
 INVARIANT TypeInvariant
 '''
 
+# The same domain under set-domain refinement.
+[[entry]]
+id = "init-domain-07-refined"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in {0,1}
+Init == x \in (Identity(LET S == {1,1,0} IN S))
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
 # Safe: Init == x \in (C \cup Replacement).
 [[entry]]
 id = "init-domain-08"
@@ -224,11 +427,69 @@ NEXT Next
 INVARIANT TypeInvariant
 '''
 
+# The same domain under set-domain refinement.
+[[entry]]
+id = "init-domain-08-refined"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in {0,1}
+Init == x \in (C \cup Replacement)
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
 # Safe: Init == x \in ({v \in {1,0,1} : TRUE}).
 [[entry]]
 id = "init-domain-09"
 kind = "source"
 revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in {0,1}
+Init == x \in ({v \in {1,0,1} : TRUE})
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# The same domain under set-domain refinement.
+[[entry]]
+id = "init-domain-09-refined"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.options]
+refine_domains = true
 [entry.files."Choice.tla"]
 text = '''
 ---- MODULE Choice ----
@@ -281,11 +542,69 @@ NEXT Next
 INVARIANT TypeInvariant
 '''
 
+# The same domain under set-domain refinement.
+[[entry]]
+id = "init-domain-10-refined"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in ([a : {0}] \cup Product)
+Next == UNCHANGED x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
 # Refused: Init == x \in (Lazy).
 [[entry]]
 id = "init-domain-11"
 kind = "source"
 revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in (Lazy)
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# The same domain under set-domain refinement.
+[[entry]]
+id = "init-domain-11-refined"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.options]
+refine_domains = true
 [entry.files."Choice.tla"]
 text = '''
 ---- MODULE Choice ----
@@ -335,11 +654,69 @@ NEXT Next
 INVARIANT TypeInvariant
 '''
 
+# The same domain under set-domain refinement.
+[[entry]]
+id = "init-domain-12-refined"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in (Identity(LET S == Lazy IN S))
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
 # Refused: Init == x \in (IF TRUE THEN Lazy ELSE Product).
 [[entry]]
 id = "init-domain-13"
 kind = "source"
 revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in (IF TRUE THEN Lazy ELSE Product)
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# The same domain under set-domain refinement.
+[[entry]]
+id = "init-domain-13-refined"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.options]
+refine_domains = true
 [entry.files."Choice.tla"]
 text = '''
 ---- MODULE Choice ----
@@ -389,11 +766,69 @@ NEXT Next
 INVARIANT TypeInvariant
 '''
 
+# The same domain under set-domain refinement.
+[[entry]]
+id = "init-domain-14-refined"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in ([i \in {0} |-> Lazy][0])
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
 # Refused: Init == x \in ({v \in Lazy : TRUE}).
 [[entry]]
 id = "init-domain-15"
 kind = "source"
 revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in ({v \in Lazy : TRUE})
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# The same domain under set-domain refinement.
+[[entry]]
+id = "init-domain-15-refined"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.options]
+refine_domains = true
 [entry.files."Choice.tla"]
 text = '''
 ---- MODULE Choice ----
@@ -443,6 +878,35 @@ NEXT Next
 INVARIANT TypeInvariant
 '''
 
+# The same domain under set-domain refinement.
+[[entry]]
+id = "init-domain-16-refined"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in (Lazy \cap Product)
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
 # Refused: Init == x \in (Lazy \ {}).
 [[entry]]
 id = "init-domain-17"
@@ -470,11 +934,69 @@ NEXT Next
 INVARIANT TypeInvariant
 '''
 
+# The same domain under set-domain refinement.
+[[entry]]
+id = "init-domain-17-refined"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in (Lazy \ {})
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
 # Refused: Init == x \in ([z : Lazy]).
 [[entry]]
 id = "init-domain-18"
 kind = "source"
 revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in [z : Product]
+Init == x \in ([z : Lazy])
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# The same domain under set-domain refinement.
+[[entry]]
+id = "init-domain-18-refined"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.options]
+refine_domains = true
 [entry.files."Choice.tla"]
 text = '''
 ---- MODULE Choice ----
@@ -980,7 +1502,7 @@ INVARIANTS TypeInvariant Separate
 # check_pair_truth: the five pair predicates over domains of size 0 to 3.
 
 [[entry]]
-id = "pair-truth-0"
+id = "truth-pairs-0"
 kind = "source"
 revisions = [["PairTruth.tla", "PairTruth.cfg"]]
 [entry.files."PairTruth.tla"]
@@ -1007,7 +1529,7 @@ INVARIANTS TypeInvariant Separate Swapped OneTable SameSlot UnequalSlots
 '''
 
 [[entry]]
-id = "pair-truth-1"
+id = "truth-pairs-1"
 kind = "source"
 revisions = [["PairTruth.tla", "PairTruth.cfg"]]
 [entry.files."PairTruth.tla"]
@@ -1034,7 +1556,7 @@ INVARIANTS TypeInvariant Separate Swapped OneTable SameSlot UnequalSlots
 '''
 
 [[entry]]
-id = "pair-truth-2"
+id = "truth-pairs-2"
 kind = "source"
 revisions = [["PairTruth.tla", "PairTruth.cfg"]]
 [entry.files."PairTruth.tla"]
@@ -1061,7 +1583,7 @@ INVARIANTS TypeInvariant Separate Swapped OneTable SameSlot UnequalSlots
 '''
 
 [[entry]]
-id = "pair-truth-3"
+id = "truth-pairs-3"
 kind = "source"
 revisions = [["PairTruth.tla", "PairTruth.cfg"]]
 [entry.files."PairTruth.tla"]
@@ -1089,7 +1611,7 @@ INVARIANTS TypeInvariant Separate Swapped OneTable SameSlot UnequalSlots
 
 # An incomparable scalar in the second operand is refused.
 [[entry]]
-id = "pair-truth-bad-type"
+id = "truth-pairs-bad-type"
 kind = "source"
 revisions = [["PairTruth.tla", "PairTruth.cfg"]]
 [entry.files."PairTruth.tla"]
@@ -1117,7 +1639,7 @@ INVARIANTS TypeInvariant BadType
 
 # A partial table is undefined at the missing domain entry.
 [[entry]]
-id = "pair-truth-partial"
+id = "truth-pairs-partial"
 kind = "source"
 revisions = [["PairTruth.tla", "PairTruth.cfg"]]
 [entry.files."PairTruth.tla"]
@@ -1145,7 +1667,7 @@ INVARIANTS TypeInvariant Separate
 
 # With no bound assignments the incomparable literal is never evaluated.
 [[entry]]
-id = "pair-truth-unbound"
+id = "truth-pairs-unbound"
 kind = "source"
 revisions = [["PairTruth.tla", "PairTruth.cfg"]]
 [entry.files."PairTruth.tla"]
