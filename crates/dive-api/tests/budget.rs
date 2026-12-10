@@ -59,6 +59,61 @@ fn assert_stopped(json: &serde_json::Value, resource: &str, phase: &str) {
     assert!(json["counterexample"].is_null(), "{json}");
 }
 
+#[derive(Debug)]
+struct CancelDuringSearch(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl dive_core::debug::Observer for CancelDuringSearch {
+    fn prepared(&self, _: &dive_core::debug::SourceMap) -> Result<(), dive_core::Error> {
+        Ok(())
+    }
+
+    fn enter(
+        &self,
+        _: dive_core::debug::Instruction,
+        _: &dive_core::plan::Code,
+        machine: &dive_core::Machine,
+    ) -> Result<(), dive_core::Error> {
+        if machine.s0.first().and_then(|value| value.as_int()) == Some(1) {
+            self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        Ok(())
+    }
+
+    fn returned(
+        &self,
+        _: dive_core::debug::Instruction,
+        _: &dive_core::plan::Code,
+        _: &dive_core::Machine,
+        _: dive_core::debug::Returned<'_>,
+    ) -> Result<(), dive_core::Error> {
+        Ok(())
+    }
+
+    fn leave(&self) {}
+}
+
+#[test]
+fn a_cancellation_flag_stops_core_without_time_or_memory_limits()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::sync::{Arc, atomic::AtomicBool};
+
+    let scratch = scratch()?;
+    let file = write(&scratch.0, "INIT Init\nNEXT Next\n")?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let report = dive_api::check_file(&CheckRequest {
+        debugger: Some(Arc::new(CancelDuringSearch(Arc::clone(&cancel)))),
+        cancel: Some(cancel),
+        time_limit: BudgetSetting::Unlimited,
+        max_memory: BudgetSetting::Unlimited,
+        ..request(&file, false, 1)
+    })?;
+    let json = report.to_json();
+    assert_stopped(&json, "cancelled", "safety-search");
+    assert!(json["statistics"]["distinct"].as_u64() >= Some(2), "{json}");
+    assert_eq!(report.exit_code(), exit::STOPPED);
+    Ok(())
+}
+
 #[test]
 fn explicit_search_caps_report_actual_prefixes_and_never_temporal_completion()
 -> Result<(), Box<dyn std::error::Error>> {

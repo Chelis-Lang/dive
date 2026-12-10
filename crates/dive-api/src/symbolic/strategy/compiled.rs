@@ -196,7 +196,8 @@ pub(super) fn search_bound(
                     ),
                     ("deadlock", layer(deadlock)?),
                 ];
-                let found = core_search::core_witness(revision, &depths)?;
+                let found =
+                    core_search::core_witness(revision, &depths, request.budget.cancel.clone())?;
                 let replayed = validate::replay_value(revision, &found.trace, Replay::Tlc).is_ok();
                 let trace = validate::from_value(&found.trace);
                 let states = found

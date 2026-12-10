@@ -122,7 +122,7 @@ fn run(m: &mut Machine, code: &Code, actions: &[Action], want: Want<'_>) -> Resu
         m.leave(old);
         match r {
             Ok(()) => ends.push(m.random_log.as_ref().map_or(0, Vec::len)),
-            Err(e) if e.kind() == dive_core::ErrorKind::Stop => break,
+            Err(e) if e.kind() == dive_core::ErrorKind::Stop && !m.heap.work_interrupted() => break,
             Err(e) => return Err(e),
         }
     }
@@ -182,111 +182,135 @@ pub fn replay(
     warn: bool,
     path: &[TraceStep],
 ) -> Result<Vec<TraceState>, Error> {
-    let mut m = machine(plan, store, opts, warn);
-    let mut out: Vec<TraceState> = Vec::with_capacity(path.len());
-    let mut source_views = Vec::new();
-    for at in path {
-        let source = out.last().map(|prev| {
-            let row = if source_views.is_empty() {
-                &prev.values[..]
-            } else {
-                &source_views[..]
-            };
-            (row, &prev.values[..])
-        });
-        let (got, _) = step(&mut m, plan, source, out.len(), Want::Ordinal(at.ordinal))?;
-        let Some(got) = got else {
-            return Err(Error::internal(format!(
-                "trace replay did not reach ordinal {} of state {}",
-                at.ordinal, at.id
-            )));
-        };
-        source_views = got.views;
-        out.push(TraceState {
-            action: (!out.is_empty()).then_some(got.action),
-            values: got.values,
-            draws: got.draws,
-        });
-    }
-    Ok(out)
-}
-
-/// What a drawing plan drew for the unlogged last state of a
-/// counterexample: `values`, emitted by `action` from the last of `before`
-/// (by `Init` when `before` is empty). Nothing for a plan that does not
-/// draw.
-///
-/// # Errors
-/// An internal error when the replayed generator does not emit the state,
-/// or an evaluation error the replay raised.
-pub(crate) fn last_draws(
-    plan: &Plan,
-    store: &Arc<Store>,
-    opts: Opts,
-    warn: bool,
-    before: &[TraceState],
-    action: Option<usize>,
-    values: &[Handle],
-) -> Result<Vec<Handle>, Error> {
-    if !plan.effects.draws {
-        return Ok(Vec::new());
-    }
-    let mut m = machine(plan, store, opts, warn);
-    let source = before
-        .last()
-        .map(|prev| (&prev.values[..], &prev.values[..]));
-    // An initial state carries no action index.
-    let action = action.filter(|_| source.is_some());
-    step(
-        &mut m,
+    Replay {
         plan,
-        source,
-        before.len(),
-        Want::State(action, values),
-    )?
-    .0
-    .map(|got| got.draws)
-    .ok_or_else(|| {
-        Error::internal("trace replay did not regenerate the last state of a drawing plan")
-    })
+        store,
+        opts,
+        warn,
+        cancel: &|| false,
+        control: None,
+    }
+    .replay(path)
 }
 
-/// What a drawing plan drew while `Next` was evaluated on the last of
-/// `states` and emitted nothing, the expansion of a deadlocked state: one
-/// list per action, in call order. Empty when nothing was drawn.
-///
-/// # Errors
-/// An internal error when the replayed expansion emits a successor, or an
-/// evaluation error the replay raised.
-pub(crate) fn expansion_draws(
-    plan: &Plan,
-    store: &Arc<Store>,
-    opts: Opts,
-    warn: bool,
-    states: &[TraceState],
-) -> Result<Vec<Vec<Handle>>, Error> {
-    let Some(last) = states.last().filter(|_| plan.effects.draws) else {
-        return Ok(Vec::new());
-    };
-    let mut m = machine(plan, store, opts, warn);
-    let source = Some((&last.values[..], &last.values[..]));
-    let (got, ends) = step(&mut m, plan, source, states.len(), Want::Any)?;
-    if got.is_some() {
-        return Err(Error::internal(
-            "trace replay generated a successor of a deadlocked state",
-        ));
+pub(super) struct Replay<'a> {
+    pub(super) plan: &'a Plan,
+    pub(super) store: &'a Arc<Store>,
+    pub(super) opts: Opts,
+    pub(super) warn: bool,
+    pub(super) cancel: &'a dyn Fn() -> bool,
+    pub(super) control: Option<&'a Arc<dyn dive_core::eval::WorkControl>>,
+}
+
+impl Replay<'_> {
+    pub(super) fn checkpoint(&self) -> Result<(), Error> {
+        if (self.cancel)() {
+            return Err(Error::stop());
+        }
+        Ok(())
     }
-    let log = m.random_log.take().unwrap_or_default();
-    if log.is_empty() {
-        return Ok(Vec::new());
+
+    fn machine(&self) -> Machine {
+        let mut machine = machine(self.plan, self.store, self.opts, self.warn);
+        machine.set_work_control(self.control.cloned());
+        machine
     }
-    let mut from = 0;
-    Ok(ends
-        .into_iter()
-        .map(|end| {
-            let action = log.get(from..end).unwrap_or_default().to_vec();
-            from = end;
-            action
+
+    pub(super) fn replay(&self, path: &[TraceStep]) -> Result<Vec<TraceState>, Error> {
+        self.checkpoint()?;
+        let mut m = self.machine();
+        let mut out: Vec<TraceState> = Vec::with_capacity(path.len());
+        let mut source_views = Vec::new();
+        for at in path {
+            self.checkpoint()?;
+            let source = out.last().map(|prev| {
+                let row = if source_views.is_empty() {
+                    &prev.values[..]
+                } else {
+                    &source_views[..]
+                };
+                (row, &prev.values[..])
+            });
+            let (got, _) = step(
+                &mut m,
+                self.plan,
+                source,
+                out.len(),
+                Want::Ordinal(at.ordinal),
+            )?;
+            let Some(got) = got else {
+                return Err(Error::internal(format!(
+                    "trace replay did not reach ordinal {} of state {}",
+                    at.ordinal, at.id
+                )));
+            };
+            source_views = got.views;
+            out.push(TraceState {
+                action: (!out.is_empty()).then_some(got.action),
+                values: got.values,
+                draws: got.draws,
+            });
+        }
+        Ok(out)
+    }
+
+    /// The draws of the unlogged last state of a counterexample.
+    pub(super) fn last_draws(
+        &self,
+        before: &[TraceState],
+        action: Option<usize>,
+        values: &[Handle],
+    ) -> Result<Vec<Handle>, Error> {
+        if !self.plan.effects.draws {
+            return Ok(Vec::new());
+        }
+        self.checkpoint()?;
+        let mut m = self.machine();
+        let source = before
+            .last()
+            .map(|prev| (&prev.values[..], &prev.values[..]));
+        // An initial state carries no action index.
+        let action = action.filter(|_| source.is_some());
+        step(
+            &mut m,
+            self.plan,
+            source,
+            before.len(),
+            Want::State(action, values),
+        )?
+        .0
+        .map(|got| got.draws)
+        .ok_or_else(|| {
+            Error::internal("trace replay did not regenerate the last state of a drawing plan")
         })
-        .collect())
+    }
+
+    /// The draws of the deadlocking expansion in action order.
+    pub(super) fn expansion_draws(&self, states: &[TraceState]) -> Result<Vec<Vec<Handle>>, Error> {
+        let Some(last) = states.last().filter(|_| self.plan.effects.draws) else {
+            return Ok(Vec::new());
+        };
+        self.checkpoint()?;
+        let mut m = self.machine();
+        let source = Some((&last.values[..], &last.values[..]));
+        let (got, ends) = step(&mut m, self.plan, source, states.len(), Want::Any)?;
+        if got.is_some() {
+            return Err(Error::internal(
+                "trace replay generated a successor of a deadlocked state",
+            ));
+        }
+        let log = m.random_log.take().unwrap_or_default();
+        if log.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut from = 0;
+        Ok(ends
+            .into_iter()
+            .map(|end| {
+                let action = log.get(from..end).unwrap_or_default().to_vec();
+                from = end;
+                action
+            })
+            .collect())
+    }
 }
