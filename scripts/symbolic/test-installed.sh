@@ -57,6 +57,9 @@ else
 fi
 test "$rc" = 4
 jq -e '.verdict=="stopped"' limited >/dev/null
+if [[ $native == --native ]]; then
+    jq -e '.reason=="memory exhausted" and (has("distinct")|not)' limited >/dev/null
+fi
 cp Receipts.cfg before.cfg
 rc=0; run --recheck Receipts.tla Receipts.cfg --trace Receipts.cfg >/dev/null 2>&1 || rc=$?
 test "$rc" = 2 && cmp before.cfg Receipts.cfg
@@ -153,7 +156,11 @@ rc=0
 budget_model=Receipts.tla
 [[ $native != --native ]] || budget_model=MCKVS.tla
 auto "$budget_model" --time-limit 1ms >auto-stop || rc=$?
-test "$rc" = 4 && jq -e '.verdict=="stopped"' auto-stop >/dev/null
+test "$rc" = 4
+jq -e '.verdict=="stopped"' auto-stop >/dev/null
+if [[ $native == --native ]]; then
+    jq -e '.reason=="time limit" and (has("distinct")|not)' auto-stop >/dev/null
+fi
 rc=0; auto Receipts.tla --strategy compiled >auto-duplicate 2>&1 || rc=$?
 test "$rc" = 2
 

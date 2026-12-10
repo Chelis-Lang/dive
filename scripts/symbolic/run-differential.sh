@@ -75,6 +75,7 @@ done
 case $tier in fast|slow|all) ;; *) echo "unknown tier: $tier" >&2; exit 2 ;; esac
 case $impl in python|rust|both|native) ;; *) echo "unknown implementation: $impl" >&2; exit 2 ;; esac
 native=''
+native_layout=''
 if [[ $impl == native ]]; then
     native=--native
 fi
@@ -83,7 +84,7 @@ self_base=$base
 
 # name | tier | entry | command. The command is evaluated with the variables
 # set up below: $py, $dive, $exporter, $installed, $examples, $recomp, $probe,
-# $rust_checker, $base, $allow_ahead. Entry `port` tests belong to --impl rust,
+# $rust_checker, $base, $allow_ahead, $native, $native_layout. Entry `port` tests belong to --impl rust,
 # the others to python.
 tests=(
     'check_source|slow|worker|"$py" "$here/check_source.py" "$examples/KeyValueStore" --dive "$dive" --exporter "$exporter"'
@@ -103,7 +104,7 @@ tests=(
     'test_property_relations|fast|cli|"$py" "$here/test_property_relations.py" "$installed" --client-server "$recomp/client_server_ae/2-4-2/client_server_ae.tla" --lockserver "$recomp/lockserver/2-2/lockserver.tla"'
     'test_verified_obligations|fast|python|"$py" "$here/test_verified_obligations.py"'
     'test_whole_value_predicate|fast|cli|"$py" "$here/test_whole_value_predicate.py" "$installed" $native'
-    'test_installed|fast|cli|"$here/test-installed.sh" "$installed" $native'
+    'test_installed|fast|cli|"$here/test-installed.sh" "$installed" $native_layout'
     'probe_selftest|fast|python|"$py" "$here/differential/compare.py" selftest --exporter "$exporter" --examples "$examples" --recomp "$recomp" ${self_base:+--base "$self_base"}'
     'probe_ladder|fast|port|"$py" "$here/differential/compare.py" run --mode port --right "$probe" --exporter "$exporter" --examples "$examples" --recomp "$recomp" ${base:+--base "$base"} ${allow_ahead:+--allow-ahead}'
     'checker_rows|fast|port|"$py" "$here/differential/rowdiff.py" --complete --dive "$dive" --exporter "$exporter" --examples "$examples" --recomp "$recomp" ${rust_checker:+--rust "$rust_checker"} ${base:+--base "$base"}'
@@ -111,6 +112,7 @@ tests=(
 )
 
 chosen=()
+chosen_names=()
 for row in "${tests[@]}"; do
     IFS='|' read -r name row_tier entry _ <<<"$row"
     if [[ $native && $entry != cli && $entry != worker ]]; then
@@ -124,10 +126,15 @@ for row in "${tests[@]}"; do
         continue
     fi
     chosen+=("$row")
+    chosen_names+=("$name")
 done
 if [[ $list ]]; then
     printf '%-28s %-5s %s\n' TEST TIER ENTRY
-    for row in "${tests[@]}"; do
+    listing=("${tests[@]}")
+    if [[ $native ]]; then
+        listing=("${chosen[@]}")
+    fi
+    for row in "${listing[@]}"; do
         IFS='|' read -r name row_tier entry _ <<<"$row"
         printf '%-28s %-5s %s\n' "$name" "$row_tier" "$entry"
     done
@@ -136,6 +143,13 @@ fi
 ((${#chosen[@]})) || { echo "no test matches: ${selected[*]}" >&2; exit 2; }
 
 fail() { echo "run-differential: $*" >&2; exit 2; }
+if [[ $native ]]; then
+    [[ -z $checker ]] || fail "--impl native takes its checker from --rust-checker"
+    for test_name in "${selected[@]}"; do
+        [[ " ${chosen_names[*]} " == *" $test_name "* ]] ||
+            fail "no native regression named $test_name"
+    done
+fi
 [[ -x $dive ]] || fail "missing $dive (cargo build --release --locked -p dive-cli --bin dive)"
 [[ -x $exporter ]] || fail "missing $exporter (cargo build --release --locked -p dive-api --example symbolic_input)"
 [[ " ${chosen[*]} " != *'|port|'* || -x $probe ]] ||
@@ -199,6 +213,7 @@ if [[ $native ]]; then
         printf '#!/bin/bash\nexport DIVE_SYMBOLIC_ENGINE=rust\nexec %q "$@"\n' "$installed" > "$work/install/dive"
         chmod +x "$work/install/dive"
         installed=$work/install/dive
+        native_layout=--native
     fi
 else
     # Stage the companion layout only for the Python worker's CLI leg.
