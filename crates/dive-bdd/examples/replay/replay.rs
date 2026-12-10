@@ -13,7 +13,7 @@ use dive_bdd::{
 };
 use num_bigint::BigUint;
 use num_traits::Zero;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub const FORMAT: &str = "dive-symbolic-replay-v1";
 
@@ -32,12 +32,16 @@ pub struct Fixture {
     partitions: Vec<PartitionDoc>,
     schedule: ScheduleDoc,
     engine: EngineDoc,
-    pub expected: Expected,
+    #[serde(default, deserialize_with = "supplied_expected")]
+    expected: Option<Expected>,
+    model: Option<serde_json::Value>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct EngineDoc {
     memory_estimate: usize,
+    #[serde(flatten)]
+    metadata: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -90,8 +94,14 @@ pub struct Expected {
     iterations: Vec<Iteration>,
 }
 
+fn supplied_expected<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Expected>, D::Error> {
+    Expected::deserialize(deserializer).map(Some)
+}
+
 /// Node counts of one layer before its images, counted as `Cudd_DagSize`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Iteration {
     pub frontier_nodes: usize,
     reached_nodes: usize,
@@ -244,12 +254,75 @@ impl ExportedLayer {
 impl Fixture {
     /// Parse a fixture document.
     pub fn parse(text: &str) -> Result<Self, ReplayError> {
+        let fixture = Self::read(text)?;
+        fixture.expected()?;
+        Ok(fixture)
+    }
+
+    /// Parse a bound problem whose expected result is still to be recorded.
+    pub fn parse_capture(text: &str) -> Result<Self, ReplayError> {
+        let fixture = Self::read(text)?;
+        if fixture.expected.is_some() {
+            return Err(invalid("cannot record over existing expectations"));
+        }
+        Ok(fixture)
+    }
+
+    fn read(text: &str) -> Result<Self, ReplayError> {
         let fixture: Self =
             serde_json::from_str(text).map_err(|error| ReplayError::Fixture(error.to_string()))?;
         if fixture.format != FORMAT {
             return Err(invalid("expected a dive-symbolic-replay-v1 fixture"));
         }
         Ok(fixture)
+    }
+
+    pub fn expected(&self) -> Result<&Expected, ReplayError> {
+        self.expected
+            .as_ref()
+            .ok_or_else(|| invalid("replay fixture has no expected result"))
+    }
+
+    /// The result metadata used by the performance driver.
+    pub fn recording_summary(
+        &self,
+        expected: &serde_json::Value,
+        recorded: &std::path::Path,
+        size: usize,
+        duration: f64,
+    ) -> Result<serde_json::Value, ReplayError> {
+        let metadata = &self.engine.metadata;
+        if let Some(reference) = metadata.get("reference").filter(|value| !value.is_null()) {
+            let matched = expected.as_object().is_some_and(|fields| {
+                fields
+                    .iter()
+                    .filter(|(key, _)| key.as_str() != "iterations")
+                    .all(|(key, value)| reference.get(key) == Some(value))
+            });
+            if !matched {
+                return Err(invalid(
+                    "fixture result disagrees with the exporting engine",
+                ));
+            }
+        }
+        Ok(serde_json::json!({
+            "fixture": recorded,
+            "bytes": size,
+            "encoding": self.model.as_ref().and_then(|model| model.get("encoding")),
+            "variables": self.variables.len(),
+            "actions": self.actions.len(),
+            "partitions": self.partitions.len(),
+            "nodes": self.nodes.len(),
+            "engine": self.engine,
+            "export_seconds": duration,
+            "verdict": expected.get("verdict"),
+            "check": expected.get("check"),
+            "distinct": expected.get("distinct"),
+            "generated": expected.get("generated"),
+            "depth": expected.get("depth"),
+            "reachable_bdd_nodes": expected.get("reachable_bdd_nodes"),
+            "layers": expected["iterations"].as_array().map(Vec::len),
+        }))
     }
 
     /// The memory estimate the exporting engine gave CUDD, in bytes.
@@ -260,8 +333,8 @@ impl Fixture {
     /// Each layer's recorded source: `true` for the reached set.
     pub fn recorded_sources(&self) -> Vec<bool> {
         self.expected
-            .iterations
             .iter()
+            .flat_map(|expected| &expected.iterations)
             .map(|layer| layer.source == "reached")
             .collect()
     }

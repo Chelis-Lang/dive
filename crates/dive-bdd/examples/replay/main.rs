@@ -3,7 +3,7 @@
 //!
 //! Runs the schedule of `docs/developer/symbolic-preview.md` on one back end,
 //! checks every expected number and prints one JSON line in the layout of
-//! `scripts/symbolic/replay_reference.py`, the same loop on CUDD.
+//! This also records expectations for a freshly exported Rust problem.
 //!
 //! ```sh
 //! cargo run --release -p dive-bdd --example replay -- \
@@ -13,6 +13,7 @@
 //! Options:
 //! - `--backend native`: the only back end.
 //! - `--follow`: take each layer's source from the fixture.
+//! - `--record OUTPUT`: record the exact schedule and its results in a new file.
 //! - `--layers faithful|retain|export|drop`: keep the frontiers as the
 //!   exporting engine did, as handles, as node lists outside the manager, or
 //!   not at all. `--drop-layers` is `--layers drop`.
@@ -25,12 +26,13 @@
 
 mod replay;
 
-use std::path::PathBuf;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
 use dive_bdd::{BddManager, Config, NativeManager};
-use replay::{Fixture, Layers, Options, ReplayError};
+use replay::{Fixture, Layers, Options, Outcome, ReplayError};
 
 struct Args {
     fixture: PathBuf,
@@ -38,10 +40,11 @@ struct Args {
     options: Options,
     config: Config,
     memory_estimate: Option<usize>,
+    record: Option<PathBuf>,
 }
 
 fn usage() -> String {
-    "usage: replay FIXTURE [--backend native] [--follow] \
+    "usage: replay FIXTURE [--backend native] [--follow | --record OUTPUT] \
      [--layers faithful|retain|export|drop] [--drop-layers] [--threads N] [--cluster NODES] \
      [--memory-estimate BYTES] [--cache-log2 N] [--gc-threshold NODES] [--node-budget NODES]"
         .to_owned()
@@ -53,6 +56,7 @@ fn parse_args() -> Result<Args, String> {
     let mut options = Options::default();
     let mut config = Config::default();
     let mut memory_estimate = None;
+    let mut record = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(usage);
@@ -60,6 +64,7 @@ fn parse_args() -> Result<Args, String> {
         match arg.as_str() {
             "--backend" => backend = value()?,
             "--follow" => options.follow = true,
+            "--record" => record = Some(PathBuf::from(value()?)),
             "--drop-layers" => options.layers = Layers::Drop,
             "--layers" => {
                 options.layers = match value()?.as_str() {
@@ -83,12 +88,18 @@ fn parse_args() -> Result<Args, String> {
             _ => return Err(usage()),
         }
     }
+    if record.is_some()
+        && (options.follow || options.layers != Layers::Faithful || options.cluster != 0)
+    {
+        return Err("--record requires the fixture's unmodified replay schedule".to_owned());
+    }
     Ok(Args {
         fixture: fixture.ok_or_else(usage)?,
         backend,
         options,
         config,
         memory_estimate,
+        record,
     })
 }
 
@@ -112,8 +123,11 @@ fn peak_rss_kib() -> u64 {
 fn run<M: BddManager>(args: &Args, started: Instant) -> Result<bool, ReplayError> {
     let text = std::fs::read_to_string(&args.fixture)
         .map_err(|error| ReplayError::Fixture(error.to_string()))?;
-    let fixture = Fixture::parse(&text)?;
-    drop(text);
+    let (fixture, capture) = if args.record.is_some() {
+        (Fixture::parse_capture(&text)?, Some(text))
+    } else {
+        (Fixture::parse(&text)?, None)
+    };
     let estimate = args.memory_estimate.unwrap_or(fixture.memory_estimate());
     let mut config = args.config.clone();
     if estimate > 0 {
@@ -125,7 +139,13 @@ fn run<M: BddManager>(args: &Args, started: Instant) -> Result<bool, ReplayError
     let loaded_rss = peak_rss_kib();
     let outcome = replay::replay(&mut manager, &problem, &args.options, sources.as_deref())?;
     let finished = Instant::now();
-    let wrong = fixture.expected.mismatches(&outcome);
+    if let (Some(output), Some(capture)) = (&args.record, capture) {
+        drop(problem);
+        drop(manager);
+        record(&fixture, &outcome, &capture, output, started)?;
+        return Ok(true);
+    }
+    let wrong = fixture.expected()?.mismatches(&outcome);
     let stats = manager.stats();
     let text = |count: &Option<num_bigint::BigUint>| count.as_ref().map(ToString::to_string);
     let report = serde_json::json!({
@@ -162,6 +182,73 @@ fn run<M: BddManager>(args: &Args, started: Instant) -> Result<bool, ReplayError
     });
     println!("{report}");
     Ok(wrong.is_empty())
+}
+
+/// Append the measured result to the parsed capture's original bytes. The
+/// node list does not have to be serialized again.
+fn record(
+    fixture: &Fixture,
+    outcome: &Outcome,
+    capture: &str,
+    output: &Path,
+    started: Instant,
+) -> Result<(), ReplayError> {
+    let mut expected = serde_json::Map::from_iter([
+        ("verdict".to_owned(), serde_json::json!(outcome.verdict)),
+        ("depth".to_owned(), serde_json::json!(outcome.depth)),
+        (
+            "iterations".to_owned(),
+            serde_json::json!(outcome.iterations),
+        ),
+    ]);
+    for (name, value) in [
+        (
+            "check",
+            outcome.check.as_ref().map(|value| serde_json::json!(value)),
+        ),
+        (
+            "distinct",
+            outcome
+                .distinct
+                .as_ref()
+                .map(|value| serde_json::json!(value.to_string())),
+        ),
+        (
+            "generated",
+            outcome
+                .generated
+                .as_ref()
+                .map(|value| serde_json::json!(value.to_string())),
+        ),
+        (
+            "reachable_bdd_nodes",
+            outcome
+                .reachable_bdd_nodes
+                .map(|value| serde_json::json!(value)),
+        ),
+    ] {
+        if let Some(value) = value {
+            expected.insert(name.to_owned(), value);
+        }
+    }
+    let expected = serde_json::Value::Object(expected);
+    let prefix = capture
+        .trim_end()
+        .strip_suffix('}')
+        .ok_or_else(|| ReplayError::Fixture("capture is not a JSON object".to_owned()))?;
+    let suffix = format!(",\"expected\":{expected}}}\n");
+    let summary = fixture.recording_summary(
+        &expected,
+        output,
+        prefix.len() + suffix.len(),
+        started.elapsed().as_secs_f64(),
+    )?;
+    let io = |error: std::io::Error| ReplayError::Fixture(error.to_string());
+    let mut file = std::fs::File::create_new(output).map_err(io)?;
+    file.write_all(prefix.as_bytes()).map_err(io)?;
+    file.write_all(suffix.as_bytes()).map_err(io)?;
+    println!("{summary}");
+    Ok(())
 }
 
 fn main() -> ExitCode {

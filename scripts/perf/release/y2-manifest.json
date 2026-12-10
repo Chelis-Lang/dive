@@ -1605,10 +1605,20 @@
      "{dive}",
      "--exporter",
      "{exporter}",
+     "--named-induction",
+     "{repo}/scripts/symbolic/check_named_induction.py",
      "--python",
      "{worker_python}"
     ],
-    "rust": null
+    "rust": [
+     "python3",
+     "{repo}/scripts/perf/scale/certify_reconfiguration.py",
+     "{i3dp}/benchmarks/MongoLoglessDynamicRaft",
+     "--dive",
+     "{dive}",
+     "--exporter",
+     "{exporter}"
+    ]
    },
    "output": "jsonl",
    "timeout_s": 240,
@@ -1639,8 +1649,7 @@
     "reference_host": false,
     "peak_rss_kib": 620308,
     "note": "3-server checking seconds; the 2-server proof took 0.90 s"
-   },
-   "rust_pending": "certify_reconfiguration.py calls the Rust named_induction example after Q4b"
+   }
   },
   {
    "id": "asyncraft-log-induction-s2-m2",

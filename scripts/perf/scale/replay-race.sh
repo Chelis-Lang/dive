@@ -8,8 +8,8 @@
 # FIXTURE-DIRECTORY holds RUNG.json files written by replay-fixtures.sh.
 # Environment:
 #   RUNGS       rungs to run (default: the headline ladder below)
-#   ENGINES     engines to run (default "cudd native"). An engine is
-#                 cudd             scripts/symbolic/replay_reference.py --follow
+#   ENGINES     engines to run (default "native"). An engine is
+#                 cudd             scripts/perf/scale/replay_reference.py --follow
 #                 cudd-drop        the same with --drop-layers
 #                 native           the Rust replay with --follow --cluster NODES
 #                 NAME-plain       the Rust replay with --follow alone: the
@@ -24,8 +24,7 @@
 #   SLICE       systemd slice for the runs (optional)
 #   WORK        directory for per-run output (default target/replay-race/work);
 #               a run whose output is already there is not repeated
-#   PY          Python with scripts/symbolic/requirements.txt
-#               (default target/symbolic-python/bin/python)
+#   PY          Python with dd==0.6.0 for optional CUDD runs (default python3)
 #   REPLAY      the replay example (default target/release/examples/replay,
 #               built when missing)
 #   SUMMARIZE   when set, run nothing: summarize the runs WORK already holds,
@@ -40,12 +39,12 @@ root=$(cd "$(dirname "$0")/../../.." && pwd)
 fixtures=$(realpath "$1")
 summary=$(realpath -m "$2")
 rungs=${RUNGS:-kvs-medium kvs-small kvs-large kvs-2tx-7 kvs-3tx-4 tcommit-64 tcommit-128 tcommit-160 ewd998-3 ewd998-4 emergency-f3 emergency-full emergency-local-1}
-engines=${ENGINES:-cudd native}
+engines=${ENGINES:-native}
 cpus=${CPUS:-2,3,4,5,6,7,8,9}
 cluster=${CLUSTER:-10000}
 memory_max=${MEMORY_MAX:-24G}
 work=$(realpath -m "${WORK:-$root/target/replay-race/work}")
-py=$(realpath -s "${PY:-$root/target/symbolic-python/bin/python}")
+py=${PY:-python3}
 replay=${REPLAY:-$root/target/release/examples/replay}
 
 needs_rust=0
@@ -70,9 +69,9 @@ command_for() {
     local engine=$1 fixture=$2 name threads=1 options=()
     name=${engine%%-*}
     if [[ $engine == cudd ]]; then
-        command=("$py" "$root/scripts/symbolic/replay_reference.py" "$fixture" --follow)
+        command=("$py" "$root/scripts/perf/scale/replay_reference.py" "$fixture" --follow)
     elif [[ $engine == cudd-drop ]]; then
-        command=("$py" "$root/scripts/symbolic/replay_reference.py" "$fixture" --follow --drop-layers)
+        command=("$py" "$root/scripts/perf/scale/replay_reference.py" "$fixture" --follow --drop-layers)
     elif [[ $name != native ]]; then
         return 1
     else
