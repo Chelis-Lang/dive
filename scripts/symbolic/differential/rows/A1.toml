@@ -10,10 +10,12 @@ entry = "auto-cells"
 argv = ["Cells.tla", "Single.cfg", "--auto-core-args", '["Cells.tla","--config","Single.cfg","--output","json","--seed","0"]', "--workers", "2", "--max-memory", "4096"]
 exit = 0
 
+# Pin the complete Core report to a serial run. Internal cache counters
+# depend on which workers receive work at the default width.
 [[row]]
 id = "auto-cells-core"
 entry = "auto-cells"
-argv = ["Cells.tla", "Temporal.cfg", "--auto-core-args", '["Cells.tla","--config","Temporal.cfg","--output","json","--seed","0"]', "--workers", "2", "--max-memory", "4096"]
+argv = ["Cells.tla", "Temporal.cfg", "--auto-core-args", '["Cells.tla","--config","Temporal.cfg","--output","json","--seed","0","--workers","1","--fp","0"]', "--workers", "2", "--max-memory", "4096"]
 exit = 12
 
 [[row]]
