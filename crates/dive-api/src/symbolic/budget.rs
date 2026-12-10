@@ -33,7 +33,7 @@ use dive_symbolic::limits::{DEFAULT_MEMORY_ESTIMATE, RECOMMENDED_STACK};
 use dive_symbolic::packed::search::{BITSET_EXHAUSTED, MEMORY_EXHAUSTED};
 use dive_symbolic::{Error, Limits, Row, StopReason};
 
-use super::request::{Budget, CheckRequest, Outcome, Strategy};
+use super::request::{Budget, CheckRequest, Strategy};
 
 /// The stop reason of a deadline, as the Python worker words it.
 pub(super) const TIME_LIMIT: &str = "time limit";
@@ -171,15 +171,12 @@ pub(super) fn bounded(max_memory: Option<u64>) -> Option<u64> {
     max_memory.filter(|bytes| *bytes != u64::MAX)
 }
 
-/// A strategy: runs `request`, delivering its rows.
-pub(super) type Run = fn(&CheckRequest, &mut dyn FnMut(&Row)) -> Result<Outcome, Error>;
-
 /// What the check's thread sends the supervisor.
-enum Message {
+enum Message<T> {
     /// A finished row.
     Row(Row),
     /// The end of the check.
-    Done(Result<Outcome, Error>),
+    Done(Result<T, Error>),
 }
 
 /// What the supervisor stops a check for.
@@ -243,11 +240,11 @@ pub(super) fn auto_memory() -> Option<u64> {
 /// # Errors
 ///
 /// The stop, or the check's own error.
-pub(super) fn supervise(
+pub(super) fn supervise<T: Send + 'static>(
     request: &CheckRequest,
     rows: &mut dyn FnMut(&Row),
-    run: Run,
-) -> Result<Outcome, Error> {
+    run: impl FnOnce(&CheckRequest, &mut dyn FnMut(&Row)) -> Result<T, Error> + Send + 'static,
+) -> Result<T, Error> {
     let started = Instant::now();
     let mut job = request.clone();
     if matches!(job.strategy, Strategy::Auto { .. }) && job.budget.max_memory.is_none() {

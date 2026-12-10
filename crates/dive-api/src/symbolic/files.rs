@@ -210,6 +210,35 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 ///
 /// Why the file could not be created, written, synced or renamed.
 pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    stage_write(path, bytes)?.commit()
+}
+
+/// A synced file waiting for the caller to accept publication.
+pub(super) struct StagedWrite {
+    temporary: PathBuf,
+    destination: PathBuf,
+    committed: bool,
+}
+
+impl StagedWrite {
+    /// Replaces the destination atomically.
+    pub(super) fn commit(mut self) -> io::Result<()> {
+        fs::rename(&self.temporary, &self.destination)?;
+        self.committed = true;
+        Ok(())
+    }
+}
+
+impl Drop for StagedWrite {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = fs::remove_file(&self.temporary);
+        }
+    }
+}
+
+/// Writes and syncs a temporary file beside the destination without changing it.
+pub(super) fn stage_write(path: &Path, bytes: &[u8]) -> io::Result<StagedWrite> {
     let parent = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
@@ -235,15 +264,14 @@ pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
             Err(error) => return Err(error),
         }
     };
-    let written = output
-        .write_all(bytes)
-        .and_then(|()| output.sync_all())
-        .and_then(|()| fs::rename(&temporary, path));
+    let staged = StagedWrite {
+        temporary,
+        destination: path.to_owned(),
+        committed: false,
+    };
+    let written = output.write_all(bytes).and_then(|()| output.sync_all());
     drop(output);
-    if written.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    written
+    written.map(|()| staged)
 }
 
 /// A path as `posixpath` builds it while resolving: a root or none, and the
