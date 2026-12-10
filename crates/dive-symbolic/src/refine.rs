@@ -626,7 +626,7 @@ fn recheck_effects(
     let mut total = BigInt::from(generated.clone()) + BigInt::from(cx.model.initial_generated.clone())
         - BigInt::from(previous.model.initial_generated.clone());
     if cx.model.effects == previous.model.effects {
-        return unsigned(total);
+        return unsigned(&total);
     }
 
     // An effect is a deterministic simultaneous assignment. For each edited
@@ -669,11 +669,11 @@ fn recheck_effects(
             }
         }
     }
-    unsigned(total)
+    unsigned(&total)
 }
 
 /// A count that must not be negative.
-fn unsigned(total: BigInt) -> Result<BigUint, Error> {
+fn unsigned(total: &BigInt) -> Result<BigUint, Error> {
     total
         .to_biguint()
         .ok_or_else(|| Error::Bug("a negative generated count".to_owned()))

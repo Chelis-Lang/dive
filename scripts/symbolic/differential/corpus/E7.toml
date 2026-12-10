@@ -1,0 +1,969 @@
+# Slice E7: set-domain refinement and refined recheck.
+#
+# The sessions of test_fragment's check_refined_domains, check_refined_edits,
+# the --refine-domains half of check_layer_edits, and check_record_permutations
+# under recheck with and without --refine-domains. Each refinement attempt
+# reads the document again; a pass that needs more members ends with `grow`,
+# one whose relation changed under a resident worker with `retry`
+# (changed-relation), one refused after it started from hints or a resident
+# worker with `retry` (restart).
+
+# check_refined_domains: a fresh pass grows Message(0), (1) and (2) one
+# attempt at a time.
+[[entry]]
+id = "refined-mail"
+kind = "source"
+revisions = [["Mail.tla", "Mail.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Mail.tla"]
+text = '''
+---- MODULE Mail ----
+EXTENDS Naturals, FiniteSets
+VARIABLES mail, step
+Letter == [key : 0..299, body : {"v"}]
+TypeInvariant == /\ mail \subseteq Letter /\ step \in 0..2
+Message(k) == [key |-> k, body |-> "v"]
+Init == /\ mail = {Message(0)} /\ step = 0
+Next == \/ /\ step < 2
+           /\ LET k == step + 1 IN mail' = mail \cup {Message(k)}
+           /\ step' = step + 1
+        \/ /\ step = 2 /\ UNCHANGED <<mail, step>>
+Small == Cardinality(mail) <= 2
+Safe == Message(2) \notin mail
+Escapes == /\ mail' = {Message(300)} /\ UNCHANGED step
+====
+'''
+[entry.files."Mail.cfg"]
+text = '''
+INIT Init
+INVARIANT TypeInvariant
+CONSTRAINT Small
+NEXT Next
+'''
+
+# Safe fails on the emission past the constraint: the pass repeats with
+# ordered layers for a shortest witness.
+[[entry]]
+id = "refined-mail-safe"
+kind = "source"
+revisions = [["Mail.tla", "edited.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Mail.tla"]
+text = '''
+---- MODULE Mail ----
+EXTENDS Naturals, FiniteSets
+VARIABLES mail, step
+Letter == [key : 0..299, body : {"v"}]
+TypeInvariant == /\ mail \subseteq Letter /\ step \in 0..2
+Message(k) == [key |-> k, body |-> "v"]
+Init == /\ mail = {Message(0)} /\ step = 0
+Next == \/ /\ step < 2
+           /\ LET k == step + 1 IN mail' = mail \cup {Message(k)}
+           /\ step' = step + 1
+        \/ /\ step = 2 /\ UNCHANGED <<mail, step>>
+Small == Cardinality(mail) <= 2
+Safe == Message(2) \notin mail
+Escapes == /\ mail' = {Message(300)} /\ UNCHANGED step
+====
+'''
+[entry.files."edited.cfg"]
+text = '''
+INIT Init
+INVARIANT TypeInvariant
+CONSTRAINT Small
+NEXT Next
+INVARIANT Safe
+'''
+
+# Two witnesses: the second revision starts cold, without hints.
+[[entry]]
+id = "refined-mail-traces"
+kind = "source"
+revisions = [["Mail.tla", "edited.cfg"], ["Mail.tla", "initial-failure.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Mail.tla"]
+text = '''
+---- MODULE Mail ----
+EXTENDS Naturals, FiniteSets
+VARIABLES mail, step
+Letter == [key : 0..299, body : {"v"}]
+TypeInvariant == /\ mail \subseteq Letter /\ step \in 0..2
+Message(k) == [key |-> k, body |-> "v"]
+Init == /\ mail = {Message(0)} /\ step = 0
+Next == \/ /\ step < 2
+           /\ LET k == step + 1 IN mail' = mail \cup {Message(k)}
+           /\ step' = step + 1
+        \/ /\ step = 2 /\ UNCHANGED <<mail, step>>
+Small == Cardinality(mail) <= 2
+Safe == Message(2) \notin mail
+Escapes == /\ mail' = {Message(300)} /\ UNCHANGED step
+NoZero == Message(0) \notin mail
+====
+'''
+[entry.files."edited.cfg"]
+text = '''
+INIT Init
+INVARIANT TypeInvariant
+CONSTRAINT Small
+NEXT Next
+INVARIANT Safe
+'''
+[entry.files."initial-failure.cfg"]
+text = '''
+INIT Init
+INVARIANT TypeInvariant
+CONSTRAINT Small
+NEXT Next
+INVARIANT NoZero
+'''
+
+# Disjoint hints: the resident pass grows past old members it cannot use.
+[[entry]]
+id = "refined-mail-shifted"
+kind = "source"
+revisions = [["Mail.tla", "Mail.cfg"], ["Shifted.tla", "Mail.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Mail.tla"]
+text = '''
+---- MODULE Mail ----
+EXTENDS Naturals, FiniteSets
+VARIABLES mail, step
+Letter == [key : 0..299, body : {"v"}]
+TypeInvariant == /\ mail \subseteq Letter /\ step \in 0..2
+Message(k) == [key |-> k, body |-> "v"]
+Init == /\ mail = {Message(0)} /\ step = 0
+Next == \/ /\ step < 2
+           /\ LET k == step + 1 IN mail' = mail \cup {Message(k)}
+           /\ step' = step + 1
+        \/ /\ step = 2 /\ UNCHANGED <<mail, step>>
+Small == Cardinality(mail) <= 2
+Safe == Message(2) \notin mail
+Escapes == /\ mail' = {Message(300)} /\ UNCHANGED step
+====
+'''
+[entry.files."Shifted.tla"]
+text = '''
+---- MODULE Shifted ----
+EXTENDS Naturals, FiniteSets
+VARIABLES mail, step
+Letter == [key : 300..599, body : {"v"}]
+TypeInvariant == /\ mail \subseteq Letter /\ step \in 0..2
+Message(k) == [key |-> k, body |-> "v"]
+Init == /\ mail = {Message(300)} /\ step = 0
+Next == \/ /\ step < 2
+           /\ LET k == step + 301 IN mail' = mail \cup {Message(k)}
+           /\ step' = step + 1
+        \/ /\ step = 2 /\ UNCHANGED <<mail, step>>
+Small == Cardinality(mail) <= 2
+Safe == Message(2) \notin mail
+Escapes == /\ mail' = {Message(300)} /\ UNCHANGED step
+====
+'''
+[entry.files."Mail.cfg"]
+text = '''
+INIT Init
+INVARIANT TypeInvariant
+CONSTRAINT Small
+NEXT Next
+'''
+
+# An escaping edit after a resident revision: the changed relation starts
+# again in a fresh manager, is refused, starts once more from nothing, and
+# is refused with the refinement fields.
+[[entry]]
+id = "refined-mail-escapes-recheck"
+kind = "source"
+revisions = [["Mail.tla", "Mail.cfg"], ["Mail.tla", "escapes.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Mail.tla"]
+text = '''
+---- MODULE Mail ----
+EXTENDS Naturals, FiniteSets
+VARIABLES mail, step
+Letter == [key : 0..299, body : {"v"}]
+TypeInvariant == /\ mail \subseteq Letter /\ step \in 0..2
+Message(k) == [key |-> k, body |-> "v"]
+Init == /\ mail = {Message(0)} /\ step = 0
+Next == \/ /\ step < 2
+           /\ LET k == step + 1 IN mail' = mail \cup {Message(k)}
+           /\ step' = step + 1
+        \/ /\ step = 2 /\ UNCHANGED <<mail, step>>
+Small == Cardinality(mail) <= 2
+Safe == Message(2) \notin mail
+Escapes == /\ mail' = {Message(300)} /\ UNCHANGED step
+====
+'''
+[entry.files."Mail.cfg"]
+text = '''
+INIT Init
+INVARIANT TypeInvariant
+CONSTRAINT Small
+NEXT Next
+'''
+[entry.files."escapes.cfg"]
+text = '''
+INIT Init
+INVARIANT TypeInvariant
+CONSTRAINT Small
+NEXT Escapes
+'''
+
+# check_refined_edits: edits with the same closure reuse it with their own
+# counts; an added member does not.
+[[entry]]
+id = "refined-edits"
+kind = "source"
+revisions = [["Revisions.tla", "base.cfg"], ["Revisions.tla", "stronger.cfg"], ["Revisions.tla", "duplicate-actions.cfg"], ["Revisions.tla", "duplicate-init.cfg"], ["Revisions.tla", "all-states.cfg"], ["Revisions.tla", "new-emission.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Revisions.tla"]
+text = '''
+---- MODULE Revisions ----
+EXTENDS Naturals
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..1 /\ mail \subseteq 0..299
+Init == /\ x \in 0..1 /\ mail = {0}
+Twice == Init \/ Init
+Keep == x = 0
+Allow == x \in 0..1
+Safe == 2 \notin mail
+OnlyZero == x = 0
+Stay == UNCHANGED <<x, mail>>
+Duplicate == Stay \/ Stay
+Sink == /\ x = 0 /\ x' = 1 /\ UNCHANGED mail
+SinkTwice == Sink \/ Sink
+StutterOnZero == /\ x' = 0 /\ UNCHANGED mail
+Blocked == /\ x = 1 /\ UNCHANGED <<x, mail>>
+Add == /\ mail' = mail \cup {1} /\ UNCHANGED x
+Escape == /\ mail' = mail \cup {399} /\ UNCHANGED x
+====
+'''
+[entry.files."base.cfg"]
+text = '''
+INIT Init
+NEXT Stay
+CONSTRAINT Keep
+INVARIANT TypeInvariant
+'''
+[entry.files."stronger.cfg"]
+text = '''
+INIT Init
+NEXT Stay
+CONSTRAINT Keep
+INVARIANT TypeInvariant
+INVARIANT Safe
+'''
+[entry.files."duplicate-actions.cfg"]
+text = '''
+INIT Init
+NEXT Duplicate
+CONSTRAINT Keep
+INVARIANT TypeInvariant
+'''
+[entry.files."duplicate-init.cfg"]
+text = '''
+INIT Twice
+NEXT Duplicate
+CONSTRAINT Keep
+INVARIANT TypeInvariant
+'''
+[entry.files."all-states.cfg"]
+text = '''
+INIT Twice
+NEXT Duplicate
+CONSTRAINT Allow
+INVARIANT TypeInvariant
+'''
+[entry.files."new-emission.cfg"]
+text = '''
+INIT Init
+NEXT Add
+CONSTRAINT Keep
+INVARIANT TypeInvariant
+'''
+
+# A self-loop on an admitted root, an edge to an excluded state, and its
+# duplicate witness, which changes only the generated count.
+[[entry]]
+id = "refined-edits-loops"
+kind = "source"
+revisions = [["Revisions.tla", "base.cfg"], ["Revisions.tla", "guarded-loop.cfg"], ["Revisions.tla", "outgoing.cfg"], ["Revisions.tla", "twice-outgoing.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Revisions.tla"]
+text = '''
+---- MODULE Revisions ----
+EXTENDS Naturals
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..1 /\ mail \subseteq 0..299
+Init == /\ x \in 0..1 /\ mail = {0}
+Twice == Init \/ Init
+Keep == x = 0
+Allow == x \in 0..1
+Safe == 2 \notin mail
+OnlyZero == x = 0
+Stay == UNCHANGED <<x, mail>>
+Duplicate == Stay \/ Stay
+Sink == /\ x = 0 /\ x' = 1 /\ UNCHANGED mail
+SinkTwice == Sink \/ Sink
+StutterOnZero == /\ x' = 0 /\ UNCHANGED mail
+Blocked == /\ x = 1 /\ UNCHANGED <<x, mail>>
+Add == /\ mail' = mail \cup {1} /\ UNCHANGED x
+Escape == /\ mail' = mail \cup {399} /\ UNCHANGED x
+====
+'''
+[entry.files."base.cfg"]
+text = '''
+INIT Init
+NEXT Stay
+CONSTRAINT Keep
+INVARIANT TypeInvariant
+'''
+[entry.files."guarded-loop.cfg"]
+text = '''
+INIT Init
+NEXT StutterOnZero
+CONSTRAINT Keep
+INVARIANT TypeInvariant
+'''
+[entry.files."outgoing.cfg"]
+text = '''
+INIT Init
+NEXT Sink
+CONSTRAINT Keep
+INVARIANT TypeInvariant
+'''
+[entry.files."twice-outgoing.cfg"]
+text = '''
+INIT Init
+NEXT SinkTwice
+CONSTRAINT Keep
+INVARIANT TypeInvariant
+'''
+
+# Removing the last loop deadlocks the admitted root.
+[[entry]]
+id = "refined-edits-lose-last"
+kind = "source"
+revisions = [["Revisions.tla", "base.cfg"], ["Revisions.tla", "lose-last-loop.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Revisions.tla"]
+text = '''
+---- MODULE Revisions ----
+EXTENDS Naturals
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..1 /\ mail \subseteq 0..299
+Init == /\ x \in 0..1 /\ mail = {0}
+Twice == Init \/ Init
+Keep == x = 0
+Allow == x \in 0..1
+Safe == 2 \notin mail
+OnlyZero == x = 0
+Stay == UNCHANGED <<x, mail>>
+Duplicate == Stay \/ Stay
+Sink == /\ x = 0 /\ x' = 1 /\ UNCHANGED mail
+SinkTwice == Sink \/ Sink
+StutterOnZero == /\ x' = 0 /\ UNCHANGED mail
+Blocked == /\ x = 1 /\ UNCHANGED <<x, mail>>
+Add == /\ mail' = mail \cup {1} /\ UNCHANGED x
+Escape == /\ mail' = mail \cup {399} /\ UNCHANGED x
+====
+'''
+[entry.files."base.cfg"]
+text = '''
+INIT Init
+NEXT Stay
+CONSTRAINT Keep
+INVARIANT TypeInvariant
+'''
+[entry.files."lose-last-loop.cfg"]
+text = '''
+INIT Init
+NEXT Blocked
+CONSTRAINT Keep
+INVARIANT TypeInvariant
+'''
+
+# An added invariant fails on the excluded initial x=1.
+[[entry]]
+id = "refined-edits-initial-bad"
+kind = "source"
+revisions = [["Revisions.tla", "base.cfg"], ["Revisions.tla", "initial-bad.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Revisions.tla"]
+text = '''
+---- MODULE Revisions ----
+EXTENDS Naturals
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..1 /\ mail \subseteq 0..299
+Init == /\ x \in 0..1 /\ mail = {0}
+Twice == Init \/ Init
+Keep == x = 0
+Allow == x \in 0..1
+Safe == 2 \notin mail
+OnlyZero == x = 0
+Stay == UNCHANGED <<x, mail>>
+Duplicate == Stay \/ Stay
+Sink == /\ x = 0 /\ x' = 1 /\ UNCHANGED mail
+SinkTwice == Sink \/ Sink
+StutterOnZero == /\ x' = 0 /\ UNCHANGED mail
+Blocked == /\ x = 1 /\ UNCHANGED <<x, mail>>
+Add == /\ mail' = mail \cup {1} /\ UNCHANGED x
+Escape == /\ mail' = mail \cup {399} /\ UNCHANGED x
+====
+'''
+[entry.files."base.cfg"]
+text = '''
+INIT Init
+NEXT Stay
+CONSTRAINT Keep
+INVARIANT TypeInvariant
+'''
+[entry.files."initial-bad.cfg"]
+text = '''
+INIT Init
+NEXT Stay
+CONSTRAINT Keep
+INVARIANT TypeInvariant
+INVARIANT OnlyZero
+'''
+
+# Deadlock checking turned on keeps a closure whose sources are enabled.
+[[entry]]
+id = "refined-edits-sink-deadlock"
+kind = "source"
+revisions = [["Revisions.tla", "Sink-off.cfg"], ["Revisions.tla", "Sink-on.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Revisions.tla"]
+text = '''
+---- MODULE Revisions ----
+EXTENDS Naturals
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..1 /\ mail \subseteq 0..299
+Init == /\ x \in 0..1 /\ mail = {0}
+Twice == Init \/ Init
+Keep == x = 0
+Allow == x \in 0..1
+Safe == 2 \notin mail
+OnlyZero == x = 0
+Stay == UNCHANGED <<x, mail>>
+Duplicate == Stay \/ Stay
+Sink == /\ x = 0 /\ x' = 1 /\ UNCHANGED mail
+SinkTwice == Sink \/ Sink
+StutterOnZero == /\ x' = 0 /\ UNCHANGED mail
+Blocked == /\ x = 1 /\ UNCHANGED <<x, mail>>
+Add == /\ mail' = mail \cup {1} /\ UNCHANGED x
+Escape == /\ mail' = mail \cup {399} /\ UNCHANGED x
+====
+'''
+[entry.files."Sink-off.cfg"]
+text = '''
+INIT Init
+NEXT Sink
+CONSTRAINT Keep
+INVARIANT TypeInvariant
+CHECK_DEADLOCK FALSE
+'''
+[entry.files."Sink-on.cfg"]
+text = '''
+INIT Init
+NEXT Sink
+CONSTRAINT Keep
+INVARIANT TypeInvariant
+'''
+
+# Deadlock checking turned on finds the stuck admitted root.
+[[entry]]
+id = "refined-edits-blocked-deadlock"
+kind = "source"
+revisions = [["Revisions.tla", "Blocked-off.cfg"], ["Revisions.tla", "Blocked-on.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Revisions.tla"]
+text = '''
+---- MODULE Revisions ----
+EXTENDS Naturals
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..1 /\ mail \subseteq 0..299
+Init == /\ x \in 0..1 /\ mail = {0}
+Twice == Init \/ Init
+Keep == x = 0
+Allow == x \in 0..1
+Safe == 2 \notin mail
+OnlyZero == x = 0
+Stay == UNCHANGED <<x, mail>>
+Duplicate == Stay \/ Stay
+Sink == /\ x = 0 /\ x' = 1 /\ UNCHANGED mail
+SinkTwice == Sink \/ Sink
+StutterOnZero == /\ x' = 0 /\ UNCHANGED mail
+Blocked == /\ x = 1 /\ UNCHANGED <<x, mail>>
+Add == /\ mail' = mail \cup {1} /\ UNCHANGED x
+Escape == /\ mail' = mail \cup {399} /\ UNCHANGED x
+====
+'''
+[entry.files."Blocked-off.cfg"]
+text = '''
+INIT Init
+NEXT Blocked
+CONSTRAINT Keep
+INVARIANT TypeInvariant
+CHECK_DEADLOCK FALSE
+'''
+[entry.files."Blocked-on.cfg"]
+text = '''
+INIT Init
+NEXT Blocked
+CONSTRAINT Keep
+INVARIANT TypeInvariant
+'''
+
+# An emission outside the whole domain ends the session.
+[[entry]]
+id = "refined-edits-escape"
+kind = "source"
+revisions = [["Revisions.tla", "base.cfg"], ["Revisions.tla", "escape.cfg"], ["Revisions.tla", "base.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Revisions.tla"]
+text = '''
+---- MODULE Revisions ----
+EXTENDS Naturals
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..1 /\ mail \subseteq 0..299
+Init == /\ x \in 0..1 /\ mail = {0}
+Twice == Init \/ Init
+Keep == x = 0
+Allow == x \in 0..1
+Safe == 2 \notin mail
+OnlyZero == x = 0
+Stay == UNCHANGED <<x, mail>>
+Duplicate == Stay \/ Stay
+Sink == /\ x = 0 /\ x' = 1 /\ UNCHANGED mail
+SinkTwice == Sink \/ Sink
+StutterOnZero == /\ x' = 0 /\ UNCHANGED mail
+Blocked == /\ x = 1 /\ UNCHANGED <<x, mail>>
+Add == /\ mail' = mail \cup {1} /\ UNCHANGED x
+Escape == /\ mail' = mail \cup {399} /\ UNCHANGED x
+====
+'''
+[entry.files."base.cfg"]
+text = '''
+INIT Init
+NEXT Stay
+CONSTRAINT Keep
+INVARIANT TypeInvariant
+'''
+[entry.files."escape.cfg"]
+text = '''
+INIT Init
+NEXT Escape
+CONSTRAINT Keep
+INVARIANT TypeInvariant
+'''
+
+# A wider domain changes the relation; the shared hint is kept.
+[[entry]]
+id = "refined-edits-expanded"
+kind = "source"
+revisions = [["Revisions.tla", "base.cfg"], ["Expanded.tla", "base.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."Revisions.tla"]
+text = '''
+---- MODULE Revisions ----
+EXTENDS Naturals
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..1 /\ mail \subseteq 0..299
+Init == /\ x \in 0..1 /\ mail = {0}
+Twice == Init \/ Init
+Keep == x = 0
+Allow == x \in 0..1
+Safe == 2 \notin mail
+OnlyZero == x = 0
+Stay == UNCHANGED <<x, mail>>
+Duplicate == Stay \/ Stay
+Sink == /\ x = 0 /\ x' = 1 /\ UNCHANGED mail
+SinkTwice == Sink \/ Sink
+StutterOnZero == /\ x' = 0 /\ UNCHANGED mail
+Blocked == /\ x = 1 /\ UNCHANGED <<x, mail>>
+Add == /\ mail' = mail \cup {1} /\ UNCHANGED x
+Escape == /\ mail' = mail \cup {399} /\ UNCHANGED x
+====
+'''
+[entry.files."Expanded.tla"]
+text = '''
+---- MODULE Expanded ----
+EXTENDS Naturals
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..1 /\ mail \subseteq 0..300
+Init == /\ x \in 0..1 /\ mail = {0}
+Twice == Init \/ Init
+Keep == x = 0
+Allow == x \in 0..1
+Safe == 2 \notin mail
+OnlyZero == x = 0
+Stay == UNCHANGED <<x, mail>>
+Duplicate == Stay \/ Stay
+Sink == /\ x = 0 /\ x' = 1 /\ UNCHANGED mail
+SinkTwice == Sink \/ Sink
+StutterOnZero == /\ x' = 0 /\ UNCHANGED mail
+Blocked == /\ x = 1 /\ UNCHANGED <<x, mail>>
+Add == /\ mail' = mail \cup {1} /\ UNCHANGED x
+Escape == /\ mail' = mail \cup {399} /\ UNCHANGED x
+====
+'''
+[entry.files."base.cfg"]
+text = '''
+INIT Init
+NEXT Stay
+CONSTRAINT Keep
+INVARIANT TypeInvariant
+'''
+
+# check_layer_edits with --refine-domains: the six revisions of Next reuse
+# closures (Reset lands in Init) and layers.
+[[entry]]
+id = "refined-layer-edits"
+kind = "source"
+revisions = [["LayerEdits.tla", "Walk.cfg"], ["LayerEdits.tla", "Back.cfg"], ["LayerEdits.tla", "Jump.cfg"], ["LayerEdits.tla", "Grow.cfg"], ["LayerEdits.tla", "Back.cfg"], ["LayerEdits.tla", "Walk.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."LayerEdits.tla"]
+text = '''
+---- MODULE LayerEdits ----
+EXTENDS Integers
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..6 /\ mail \subseteq 0..299
+Init == /\ x = 0 /\ mail = {0}
+Step == /\ x # 5 /\ x' = IF x=0 THEN 1 ELSE IF x=1 THEN 2 ELSE IF x=2 THEN 3 ELSE IF x=3 THEN 4 ELSE 5
+Reset == x' = 0
+Late == /\ x=3 /\ x'=6
+Shortcut == /\ x=1 /\ x'=4
+Walk == (Step \/ UNCHANGED x) /\ UNCHANGED mail
+Back == Walk \/ (Reset /\ UNCHANGED mail)
+Jump == Back \/ (Shortcut /\ UNCHANGED mail)
+Grow == Jump \/ (Late /\ UNCHANGED mail)
+EmitSix == Walk \/ (x=0 /\ x'=6 /\ UNCHANGED mail)
+Keep == x # 6
+Safe == x # 6
+BeforeFive == x # 5
+====
+'''
+[entry.files."Walk.cfg"]
+text = '''
+INIT Init
+NEXT Walk
+INVARIANT TypeInvariant
+'''
+[entry.files."Back.cfg"]
+text = '''
+INIT Init
+NEXT Back
+INVARIANT TypeInvariant
+'''
+[entry.files."Jump.cfg"]
+text = '''
+INIT Init
+NEXT Jump
+INVARIANT TypeInvariant
+'''
+[entry.files."Grow.cfg"]
+text = '''
+INIT Init
+NEXT Grow
+INVARIANT TypeInvariant
+'''
+
+# A filtered recheck whose added edge reaches an unsafe excluded state.
+[[entry]]
+id = "refined-layer-edits-filtered"
+kind = "source"
+revisions = [["LayerEdits.tla", "FilteredWalk.cfg"], ["LayerEdits.tla", "FilteredGrow.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."LayerEdits.tla"]
+text = '''
+---- MODULE LayerEdits ----
+EXTENDS Integers
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..6 /\ mail \subseteq 0..299
+Init == /\ x = 0 /\ mail = {0}
+Step == /\ x # 5 /\ x' = IF x=0 THEN 1 ELSE IF x=1 THEN 2 ELSE IF x=2 THEN 3 ELSE IF x=3 THEN 4 ELSE 5
+Reset == x' = 0
+Late == /\ x=3 /\ x'=6
+Shortcut == /\ x=1 /\ x'=4
+Walk == (Step \/ UNCHANGED x) /\ UNCHANGED mail
+Back == Walk \/ (Reset /\ UNCHANGED mail)
+Jump == Back \/ (Shortcut /\ UNCHANGED mail)
+Grow == Jump \/ (Late /\ UNCHANGED mail)
+EmitSix == Walk \/ (x=0 /\ x'=6 /\ UNCHANGED mail)
+Keep == x # 6
+Safe == x # 6
+BeforeFive == x # 5
+====
+'''
+[entry.files."FilteredWalk.cfg"]
+text = '''
+INIT Init
+NEXT Walk
+INVARIANT TypeInvariant Safe
+CONSTRAINT Keep
+'''
+[entry.files."FilteredGrow.cfg"]
+text = '''
+INIT Init
+NEXT Grow
+INVARIANT TypeInvariant Safe
+CONSTRAINT Keep
+'''
+
+# An excluded shortcut must not invent a shorter path.
+[[entry]]
+id = "refined-layer-edits-excluded"
+kind = "source"
+revisions = [["LayerEdits.tla", "CleanWalk.cfg"], ["LayerEdits.tla", "ExcludedShortcut.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."LayerEdits.tla"]
+text = '''
+---- MODULE LayerEdits ----
+EXTENDS Integers
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..6 /\ mail \subseteq 0..299
+Init == /\ x = 0 /\ mail = {0}
+Step == /\ x # 5 /\ x' = IF x=0 THEN 1 ELSE IF x=1 THEN 2 ELSE IF x=2 THEN 3 ELSE IF x=3 THEN 4 ELSE 5
+Reset == x' = 0
+Late == /\ x=3 /\ x'=6
+Shortcut == /\ x=1 /\ x'=4
+Walk == (Step \/ UNCHANGED x) /\ UNCHANGED mail
+Back == Walk \/ (Reset /\ UNCHANGED mail)
+Jump == Back \/ (Shortcut /\ UNCHANGED mail)
+Grow == Jump \/ (Late /\ UNCHANGED mail)
+EmitSix == Walk \/ (x=0 /\ x'=6 /\ UNCHANGED mail)
+Keep == x # 6
+Safe == x # 6
+BeforeFive == x # 5
+====
+'''
+[entry.files."CleanWalk.cfg"]
+text = '''
+INIT Init
+NEXT Walk
+INVARIANT TypeInvariant
+CONSTRAINT Keep
+'''
+[entry.files."ExcludedShortcut.cfg"]
+text = '''
+INIT Init
+NEXT EmitSix
+INVARIANT TypeInvariant BeforeFive
+CONSTRAINT Keep
+'''
+
+# check_record_permutations under recheck: a smaller group counts more
+# orbits, and an added invariant fails at depth 2. First without
+# refinement, then with it.
+[[entry]]
+id = "packet-recheck"
+kind = "permuted"
+revisions = [["PacketRoles.tla", "both.cfg"], ["PacketRoles.tla", "one.cfg"]]
+[entry.files."PacketRoles.tla"]
+text = '''
+---- MODULE PacketRoles ----
+EXTENDS TLC
+CONSTANTS Senders, Receivers, Preferred
+VARIABLES last, messages
+Packets == [sender : Senders, receiver : Receivers]
+TypeInvariant == last \in Packets /\ messages \subseteq Packets
+Init == /\ last \in Packets /\ messages = {}
+Next == \E s \in Senders, r \in Receivers :
+          /\ last' = [sender |-> s, receiver |-> r]
+          /\ messages' = messages \cup {last}
+Both == Permutations(Senders) \cup Permutations(Receivers)
+One == Permutations(Senders)
+Empty == messages = {}
+OnlyPreferred == last.sender = Preferred
+====
+'''
+[entry.files."both.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Both
+'''
+[entry.files."one.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY One
+'''
+
+[[entry]]
+id = "packet-recheck-failure"
+kind = "permuted"
+revisions = [["PacketRoles.tla", "both.cfg"], ["PacketRoles.tla", "nonempty.cfg"]]
+[entry.files."PacketRoles.tla"]
+text = '''
+---- MODULE PacketRoles ----
+EXTENDS TLC
+CONSTANTS Senders, Receivers, Preferred
+VARIABLES last, messages
+Packets == [sender : Senders, receiver : Receivers]
+TypeInvariant == last \in Packets /\ messages \subseteq Packets
+Init == /\ last \in Packets /\ messages = {}
+Next == \E s \in Senders, r \in Receivers :
+          /\ last' = [sender |-> s, receiver |-> r]
+          /\ messages' = messages \cup {last}
+Both == Permutations(Senders) \cup Permutations(Receivers)
+One == Permutations(Senders)
+Empty == messages = {}
+OnlyPreferred == last.sender = Preferred
+====
+'''
+[entry.files."both.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Both
+'''
+[entry.files."nonempty.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Both
+INVARIANT Empty
+'''
+
+[[entry]]
+id = "refined-packet-recheck"
+kind = "permuted"
+revisions = [["PacketRoles.tla", "both.cfg"], ["PacketRoles.tla", "one.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."PacketRoles.tla"]
+text = '''
+---- MODULE PacketRoles ----
+EXTENDS TLC
+CONSTANTS Senders, Receivers, Preferred
+VARIABLES last, messages
+Packets == [sender : Senders, receiver : Receivers]
+TypeInvariant == last \in Packets /\ messages \subseteq Packets
+Init == /\ last \in Packets /\ messages = {}
+Next == \E s \in Senders, r \in Receivers :
+          /\ last' = [sender |-> s, receiver |-> r]
+          /\ messages' = messages \cup {last}
+Both == Permutations(Senders) \cup Permutations(Receivers)
+One == Permutations(Senders)
+Empty == messages = {}
+OnlyPreferred == last.sender = Preferred
+====
+'''
+[entry.files."both.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Both
+'''
+[entry.files."one.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY One
+'''
+
+[[entry]]
+id = "refined-packet-recheck-failure"
+kind = "permuted"
+revisions = [["PacketRoles.tla", "both.cfg"], ["PacketRoles.tla", "nonempty.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."PacketRoles.tla"]
+text = '''
+---- MODULE PacketRoles ----
+EXTENDS TLC
+CONSTANTS Senders, Receivers, Preferred
+VARIABLES last, messages
+Packets == [sender : Senders, receiver : Receivers]
+TypeInvariant == last \in Packets /\ messages \subseteq Packets
+Init == /\ last \in Packets /\ messages = {}
+Next == \E s \in Senders, r \in Receivers :
+          /\ last' = [sender |-> s, receiver |-> r]
+          /\ messages' = messages \cup {last}
+Both == Permutations(Senders) \cup Permutations(Receivers)
+One == Permutations(Senders)
+Empty == messages = {}
+OnlyPreferred == last.sender = Preferred
+====
+'''
+[entry.files."both.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Both
+'''
+[entry.files."nonempty.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Both
+INVARIANT Empty
+'''
+
+# An asymmetric invariant is refused under refinement too.
+[[entry]]
+id = "refined-packet-preferred"
+kind = "permuted"
+revisions = [["PacketRoles.tla", "preferred.cfg"]]
+[entry.options]
+refine_domains = true
+[entry.files."PacketRoles.tla"]
+text = '''
+---- MODULE PacketRoles ----
+EXTENDS TLC
+CONSTANTS Senders, Receivers, Preferred
+VARIABLES last, messages
+Packets == [sender : Senders, receiver : Receivers]
+TypeInvariant == last \in Packets /\ messages \subseteq Packets
+Init == /\ last \in Packets /\ messages = {}
+Next == \E s \in Senders, r \in Receivers :
+          /\ last' = [sender |-> s, receiver |-> r]
+          /\ messages' = messages \cup {last}
+Both == Permutations(Senders) \cup Permutations(Receivers)
+One == Permutations(Senders)
+Empty == messages = {}
+OnlyPreferred == last.sender = Preferred
+====
+'''
+[entry.files."preferred.cfg"]
+text = '''
+CONSTANTS Senders={p,q} Receivers={a,b} Preferred=p
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+SYMMETRY Both
+INVARIANT OnlyPreferred
+'''
