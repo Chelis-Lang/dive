@@ -1,0 +1,41 @@
+# Slice X1: budgets and cancellation.
+#
+# The probe checks KVS with one key, one value and two transactions; the
+# entry carries the three-transaction configuration that rows/X1.toml runs
+# under a memory budget too small for it.
+[[entry]]
+id = "kvs-budget"
+kind = "source"
+revisions = [["MCKVS.tla", "tiny.cfg"]]
+[entry.files."MCKVS.tla"]
+from = "examples:KeyValueStore/MCKVS.tla"
+[entry.files."KeyValueStore.tla"]
+from = "examples:KeyValueStore/KeyValueStore.tla"
+[entry.files."tiny.cfg"]
+text = """CONSTANTS
+    Key = {k1}
+    Val = {v1}
+    TxId = {t1, t2}
+    NoVal = NoVal
+
+SPECIFICATION
+    Spec
+
+INVARIANTS
+    TypeInvariant
+    TxLifecycle
+"""
+[entry.files."large.cfg"]
+text = """CONSTANTS
+    Key = {k1, k2, k3}
+    Val = {v1, v2, v3}
+    TxId = {t1, t2, t3}
+    NoVal = NoVal
+
+SPECIFICATION
+    Spec
+
+INVARIANTS
+    TypeInvariant
+    TxLifecycle
+"""

@@ -1,0 +1,34 @@
+# Slice X1: budgets and cancellation, check.py against
+# examples/symbolic_worker.rs. A spent time limit, checks well inside a
+# memory budget (check_property_proof's lockserv session runs under
+# --time-limit 90 --max-memory 4096), and a model that outgrows its budget
+# in both engines.
+
+[[row]]
+id = "budget-time-limit"
+entry = "kvs-medium"
+argv = ["MCKVS.tla", "MCKVSSafetyMedium.cfg", "--time-limit", "0.000001"]
+exit = 4
+
+[[row]]
+id = "budget-bounded"
+entry = "kvs-medium"
+argv = ["MCKVS.tla", "MCKVSSafetyMedium.cfg", "--max-memory", "2048"]
+exit = 0
+
+[[row]]
+id = "budget-property-session"
+entry = "lockserv-20"
+argv = [
+    "lockserv.tla", "lockserv.cfg", "--property-proof", "Mutex", "--type-invariant", "TypeOK",
+    "--time-limit", "90", "--max-memory", "4096",
+    "--recheck", "edit/lockserv.tla", "lockserv.cfg",
+    "--recheck", "lockserv.tla", "lockserv.cfg",
+]
+exit = 0
+
+[[row]]
+id = "budget-exhausted"
+entry = "kvs-budget"
+argv = ["MCKVS.tla", "large.cfg", "--max-memory", "MEM", "--time-limit", "200"]
+exit = 4

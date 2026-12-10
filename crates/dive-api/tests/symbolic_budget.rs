@@ -31,20 +31,8 @@ impl Drop for Directory {
     }
 }
 
-/// `MCKVSSafetySmall.cfg` of the pinned Examples corpus.
-const SMALL: &str = "CONSTANTS
-    Key = {k1, k2}
-    Val = {v1, v2}
-    TxId = {t1, t2, t3}
-    NoVal = NoVal
-
-SPECIFICATION
-    Spec
-
-INVARIANTS
-    TypeInvariant
-    TxLifecycle
-";
+/// `MCKVSTiny.cfg` of the dive-api fixtures.
+const TINY: &str = include_str!("fixtures/symbolic-kvs/MCKVSTiny.cfg");
 
 /// `MCKVSSafetyMedium.cfg` of the pinned Examples corpus.
 const MEDIUM: &str = "CONSTANTS
@@ -68,7 +56,7 @@ INVARIANTS
 const NO_WRITES: &str = "NoWrites == \\A t \\in tx : written[t] = {}\n";
 
 /// The KVS modules of the dive-api fixtures with `NoWrites` defined, and
-/// the small, medium and bad configurations beside them.
+/// the tiny, medium and bad configurations beside them.
 fn kvs(name: &str) -> std::io::Result<Directory> {
     let folder =
         std::env::temp_dir().join(format!("dive-symbolic-budget-{name}-{}", std::process::id()));
@@ -85,11 +73,11 @@ fn kvs(name: &str) -> std::io::Result<Directory> {
         folder.0.join("MCKVS.tla"),
         module.replacen("====", &format!("{NO_WRITES}===="), 1),
     )?;
-    std::fs::write(folder.0.join("small.cfg"), SMALL)?;
+    std::fs::write(folder.0.join("tiny.cfg"), TINY)?;
     std::fs::write(folder.0.join("medium.cfg"), MEDIUM)?;
     std::fs::write(
         folder.0.join("bad.cfg"),
-        format!("{SMALL}\nINVARIANT NoWrites\n"),
+        format!("{TINY}\nINVARIANT NoWrites\n"),
     )?;
     Ok(folder)
 }
@@ -143,10 +131,10 @@ fn a_small_memory_budget_stops_without_counts() -> Checked {
 fn a_large_memory_budget_changes_nothing() -> Checked {
     let folder = kvs("large-budget")?;
     for (config, mode) in [
-        ("small.cfg", Mode::Search),
+        ("tiny.cfg", Mode::Search),
         ("bad.cfg", Mode::Search),
         (
-            "small.cfg",
+            "tiny.cfg",
             Mode::PropertyProof {
                 property: "TxLifecycle".to_owned(),
             },
@@ -174,7 +162,7 @@ fn a_large_memory_budget_changes_nothing() -> Checked {
 #[test]
 fn a_spent_time_limit_stops_before_the_files_are_read() -> Checked {
     let missing = Path::new("/nonexistent/dive-symbolic-budget");
-    let mut checked = request(missing, "small.cfg");
+    let mut checked = request(missing, "tiny.cfg");
     checked.budget.time_limit = Some(Duration::ZERO);
     let (outcome, rows) = run(&checked)?;
     assert_eq!(outcome, Outcome::Done(Status::Stopped));
@@ -192,7 +180,7 @@ fn a_spent_time_limit_stops_before_the_files_are_read() -> Checked {
 #[test]
 fn an_interrupt_keeps_the_rows_printed_before_it() -> Checked {
     let folder = kvs("interrupt")?;
-    let mut checked = request(&folder.0, "small.cfg");
+    let mut checked = request(&folder.0, "tiny.cfg");
     for _ in 0..3 {
         checked.revisions.push(Revision::new(
             folder.0.join("MCKVS.tla"),
@@ -231,6 +219,8 @@ fn polled(folder: &Path, config: &str, after: usize) -> Result<(Result<String, E
     let result = on_engine_stack(move || {
         let mut options = Options::default();
         options.type_invariant = Some("TypeInvariant".to_owned());
+        // One image thread, so that every run polls in the same order.
+        options.image_threads = 1;
         let mut session = Session::new(limits);
         session
             .step(&input, &options, &mut Silent)
@@ -242,7 +232,7 @@ fn polled(folder: &Path, config: &str, after: usize) -> Result<(Result<String, E
 #[test]
 fn a_cancel_at_every_poll_is_a_clean_stop() -> Checked {
     let folder = kvs("polls")?;
-    for config in ["small.cfg", "bad.cfg"] {
+    for config in ["tiny.cfg", "bad.cfg"] {
         let (finished, total) = polled(&folder.0, config, usize::MAX)?;
         let finished = finished?;
         assert!(total > 0, "{config} never polls");

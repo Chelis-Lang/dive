@@ -18,27 +18,34 @@ impl Drop for Directory {
     }
 }
 
-/// A counter with 65536 states in as many layers: the search runs
-/// for far longer than the tests wait.
-const COUNT: &str = "---- MODULE Count ----
-EXTENDS Naturals
-VARIABLE x
-TypeInvariant == x \\in 0..65535
-Init == x = 0
-Next == x < 65535 /\\ x' = x + 1
-====
+/// MCKVS with four transactions: its search runs for minutes, far longer
+/// than the tests wait.
+const WIDE: &str = "CONSTANTS
+    Key = {k1, k2}
+    Val = {v1, v2}
+    TxId = {t1, t2, t3, t4}
+    NoVal = NoVal
+
+SPECIFICATION
+    Spec
+
+INVARIANTS
+    TypeInvariant
+    TxLifecycle
 ";
 
-fn count(name: &str) -> std::io::Result<Directory> {
+/// The KVS modules of the dive-api symbolic tests and `WIDE` as `MCKVS.cfg`.
+fn kvs(name: &str) -> std::io::Result<Directory> {
     let folder =
         std::env::temp_dir().join(format!("dive-cli-symbolic-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder)?;
-    std::fs::write(folder.join("Count.tla"), COUNT)?;
-    std::fs::write(
-        folder.join("Count.cfg"),
-        "INIT Init\nNEXT Next\nINVARIANT TypeInvariant\n",
-    )?;
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../dive-api/tests/fixtures/symbolic-kvs");
+    for module in ["KeyValueStore.tla", "MCKVS.tla"] {
+        std::fs::copy(fixtures.join(module), folder.join(module))?;
+    }
+    std::fs::write(folder.join("MCKVS.cfg"), WIDE)?;
     Ok(Directory(folder))
 }
 
@@ -46,7 +53,7 @@ fn command(folder: &Path, extra: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_dive"));
     command
         .current_dir(folder)
-        .args(["check", "Count.tla", "--strategy", "symbolic"])
+        .args(["check", "MCKVS.tla", "--strategy", "symbolic"])
         .args(extra)
         .env("DIVE_SYMBOLIC_ENGINE", "rust")
         .env_remove("DIVE_COMPAT")
@@ -57,7 +64,7 @@ fn command(folder: &Path, extra: &[&str]) -> Command {
 
 #[test]
 fn a_signal_during_the_check_prints_the_interrupted_row() -> Checked {
-    let folder = count("signal")?;
+    let folder = kvs("signal")?;
     for (signal, wait) in [("TERM", 1500), ("INT", 300), ("HUP", 3000)] {
         let mut child = command(&folder.0, &[]).spawn()?;
         std::thread::sleep(Duration::from_millis(wait));
@@ -91,7 +98,7 @@ fn a_signal_during_the_check_prints_the_interrupted_row() -> Checked {
 
 #[test]
 fn a_time_limit_stops_the_check() -> Checked {
-    let folder = count("time-limit")?;
+    let folder = kvs("time-limit")?;
     for limit in ["1ms", "2s"] {
         let started = Instant::now();
         let output = command(&folder.0, &["--time-limit", limit]).output()?;
