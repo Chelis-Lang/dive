@@ -661,23 +661,35 @@ fn run(
         return b.ev().clone().with_permutation_work_limit(
             symmetry::Limits::default().work,
             Some(Arc::new(definitions)),
-            || bind_roles(b, predicates_only, periodic_definition, symmetry_definition),
+            || {
+                bind_roles(
+                    b,
+                    predicates_only,
+                    periodic_definition.as_ref(),
+                    symmetry_definition,
+                )
+            },
         );
     }
-    bind_roles(b, predicates_only, periodic_definition, symmetry_definition)
+    bind_roles(
+        b,
+        predicates_only,
+        periodic_definition.as_ref(),
+        symmetry_definition,
+    )
 }
 
 fn bind_roles(
     b: &mut bind::Binder<'_>,
     predicates_only: bool,
-    periodic_definition: Option<tables::Look>,
+    periodic_definition: Option<&tables::Look>,
     symmetry_definition: Option<tables::Look>,
 ) -> bind::R<Model> {
     b.process_constant_defns()?;
     b.process_config()?;
     if let Some(name) = &b.cfg.periodic {
         // Bound with TLC's errors, then refused: dive does not run the hook.
-        periodic::resolve(b, &name.text, periodic_definition.as_ref())?;
+        periodic::resolve(b, &name.text, periodic_definition)?;
         return Err(BindError::unsupported("_PERIODIC").into());
     }
     let view = b.process_view()?;
