@@ -119,6 +119,23 @@ fn bfs_deadlock_requires_a_known_level_only_when_next_reads_it() {
             &opts,
         )
         .expect("model with a state-dependent deadlock");
+        let drawn = SpecModel::from_source(
+            "Lvl.tla",
+            &DEADLOCK_SPEC.replace("x' = x + 1", "x' = RandomElement({x + 1})"),
+            "INIT Init\nNEXT Next\nCONSTANT Limit = 2\n",
+            &opts,
+        )
+        .expect("model that draws on the step into a deadlock");
+        let word = TraceDoc::from_json(&json!({
+            "format": "dive-trace", "version": 1, "variables": ["x"],
+            "states": [{"values": {"x": 1}}, {"values": {"x": 2}, "draws": [2]}],
+            "ending": {"kind": "deadlock"}
+        }))
+        .expect("word that records the draw");
+        assert!(matches!(
+            drawn.validate(&word).validation,
+            Validation::Unsupported(reason) if reason.contains("proven BFS discovery level")
+        ));
         for lossy in [false, true] {
             let initial = doc(&[1], lossy, Ending::Deadlock);
             assert_eq!(first.validate(&initial).validation, Validation::Valid);

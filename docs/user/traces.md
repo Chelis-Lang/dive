@@ -41,10 +41,6 @@ later deadlock, the trace records the path length. When `Next` reads the
 state's level, validation returns `unsupported` unless it knows the BFS
 discovery level.
 
-For a breadth-first deadlock, `TLCGet("level")` in the successor search uses
-the last state's one-based position in the trace. If the initial state
-deadlocks, its level is one.
-
 When Next draws (`RandomElement`, `RandomSubset`), a `dive check` deadlock
 lists what Next drew on the last state under `ending_draws`: one list per
 action of Next, each in the order drawn. The validator generates the last
