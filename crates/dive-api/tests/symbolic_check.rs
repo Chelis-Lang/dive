@@ -513,3 +513,32 @@ fn each_route_replays_core_counterexamples_in_its_profile() -> Checked {
     assert!(symbolic::validate_trace(&wide, &Json::Null, Replay::Default).is_err());
     Ok(())
 }
+
+#[test]
+fn bound_checks_refuse_an_unvalidated_finding_and_respect_pre_cancel() -> Checked {
+    let analysis = dive_api::dive_sema::analyze_source(
+        "Flag.tla",
+        "---- MODULE Flag ----\nVARIABLE on\nTypeInvariant == on \\in BOOLEAN\n\
+         Init == on = FALSE\nNext == on' = ~on\nSafe == ~on\n====\n",
+        &Default::default(),
+    );
+    let input = symbolic::export(
+        &analysis,
+        "INIT Init\nNEXT Next\nINVARIANT TypeInvariant\nINVARIANT Safe\n",
+        symbolic::InputFormat::Safety,
+    )?;
+    let mut options = symbolic::CheckOptions::default();
+    let (status, row) = symbolic::check_input(&input, &options);
+    assert_eq!(status, symbolic::Status::Unsupported);
+    assert_eq!(
+        row.get("reason").and_then(Json::as_str),
+        Some("in-memory counterexample validation requires the original sources")
+    );
+    assert!(row.get("trace").is_none());
+
+    options.budget.cancel = Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)));
+    let (status, row) = symbolic::check_input(&input, &options);
+    assert_eq!(status, symbolic::Status::Stopped);
+    assert_eq!(row.get("reason").and_then(Json::as_str), Some("interrupted"));
+    Ok(())
+}

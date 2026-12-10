@@ -235,13 +235,17 @@ jobs:
         env:
           ALLOW_AHEAD: ${{ github.event_name == 'push' && '--allow-ahead' || '' }}
         run: |
-          cargo build --release --locked -p dive-api --example symbolic_input
+          cargo build --release --locked -p dive-api --example symbolic_input --example symbolic_worker
           cargo build --release --locked -p dive-symbolic --example probe
-          if [ -f crates/dive-api/examples/symbolic_worker.rs ]; then
-            cargo build --release --locked -p dive-api --example symbolic_worker
-          fi
           python -m venv "$RUNNER_TEMP/dive-symbolic"
           "$RUNNER_TEMP/dive-symbolic/bin/pip" install --only-binary=dd -r scripts/symbolic/requirements.txt
           # shellcheck disable=SC2086  # ALLOW_AHEAD is one flag or nothing
           scripts/symbolic/run-differential.sh --tier fast --impl both --base 'HEAD^1' $ALLOW_AHEAD \
             --python "$RUNNER_TEMP/dive-symbolic/bin/python" --logs "$RUNNER_TEMP/symbolic-differential"
+      - name: Check frozen Rust probe digests and declarations
+        run: |
+          "$RUNNER_TEMP/dive-symbolic/bin/python" scripts/symbolic/differential/declared.py --check
+          "$RUNNER_TEMP/dive-symbolic/bin/python" scripts/symbolic/differential/digest.py documents \
+            --out "$RUNNER_TEMP/probe-documents"
+          DIVE_PROBE_DOCUMENTS="$RUNNER_TEMP/probe-documents" \
+            cargo test --release --locked -p dive-symbolic --test probes
