@@ -6,7 +6,8 @@
 
 use dive_symbolic::limits::on_engine_stack;
 use dive_symbolic::probe::Silent;
-use dive_symbolic::{Error, Flow, InputFormat, Options, Row, Session, SymbolicInput};
+use dive_symbolic::{Constant, Error, Flow, InputFormat, Options, Row, Session, SymbolicInput};
+use serde_json::Value;
 
 use super::request::{
     Budget, CheckOptions, CheckRequest, Mode, Outcome, Status, Strategy, UsageError,
@@ -73,6 +74,7 @@ fn dispatch(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Outcom
 /// establish reachability counts and proofs. When the engine finds a
 /// counterexample candidate, use [`check`] with the original sources for
 /// independent replay. The bound document alone yields a named refusal.
+/// Constants and overrides use the same JSON depth limit as symbolic files.
 ///
 /// ```
 /// use dive_api::symbolic::{self, CheckOptions, InputFormat, Status};
@@ -91,11 +93,14 @@ fn dispatch(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Outcom
 #[must_use]
 pub fn check_input(input: &SymbolicInput, options: &CheckOptions) -> (Status, Row) {
     budget::supervise_job(options.budget.clone(), &mut |_| {}, || {
-        let input = input.clone();
+        let input = on_engine_stack(|| {
+            validate_input(input)?;
+            Ok::<_, Error>(input.clone())
+        })??;
         let options = options.clone();
-        move |budget, _rows: &mut dyn FnMut(&Row)| {
+        Ok(move |budget, _rows: &mut dyn FnMut(&Row)| {
             on_engine_stack(|| in_memory(&input, &options, &budget))?
-        }
+        })
     })
     .unwrap_or_else(|error| (error.status(), Row::terminal(&error)))
 }
@@ -105,7 +110,6 @@ fn in_memory(
     request: &CheckOptions,
     budget: &Budget,
 ) -> Result<(Status, Row), Error> {
-    validate_input(input)?;
     let flags = Flags {
         property_proof: match &request.mode {
             Mode::PropertyProof { property } => Some(property.clone()),
@@ -184,5 +188,27 @@ fn validate_input(input: &SymbolicInput) -> Result<(), Error> {
             "in-memory bindings do not describe a safety question",
         ));
     }
+    let constants = input.constants.iter().filter_map(|constant| match constant {
+        Constant::Value(value) => Some(value),
+        Constant::Unbound { .. } => None,
+    });
+    if constants
+        .chain(input.overrides.values())
+        .any(|value| !bounded_nesting(value, files::MAX_DEPTH))
+    {
+        return Err(Error::refusal(files::TOO_DEEP));
+    }
     Ok(())
+}
+
+fn bounded_nesting(value: &Value, remaining: usize) -> bool {
+    match value {
+        Value::Array(items) => {
+            remaining > 0 && items.iter().all(|v| bounded_nesting(v, remaining - 1))
+        }
+        Value::Object(items) => {
+            remaining > 0 && items.values().all(|v| bounded_nesting(v, remaining - 1))
+        }
+        _ => true,
+    }
 }
