@@ -19,7 +19,7 @@
 #                          it is built); without one a compared row fails
 #   --base REF             the commit whose port gates and compared rows may not be
 #                          lowered (default: where the branch left origin/main);
-#                          with it, probe_selftest checks only the corpus entries
+#                          with it, fast probe_selftest checks only the corpus entries
 #                          new or changed since REF unless its other inputs changed
 #   --allow-ahead          report a probe entry that is ahead of its gate without
 #                          failing; for the merged result of two changes (CI on push)
@@ -71,6 +71,8 @@ while (($#)); do
 done
 case $tier in fast|slow|all) ;; *) echo "unknown tier: $tier" >&2; exit 2 ;; esac
 case $impl in python|rust|both) ;; *) echo "unknown implementation: $impl" >&2; exit 2 ;; esac
+self_base=$base
+[[ $tier != all ]] || self_base=''
 
 # name | tier | entry | command. The command is evaluated with the variables
 # set up below: $py, $dive, $exporter, $installed, $examples, $recomp, $probe,
@@ -95,7 +97,7 @@ tests=(
     'test_verified_obligations|fast|python|"$py" "$here/test_verified_obligations.py"'
     'test_whole_value_predicate|fast|cli|"$py" "$here/test_whole_value_predicate.py" "$installed"'
     'test_installed|fast|cli|"$here/test-installed.sh" "$installed"'
-    'probe_selftest|fast|python|"$py" "$here/differential/compare.py" selftest --exporter "$exporter" --examples "$examples" --recomp "$recomp" ${base:+--base "$base"}'
+    'probe_selftest|fast|python|"$py" "$here/differential/compare.py" selftest --exporter "$exporter" --examples "$examples" --recomp "$recomp" ${self_base:+--base "$self_base"}'
     'probe_ladder|fast|port|"$py" "$here/differential/compare.py" run --mode port --right "$probe" --exporter "$exporter" --examples "$examples" --recomp "$recomp" ${base:+--base "$base"} ${allow_ahead:+--allow-ahead}'
     'checker_rows|fast|port|"$py" "$here/differential/rowdiff.py" --complete --dive "$dive" --exporter "$exporter" --examples "$examples" --recomp "$recomp" ${rust_checker:+--rust "$rust_checker"} ${base:+--base "$base"}'
     'check_source_large|slow|worker|"$py" "$here/check_source.py" "$examples/KeyValueStore" --large --growth --dive "$dive" --exporter "$exporter"'
