@@ -1,6 +1,7 @@
 """Exercise the EmergencyCall import and partial-predicate regressions."""
 
 import argparse
+from copy import deepcopy
 import json
 from pathlib import Path
 import subprocess
@@ -52,6 +53,60 @@ def compare_cells(helper, module, exporter, checker, dive, scratch):
         print(f"Init1 cell {cell}: exact Core and whole_cells agree {observed}", flush=True)
 
 
+def check_trace_publication(helper, module, exporter, checker, dive, scratch):
+    cfg = scratch / "witness.cfg"
+    cfg.write_text("INIT Init\nNEXT Next\nINVARIANTS TypeInvariant SetInvariant F1\n")
+    trace_path = scratch / "witness.json"
+
+    def run(candidate, cell):
+        return subprocess.run(
+            [sys.executable, helper, module, cfg, "--exporter", exporter, "--checker", candidate,
+             "--validator", dive, "--trace", trace_path, "--cell", str(cell)],
+            capture_output=True,
+            text=True,
+        )
+
+    positive = run(checker, 0)
+    row = json.loads(positive.stdout)
+    trace = json.loads(trace_path.read_bytes())
+    if (
+        positive.returncode != 1 or positive.stderr or row["cell"] != 0
+        or row["ending"] != {"kind": "invariant", "name": "F1"} or not row["trace_validated"]
+    ):
+        raise AssertionError(positive)
+
+    checker_row = {key: row[key] for key in ("closed", "depth", "ending")}
+    checker_row["trace"] = trace
+    adapter = scratch / "checker-adapter"
+    preserved = trace_path.read_bytes()
+
+    def refuse(candidate_row, cell, reason):
+        adapter.write_text(f"#!{sys.executable}\nprint({json.dumps(candidate_row)!r})\n")
+        adapter.chmod(0o700)
+        result = run(adapter, cell)
+        if (result.returncode, result.stdout, result.stderr.strip(), trace_path.read_bytes()) != (
+            1, "", f"unsupported: {reason}", preserved
+        ):
+            raise AssertionError(result)
+
+    refuse(checker_row, 63, "trace leaves the selected EmergencyCall cell")
+    late_escape = deepcopy(checker_row)
+    late_escape["trace"]["states"][-1]["values"][PARTITION[0]] = 1
+    refuse(late_escape, 0, "trace leaves the selected EmergencyCall cell")
+    refuse(checker_row | {"depth": row["depth"] + 1}, 0,
+           "trace length does not match the reported depth")
+    refuse(checker_row | {"ending": {"kind": "deadlock"}}, 0,
+           "trace ending does not match the violation report")
+    behavior = deepcopy(checker_row)
+    behavior["ending"] = behavior["trace"]["ending"] = {"kind": "behavior"}
+    refuse(behavior, 0, "trace ending does not match the violation report")
+    shortened = deepcopy(checker_row)
+    shortened["trace"]["states"] = shortened["trace"]["states"][:1]
+    shortened["depth"] = 1
+    refuse(shortened, 0, "independent source trace validation failed")
+    print("F1 trace validation binds the selected cell, ending and depth", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("module", type=Path, help="published EmergencyCall module")
@@ -68,6 +123,7 @@ def main():
         module.write_bytes(args.module.read_bytes())
         if args.dive:
             compare_cells(helper, module, exporter, checker, args.dive.resolve(), root)
+            check_trace_publication(helper, module, exporter, checker, args.dive.resolve(), root)
         cfg = root / "check.cfg"
         cfg.write_text("INIT Init1\nNEXT Next\nINVARIANT F1\n")
         bound = json.loads(subprocess.check_output([exporter, module, cfg]))
