@@ -1,7 +1,7 @@
 //! Check an exported `dive-orbit-proof-input-v1` document on stdin.
 //!
 //! Pass `--layout NAME`, optionally `--memory-mib N`, and two to six
-//! carrier atoms. This companion to `symbolic_input --orbit-proof` serves
+//! carrier atoms. A zero memory budget leaves the read limit unset. This companion to `symbolic_input --orbit-proof` serves
 //! the source-bound orbit certificate driver. `--identity` prints the
 //! executable's SHA-256 digest as the sole member of a JSON array.
 
@@ -79,9 +79,9 @@ fn check(args: &Args) -> Result<Row, String> {
         .checked_mul(1 << 20)
         .ok_or("memory budget overflows")?;
     let mut input = Vec::new();
-    let limit = memory as u64;
+    let limit = if memory == 0 { u64::MAX } else { memory as u64 };
     io::stdin()
-        .take(limit + 1)
+        .take(limit.saturating_add(1))
         .read_to_end(&mut input)
         .map_err(|error| error.to_string())?;
     if input.len() as u64 > limit {
@@ -91,7 +91,10 @@ fn check(args: &Args) -> Result<Row, String> {
     if let Some(error) = dive_ir::validate::check(&input.ir).into_iter().next() {
         return Err(format!("invalid bound orbit IR: {error}"));
     }
-    let limits = Limits::default().with_memory_estimate(memory);
+    let mut limits = Limits::default();
+    if memory != 0 {
+        limits = limits.with_memory_estimate(memory);
+    }
     let mut manager = Manager::new(&limits).map_err(|error| error.to_string())?;
     orbit::prove(
         &mut manager,
