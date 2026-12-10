@@ -545,6 +545,23 @@ fn bound_checks_refuse_an_unvalidated_finding_and_respect_pre_cancel() -> Checke
         Some("in-memory predicate does not belong to its IR")
     );
 
+    let mut too_deep = input.clone();
+    let layout = too_deep
+        .ir
+        .root_def("TypeInvariant")
+        .ok_or("missing layout definition")?;
+    let mut value = serde_json::Value::Null;
+    for _ in 0..1001 {
+        value = serde_json::Value::Array(vec![value]);
+    }
+    too_deep.overrides.insert(layout, value);
+    let (status, row) = symbolic::check_input(&too_deep, &options);
+    assert_eq!(status, symbolic::Status::Unsupported);
+    assert_eq!(
+        row.get("reason").and_then(Json::as_str),
+        Some("JSON document nests deeper than 1000 levels")
+    );
+
     options.budget.cancel = Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
         true,
     )));
