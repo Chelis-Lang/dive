@@ -182,7 +182,10 @@ fn a_sealed_file_authorizes_its_closure_only_with_the_key() {
             text.starts_with(r#"{"format":"dive-whole-values-predicate-v1","layout":""#),
             "{text}"
         );
-        assert!(text.contains(r#","seal":""#) && text.ends_with("}\n"), "{text}");
+        assert!(
+            text.contains(r#","seal":""#) && text.ends_with("}\n"),
+            "{text}"
+        );
         // The unsealed members are the keyless file's.
         let unsealed = edited(&sealed, |members| {
             members.remove("seal");
