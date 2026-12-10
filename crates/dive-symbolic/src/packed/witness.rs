@@ -1,27 +1,190 @@
 //! Witnesses of a packed search.
 //!
-//! Slice P2 fills this file. Ported from the witness pass of
-//! `scripts/symbolic/packed_worker.rs.in`.
+//! [`search`](super::search::search) proves the layer of a violation without
+//! storing predecessors. On demand, [`witness`] runs a second, serial
+//! breadth-first pass that visits each orbit again but expands the concrete
+//! row that discovered it, so each step of the path it returns is an actual
+//! transition of the program, also under symmetry; the orbit rank is used
+//! only for membership. The pass is serial and visits rows in action order,
+//! so the path is the same whatever worker count the search used.
+//!
+//! Ported from `witness` of `scripts/symbolic/packed_worker.rs.in`.
 
 use super::program::Program;
+use super::rank;
+use super::search::{out_of_memory, outside, push, rank_missing};
 use crate::error::Error;
 use crate::limits::Limits;
 
 /// The area [`Error::NotPorted`] names for this module.
 pub const AREA: &str = "packed search";
 
-/// A path of `depth` packed states that ends in a violation of the
-/// invariant at index `property`.
+/// The worker's error (exit 7) when no state of the layer violates the
+/// invariant.
+pub const NOT_REPRODUCED: &str = "compiled witness search did not reproduce its finding layer";
+
+/// Parents expanded between two polls of the cancel hook.
+const CHUNK: usize = 1024;
+
+/// The parent of an initial row.
+const ROOT: usize = usize::MAX;
+
+/// The first path of `depth` rows, from an initial row through enabled
+/// actions, whose last row fails the invariant at index `property` of the
+/// model's `properties` first ([`Program::failed_property`]).
+///
+/// Rows of a layer are visited parent by parent in discovery order and each
+/// parent's successors in action order; the path ends in the first violating
+/// row found on layer `depth`. Rows before the last are deduplicated by
+/// orbit rank.
+///
+/// ```
+/// use dive_symbolic::Limits;
+/// use dive_symbolic::packed::program::{Action, Dag, Edge, Node, Program, Property};
+/// use dive_symbolic::packed::witness::witness;
+///
+/// // A one-bit counter that sets bit 0; the invariant is "bit 0 clear".
+/// let set = Action {
+///     dag: Dag::default(), guard_nodes: 0, guard: Edge::Const(true),
+///     keep: !1, set: 1, copies: Vec::new(), compute: Vec::new(),
+/// };
+/// let clear = Dag {
+///     nodes: vec![Node { position: 0, low: Edge::Const(true), high: Edge::Const(false) }],
+/// };
+/// let program = Program {
+///     bits: Vec::new(), word: 32, fixed: 0, roles: 0, lane: 0, check_deadlock: true,
+///     initial_generated: 1, initials: vec![0], actions: vec![set],
+///     properties: vec![Property { index: 1, dag: clear, holds: Edge::Node { index: 0, negated: false } }],
+///     ranks: None, membership_bits: 2, decision_nodes: 1,
+/// };
+/// assert_eq!(witness(&program, 2, 1, &Limits::default())?, [0, 1]);
+/// # Ok::<(), dive_symbolic::Error>(())
+/// ```
 ///
 /// # Errors
 ///
-/// [`Error::NotPorted`] until slice P2 lands.
+/// - [`Error::Bug`] with `RuntimeError: ` and [`NOT_REPRODUCED`] (as
+///   `compiled.py` words the worker's exit 7) when layer `depth` has no such
+///   row, or `depth` is 0.
+/// - [`Error::Bug`] with `RuntimeError: ` and
+///   [`RANK_MISSING`](super::rank::RANK_MISSING) when a row before the last
+///   layer has no orbit rank.
+/// - [`Error::Stopped`] when the bitset or the visited rows cannot be
+///   allocated, or the cancel hook fires.
 pub fn witness(
     program: &Program,
     depth: usize,
     property: usize,
     limits: &Limits,
 ) -> Result<Vec<u64>, Error> {
-    let _ = (program, depth, property, limits);
-    Err(Error::not_ported(AREA))
+    // A plain bitset: the pass is serial and admits no state twice.
+    let words =
+        usize::try_from(program.membership_bits.div_ceil(64)).map_err(|_| out_of_memory())?;
+    let mut seen: Vec<u64> = Vec::new();
+    seen.try_reserve_exact(words).map_err(|_| out_of_memory())?;
+    seen.resize(words, 0);
+    let mut nodes: Vec<(u64, usize)> = Vec::new();
+    let (mut start, mut end) = (0, 0);
+    for layer in 1..=depth {
+        limits.check()?;
+        let mut visit = Visit {
+            program,
+            seen: &mut seen,
+            nodes: &mut nodes,
+            terminal: layer == depth,
+            property,
+        };
+        let found = if layer == 1 {
+            visit.layer(program.initials.iter().map(|&row| (row, ROOT)))?
+        } else {
+            let mut found = None;
+            let mut successors = Vec::new();
+            for parent in start..end {
+                if (parent - start) % CHUNK == CHUNK - 1 {
+                    limits.check()?;
+                }
+                let Some(&(row, _)) = visit.nodes.get(parent) else {
+                    return Err(Error::Bug(
+                        "a packed witness parent is outside the visited rows".to_owned(),
+                    ));
+                };
+                let mut failure = Ok(());
+                program.successors(row, |next| {
+                    if failure.is_ok() {
+                        failure = push(&mut successors, (next, parent));
+                    }
+                });
+                failure?;
+                found = visit.layer(successors.drain(..))?;
+                if found.is_some() {
+                    break;
+                }
+            }
+            found
+        };
+        if let Some((row, parent)) = found {
+            return path(&nodes, row, parent);
+        }
+        start = end;
+        end = nodes.len();
+        if start == end {
+            // No row to expand: no later layer has rows either.
+            break;
+        }
+    }
+    Err(Error::Bug(format!("RuntimeError: {NOT_REPRODUCED}")))
+}
+
+/// The visit of one layer's rows.
+struct Visit<'a> {
+    program: &'a Program,
+    seen: &'a mut [u64],
+    nodes: &'a mut Vec<(u64, usize)>,
+    terminal: bool,
+    property: usize,
+}
+
+impl Visit<'_> {
+    /// Visits `rows` with their parents: on the last layer, the first that
+    /// fails the invariant; before it, admits each new orbit.
+    fn layer(
+        &mut self,
+        rows: impl IntoIterator<Item = (u64, usize)>,
+    ) -> Result<Option<(u64, usize)>, Error> {
+        for (row, parent) in rows {
+            if self.terminal {
+                if self.program.failed_property(row) == Some(self.property) {
+                    return Ok(Some((row, parent)));
+                }
+                continue;
+            }
+            let Some((_, rank)) = rank::identity(self.program, row) else {
+                return Err(rank_missing());
+            };
+            let word = usize::try_from(rank / 64)
+                .ok()
+                .and_then(|index| self.seen.get_mut(index))
+                .ok_or_else(outside)?;
+            let mask = 1_u64 << (rank % 64);
+            if *word & mask == 0 {
+                *word |= mask;
+                push(self.nodes, (row, parent))?;
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// The rows from an initial row to `row`.
+fn path(nodes: &[(u64, usize)], row: u64, mut parent: usize) -> Result<Vec<u64>, Error> {
+    let mut rows = vec![row];
+    while parent != ROOT {
+        let &(row, predecessor) = nodes.get(parent).ok_or_else(|| {
+            Error::Bug("a packed witness parent is outside the visited rows".to_owned())
+        })?;
+        push(&mut rows, row)?;
+        parent = predecessor;
+    }
+    rows.reverse();
+    Ok(rows)
 }

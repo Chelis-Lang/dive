@@ -44,7 +44,7 @@ pub const TRACE_VERSION: u32 = 1;
 /// The single source of [`EPOCH`], so that [`IMPLEMENTATION`] can spell it.
 macro_rules! epoch {
     () => {
-        7
+        8
     };
 }
 
@@ -99,7 +99,7 @@ pub const EPOCH_EXCLUDES: &str = "crates/dive-symbolic/src/formats.rs";
 /// `seal::digest` of the `[path, text]` pairs in path order.
 /// `crates/dive-symbolic/tests/formats.rs` recomputes it and prints the new
 /// value when a covered file changes.
-pub const EPOCH_SOURCES: &str = "aced3db33c1bb2943e6a3289531b927824a932d291107bff62e7b10a28af32ea";
+pub const EPOCH_SOURCES: &str = "c19b842d171666645a1e2e860865a558a0bf5f908b46a748c52433f33007184c";
 
 /// The capabilities callers may probe for: the names the Python worker's
 /// installation listed under `libexec/dive-symbolic/capabilities/`.

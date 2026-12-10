@@ -1,0 +1,1148 @@
+{
+ "toolchain": "1.99.0",
+ "models": [
+  {
+   "id": "receipts",
+   "module": "---- MODULE Receipts ----\nCONSTANT IDs\nVARIABLE got\nTypeInvariant == got \\subseteq IDs\nInit == got = {}\nReceive == \\E i \\in IDs \\ got : got' = got \\union {i}\nNext == \\/ Receive\n        \\/ Receive\n        \\/ UNCHANGED got\nEmpty == got = {}\nDeadEnd == Receive\nRestricted == got = {}\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "red",
+      "green",
+      "blue"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "constraints": [],
+   "symmetry": null,
+   "check_deadlock": true,
+   "search": [
+    {
+     "args": [
+      "1"
+     ],
+     "status": 0,
+     "stdout": {
+      "generated": 33,
+      "distinct": 8,
+      "depth": 4,
+      "initial_generated": 1,
+      "workers_used": 1
+     },
+     "stderr": ""
+    },
+    {
+     "args": [
+      "8"
+     ],
+     "status": 0,
+     "stdout": {
+      "generated": 33,
+      "distinct": 8,
+      "depth": 4,
+      "initial_generated": 1,
+      "workers_used": 1
+     },
+     "stderr": ""
+    }
+   ],
+   "witness": []
+  },
+  {
+   "id": "receipts-empty",
+   "module": "---- MODULE Receipts ----\nCONSTANT IDs\nVARIABLE got\nTypeInvariant == got \\subseteq IDs\nInit == got = {}\nReceive == \\E i \\in IDs \\ got : got' = got \\union {i}\nNext == \\/ Receive\n        \\/ Receive\n        \\/ UNCHANGED got\nEmpty == got = {}\nDeadEnd == Receive\nRestricted == got = {}\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "red",
+      "green",
+      "blue"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "Empty"
+   ],
+   "constraints": [],
+   "symmetry": null,
+   "check_deadlock": true,
+   "search": [
+    {
+     "args": [
+      "1"
+     ],
+     "status": 5,
+     "stdout": {
+      "invariant_depth": 2,
+      "deadlock_depth": 0,
+      "property_index": 1
+     },
+     "stderr": ""
+    },
+    {
+     "args": [
+      "8"
+     ],
+     "status": 5,
+     "stdout": {
+      "invariant_depth": 2,
+      "deadlock_depth": 0,
+      "property_index": 1
+     },
+     "stderr": ""
+    }
+   ],
+   "witness": [
+    {
+     "args": [
+      "witness",
+      "2",
+      "1"
+     ],
+     "status": 0,
+     "stdout": {
+      "rows": [
+       0,
+       4
+      ]
+     },
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "id": "receipts-deadend",
+   "module": "---- MODULE Receipts ----\nCONSTANT IDs\nVARIABLE got\nTypeInvariant == got \\subseteq IDs\nInit == got = {}\nReceive == \\E i \\in IDs \\ got : got' = got \\union {i}\nNext == \\/ Receive\n        \\/ Receive\n        \\/ UNCHANGED got\nEmpty == got = {}\nDeadEnd == Receive\nRestricted == got = {}\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "red",
+      "green",
+      "blue"
+     ]
+    ]
+   ],
+   "next": "DeadEnd",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "constraints": [],
+   "symmetry": null,
+   "check_deadlock": true,
+   "search": [
+    {
+     "args": [
+      "1"
+     ],
+     "status": 5,
+     "stdout": {
+      "invariant_depth": 0,
+      "deadlock_depth": 4,
+      "property_index": null
+     },
+     "stderr": ""
+    },
+    {
+     "args": [
+      "8"
+     ],
+     "status": 5,
+     "stdout": {
+      "invariant_depth": 0,
+      "deadlock_depth": 4,
+      "property_index": null
+     },
+     "stderr": ""
+    }
+   ],
+   "witness": []
+  },
+  {
+   "id": "wide",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "OnlyRed"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": true,
+   "search": [
+    {
+     "args": [
+      "1"
+     ],
+     "status": 0,
+     "stdout": {
+      "generated": 17,
+      "distinct": 4,
+      "depth": 4,
+      "initial_generated": 1,
+      "workers_used": 1
+     },
+     "stderr": ""
+    },
+    {
+     "args": [
+      "8"
+     ],
+     "status": 0,
+     "stdout": {
+      "generated": 17,
+      "distinct": 4,
+      "depth": 4,
+      "initial_generated": 1,
+      "workers_used": 1
+     },
+     "stderr": ""
+    }
+   ],
+   "witness": [
+    {
+     "args": [
+      "witness",
+      "2",
+      "0"
+     ],
+     "status": 7,
+     "stdout": null,
+     "stderr": "Error: compiled witness search did not reproduce its finding layer"
+    }
+   ]
+  },
+  {
+   "id": "wide-nextbad",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ]
+   ],
+   "next": "NextBad",
+   "invariants": [
+    "TypeInvariant",
+    "OnlyRed"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": true,
+   "search": [
+    {
+     "args": [
+      "1"
+     ],
+     "status": 5,
+     "stdout": {
+      "invariant_depth": 2,
+      "deadlock_depth": 0,
+      "property_index": 1
+     },
+     "stderr": ""
+    },
+    {
+     "args": [
+      "8"
+     ],
+     "status": 5,
+     "stdout": {
+      "invariant_depth": 2,
+      "deadlock_depth": 0,
+      "property_index": 1
+     },
+     "stderr": ""
+    }
+   ],
+   "witness": [
+    {
+     "args": [
+      "witness",
+      "2",
+      "1"
+     ],
+     "status": 0,
+     "stdout": {
+      "rows": [
+       0,
+       4
+      ]
+     },
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "id": "wide-only-blue",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "OnlyBlue"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": true,
+   "search": [
+    {
+     "args": [
+      "1"
+     ],
+     "status": 5,
+     "stdout": {
+      "invariant_depth": 2,
+      "deadlock_depth": 0,
+      "property_index": 1
+     },
+     "stderr": ""
+    },
+    {
+     "args": [
+      "8"
+     ],
+     "status": 5,
+     "stdout": {
+      "invariant_depth": 2,
+      "deadlock_depth": 0,
+      "property_index": 1
+     },
+     "stderr": ""
+    }
+   ],
+   "witness": [
+    {
+     "args": [
+      "witness",
+      "2",
+      "1"
+     ],
+     "status": 0,
+     "stdout": {
+      "rows": [
+       0,
+       2048
+      ]
+     },
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "id": "wide-never",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "Never"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": true,
+   "search": [
+    {
+     "args": [
+      "1"
+     ],
+     "status": 5,
+     "stdout": {
+      "invariant_depth": 1,
+      "deadlock_depth": 0,
+      "property_index": 1
+     },
+     "stderr": ""
+    },
+    {
+     "args": [
+      "8"
+     ],
+     "status": 5,
+     "stdout": {
+      "invariant_depth": 1,
+      "deadlock_depth": 0,
+      "property_index": 1
+     },
+     "stderr": ""
+    }
+   ],
+   "witness": [
+    {
+     "args": [
+      "witness",
+      "1",
+      "1"
+     ],
+     "status": 0,
+     "stdout": {
+      "rows": [
+       0
+      ]
+     },
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "id": "wide-some-empty",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "OnlyRed",
+    "SomeEmpty"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": true,
+   "search": [
+    {
+     "args": [
+      "1"
+     ],
+     "status": 5,
+     "stdout": {
+      "invariant_depth": 4,
+      "deadlock_depth": 0,
+      "property_index": 2
+     },
+     "stderr": ""
+    },
+    {
+     "args": [
+      "8"
+     ],
+     "status": 5,
+     "stdout": {
+      "invariant_depth": 4,
+      "deadlock_depth": 0,
+      "property_index": 2
+     },
+     "stderr": ""
+    }
+   ],
+   "witness": [
+    {
+     "args": [
+      "witness",
+      "4",
+      "2"
+     ],
+     "status": 0,
+     "stdout": {
+      "rows": [
+       0,
+       2048,
+       8390656,
+       34368129024
+      ]
+     },
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "id": "wide-two",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ]
+   ],
+   "next": "NextBad",
+   "invariants": [
+    "TypeInvariant",
+    "OnlyRed",
+    "OnlyBlue"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": true,
+   "search": [
+    {
+     "args": [
+      "1"
+     ],
+     "status": 5,
+     "stdout": {
+      "invariant_depth": 2,
+      "deadlock_depth": 0,
+      "property_index": null
+     },
+     "stderr": ""
+    },
+    {
+     "args": [
+      "8"
+     ],
+     "status": 5,
+     "stdout": {
+      "invariant_depth": 2,
+      "deadlock_depth": 0,
+      "property_index": null
+     },
+     "stderr": ""
+    }
+   ],
+   "witness": []
+  },
+  {
+   "id": "wide-mixed",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ]
+   ],
+   "next": "Mixed",
+   "invariants": [
+    "TypeInvariant",
+    "OnlyColors"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": true,
+   "search": [
+    {
+     "args": [
+      "1"
+     ],
+     "status": 5,
+     "stdout": {
+      "invariant_depth": 3,
+      "deadlock_depth": 2,
+      "property_index": 1
+     },
+     "stderr": ""
+    },
+    {
+     "args": [
+      "8"
+     ],
+     "status": 5,
+     "stdout": {
+      "invariant_depth": 3,
+      "deadlock_depth": 2,
+      "property_index": 1
+     },
+     "stderr": ""
+    }
+   ],
+   "witness": []
+  },
+  {
+   "id": "cells",
+   "module": "---- MODULE Cells ----\nCONSTANT IDs\nVARIABLES got, flag\nLayout == got \\subseteq IDs /\\ flag \\in {0,1}\nInit == got = {} /\\ flag = 0\nSingle == \\E i \\in IDs : got' = got \\cup {i} /\\ UNCHANGED flag\nPair == \\E i \\in IDs : got = {} /\\ got' = {i} /\\ flag' = 1\nNext == Pair \\/ UNCHANGED <<got,flag>>\nEmpty == got = {}\n====\n",
+   "type_invariant": "Layout",
+   "constants": [
+    [
+     "IDs",
+     [
+      "i1",
+      "i2",
+      "i3",
+      "i4"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "Layout"
+   ],
+   "constraints": [],
+   "symmetry": null,
+   "check_deadlock": true,
+   "search": [
+    {
+     "args": [
+      "1"
+     ],
+     "status": 0,
+     "stdout": {
+      "generated": 10,
+      "distinct": 5,
+      "depth": 2,
+      "initial_generated": 1,
+      "workers_used": 1
+     },
+     "stderr": ""
+    },
+    {
+     "args": [
+      "8"
+     ],
+     "status": 0,
+     "stdout": {
+      "generated": 10,
+      "distinct": 5,
+      "depth": 2,
+      "initial_generated": 1,
+      "workers_used": 1
+     },
+     "stderr": ""
+    }
+   ],
+   "witness": []
+  },
+  {
+   "id": "fixed",
+   "module": "---- MODULE Fixed ----\nEXTENDS TLC\nCONSTANTS IDs, Marks\nVARIABLES got, seen\nTypeInvariant == got \\in [IDs -> SUBSET {\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\", \"k\", \"l\"}]\n                 /\\ seen \\subseteq Marks\nSmall == \\A id \\in IDs : got[id] \\subseteq {\"a\"}\nInit == got = [id \\in IDs |-> {}] /\\ seen = {}\nNext == \\/ \\E id \\in IDs : got[id] = {} /\\ got' = [got EXCEPT ![id] = {\"a\"}] /\\ UNCHANGED seen\n        \\/ \\E m \\in Marks : seen' = seen \\cup {m} /\\ UNCHANGED got\nSymmetric == Permutations(IDs)\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ],
+    [
+     "Marks",
+     [
+      "m1",
+      "m2",
+      "m3"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "Small"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": false,
+   "search": [
+    {
+     "args": [
+      "1"
+     ],
+     "status": 0,
+     "stdout": {
+      "generated": 145,
+      "distinct": 32,
+      "depth": 7,
+      "initial_generated": 1,
+      "workers_used": 1
+     },
+     "stderr": ""
+    },
+    {
+     "args": [
+      "8"
+     ],
+     "status": 0,
+     "stdout": {
+      "generated": 145,
+      "distinct": 32,
+      "depth": 7,
+      "initial_generated": 1,
+      "workers_used": 1
+     },
+     "stderr": ""
+    }
+   ],
+   "witness": []
+  },
+  {
+   "id": "many-512",
+   "module": "---- MODULE Many ----\nEXTENDS Naturals\nVARIABLE x\nTypeInvariant == x \\in 0..511\nInit == x = 0\nNext == \\E i \\in 0..511 : x' = i\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "constraints": [],
+   "symmetry": null,
+   "check_deadlock": true,
+   "search": [
+    {
+     "args": [
+      "1"
+     ],
+     "status": 0,
+     "stdout": {
+      "generated": 262145,
+      "distinct": 512,
+      "depth": 2,
+      "initial_generated": 1,
+      "workers_used": 1
+     },
+     "stderr": ""
+    },
+    {
+     "args": [
+      "8"
+     ],
+     "status": 0,
+     "stdout": {
+      "generated": 262145,
+      "distinct": 512,
+      "depth": 2,
+      "initial_generated": 1,
+      "workers_used": 1
+     },
+     "stderr": ""
+    }
+   ],
+   "witness": []
+  },
+  {
+   "id": "receipts-15",
+   "module": "---- MODULE Receipts ----\nCONSTANT IDs\nVARIABLE got\nTypeInvariant == got \\subseteq IDs\nInit == got = {}\nReceive == \\E i \\in IDs \\ got : got' = got \\union {i}\nNext == \\/ Receive\n        \\/ Receive\n        \\/ UNCHANGED got\nEmpty == got = {}\nDeadEnd == Receive\nRestricted == got = {}\nPartial == got /= IDs\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "r00",
+      "r01",
+      "r02",
+      "r03",
+      "r04",
+      "r05",
+      "r06",
+      "r07",
+      "r08",
+      "r09",
+      "r10",
+      "r11",
+      "r12",
+      "r13",
+      "r14"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant"
+   ],
+   "constraints": [],
+   "symmetry": null,
+   "check_deadlock": true,
+   "search": [
+    {
+     "args": [
+      "1"
+     ],
+     "status": 0,
+     "stdout": {
+      "generated": 524289,
+      "distinct": 32768,
+      "depth": 16,
+      "initial_generated": 1,
+      "workers_used": 1
+     },
+     "stderr": ""
+    },
+    {
+     "args": [
+      "8"
+     ],
+     "status": 0,
+     "stdout": {
+      "generated": 524289,
+      "distinct": 32768,
+      "depth": 16,
+      "initial_generated": 1,
+      "workers_used": 8
+     },
+     "stderr": ""
+    }
+   ],
+   "witness": []
+  },
+  {
+   "id": "receipts-15-partial",
+   "module": "---- MODULE Receipts ----\nCONSTANT IDs\nVARIABLE got\nTypeInvariant == got \\subseteq IDs\nInit == got = {}\nReceive == \\E i \\in IDs \\ got : got' = got \\union {i}\nNext == \\/ Receive\n        \\/ Receive\n        \\/ UNCHANGED got\nEmpty == got = {}\nDeadEnd == Receive\nRestricted == got = {}\nPartial == got /= IDs\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "r00",
+      "r01",
+      "r02",
+      "r03",
+      "r04",
+      "r05",
+      "r06",
+      "r07",
+      "r08",
+      "r09",
+      "r10",
+      "r11",
+      "r12",
+      "r13",
+      "r14"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "Partial"
+   ],
+   "constraints": [],
+   "symmetry": null,
+   "check_deadlock": true,
+   "search": [
+    {
+     "args": [
+      "1"
+     ],
+     "status": 5,
+     "stdout": {
+      "invariant_depth": 16,
+      "deadlock_depth": 0,
+      "property_index": 1
+     },
+     "stderr": ""
+    },
+    {
+     "args": [
+      "8"
+     ],
+     "status": 5,
+     "stdout": {
+      "invariant_depth": 16,
+      "deadlock_depth": 0,
+      "property_index": 1
+     },
+     "stderr": ""
+    }
+   ],
+   "witness": [
+    {
+     "args": [
+      "witness",
+      "16",
+      "1"
+     ],
+     "status": 0,
+     "stdout": {
+      "rows": [
+       0,
+       1,
+       3,
+       7,
+       15,
+       31,
+       63,
+       127,
+       255,
+       511,
+       1023,
+       2047,
+       4095,
+       8191,
+       16383,
+       32767
+      ]
+     },
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "id": "fixed-13",
+   "module": "---- MODULE Fixed ----\nEXTENDS TLC\nCONSTANTS IDs, Marks\nVARIABLES got, seen\nTypeInvariant == got \\in [IDs -> SUBSET {\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\", \"k\", \"l\"}]\n                 /\\ seen \\subseteq Marks\nSmall == \\A id \\in IDs : got[id] \\subseteq {\"a\"}\nInit == got = [id \\in IDs |-> {}] /\\ seen = {}\nNext == \\/ \\E id \\in IDs : got[id] = {} /\\ got' = [got EXCEPT ![id] = {\"a\"}] /\\ UNCHANGED seen\n        \\/ \\E m \\in Marks : seen' = seen \\cup {m} /\\ UNCHANGED got\nSymmetric == Permutations(IDs)\nPartial == seen /= Marks\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ],
+    [
+     "Marks",
+     [
+      "m00",
+      "m01",
+      "m02",
+      "m03",
+      "m04",
+      "m05",
+      "m06",
+      "m07",
+      "m08",
+      "m09",
+      "m10",
+      "m11",
+      "m12"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "Small"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": false,
+   "search": [
+    {
+     "args": [
+      "1"
+     ],
+     "status": 0,
+     "stdout": {
+      "generated": 475137,
+      "distinct": 32768,
+      "depth": 17,
+      "initial_generated": 1,
+      "workers_used": 1
+     },
+     "stderr": ""
+    },
+    {
+     "args": [
+      "8"
+     ],
+     "status": 0,
+     "stdout": {
+      "generated": 475137,
+      "distinct": 32768,
+      "depth": 17,
+      "initial_generated": 1,
+      "workers_used": 8
+     },
+     "stderr": ""
+    }
+   ],
+   "witness": []
+  },
+  {
+   "id": "fixed-13-partial",
+   "module": "---- MODULE Fixed ----\nEXTENDS TLC\nCONSTANTS IDs, Marks\nVARIABLES got, seen\nTypeInvariant == got \\in [IDs -> SUBSET {\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\", \"k\", \"l\"}]\n                 /\\ seen \\subseteq Marks\nSmall == \\A id \\in IDs : got[id] \\subseteq {\"a\"}\nInit == got = [id \\in IDs |-> {}] /\\ seen = {}\nNext == \\/ \\E id \\in IDs : got[id] = {} /\\ got' = [got EXCEPT ![id] = {\"a\"}] /\\ UNCHANGED seen\n        \\/ \\E m \\in Marks : seen' = seen \\cup {m} /\\ UNCHANGED got\nSymmetric == Permutations(IDs)\nPartial == seen /= Marks\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ],
+    [
+     "Marks",
+     [
+      "m00",
+      "m01",
+      "m02",
+      "m03",
+      "m04",
+      "m05",
+      "m06",
+      "m07",
+      "m08",
+      "m09",
+      "m10",
+      "m11",
+      "m12"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "Small",
+    "Partial"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": false,
+   "search": [
+    {
+     "args": [
+      "1"
+     ],
+     "status": 5,
+     "stdout": {
+      "invariant_depth": 14,
+      "deadlock_depth": 0,
+      "property_index": 2
+     },
+     "stderr": ""
+    },
+    {
+     "args": [
+      "8"
+     ],
+     "status": 5,
+     "stdout": {
+      "invariant_depth": 14,
+      "deadlock_depth": 0,
+      "property_index": 2
+     },
+     "stderr": ""
+    }
+   ],
+   "witness": [
+    {
+     "args": [
+      "witness",
+      "14",
+      "2"
+     ],
+     "status": 0,
+     "stdout": {
+      "rows": [
+       0,
+       1,
+       3,
+       7,
+       15,
+       31,
+       63,
+       127,
+       255,
+       511,
+       1023,
+       2047,
+       4095,
+       8191
+      ]
+     },
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "id": "wide-rank-missing",
+   "module": "---- MODULE WideReceipts ----\nEXTENDS TLC\nCONSTANT IDs\nVARIABLE got\nTokens == {\"red\", \"blue\", \"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\", \"j\"}\nTypeInvariant == got \\in [IDs -> SUBSET Tokens]\nOnlyRed == \\A id \\in IDs : got[id] \\subseteq {\"red\"}\nOnlyBlue == \\A id \\in IDs : got[id] \\subseteq {\"blue\"}\nOnlyColors == \\A id \\in IDs : got[id] \\subseteq {\"red\", \"blue\"}\nSomeEmpty == \\E id \\in IDs : got[id] = {}\nNever == \\E id \\in IDs : got[id] = {\"red\"} /\\ got[id] = {\"blue\"}\nSymmetric == Permutations(IDs)\nRestricted == \\A id \\in IDs : got[id] /= {\"j\"}\nInit == got = [id \\in IDs |-> {}]\nReceive(token) == \\E id \\in IDs :\n    /\\ got[id] = {}\n    /\\ got' = [got EXCEPT ![id] = {token}]\nNext == \\/ Receive(\"red\")\n        \\/ Receive(\"red\")\n        \\/ UNCHANGED got\nNextBad == \\/ Next\n           \\/ Receive(\"blue\")\nMixed == \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"red\")\n         \\/ /\\ \\A id \\in IDs : got[id] = {}\n            /\\ Receive(\"blue\")\n         \\/ /\\ ~(\\A id \\in IDs : got[id] /= {\"red\"})\n            /\\ Receive(\"a\")\n====\n",
+   "type_invariant": "TypeInvariant",
+   "constants": [
+    [
+     "IDs",
+     [
+      "p1",
+      "p2",
+      "p3"
+     ]
+    ]
+   ],
+   "next": "Next",
+   "invariants": [
+    "TypeInvariant",
+    "OnlyRed"
+   ],
+   "constraints": [],
+   "symmetry": "Symmetric",
+   "check_deadlock": true,
+   "tamper": {
+    "table": "lane",
+    "word": 2048
+   },
+   "search": [
+    {
+     "args": [
+      "1"
+     ],
+     "status": 6,
+     "stdout": null,
+     "stderr": "Error: compiled orbit rank is missing for a state satisfying all invariants"
+    },
+    {
+     "args": [
+      "8"
+     ],
+     "status": 6,
+     "stdout": null,
+     "stderr": "Error: compiled orbit rank is missing for a state satisfying all invariants"
+    }
+   ],
+   "witness": [
+    {
+     "args": [
+      "witness",
+      "3",
+      "1"
+     ],
+     "status": 6,
+     "stdout": null,
+     "stderr": "Error: compiled orbit rank is missing for a state satisfying all invariants"
+    }
+   ]
+  }
+ ]
+}
