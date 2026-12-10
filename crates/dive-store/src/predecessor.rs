@@ -388,6 +388,21 @@ impl PredecessorLog {
     /// Invalid record, allocation, I/O, or more than [`MAX_PATH_STEPS`] in
     /// opt-in bounded mode. The returned vector is outside the record budget.
     pub fn path(&self, id: StateId) -> Result<Vec<TraceStep>, StoreError> {
+        self.path_controlled(id, &|| false)?
+            .ok_or_else(|| error("path", "unexpected cancellation"))
+    }
+
+    /// Reconstructs root-first ordinals. Returns `None` when `cancel` is
+    /// set while walking the log.
+    ///
+    /// # Errors
+    /// Invalid record, allocation, I/O, or more than [`MAX_PATH_STEPS`] in
+    /// opt-in bounded mode.
+    pub fn path_controlled(
+        &self,
+        id: StateId,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Option<Vec<TraceStep>>, StoreError> {
         self.path_with_limit(
             id,
             if self.budget.is_some() {
@@ -395,14 +410,23 @@ impl PredecessorLog {
             } else {
                 usize::MAX
             },
+            cancel,
         )
         .inspect_err(|error| self.observe(error))
     }
 
-    fn path_with_limit(&self, id: StateId, limit: usize) -> Result<Vec<TraceStep>, StoreError> {
+    fn path_with_limit(
+        &self,
+        id: StateId,
+        limit: usize,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Option<Vec<TraceStep>>, StoreError> {
         let mut path = Vec::new();
         let mut current = Some(id);
         while let Some(id) = current {
+            if cancel() {
+                return Ok(None);
+            }
             if path.len() >= limit {
                 return Err(error("reconstruction limit", limit));
             }
@@ -413,7 +437,7 @@ impl PredecessorLog {
             current = step.parent;
         }
         path.reverse();
-        Ok(path)
+        Ok(Some(path))
     }
 
     /// Closes and removes owned transient files. Call before reporting a
@@ -525,8 +549,18 @@ mod tests {
     #[test]
     fn reconstruction_bound_and_bad_parent_refuse_explicitly() {
         let mut log = filled(0);
-        assert!(log.path_with_limit(3, 2).is_err());
-        assert!(log.path_with_limit(3, 3).is_ok());
+        assert!(log.path_with_limit(3, 2, &|| false).is_err());
+        assert!(log.path_with_limit(3, 3, &|| false).is_ok());
+        let polls = std::cell::Cell::new(0);
+        assert_eq!(
+            log.path_controlled(3, &|| {
+                polls.set(polls.get() + 1);
+                polls.get() == 2
+            }),
+            Ok(None)
+        );
+        assert_eq!(polls.get(), 2);
+        assert!(log.failure().is_none());
         assert!(matches!(log.push(4, 0), Err(StoreError::BadParent { .. })));
         assert_eq!(log.len(), 4);
         log.close().unwrap();

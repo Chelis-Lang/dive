@@ -5,8 +5,8 @@
 //! process may hold. [`Budget::start`] arms it: a watchdog thread measures
 //! elapsed time and the resident set size, and trips a shared flag once
 //! either is exceeded. Engines read the flag at points they already pass
-//! (each expanded state, each claimed block, each analysis unit) with one
-//! relaxed atomic load on the normal path. A
+//! (each expanded state, each claimed block, each analysis unit). A caller
+//! may also request a stop via an atomic flag it sets. A
 //! tripped budget stops the run with [`crate::Verdict::Stopped`]: never a
 //! verdict about the model, always naming the resource, its limit, what was
 //! observed and the phase the run was in.
@@ -36,7 +36,7 @@
 //! ```
 
 use std::process::Command;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -214,6 +214,8 @@ pub enum Resource {
     States,
     /// Breadth-first discovery depth (initial states have depth one).
     Depth,
+    /// The caller requested cancellation.
+    Cancelled,
 }
 
 impl Resource {
@@ -225,6 +227,7 @@ impl Resource {
             Self::Memory => "memory",
             Self::States => "states",
             Self::Depth => "depth",
+            Self::Cancelled => "cancelled",
         }
     }
 
@@ -237,6 +240,7 @@ impl Resource {
             Self::Memory => "bytes",
             Self::States => "states",
             Self::Depth => "levels",
+            Self::Cancelled => "requests",
         }
     }
 
@@ -246,6 +250,7 @@ impl Resource {
             Self::Memory => 2,
             Self::States => 3,
             Self::Depth => 4,
+            Self::Cancelled => CANCELLED,
         }
     }
 }
@@ -270,6 +275,8 @@ pub enum Phase {
     Capture,
     /// Temporal analysis after capture: planning, labelling, product, search.
     Temporal,
+    /// Rebuilding a counterexample using the search's predecessor log.
+    Trace,
     /// Independent validation of supplied counterexample states.
     Validation,
 }
@@ -287,6 +294,7 @@ impl Phase {
             Self::Dfid => "dfid",
             Self::Capture => "graph-capture",
             Self::Temporal => "temporal-analysis",
+            Self::Trace => "trace-reconstruction",
             Self::Validation => "trace-validation",
         }
     }
@@ -297,7 +305,7 @@ impl Phase {
 pub struct Stopped {
     /// What ran out.
     pub resource: Resource,
-    /// The limit: milliseconds, bytes, admitted states or BFS levels.
+    /// The limit: milliseconds, bytes, admitted states, BFS levels or cancellation requests.
     pub limit: u64,
     /// The exhausted observation in the same unit. For state/depth ceilings,
     /// this is the next admission that was prevented.
@@ -326,6 +334,9 @@ impl Stopped {
             Resource::Depth => {
                 "raise --max-depth, or pass --max-depth=none; the run made no claim about the model"
             }
+            Resource::Cancelled => {
+                "retry with a clear cancellation flag; the run made no claim about the model"
+            }
         }
     }
 }
@@ -347,6 +358,7 @@ impl std::fmt::Display for Stopped {
                 self.observed,
                 self.limit
             ),
+            Resource::Cancelled => write!(f, "cancelled during {}", self.phase.name()),
             Resource::States | Resource::Depth => write!(
                 f,
                 "stopped during {}: the next {} would be {}, exceeding the limit of {}",
@@ -388,6 +400,7 @@ impl Exhausted {
 
 const MEASUREMENT_FAILED: u8 = 5;
 const PUBLISHING: u8 = 6;
+const CANCELLED: u8 = 7;
 
 #[derive(Default)]
 enum Sampler {
@@ -492,7 +505,7 @@ impl Inner {
 }
 
 /// A run's time and memory limits, and once armed, the flag that says
-/// whether either is exhausted (see the module documentation).
+/// whether either is exhausted or the caller cancelled.
 #[derive(Clone, Debug, Default)]
 pub struct Budget {
     /// The wall-clock limit; `None` is unlimited. TLC setting: `None`.
@@ -501,6 +514,7 @@ pub struct Budget {
     /// unlimited. TLC setting: its JVM heap ([`default_memory`]).
     pub memory: Option<u64>,
     signal: Option<Arc<Inner>>,
+    cancel: Option<Arc<AtomicBool>>,
     /// Test-only: the time limit counts from [`Self::release_held_time`].
     hold_time: bool,
 }
@@ -523,6 +537,7 @@ impl Budget {
             time: None,
             memory: None,
             signal: None,
+            cancel: None,
             hold_time: false,
         }
     }
@@ -534,8 +549,29 @@ impl Budget {
             time,
             memory,
             signal: None,
+            cancel: None,
             hold_time: false,
         }
+    }
+
+    /// Sets a request to cancel this run when its owner stores `true` in
+    /// `cancel`. Keep the flag set until the run returns. A cancellation-only
+    /// budget needs no watchdog thread.
+    ///
+    /// ```
+    /// use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+    /// use dive_runtime::budget::{Budget, Resource};
+    /// let flag = Arc::new(AtomicBool::new(false));
+    /// let budget = Budget::unlimited().with_cancel(Some(flag.clone()));
+    /// let armed = budget.start()?.expect("cancellable budget");
+    /// flag.store(true, Ordering::Relaxed);
+    /// assert_eq!(armed.budget().poll()?.map(|stop| stop.resource), Some(Resource::Cancelled));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn with_cancel(mut self, cancel: Option<Arc<AtomicBool>>) -> Self {
+        self.cancel = cancel;
+        self
     }
 
     /// Test-only phase anchoring: once armed, the time limit does not count
@@ -569,10 +605,10 @@ impl Budget {
         }
     }
 
-    /// Whether neither limit is set.
+    /// Whether neither limit nor a cancellation flag is set.
     #[must_use]
     pub const fn is_unlimited(&self) -> bool {
-        self.time.is_none() && self.memory.is_none()
+        self.time.is_none() && self.memory.is_none() && self.cancel.is_none()
     }
 
     /// Whether this budget is armed, by [`Self::start`] or by a caller that
@@ -582,7 +618,7 @@ impl Budget {
         self.signal.is_some()
     }
 
-    /// Arms the budget: starts the watchdog thread and returns it. The
+    /// Arms the budget and starts a watchdog for time or memory limits. The
     /// watchdog stops when dropped. `None` means unlimited or already armed.
     ///
     /// # Errors
@@ -637,21 +673,26 @@ impl Budget {
                 .sample(SamplePoint::Initial, ceiling)
                 .map_err(StartError::Measurement)?;
         }
-        let thread = spawn(inner.clone(), time, memory).map_err(StartError::Thread)?;
+        let thread = if time.is_some() || memory.is_some() {
+            Some(spawn(inner.clone(), time, memory).map_err(StartError::Thread)?)
+        } else {
+            None
+        };
         Ok(Some(Watchdog {
             budget: Self {
                 time,
                 memory,
                 signal: Some(inner),
+                cancel: self.cancel.clone(),
                 hold_time: self.hold_time,
             },
-            thread: Some(thread),
+            thread,
             finished: false,
         }))
     }
 
-    /// What is exhausted, if anything. One relaxed load while the budget
-    /// holds; `Ok(None)` for an unarmed budget.
+    /// What is exhausted, including a cancellation observed from the caller.
+    /// An unarmed budget returns `Ok(None)`.
     ///
     /// # Errors
     /// Returns the first unavailable process-memory observation. It is never
@@ -663,7 +704,14 @@ impl Budget {
         };
         let mut flag = inner.tripped.load(Ordering::Relaxed);
         if flag == 0 {
-            return Ok(None);
+            if self
+                .cancel
+                .as_ref()
+                .is_none_or(|flag| !flag.load(Ordering::Relaxed))
+            {
+                return Ok(None);
+            }
+            inner.trip(Resource::Cancelled, 1);
         }
         flag = inner.tripped.load(Ordering::Acquire);
         while flag == PUBLISHING {
@@ -675,17 +723,17 @@ impl Budget {
                 inner.unavailable.load(Ordering::Relaxed),
             )));
         }
-        let resource = if flag == 1 {
-            Resource::Time
-        } else {
-            Resource::Memory
+        let resource = match flag {
+            1 => Resource::Time,
+            CANCELLED => Resource::Cancelled,
+            _ => Resource::Memory,
         };
         let limit = match resource {
             Resource::Time => self
                 .time
                 .map_or(0, |t| u64::try_from(t.as_millis()).unwrap_or(u64::MAX)),
             Resource::Memory => self.memory.unwrap_or(0),
-            Resource::States | Resource::Depth => 0,
+            Resource::States | Resource::Depth | Resource::Cancelled => 0,
         };
         Ok(Some(Exhausted {
             resource,

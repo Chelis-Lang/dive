@@ -514,11 +514,57 @@ fn check_configured_inner(
         {
             return internal("native source row lost its actual graph stop", options, ir);
         }
+        safety.stats = Some(dive_runtime::Stats {
+            generated: producer_stats.generated,
+            distinct: producer_stats.distinct,
+            depth: producer_stats.depth,
+            left_on_queue: producer_stats.left_on_queue,
+            initial_generated: producer_stats.initial_generated,
+        });
+        // Trace reconstruction can stop after the native checker produced
+        // its source row. Preserve the budget outcome before handling the
+        // internal source-row marker below.
+        if matches!(
+            safety.verdict,
+            Verdict::Stopped(_) | Verdict::BudgetMeasurement { .. }
+        ) {
+            record_metrics(run, &graph, &values, &atoms);
+            return CoreOutcome::TemporalFailure(Box::new(crate::temporal::core_capture_stop(
+                safety.verdict.clone(),
+                &safety,
+                false,
+                started,
+                graph_check.periodic_checks(),
+            )));
+        }
         let word = match source_trace {
-            Some(Ok(trace)) => match crate::core_engine::counterexample(&model, &store, &trace) {
-                Ok(word) => word,
-                Err(error) => return internal(&error, options, ir),
-            },
+            Some(Ok(trace)) => {
+                match crate::core_engine::counterexample(&model, &store, &trace, budget) {
+                    Ok(word) => word,
+                    Err(verdict @ (Verdict::Stopped(_) | Verdict::BudgetMeasurement { .. })) => {
+                        record_metrics(run, &graph, &values, &atoms);
+                        return CoreOutcome::TemporalFailure(Box::new(
+                            crate::temporal::core_capture_stop(
+                                verdict,
+                                &safety,
+                                false,
+                                started,
+                                graph_check.periodic_checks(),
+                            ),
+                        ));
+                    }
+                    Err(Verdict::InternalError { message }) => {
+                        return internal(&message, options, ir);
+                    }
+                    Err(verdict) => {
+                        return internal(
+                            &format!("unexpected trace verdict: {verdict:?}"),
+                            options,
+                            ir,
+                        );
+                    }
+                }
+            }
             Some(Err(error)) => return internal(&error, options, ir),
             None => {
                 return internal(
@@ -531,13 +577,6 @@ fn check_configured_inner(
         safety.verdict = Verdict::Unsupported {
             feature: crate::core_native_graph::SOURCE_ROW_STOP.into(),
         };
-        safety.stats = Some(dive_runtime::Stats {
-            generated: producer_stats.generated,
-            distinct: producer_stats.distinct,
-            depth: producer_stats.depth,
-            left_on_queue: producer_stats.left_on_queue,
-            initial_generated: producer_stats.initial_generated,
-        });
         safety.counterexample = Some(word);
         let state = match rows.finish(&safety) {
             Ok(Some(state)) => state,
@@ -604,7 +643,9 @@ fn check_configured_inner(
             }
         }
     }
-    if let Verdict::Stopped(stopped) = &mut safety.verdict {
+    if let Verdict::Stopped(stopped) = &mut safety.verdict
+        && stopped.phase == Phase::Search
+    {
         stopped.phase = Phase::Capture;
     }
     dive_runtime::capture::refuse_unproved_temporal_next_error(&model, &mut safety);
