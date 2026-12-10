@@ -8,7 +8,9 @@ use dive_symbolic::limits::on_engine_stack;
 use dive_symbolic::probe::Silent;
 use dive_symbolic::{Error, Flow, InputFormat, Options, Row, Session, SymbolicInput};
 
-use super::request::{Budget, CheckOptions, CheckRequest, Mode, Outcome, Status, Strategy, UsageError};
+use super::request::{
+    Budget, CheckOptions, CheckRequest, Mode, Outcome, Status, Strategy, UsageError,
+};
 use super::{Flags, budget, files, strategy, usage};
 
 /// Runs a symbolic check.
