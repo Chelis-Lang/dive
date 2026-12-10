@@ -235,7 +235,10 @@ fn an_inconclusive_proof_names_the_failed_obligation() -> Checked {
     let support = folder.0.join("support.json");
     request.verify_predicate = Some(support.clone());
     for (file, failed) in [
-        (None, "invalid support predicate: support predicate must be a regular file"),
+        (
+            None,
+            "invalid support predicate: support predicate must be a regular file",
+        ),
         (
             Some(r#"{"format":"dive-occupancy-support-v1","statuses":["on","off"],"masks":[]}"#),
             "Init inclusion",

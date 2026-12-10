@@ -115,7 +115,8 @@ fn check(request: &CheckRequest, watch: &budget::Watch) -> Result<(Row, Status),
     let Some(trace) = trace else {
         if let Some(path) = &request.write_predicate {
             let bytes = predicate::store(&model, &predicate::closure(&model)?)?;
-            files::write_atomic(path, &bytes).map_err(|error| Error::Bug(os_error(&error, path)))?;
+            files::write_atomic(path, &bytes)
+                .map_err(|error| Error::Bug(os_error(&error, path)))?;
             row.insert("predicate_format", formats::OCCUPANCY_SUPPORT);
         }
         return Ok((row, Status::Success));
