@@ -376,7 +376,12 @@ fn an_accepted_command_reaches_the_engine() -> Checked {
         let args: Vec<&str> = ["M.tla", "M.cfg"].iter().chain(extra).copied().collect();
         let (_, rows, refusal) = worker(&folder.0, &args);
         assert_eq!(refusal, "", "{extra:?}");
-        assert!(rows.starts_with("{\"verdict\": "), "{extra:?}: {rows}");
+        // Finite-induction rows lead with their format.
+        assert!(
+            rows.starts_with("{\"verdict\": ")
+                || rows.starts_with("{\"format\": \"dive-finite-induction-report-v1\""),
+            "{extra:?}: {rows}"
+        );
     }
     Ok(())
 }
