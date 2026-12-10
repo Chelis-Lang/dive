@@ -55,7 +55,7 @@ fn command(folder: &Path, extra: &[&str]) -> Command {
         .current_dir(folder)
         .args(["check", "MCKVS.tla", "--strategy", "symbolic"])
         .args(extra)
-        .env("DIVE_SYMBOLIC_ENGINE", "rust")
+        .env("PATH", "/nonexistent")
         .env_remove("DIVE_COMPAT")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

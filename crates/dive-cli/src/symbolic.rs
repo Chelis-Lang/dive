@@ -1,16 +1,10 @@
-//! Dispatch the explicitly requested finite safety strategy: to the Python
-//! worker of the release companion, or in process to the Rust engine when
-//! `DIVE_SYMBOLIC_ENGINE=rust` (ADR 0168).
-//!
-//! On the Rust engine a command that breaks several rules may get a
-//! different one of its usage errors than the Python launcher gives, and an
-//! option value may start with `-`; such commands are refused either way.
+//! Run an explicitly requested finite safety strategy in process.
 
 mod auto;
 mod signals;
 
 use std::path::PathBuf;
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
 use dive_api::BudgetSetting;
 use dive_api::symbolic::{
@@ -23,215 +17,7 @@ pub(super) fn requested(args: &[String]) -> bool {
         .any(|a| a == "--strategy" || a.starts_with("--strategy="))
 }
 
-fn options(args: &[String], command: &mut Command) -> Result<(), String> {
-    let mut module = None;
-    let mut config = None;
-    let mut strategy = None;
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        let (key, inline) = arg
-            .split_once('=')
-            .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
-        let mut value = || {
-            inline
-                .or_else(|| args.next().map(String::as_str))
-                .ok_or_else(|| format!("{key} needs a value"))
-        };
-        match key {
-            "--strategy" => {
-                if strategy.replace(value()?).is_some() {
-                    return Err("--strategy given twice".to_owned());
-                }
-            }
-            "--config" => {
-                if config.replace(PathBuf::from(value()?)).is_some() {
-                    return Err("--config given twice".to_owned());
-                }
-            }
-            "--property-proof"
-            | "--type-invariant"
-            | "--write-predicate"
-            | "--verify-predicate"
-            | "--trace"
-            | "--max-orbits"
-            | "--workers"
-            | "--path-bound"
-            | "--k-induction"
-            | "--write-path-receipt"
-            | "--verify-path-receipt" => {
-                command.arg(key).arg(value()?);
-            }
-            "--recheck" if inline.is_none() => {
-                let revision = value()?;
-                let config = args
-                    .next()
-                    .ok_or_else(|| "--recheck needs MODULE CONFIG".to_owned())?;
-                command.arg(key).arg(revision).arg(config);
-            }
-            "--prove-inductive" | "--refine-domains" if inline.is_none() => {
-                command.arg(key);
-            }
-            "--output" if value()? == "json" => {}
-            "--time-limit" => match super::time_limit(value()?) {
-                Some(BudgetSetting::Explicit(time)) => {
-                    command.arg(key).arg(time.as_secs_f64().to_string());
-                }
-                Some(BudgetSetting::Unlimited) => {}
-                _ => return Err("expected a positive duration or none".to_owned()),
-            },
-            "--max-memory" => match super::max_memory(value()?) {
-                Some(BudgetSetting::Explicit(bytes)) if bytes >= 1 << 20 => {
-                    command.arg(key).arg((bytes >> 20).to_string());
-                }
-                Some(BudgetSetting::Unlimited) => {}
-                _ => {
-                    return Err("symbolic memory budget must be at least 1 MiB, or none".to_owned());
-                }
-            },
-            _ if !arg.starts_with('-') && module.is_none() => module = Some(PathBuf::from(arg)),
-            _ => return Err(format!("unsupported symbolic argument: {arg}")),
-        }
-    }
-    match strategy {
-        Some("symbolic" | "auto") => {}
-        Some("occupancy") => {
-            command.arg("--occupancy");
-        }
-        Some("compiled") => {
-            command.arg("--compiled");
-        }
-        Some("symbolic-path") => {
-            command.arg("--symbolic-path");
-        }
-        Some("finite-induction") => {
-            command.arg("--finite-induction");
-        }
-        _ => {
-            return Err(
-                "--strategy expects auto, symbolic, occupancy, compiled, finite-induction or symbolic-path"
-                    .to_owned(),
-            );
-        }
-    }
-    let module = module.ok_or_else(|| "missing TLA+ module".to_owned())?;
-    let config = config.unwrap_or_else(|| module.with_extension("cfg"));
-    command.arg("--").arg(module).arg(config);
-    Ok(())
-}
-
-/// The engine `DIVE_SYMBOLIC_ENGINE` selects.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Engine {
-    /// The Python worker of the release companion (the default).
-    Python,
-    /// The Rust engine, in process.
-    Rust,
-}
-
-fn engine() -> Result<Engine, String> {
-    match std::env::var("DIVE_SYMBOLIC_ENGINE").ok().as_deref() {
-        None | Some("" | "python") => Ok(Engine::Python),
-        Some("rust") => Ok(Engine::Rust),
-        Some(_) => Err("DIVE_SYMBOLIC_ENGINE expects rust or python".to_owned()),
-    }
-}
-
-pub(super) fn run(
-    args: &[String],
-    out: &mut impl std::io::Write,
-    err: &mut impl std::io::Write,
-) -> ExitCode {
-    match engine() {
-        Ok(Engine::Python) => python(args, out, err),
-        Ok(Engine::Rust) => in_process(args, out, err),
-        Err(reason) => super::simulation_usage_error(err, &reason),
-    }
-}
-
-fn python(
-    args: &[String],
-    out: &mut impl std::io::Write,
-    err: &mut impl std::io::Write,
-) -> ExitCode {
-    let Ok(dive) = std::env::current_exe() else {
-        return super::simulation_usage_error(err, "could not locate the running Dive executable");
-    };
-    let Some(bin) = dive.parent() else {
-        return super::simulation_usage_error(err, "could not locate the Dive installation");
-    };
-    let worker = bin.join("libexec/dive-symbolic");
-    let python = worker.join("python/bin/python3.11");
-    let mut command = Command::new(&python);
-    let auto = auto::without_auto(args);
-    if let Some(core) = &auto {
-        // Without a worker, the user gets exactly the Core check they would
-        // have got without `--strategy auto` (#1412).
-        if !auto::finite_request(core)
-            || !cfg!(target_os = "linux")
-            || !python.is_file()
-            || !worker.join("symbolic_input").is_file()
-            || !worker.join("auto.py").is_file()
-        {
-            return auto::ordinary(core, out, err);
-        }
-        // Both the finite worker and its Core alternative use exact identity.
-        let mut exact = core.clone();
-        if !exact
-            .iter()
-            .any(|a| a == "--output" || a.starts_with("--output="))
-        {
-            exact.extend(["--output".to_owned(), "json".to_owned()]);
-        }
-        exact.extend(["--store".to_owned(), "exact".to_owned()]);
-        command
-            .arg("-Es")
-            .arg(worker.join("check.py"))
-            .arg("--auto-core-args")
-            .arg(serde_json::Value::from(exact).to_string());
-    } else {
-        command.arg("-Es").arg(worker.join("check.py"));
-    }
-    command
-        .arg("--exporter")
-        .arg(worker.join("symbolic_input"))
-        .arg("--dive")
-        .arg(dive);
-    if let Err(reason) = options(args, &mut command) {
-        return super::simulation_usage_error(err, &reason);
-    }
-    if let Err(reason) = super::engine_from_env() {
-        return super::simulation_usage_error(err, &reason);
-    }
-    // A supervisor sending TERM to the public CLI reaches the worker supervisor
-    // even while a native decision-diagram operation is in progress.
-    #[cfg(unix)]
-    let result: std::io::Result<std::process::ExitStatus> = {
-        use std::os::unix::process::CommandExt as _;
-        Err(command.exec())
-    };
-    #[cfg(not(unix))]
-    let result = command.status();
-    match result {
-        Ok(status) => ExitCode::from(
-            status
-                .code()
-                .and_then(|n| u8::try_from(n).ok())
-                .unwrap_or(4),
-        ),
-        Err(error) => {
-            if let Some(core) = auto {
-                return auto::ordinary(&core, out, err);
-            }
-            let _ = writeln!(
-                err,
-                "symbolic worker unavailable in this installation: {error}"
-            );
-            ExitCode::from(super::EXIT_UNSUPPORTED)
-        }
-    }
-}
-
-/// `int(value)` as the worker's argument parser reads it.
+/// Parse an integer option using the symbolic usage rules.
 fn int(option: &str, value: &str) -> Result<i64, String> {
     symbolic::parse_int(option, value).map_err(|error| error.message().to_owned())
 }
@@ -240,7 +26,7 @@ fn int(option: &str, value: &str) -> Result<i64, String> {
 /// them, checked against the table, and the request they make.
 #[allow(
     clippy::too_many_lines,
-    reason = "one option table, option for option with the worker's launcher"
+    reason = "one option table for the symbolic request"
 )]
 fn parse(args: &[String]) -> Result<CheckRequest, String> {
     let mut flags = Flags::default();
@@ -435,7 +221,7 @@ fn compat_tlc(strategy: &Strategy, profile: Option<&str>) -> bool {
     }
 }
 
-/// Prints `row` as one line, as the Python worker prints it.
+/// Print one complete JSON line.
 fn print(out: &mut impl std::io::Write, row: &Row) {
     let line = row
         .dumps()
@@ -465,8 +251,7 @@ fn to_json(value: &serde_json::Value) -> Json {
     }
 }
 
-/// `dive check --strategy ...` on the Rust engine, in process.
-fn in_process(
+pub(super) fn run(
     args: &[String],
     out: &mut impl std::io::Write,
     err: &mut impl std::io::Write,

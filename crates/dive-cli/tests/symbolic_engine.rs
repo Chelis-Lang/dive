@@ -1,5 +1,4 @@
-//! `dive check --strategy ...`: the fallback to Core without a worker
-//! (#1412) and the in-process Rust engine (`DIVE_SYMBOLIC_ENGINE=rust`).
+//! In-process finite checking and ordinary Core routing.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -32,24 +31,15 @@ fn kvs(name: &str, mutant: Option<(&str, &str)>) -> std::io::Result<Directory> {
     Ok(Directory(folder))
 }
 
-/// Runs `dive check ARGS` in `folder` with `environment`: its exit status,
-/// standard output and standard error.
-fn dive(
-    folder: &Path,
-    args: &[&str],
-    environment: &[(&str, &str)],
-) -> std::io::Result<(i32, String, String)> {
+/// Runs the installed command with an empty executable search path.
+fn dive(folder: &Path, args: &[&str]) -> std::io::Result<(i32, String, String)> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_dive"));
-    command.current_dir(folder).arg("check").args(args);
-    for key in [
-        "DIVE_SYMBOLIC_ENGINE",
-        "DIVE_COMPAT",
-        "DIVE_ENGINE",
-        "DIVE_CORE_OPT",
-    ] {
-        command.env_remove(key);
-    }
-    command.envs(environment.iter().copied());
+    command
+        .current_dir(folder)
+        .env_clear()
+        .env("PATH", "/nonexistent")
+        .arg("check")
+        .args(args);
     let output = command.output()?;
     Ok((
         output.status.code().unwrap_or(-1),
@@ -87,20 +77,18 @@ const KEEPS_WRITES: (&str, &str) = (
     "/\\ UNCHANGED written\n    /\\ missed'",
 );
 
-/// With no worker installed (a test build has none), `--strategy auto`
-/// runs exactly the Core check the user asked for: same store, same output,
-/// same exit status.
+/// Core-specific options preserve the user's requested store, format and exit status.
 #[test]
-fn auto_without_a_worker_runs_the_users_core_check() -> Checked {
+fn auto_with_core_options_runs_the_users_core_check() -> Checked {
     for (name, mutant) in [("auto-safe", None), ("auto-bad", Some(KEEPS_WRITES))] {
         let folder = kvs(name, mutant)?;
-        for extra in [&[][..], &["--output", "json"][..], &["--workers", "1"][..]] {
-            let plain = dive(&folder.0, &[&["MCKVS.tla"][..], extra].concat(), &[])?;
-            let auto = dive(
-                &folder.0,
-                &[&["--strategy", "auto", "MCKVS.tla"][..], extra].concat(),
-                &[],
-            )?;
+        for extra in [
+            &["--output", "human"][..],
+            &["--output", "json", "--store", "fp"][..],
+        ] {
+            let args = [&["MCKVS.tla", "--workers", "1"][..], extra].concat();
+            let plain = dive(&folder.0, &args)?;
+            let auto = dive(&folder.0, &[&["--strategy", "auto"][..], &args].concat())?;
             assert_eq!(auto.0, plain.0, "{extra:?}: {}", auto.2);
             assert_eq!(without_seed(&auto.1), without_seed(&plain.1), "{extra:?}");
             assert!(
@@ -115,12 +103,11 @@ fn auto_without_a_worker_runs_the_users_core_check() -> Checked {
 }
 
 #[test]
-fn the_rust_engine_answers_in_process() -> Checked {
+fn symbolic_answers_in_process() -> Checked {
     let folder = kvs("rust", None)?;
-    let rust = [("DIVE_SYMBOLIC_ENGINE", "rust")];
 
     let (status, stdout, stderr) =
-        dive(&folder.0, &["--strategy", "symbolic", "MCKVS.tla"], &rust)?;
+        dive(&folder.0, &["--strategy", "symbolic", "MCKVS.tla"])?;
     assert_eq!(status, 0, "{stderr}");
     assert!(
         stdout.starts_with(
@@ -129,7 +116,7 @@ fn the_rust_engine_answers_in_process() -> Checked {
         "{stdout}"
     );
 
-    // The worker's rule table, first broken rule first.
+    // Report the first broken usage rule.
     let (status, stdout, stderr) = dive(
         &folder.0,
         &[
@@ -142,7 +129,6 @@ fn the_rust_engine_answers_in_process() -> Checked {
             "MCKVS.cfg",
             "MCKVS.tla",
         ],
-        &rust,
     )?;
     assert_eq!((status, stdout.as_str()), (2, ""));
     assert_eq!(
@@ -160,7 +146,6 @@ fn the_rust_engine_answers_in_process() -> Checked {
             "MCKVS.cfg",
             "MCKVS.tla",
         ],
-        &rust,
     )?;
     assert_eq!(status, 2);
     assert_eq!(
@@ -168,24 +153,14 @@ fn the_rust_engine_answers_in_process() -> Checked {
         "error: trace, predicate output and checked inputs need separate paths\n"
     );
 
-    // A request auto does not take goes to Core, as with the worker.
+    // A seed is an ordinary Core option.
     let (status, stdout, stderr) = dive(
         &folder.0,
         &["--strategy", "auto", "--seed", "0", "MCKVS.tla"],
-        &rust,
     )?;
     assert_eq!(status, 0, "{stderr}");
     assert!(stderr.starts_with("dive: auto selected Core\n"), "{stderr}");
     assert!(stdout.contains("No error has been found"), "{stdout}");
 
-    let (status, _, stderr) = dive(
-        &folder.0,
-        &["--strategy", "symbolic", "MCKVS.tla"],
-        &[("DIVE_SYMBOLIC_ENGINE", "java")],
-    )?;
-    assert_eq!(
-        (status, stderr.as_str()),
-        (2, "error: DIVE_SYMBOLIC_ENGINE expects rust or python\n")
-    );
     Ok(())
 }
