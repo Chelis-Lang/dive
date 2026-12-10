@@ -794,8 +794,8 @@ impl<'a> Run<'a> {
                 return self.sampled_deadlock(&trace.states[last], last, what);
             }
             Goal::Deadlock | Goal::Terminal => {
-                let bfs_deadlock = self.finite_scope == FiniteScope::Behavior
-                    && matches!(goal, Goal::Deadlock);
+                let bfs_deadlock =
+                    self.finite_scope == FiniteScope::Behavior && matches!(goal, Goal::Deadlock);
                 if bfs_deadlock && last == 0 {
                     self.host.set_replay_level(1);
                 }
