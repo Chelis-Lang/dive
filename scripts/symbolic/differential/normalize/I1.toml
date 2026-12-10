@@ -1,0 +1,46 @@
+# Slice I1: declared differences between finite_certificate.py and
+# crates/dive-api/src/symbolic/strategy/finite_induction.rs.
+
+[[rule]]
+id = "finite-resolved-paths"
+rows = ["finite-*"]
+drop = ["module", "config"]
+reason = """Finite-induction rows print the resolved module and configuration \
+paths, and each engine runs a row in its own copy of the entry's files."""
+
+[[rule]]
+id = "finite-seal"
+rows = ["finite-*"]
+drop = ["seal"]
+reason = """A certificate seal binds the implementation that made it: Python's \
+interpreter, file digests and worker script, Rust's `formats::IMPLEMENTATION`. \
+Neither engine authenticates the other's seal."""
+
+# Outside the rows:
+#
+# - seal-context: the Rust seal is the HMAC of pack([format, IMPLEMENTATION,
+#   body]); Python's is pack([format, implementation(exporter), worker
+#   digest, body]). IMPLEMENTATION's epoch covers this strategy's source,
+#   which is the worker digest's role.
+# - in-process-question: the finite question runs in process, so its
+#   refusals carry the exporter's message itself. Python quotes the
+#   finite-induction example's stderr with `Error: ` and the outer quotes
+#   stripped, which keeps Rust's Debug escapes inside the message (`\"`,
+#   `\n`).
+# - typed-error-classes: a false target sends the check to the reachable-
+#   failure search when the question reports a Failed error whose message
+#   has `false predicate `, and a Limit error is a stop. Python matches the
+#   strings `false predicate `, `induction state limit`, `row limit` and
+#   `generated-state limit` in any refusal, model loading included; the
+#   question's messages give both the same answer.
+# - deadline: the question has no cancel hook. The caller's thread reports
+#   a deadline or interrupt at once, as Python's supervisor kills its
+#   worker, and the abandoned thread stops at its next stage and writes no
+#   file after it. Core's reachable-failure search runs to its own budget.
+# - certificate-read: a certificate is read as UTF-8 JSON (files.rs, see
+#   normalize/K7.toml's capped-json-read); Python's json.loads also reads
+#   UTF-16 and UTF-32 and NaN or Infinity, which the finite question then
+#   refuses when it reads the table it is handed.
+# - write-errors: a certificate or trace that cannot be published is
+#   refused with Rust's io::Error text, where Python quotes its OSError
+#   with the temporary file's random name.

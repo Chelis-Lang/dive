@@ -1,0 +1,157 @@
+# Slice I1: finite induction (finite_certificate.py), the files of its
+# checker rows (rows/I1.toml). The probe runs the reachability driver on the
+# first revision of each entry.
+
+# test_finite_certificate.py's module: `x` counts up inside the constraint
+# `x < 2`, so the predicate is {0, 1} with the boundary state 2. Each
+# configuration is one of the test's questions; the other modules are its
+# refused ones. `hand.json` is a certificate of this model's predicate with
+# a binding no question has, so only its table and layout are used.
+[[entry]]
+id = "finite-bounded"
+kind = "source"
+revisions = [["Bounded.tla", "base.cfg"]]
+[entry.files."Bounded.tla"]
+text = '''
+---- MODULE Bounded ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == x' = x + 1
+Stop == x' = 1
+InDomain == x < 2
+Nonnegative == x >= 0
+NoBoundary == x < 2
+Small == x < 1
+====
+'''
+[entry.files."base.cfg"]
+text = '''
+INIT Init
+NEXT Next
+CONSTRAINT InDomain
+CHECK_DEADLOCK FALSE
+INVARIANT Nonnegative
+'''
+[entry.files."boundary.cfg"]
+text = '''
+INIT Init
+NEXT Next
+CONSTRAINT InDomain
+CHECK_DEADLOCK FALSE
+INVARIANT Nonnegative NoBoundary
+'''
+[entry.files."stop.cfg"]
+text = '''
+INIT Init
+NEXT Stop
+CONSTRAINT InDomain
+CHECK_DEADLOCK FALSE
+INVARIANT NoBoundary
+'''
+[entry.files."small.cfg"]
+text = '''
+INIT Init
+NEXT Next
+CONSTRAINT InDomain
+CHECK_DEADLOCK FALSE
+INVARIANT Small
+'''
+[entry.files."plain.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Nonnegative
+'''
+[entry.files."Random.tla"]
+text = '''
+---- MODULE Random ----
+EXTENDS Naturals, TLC
+VARIABLE x
+Init == x = 0
+Next == x' = RandomElement({0, 1})
+Nonnegative == x >= 0
+====
+'''
+[entry.files."Rendered.tla"]
+text = '''
+---- MODULE Rendered ----
+EXTENDS Naturals, TLC
+VARIABLE x
+Init == x = 1..2
+Next == UNCHANGED x
+Baseline == x = {1,2}
+Rendered == ToString(x) = "{1, 2}"
+====
+'''
+[entry.files."Rendered.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Baseline Rendered
+'''
+[entry.files."Finite.tla"]
+text = '''
+---- MODULE Finite ----
+EXTENDS Naturals, FiniteSets
+VARIABLE x
+Init == x = (SUBSET {1, 2}) \ {{}}
+Next == UNCHANGED x
+Safety == IsFiniteSet(x)
+====
+'''
+[entry.files."Finite.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Safety
+'''
+[entry.files."Edge.tla"]
+text = '''
+---- MODULE Edge ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 2147483647
+Next == IF x = 2147483647 THEN x' = x + 1 ELSE UNCHANGED x
+Nonnegative == x >= 0
+====
+'''
+[entry.files."hand.json"]
+text = '''
+{"actions":[{"bindings":[],"label":"<Next line 5, col 9 to line 5, col 18 of module Bounded>","name":"Next"}],"binding":"0000000000000000000000000000000000000000000000000000000000000000","boundary":"check-target-before-filter","format":"dive-finite-induction-certificate-v1","predicate":{"boundary":[[2]],"columns":[[0,1,2]],"inside":[[0],[1]]},"producer_targets":[],"variables":["x"]}
+'''
+[entry.files."layout.json"]
+text = '''
+{"actions":[],"binding":"0000000000000000000000000000000000000000000000000000000000000000","boundary":"check-target-before-filter","format":"dive-finite-induction-certificate-v1","predicate":{"boundary":[[2]],"columns":[[0,1,2]],"inside":[[0],[1]]},"producer_targets":[],"variables":["y"]}
+'''
+[entry.files."format.json"]
+text = '''
+{"format":"finite-state-predicate-v1","nodes":[],"root":-1}
+'''
+[entry.files."inventory.json"]
+text = '''
+{"actions":{},"binding":"","boundary":"check-target-before-filter","format":"dive-finite-induction-certificate-v1","predicate":{"boundary":[],"columns":[],"inside":[]},"variables":["x"]}
+'''
+[entry.files."table.json"]
+text = '''
+{"actions":[],"binding":"","boundary":"check-target-before-filter","format":"dive-finite-induction-certificate-v1","predicate":{"columns":[],"inside":[]},"variables":["x"]}
+'''
+
+# The source-tree preview's certificate (crates/dive-api/tests/fixtures/
+# symbolic-formats): `actions.json` is it with its action inventory
+# removed, so its binding still matches.
+[[entry]]
+id = "finite-preview"
+kind = "source"
+revisions = [["Bounded.tla", "Bounded.cfg"]]
+[entry.files."Bounded.tla"]
+from = "repo:crates/dive-api/tests/fixtures/symbolic-formats/python-preview/models/Bounded.tla"
+[entry.files."Bounded.cfg"]
+from = "repo:crates/dive-api/tests/fixtures/symbolic-formats/python-preview/models/Bounded.cfg"
+[entry.files."certificate.json"]
+from = "repo:crates/dive-api/tests/fixtures/symbolic-formats/python-preview/certificate.json"
+[entry.files."actions.json"]
+from = "repo:crates/dive-api/tests/fixtures/symbolic-formats/python-preview/certificate.json"
+replace = [
+    ['''"actions":[{"bindings":[],"label":"<Next line 5, col 9 to line 5, col 18 of module Bounded>","name":"Next"}]''', '''"actions":[]'''],
+]
