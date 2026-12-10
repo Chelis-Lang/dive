@@ -24,7 +24,7 @@ use dive_symbolic::bdd::Manager;
 use dive_symbolic::probe::Stream;
 use dive_symbolic::report::Row;
 use dive_symbolic::{
-    Error, Flow, Json, Limits, Mode, Options, Session, Status, SymbolicInput, formats, named, path,
+    Flow, Json, Limits, Mode, Options, Session, Status, SymbolicInput, formats, named, path,
 };
 use serde_json::Value;
 
