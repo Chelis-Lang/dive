@@ -46,8 +46,8 @@ const FLAG: &str = r"---- MODULE Auto ----
 VARIABLE flag
 Bounds == flag \in BOOLEAN
 Init == flag = FALSE
-Next == flag' = ~flag
-AlwaysOff == [](flag = FALSE)
+Next == flag' = ~flag \/ UNCHANGED flag
+RecurringOff == []<>(flag = FALSE)
 ====";
 
 #[test]
@@ -70,7 +70,7 @@ fn auto_stamps_the_temporal_core_counterexample() -> Result<(), Box<dyn std::err
     let model = Model::new(
         "temporal",
         FLAG,
-        "INIT Init NEXT Next INVARIANT Bounds PROPERTY AlwaysOff",
+        "INIT Init NEXT Next INVARIANT Bounds PROPERTY RecurringOff",
     )?;
     let result = model.check(&["--strategy", "auto", "--output", "json"])?;
     assert_eq!(result.status.code(), Some(13), "{result:?}");

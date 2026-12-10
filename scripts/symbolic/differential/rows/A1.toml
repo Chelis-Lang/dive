@@ -14,7 +14,7 @@ exit = 0
 id = "auto-cells-core"
 entry = "auto-cells"
 argv = ["Cells.tla", "Temporal.cfg", "--auto-core-args", '["Cells.tla","--config","Temporal.cfg","--output","json","--seed","0"]', "--workers", "2", "--max-memory", "4096"]
-exit = 13
+exit = 12
 
 [[row]]
 id = "auto-crew-occupancy"
