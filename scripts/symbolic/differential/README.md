@@ -214,7 +214,7 @@ optional. A segment that a control event cuts short is a prefix of its line.
 ```sequences
 source:    input constants assume* spec layout.types layout.leaves* variables* init constraint property* witness* effects* partitions* layer* closure? result trace*
 permuted:  constants assume* spec layout.types layout.leaves* variables* init constraint property* witness* effects* partitions* permutations* layer* closure? result trace*
-property:  input? constants assume* spec layout.types layout.leaves* variables* init constraint property* witness* effects* partitions* support certify (sweep+ certify?)? layer* result trace*
+property:  input? constants assume* spec layout.types layout.leaves* variables* init constraint property* witness* effects* partitions* support certify certify? (sweep+ certify?)? layer* result trace*
 induction: input constants assume* spec layout.types layout.leaves* variables* init constraint property* witness* effects* result
 path:      input constants assume* spec layout.types layout.leaves* variables* init constraint property* witness* effects* partitions* layer+ induction* result trace*
 whole:     (whole.alphabets+ variables+ init effects* partitions* whole.checks layer*)? result trace*
@@ -235,9 +235,11 @@ whole:     (whole.alphabets+ variables+ init effects* partitions* whole.checks l
   one that keeps layers emits `layer` events and then `closure`; a pass that
   ends in a witness emits `layer` events only.
 - In a property proof `certify[0]` checks the configured invariants; when it
-  fails the closure runs its sweeps, and `certify[1]` checks the closure
+  fails the closure runs its sweeps, and the next `certify` checks the closure
   unless a sweep found a violation, in which case the `layer` events are the
-  witness's layers.
+  witness's layers. A later revision that keeps the previous encoding first
+  certifies the previous closure with its obligations reused; when that fails
+  the revision continues as a first one would.
 
 ### Control events
 

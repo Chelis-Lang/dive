@@ -1,0 +1,286 @@
+# Slice R2a: the property proof (support, certify, closure sweeps,
+# sessions, and the reuse of a previous revision's proof).
+#
+# The models of check_property_proof.py and test_property_relations.py that
+# the H1 and R1 entries do not already carry, a counter whose witness only
+# the default profile replays, and the predicate files the checker rows
+# verify (rows/R2.toml).
+
+# check_property_proof's check_rebound_guard: a proof, then an edited guard
+# that the kept closure no longer covers and that fails at depth 3.
+[[entry]]
+id = "guarded-recheck"
+kind = "property"
+revisions = [["Guarded.tla", "Guarded.cfg"], ["edit-guard/Guarded.tla", "Guarded.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "TypeOK"
+[entry.files."Guarded.tla"]
+text = '''
+---- MODULE Guarded ----
+CONSTANT RM
+VARIABLE state
+TypeOK == state \in [RM -> {"ready","done","abort"}]
+Init == state = [r \in RM |-> "ready"]
+NoAbort == \A r \in RM : state[r] # "abort"
+NoDone == \A r \in RM : state[r] # "done"
+Next == \E r \in RM :
+    \/ /\ NoAbort /\ state' = [state EXCEPT ![r] = "done"]
+    \/ /\ NoDone  /\ state' = [state EXCEPT ![r] = "abort"]
+Safe == \A a,b \in RM : ~ /\ state[a] = "done" /\ state[b] = "abort"
+====
+'''
+[entry.files."edit-guard/Guarded.tla"]
+text = '''
+---- MODULE Guarded ----
+CONSTANT RM
+VARIABLE state
+TypeOK == state \in [RM -> {"ready","done","abort"}]
+Init == state = [r \in RM |-> "ready"]
+NoAbort == \A r \in RM : state[r] # "abort"
+NoDone == TRUE
+Next == \E r \in RM :
+    \/ /\ NoAbort /\ state' = [state EXCEPT ![r] = "done"]
+    \/ /\ NoDone  /\ state' = [state EXCEPT ![r] = "abort"]
+Safe == \A a,b \in RM : ~ /\ state[a] = "done" /\ state[b] = "abort"
+====
+'''
+[entry.files."Guarded.cfg"]
+text = '''
+CONSTANT RM = {a,b,c}
+INIT Init
+NEXT Next
+INVARIANT Safe
+'''
+
+# check_named_fragment's CounterTrace with the predicate files the rows
+# verify: TRUE (it holds the state that violates Safe, and the padding code
+# that violates WithinLayout) and a file that is not a predicate.
+[[entry]]
+id = "counter-predicates"
+kind = "property"
+revisions = [["CounterTrace.tla", "CounterTrace.cfg"]]
+[entry.options]
+property = "WithinLayout"
+type_invariant = "TypeOK"
+[entry.files."CounterTrace.tla"]
+text = '''
+---- MODULE CounterTrace ----
+EXTENDS Integers
+VARIABLES x, n
+TypeOK == x \in {0,1,2}
+Init == /\ x = 0 /\ n = 7
+Next == \/ /\ x = 0 /\ x' = 1 /\ n' = n + 3
+        \/ /\ x = 1 /\ x' = 2 /\ n' = 4
+Safe == x # 2
+WithinLayout == x \in {0,1,2}
+====
+'''
+[entry.files."CounterTrace.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS Safe WithinLayout
+'''
+[entry.files."true.json"]
+text = '''
+{"format":"finite-state-predicate-v1","nodes":[],"root":1}
+'''
+[entry.files."list.json"]
+text = '''
+[]
+'''
+
+# A projected counter that passes 2^31: TLC's integers cannot replay the
+# witness, the default profile does.
+[[entry]]
+id = "counter-wide"
+kind = "property"
+revisions = [["Wide.tla", "Wide.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "TypeOK"
+[entry.files."Wide.tla"]
+text = '''
+---- MODULE Wide ----
+EXTENDS Integers
+VARIABLES x, n
+TypeOK == x \in {0,1,2}
+Init == /\ x = 0 /\ n = 1073741824
+Next == \/ /\ x = 0 /\ x' = 1 /\ n' = n + 1073741824
+        \/ /\ x = 1 /\ x' = 2 /\ n' = n + 1073741824
+Safe == x # 2
+====
+'''
+[entry.files."Wide.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Safe
+'''
+
+# Closure sweeps that end in a proof: x walks 0, 1, 2, and the property
+# excludes 3, which the layout has and Init cannot reach.
+[[entry]]
+id = "walk-sweeps"
+kind = "property"
+revisions = [["Walk.tla", "Walk.cfg"], ["Walk.tla", "Walk.cfg"], ["Walk.tla", "Reset.cfg"]]
+[entry.options]
+property = "Safe"
+type_invariant = "TypeOK"
+[entry.files."Walk.tla"]
+text = '''
+---- MODULE Walk ----
+EXTENDS Naturals
+VARIABLES x, y
+TypeOK == x \in {0,1,2,3} /\ y \in BOOLEAN
+Init == x = 0 /\ y = FALSE
+Walk == \/ /\ x = 0 /\ x' = 1 /\ UNCHANGED y
+        \/ /\ x = 1 /\ x' = 2 /\ UNCHANGED y
+        \/ /\ y' = ~y /\ UNCHANGED x
+Reset == Walk \/ (x = 2 /\ y /\ x' = 0 /\ UNCHANGED y)
+Safe == x # 3
+====
+'''
+[entry.files."Walk.cfg"]
+text = '''
+INIT Init
+NEXT Walk
+INVARIANT Safe
+'''
+[entry.files."Reset.cfg"]
+text = '''
+INIT Init
+NEXT Reset
+INVARIANT Safe
+'''
+
+# test_property_relations' Families: tuples, subset binders and families of
+# sets; proofs and violations at depths 1 and 2.
+[[entry]]
+id = "families-diagonal"
+kind = "property"
+revisions = [["Families.tla", "Diagonal.cfg"]]
+[entry.options]
+property = "Diagonal"
+type_invariant = "TypeOK"
+[entry.files."Families.tla"]
+text = '''
+---- MODULE Families ----
+EXTENDS FiniteSets, Naturals
+CONSTANT IDs
+VARIABLES chosen, seen
+Pairs == IDs \X IDs
+TypeOK == chosen \in SUBSET IDs /\ seen \in SUBSET Pairs
+Init == /\ chosen \in SUBSET IDs
+        /\ seen = {}
+Next == \/ \E q \in SUBSET chosen : \E i \in q :
+             /\ seen' = seen \cup {<<i,i>>}
+             /\ UNCHANGED chosen
+        \/ UNCHANGED <<chosen,seen>>
+Diagonal == \A <<i,j>> \in seen : i = j /\ i \in chosen
+Canonical == chosen = chosen /\ <<{"z","a"}, {i \in IDs : i # i}>> = <<{"a","z"}, {}>>
+Conditional == \A <<i,j>> \in seen : IF i \in chosen THEN i # j ELSE TRUE
+StateTuple == <<chosen>> = <<IDs>>
+Empty == seen = {}
+InitiallyEmpty == chosen = {}
+BadPattern == \A <<i,j,k>> \in seen : i = j
+====
+'''
+[entry.files."Diagonal.cfg"]
+text = '''
+CONSTANT IDs = {a,b,c}
+INIT Init NEXT Next INVARIANT Diagonal
+'''
+[entry.files."Canonical.cfg"]
+text = '''
+CONSTANT IDs = {a,b,c}
+INIT Init NEXT Next INVARIANT Canonical
+'''
+[entry.files."InitiallyEmpty.cfg"]
+text = '''
+CONSTANT IDs = {a,b,c}
+INIT Init NEXT Next INVARIANT InitiallyEmpty
+'''
+[entry.files."Empty.cfg"]
+text = '''
+CONSTANT IDs = {a,b,c}
+INIT Init NEXT Next INVARIANT Empty
+'''
+[entry.files."Conditional.cfg"]
+text = '''
+CONSTANT IDs = {a,b,c}
+INIT Init NEXT Next INVARIANT Conditional
+'''
+
+[[entry]]
+id = "families-conditional"
+kind = "property"
+revisions = [["Families.tla", "Conditional.cfg"]]
+[entry.options]
+property = "Conditional"
+type_invariant = "TypeOK"
+[entry.files."Families.tla"]
+text = '''
+---- MODULE Families ----
+EXTENDS FiniteSets, Naturals
+CONSTANT IDs
+VARIABLES chosen, seen
+Pairs == IDs \X IDs
+TypeOK == chosen \in SUBSET IDs /\ seen \in SUBSET Pairs
+Init == /\ chosen \in SUBSET IDs
+        /\ seen = {}
+Next == \/ \E q \in SUBSET chosen : \E i \in q :
+             /\ seen' = seen \cup {<<i,i>>}
+             /\ UNCHANGED chosen
+        \/ UNCHANGED <<chosen,seen>>
+Conditional == \A <<i,j>> \in seen : IF i \in chosen THEN i # j ELSE TRUE
+====
+'''
+[entry.files."Conditional.cfg"]
+text = '''
+CONSTANT IDs = {a,b,c}
+INIT Init NEXT Next INVARIANT Conditional
+'''
+
+# test_property_relations' check_function_init: Init chooses a whole
+# function of the layout.
+[[entry]]
+id = "initial-table"
+kind = "property"
+revisions = [["InitialTable.tla", "Untouched.cfg"]]
+[entry.options]
+property = "Untouched"
+type_invariant = "Layout"
+[entry.files."InitialTable.tla"]
+text = '''
+---- MODULE InitialTable ----
+EXTENDS Integers
+CONSTANT IDs
+VARIABLE table, touched
+Layout == table \in [IDs -> SUBSET IDs] /\ touched \in BOOLEAN
+Init == /\ table \in [IDs -> SUBSET IDs]
+        /\ \A i \in IDs : i \in table[i]
+        /\ touched = FALSE
+Next == /\ \E i \in IDs : (i \in table[i]) \/ TRUE
+        /\ touched' = TRUE /\ UNCHANGED table
+Reflexive == \A i \in IDs : i \in table[i]
+Untouched == ~touched
+Single == \A i \in IDs : table[i] = {i}
+====
+'''
+[entry.files."Untouched.cfg"]
+text = '''
+CONSTANT IDs = {a,b,c}
+INIT Init NEXT Next INVARIANT Untouched
+'''
+[entry.files."Reflexive.cfg"]
+text = '''
+CONSTANT IDs = {a,b,c}
+INIT Init NEXT Next INVARIANT Reflexive
+'''
+[entry.files."Single.cfg"]
+text = '''
+CONSTANT IDs = {a,b,c}
+INIT Init NEXT Next INVARIANT Single
+'''
