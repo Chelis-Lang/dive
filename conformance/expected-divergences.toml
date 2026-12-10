@@ -670,3 +670,30 @@ fields = ["verdict", "error_class", "violated_property"]
 exit_code_pair = { expected = 255, actual = 10 }
 justification = "D-048: TLC refuses the temporal formula (2213 or 2214, exit 255) before it evaluates the ASSUME. Core accepts the formula, so the false ASSUME is the first error (TLC_ASSUMPTION_FALSE/10). Under --compat=tlc Core reports TLC's error."
 link = "docs/divergences.md#d-048-temporal-formulas-tlc-refuses-at-start-up"
+
+# D-050: both Core profiles reuse the draw within one action conjunct.
+[[divergence]]
+id = "d050-let-draw-default"
+pattern = "specifications/LetRandomReuse/LetRandomReuse.cfg"
+profile = "dive"
+expected_verdict = "success"
+fields = [
+  "verdict", "error_class", "violated_property", "counts.distinct_states",
+  "counts.depth", "trace.length", "trace.ending",
+]
+exit_code_pair = { expected = 12, actual = 0 }
+justification = "With seed 0 and fingerprint polynomial 0, TLC redraws the binding and violates Inv. Core reuses the draw within the conjunct, so Inv holds."
+link = "docs/tlc-differences.md#d-050-reuse-of-a-let-bound-random-draw"
+
+[[divergence]]
+id = "d050-let-draw-tlc"
+pattern = "specifications/LetRandomReuse/LetRandomReuse.cfg"
+profile = "tlc"
+expected_verdict = "success"
+fields = [
+  "verdict", "error_class", "violated_property", "counts.distinct_states",
+  "counts.depth", "trace.length", "trace.ending",
+]
+exit_code_pair = { expected = 12, actual = 0 }
+justification = "The TLC profile also reuses the draw within the conjunct. With seed 0 and fingerprint polynomial 0, pinned TLC redraws and violates Inv."
+link = "docs/tlc-differences.md#d-050-reuse-of-a-let-bound-random-draw"
