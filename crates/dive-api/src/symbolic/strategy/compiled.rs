@@ -12,6 +12,8 @@
 //! delivers one row. A stop of the deadline or the cancel flag is the
 //! supervisor's bare row, as `check.py` prints it; any other refusal, stop
 //! or error is the worker's row, with the report's envelope.
+//! The supervisor accepts the terminal result before the caller publishes
+//! the staged trace and delivers that row.
 //!
 //! Ported from `scripts/symbolic/compiled.py`.
 
@@ -50,11 +52,39 @@ const NOT_VALIDATED: &str =
 const OTHER_LAYER: &str =
     "RuntimeError: compiled witness search returned a path at a different layer";
 
-/// Runs the strategy, delivering its row.
-pub(in crate::symbolic) fn run(
-    request: &CheckRequest,
-    rows: &mut dyn FnMut(&Row),
-) -> Result<Outcome, Error> {
+/// The compiled worker's single result and any staged counterexample file.
+pub(in crate::symbolic) struct Completion {
+    row: Row,
+    status: Status,
+    trace: Option<files::StagedWrite>,
+    module: String,
+    config: String,
+    seconds: f64,
+}
+
+impl Completion {
+    /// Commits the trace and delivers the row after the supervisor accepts the result.
+    pub(in crate::symbolic) fn deliver(mut self, rows: &mut dyn FnMut(&Row)) -> Outcome {
+        if let Some(trace) = self.trace
+            && let Err(error) = trace.commit()
+        {
+            let error = trace_io(&error);
+            self.row = failure(&error);
+            self.status = error.status();
+        }
+        self.row
+            .insert("format", formats::REPORT)
+            .insert("strategy", STRATEGY)
+            .insert("module", self.module)
+            .insert("config", self.config)
+            .seconds(self.seconds);
+        rows(&self.row);
+        Outcome::Done(self.status)
+    }
+}
+
+/// Runs the strategy and prepares its terminal result.
+pub(in crate::symbolic) fn run(request: &CheckRequest) -> Result<Completion, Error> {
     let started = Instant::now();
     let Strategy::Compiled { workers } = request.strategy else {
         return Err(Error::Bug(
@@ -73,7 +103,7 @@ pub(in crate::symbolic) fn run(
             watch.limits().check()?;
             Ok(checked)
         });
-    let (mut row, status) = match checked {
+    let (row, status, trace) = match checked {
         Ok(checked) => checked,
         Err(error) => {
             if watch.limits().check().is_err() {
@@ -83,16 +113,17 @@ pub(in crate::symbolic) fn run(
                 return Err(watch.reason(stop));
             }
             let error = watch.reason(error);
-            (failure(&error), error.status())
+            (failure(&error), error.status(), None)
         }
     };
-    row.insert("format", formats::REPORT)
-        .insert("strategy", STRATEGY)
-        .insert("module", python_path(&revision.module))
-        .insert("config", python_path(&revision.config))
-        .seconds(started.elapsed().as_secs_f64());
-    rows(&row);
-    Ok(Outcome::Done(status))
+    Ok(Completion {
+        row,
+        status,
+        trace,
+        module: python_path(&revision.module),
+        config: python_path(&revision.config),
+        seconds: started.elapsed().as_secs_f64(),
+    })
 }
 
 /// The worker's row of an exception: `unsupported`, `stopped` or `error`
@@ -116,7 +147,7 @@ fn check(
     revision: &Revision,
     workers: u8,
     watch: &Watch,
-) -> Result<(Row, Status), Error> {
+) -> Result<(Row, Status, Option<files::StagedWrite>), Error> {
     let limits = watch.limits();
     let input = export_file(&revision.module, &revision.config, InputFormat::Safety)
         .map_err(|error| Error::refusal(format!("{FRONTEND}{}", error.message())))?;
@@ -149,11 +180,11 @@ pub(super) fn search_bound(
     workers: u8,
     cx: &mut Cx<'_>,
     program: &Program,
-) -> Result<(Row, Status), Error> {
+) -> Result<(Row, Status, Option<files::StagedWrite>), Error> {
     let searched = Instant::now();
     let found = search::search(program, workers, cx.limits)?;
     let search_seconds = searched.elapsed().as_secs_f64();
-    let (mut row, status) = match found {
+    let (mut row, status, staged) = match found {
         Found::Success(_) => {
             let mut row = Row::new();
             row.insert("verdict", "success")
@@ -161,14 +192,14 @@ pub(super) fn search_bound(
             for (key, value) in found.row().iter() {
                 row.insert(key, value.clone());
             }
-            (row, Status::Success)
+            (row, Status::Success, None)
         }
         Found::Finding {
             invariant,
             deadlock,
         } => {
             let started = Instant::now();
-            let mut row = if let (
+            let (mut row, trace, strategy) = if let (
                 Some(Violation {
                     depth,
                     failed: Failed::One(property),
@@ -179,15 +210,13 @@ pub(super) fn search_bound(
                 let trace = compiled_witness(cx, program, depth, property)?;
                 let replayed =
                     validate::validate_trace(revision, &trace.to_json(), Replay::Tlc).is_ok();
-                let mut row = finding(
+                let row = finding(
                     trace.ending.verdict(),
                     &trace.ending.to_json(),
                     trace.states.len(),
                     replayed,
                 )?;
-                publish(request, &mut row, trace.to_json())?;
-                row.insert("witness_strategy", "compiled");
-                row
+                (row, trace.to_json(), "compiled")
             } else {
                 let depths = [
                     (
@@ -206,13 +235,14 @@ pub(super) fn search_bound(
                     .and_then(serde_json::Value::as_array)
                     .map_or(0, Vec::len);
                 let ending = trace.get("ending").cloned().unwrap_or(Json::Null);
-                let mut row = finding(&found.verdict, &ending, states, replayed)?;
-                publish(request, &mut row, trace)?;
-                row.insert("witness_strategy", "core");
-                row
+                let row = finding(&found.verdict, &ending, states, replayed)?;
+                (row, trace, "core")
             };
-            row.insert("witness_seconds", rounded(started.elapsed().as_secs_f64()));
-            (row, Status::Violation)
+            cx.limits.check()?;
+            let staged = stage_trace(request.trace.as_deref(), &mut row, trace)?;
+            row.insert("witness_strategy", strategy)
+                .insert("witness_seconds", rounded(started.elapsed().as_secs_f64()));
+            (row, Status::Violation, staged)
         }
     };
     // No compiler runs: the program is searched as soon as it is lowered.
@@ -221,7 +251,7 @@ pub(super) fn search_bound(
         .insert("membership_bits", program.membership_bits)
         .insert("compile_seconds", rounded(0.0))
         .insert("search_seconds", rounded(search_seconds));
-    Ok((row, status))
+    Ok((row, status, staged))
 }
 
 /// A depth of the search as Core's layer: 0 for none.
@@ -302,27 +332,26 @@ fn finding(verdict: &str, ending: &Json, states: usize, replayed: bool) -> Resul
     Ok(row)
 }
 
-/// Records the validated word in `row`: the request's trace file, written
-/// as `json.dumps(trace)` and a newline, or the trace itself.
-fn publish(request: &CheckRequest, row: &mut Row, trace: Json) -> Result<(), Error> {
-    match request.trace.as_deref() {
-        Some(path) => {
-            write_trace(path, &trace)?;
-            row.validated(Some(&python_path(path)), trace);
-        }
-        None => {
-            row.validated(None, trace);
-        }
-    }
-    Ok(())
+/// Records the validated word and stages the requested file as `json.dumps(trace)`
+/// followed by a newline.
+fn stage_trace(
+    path: Option<&Path>,
+    row: &mut Row,
+    trace: Json,
+) -> Result<Option<files::StagedWrite>, Error> {
+    let staged = if let Some(path) = path {
+        let mut raw = pyjson::dumps(&trace)?;
+        raw.push('\n');
+        Some(files::stage_write(path, raw.as_bytes()).map_err(|error| trace_io(&error))?)
+    } else {
+        None
+    };
+    row.validated(path.map(python_path).as_deref(), trace);
+    Ok(staged)
 }
 
-/// Publishes `trace` at `path`.
-fn write_trace(path: &Path, trace: &Json) -> Result<(), Error> {
-    let mut raw = pyjson::dumps(trace)?;
-    raw.push('\n');
-    files::write_atomic(path, raw.as_bytes())
-        .map_err(|error| Error::Bug(format!("OSError: {error}")))
+fn trace_io(error: &std::io::Error) -> Error {
+    Error::Bug(format!("OSError: {error}"))
 }
 
 /// Seconds rounded to microseconds, as `round(seconds, 6)`.
@@ -337,14 +366,18 @@ mod tests {
     //! ending. Nothing here starts a process.
 
     use std::path::PathBuf;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
     use std::time::Duration;
 
     use serde_json::Value;
 
-    use dive_symbolic::{Error, Json};
+    use dive_symbolic::{Error, Json, StopReason, pyjson};
 
     use super::super::super::request::{CheckRequest, Outcome, Replay, Revision, Status, Strategy};
-    use super::super::super::{check, core_search, validate};
+    use super::super::super::{budget, check, core_search, validate};
     use super::{NOT_VALIDATED, OTHER_LAYER, finding, same_layer};
 
     type Checked = Result<(), Box<dyn std::error::Error>>;
@@ -590,6 +623,97 @@ Mixed == \/ /\ \A id \in IDs : got[id] = {}
         assert_eq!(row["witness_strategy"], "core");
         assert_eq!(row["trace"]["ending"], row["ending"]);
         assert_eq!(row["trace"]["states"].as_array().map(Vec::len), Some(4));
+        Ok(())
+    }
+
+    #[test]
+    fn cancellation_after_staging_preserves_the_trace_destination() -> Checked {
+        let model = Model::new("receipts-staged-stop", "Receipts", RECEIPTS)?;
+        model.configure(&format!("{RECEIPTS_BASE}NEXT DeadEnd\n"))?;
+        let mut inline = None;
+        let outcome = check(&model.request(1), &mut |row| {
+            inline = row.get("trace").cloned();
+        })?;
+        assert_eq!(outcome, Outcome::Done(Status::Violation));
+        let raw = pyjson::dumps(&inline.ok_or("the deadlock has no inline word")?)? + "\n";
+
+        for (name, previous) in [
+            ("absent.json", None),
+            ("existing.json", Some(b"old trace\n".as_slice())),
+        ] {
+            let trace = model.folder.join(name);
+            if let Some(bytes) = previous {
+                std::fs::write(&trace, bytes)?;
+            }
+            let mut request = model.request(1);
+            request.trace = Some(trace.clone());
+            let cancel = Arc::new(AtomicBool::new(false));
+            request.budget.cancel = Some(Arc::clone(&cancel));
+            let staged_destination = trace.clone();
+            let mut rows = Vec::new();
+            let stopped = budget::supervise(
+                &request,
+                &mut |row| rows.push(row.clone()),
+                move |job, _| {
+                    let completion = super::run(job)?;
+                    assert_eq!(completion.status, Status::Violation);
+                    assert!(completion.trace.is_some());
+                    assert_eq!(std::fs::read(&staged_destination).as_deref().ok(), previous);
+                    // The worker has synced the independently validated word, and
+                    // the supervisor has yet to accept its terminal message.
+                    cancel.store(true, Ordering::Relaxed);
+                    Ok(completion)
+                },
+            );
+            assert!(matches!(
+                stopped,
+                Err(Error::Stopped(StopReason::Cancelled))
+            ));
+            assert_eq!(rows, [] as [dive_symbolic::Row; 0]);
+            assert_eq!(std::fs::read(&trace).as_deref().ok(), previous);
+
+            request.budget.cancel = None;
+            let (status, row) = Model::run(&request)?;
+            assert_eq!(status, Status::Violation);
+            assert_eq!(row["witness_strategy"], "core");
+            assert_eq!(row["trace_validated"], true);
+            assert_eq!(row["trace_file"], trace.to_string_lossy().as_ref());
+            let published = std::fs::read_to_string(&trace)?;
+            assert_eq!(published, raw);
+            let word = serde_json::from_str(&published)?;
+            assert_eq!(
+                validate::replay_value(&model.revision, &word, Replay::Tlc),
+                Ok(())
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_trace_commit_error_keeps_the_compiled_error_envelope() -> Checked {
+        let model = Model::new("receipts-commit-error", "Receipts", RECEIPTS)?;
+        model.configure(&format!("{RECEIPTS_BASE}NEXT DeadEnd\n"))?;
+        let mut request = model.request(1);
+        let destination = model.folder.join("already-a-directory");
+        std::fs::create_dir(&destination)?;
+        request.trace = Some(destination.clone());
+        let mut rows = Vec::new();
+        let outcome = check(&request, &mut |row| rows.push(row.clone()))?;
+        assert_eq!(outcome, Outcome::Done(Status::Error));
+        assert_eq!(rows.len(), 1);
+        let row = rows.pop().ok_or("missing compiled error row")?;
+        assert_eq!(row.get("verdict"), Some(&Json::from("error")));
+        assert!(
+            matches!(row.get("reason"), Some(Json::Str(reason)) if reason.starts_with("OSError:"))
+        );
+        let names: Vec<_> = row.iter().map(|(key, _)| key).collect();
+        assert_eq!(
+            names,
+            [
+                "verdict", "reason", "format", "strategy", "module", "config", "seconds"
+            ]
+        );
+        assert!(destination.is_dir());
         Ok(())
     }
 
