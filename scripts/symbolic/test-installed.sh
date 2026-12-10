@@ -2,6 +2,8 @@
 # Exercise the release layout without a checkout, system Python, or executables in PATH.
 set -eu
 dive=$(realpath "${1:?expected installed dive executable}")
+native=${2:-}
+repo=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
@@ -35,7 +37,24 @@ jq -se 'length==3 and .[0].distinct==8 and .[1].reused and .[1].generated==21 an
 rc=0; run --config OnlyEmpty.cfg --recheck Receipts.tla OnlyEmpty.cfg --trace Keep.json > saved-traces || rc=$?
 test "$rc" = 1
 jq -se 'length==2 and .[0].trace_file=="Keep.json" and (.[1]|has("trace_file")|not) and .[1].trace.ending.name=="Empty"' saved-traces >/dev/null
-rc=0; run --max-memory 32m > limited || rc=$?
+rc=0
+if [[ $native == --native ]]; then
+    # Use the X1 Medium model to exceed the in-process memory budget.
+    cp "$repo/crates/dive-api/tests/fixtures/symbolic-kvs/"{MCKVS,KeyValueStore}.tla .
+    cat > MCKVS.cfg <<'CFG'
+CONSTANTS
+    Key = {k1,k2,k3}
+    Val = {v1,v2,v3}
+    TxId = {t1,t2}
+    NoVal = NoVal
+SYMMETRY TxIdSymmetric
+SPECIFICATION Spec
+INVARIANTS TypeInvariant TxLifecycle
+CFG
+    env -i PATH=/nonexistent "$dive" check MCKVS.tla --strategy symbolic --max-memory 1m > limited || rc=$?
+else
+    run --max-memory 32m > limited || rc=$?
+fi
 test "$rc" = 4
 jq -e '.verdict=="stopped"' limited >/dev/null
 cp Receipts.cfg before.cfg
@@ -130,7 +149,10 @@ test "$rc" != 0
 jq -e '.verdict=="liveness-violation" and .counterexample.validation=="valid"' auto-temporal >/dev/null
 auto Machines.tla --config Machines.cfg --max-states 1 >auto-limit || test "$?" != 0
 jq -e '.verdict=="stopped" or .verdict=="resource-limit"' auto-limit >/dev/null
-rc=0; auto Receipts.tla --time-limit 1ms >auto-stop || rc=$?
+rc=0
+budget_model=Receipts.tla
+[[ $native != --native ]] || budget_model=MCKVS.tla
+auto "$budget_model" --time-limit 1ms >auto-stop || rc=$?
 test "$rc" = 4 && jq -e '.verdict=="stopped"' auto-stop >/dev/null
 rc=0; auto Receipts.tla --strategy compiled >auto-duplicate 2>&1 || rc=$?
 test "$rc" = 2
