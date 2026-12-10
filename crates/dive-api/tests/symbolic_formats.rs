@@ -270,12 +270,18 @@ fn replay_tiny_finds_the_expected_violation_with_independent_validation() {
         config,
         symbolic::Strategy::Symbolic,
     ));
-    assert_eq!(outcome, symbolic::Outcome::Done(symbolic::Status::Violation));
+    assert_eq!(
+        outcome,
+        symbolic::Outcome::Done(symbolic::Status::Violation)
+    );
     let [row] = printed.as_slice() else {
         panic!("one row: {printed:?}")
     };
     assert_eq!(row["verdict"], "invariant-violation");
-    assert_eq!(row["ending"], serde_json::json!({"kind": "invariant", "name": "NeverDone"}));
+    assert_eq!(
+        row["ending"],
+        serde_json::json!({"kind": "invariant", "name": "NeverDone"})
+    );
     assert_eq!(row["depth"], 3);
     assert_eq!(row["trace_validated"], true);
     let _ = std::fs::remove_dir_all(work);

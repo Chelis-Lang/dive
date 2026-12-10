@@ -97,7 +97,10 @@ fn tampered_expectation_is_named<M: BddManager>() {
         .load::<M>(Config::default(), &options)
         .expect("load");
     let outcome = replay::replay(&mut m, &problem, &options, None).expect("replay");
-    assert_eq!(fixture.expected.mismatches(&outcome), vec!["iterations", "distinct"]);
+    assert_eq!(
+        fixture.expected.mismatches(&outcome),
+        vec!["iterations", "distinct"]
+    );
 }
 
 /// A layer check that fails on the initial state stops at depth 1.
