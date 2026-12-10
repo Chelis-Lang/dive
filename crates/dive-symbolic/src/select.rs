@@ -119,7 +119,7 @@ pub fn select(input: &SymbolicInput, limits: &Limits) -> Result<Selection, Error
 
 /// Admits the first population model, or the first finite layout, in
 /// configuration order. Packing uses the direct 22–32 bit window and at
-/// most half the optional memory budget in bytes for dense membership.
+/// most a quarter of the optional memory budget in bytes for dense membership.
 /// # Errors
 /// A resource stop or an unexpected failure during admission.
 pub fn admit(
