@@ -23,6 +23,20 @@ entry = "kvs-small-predicate"
 argv = ["MCKVS.tla", "bad.cfg", "--prove-inductive"]
 exit = 2
 
+# reached.json is Python's --write-predicate output for base.cfg (the row
+# above compares both engines' files).
+[[row]]
+id = "kvs-small-verify-clean"
+entry = "kvs-small-predicate"
+argv = ["MCKVS.tla", "clean.cfg", "--verify-predicate", "reached.json"]
+exit = 0
+
+[[row]]
+id = "kvs-small-verify-invariant"
+entry = "kvs-small-predicate"
+argv = ["MCKVS.tla", "bad.cfg", "--verify-predicate", "reached.json"]
+exit = 2
+
 [[row]]
 id = "kvs-small-verify-init-inclusion"
 entry = "kvs-small-predicate"
