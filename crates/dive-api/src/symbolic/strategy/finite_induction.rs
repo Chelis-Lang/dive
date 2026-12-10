@@ -139,7 +139,7 @@ fn watched(
 #[derive(Debug, Default)]
 struct Gate {
     lock: Mutex<()>,
-    reported: AtomicBool,
+    reported: Arc<AtomicBool>,
 }
 
 impl Gate {
@@ -500,10 +500,12 @@ impl<'a> Job<'a> {
     /// states, and the word it finds is replayed independently before it is
     /// reported.
     fn reachable_failure(&self) -> Result<Status, Error> {
-        let found =
-            core_search::reachable_failure(self.revision, self.control.remaining(), &|| {
-                self.checkpoint()
-            });
+        let found = core_search::reachable_failure(
+            self.revision,
+            self.control.remaining(),
+            Some(Arc::clone(&self.control.gate.reported)),
+            &|| self.checkpoint(),
+        );
         self.checkpoint()?;
         let found = found?;
         let trace = json(&found.trace);
@@ -1153,7 +1155,7 @@ mod tests {
             ))
         };
         assert_eq!(
-            super::core_search::reachable_failure(&revision, None, &stopped),
+            super::core_search::reachable_failure(&revision, None, None, &stopped),
             Err(dive_symbolic::Error::Stopped(
                 dive_symbolic::StopReason::Cancelled
             ))

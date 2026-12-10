@@ -671,7 +671,9 @@ When a budget runs out, the result is `verdict: "stopped"`, exit 5, with a
 a hint) and the statistics reached so far. A stop proves nothing about the
 model: it is never a success, a violation or `unsupported`. Rust callers set
 `CheckRequest::time_limit` and `CheckRequest::max_memory`
-(`dive_api::BudgetSetting`). `options.budget` reports each resolved limit and
+(`dive_api::BudgetSetting`). Set `CheckRequest::cancel` to a shared atomic
+flag and set the flag to `true` to stop a running check. The report names the
+resource `cancelled`. `options.budget` reports each resolved limit and
 whether it came from the default, an explicit setting or none. See
 [D-026](../tlc-differences.md#d-026-run-budgets-stop-a-run-with-a-structured-result).
 
@@ -692,16 +694,16 @@ The phase tells you where the run stopped:
   the `ASSUME`s finish. No search statistics are reported.
 - `model-binding`: while constants and roles are bound. Output already printed
   is kept, with no search statistics or used workers.
-- `graph-capture` and `trace-validation`: during temporal capture or replay of
-  a candidate counterexample. No unvalidated trace is reported.
+- `graph-capture`: during temporal capture.
+- `trace-reconstruction` and `trace-validation`: while rebuilding or replaying
+  a candidate counterexample. The check publishes no incomplete trace.
 - `finalization`: the last memory sample or clock check, before a holding
   result is published. Completed progress is kept.
 
 Errors and refusals that hold at any budget come first, and an earlier genuine
 error or validated counterexample keeps priority over a later stop. These are
-not interruptible: structural binding, symmetry preparation, single value
-operations such as allocation and sorting, and rebuilding a diagnostic path
-after the result is decided.
+not interruptible: structural binding, symmetry preparation, and single value
+operations such as allocation and sorting.
 
 Memory is the whole process's: resident plus swapped pages on Linux, resident
 pages on macOS, where swapped and compressed memory are not counted. `resources.memory` reports the metric (`rss+swap` or `rss`),

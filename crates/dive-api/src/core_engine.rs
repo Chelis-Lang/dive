@@ -1043,7 +1043,7 @@ pub(crate) fn safety_result(
     store: &Arc<dive_core::Store>,
     plan: &dive_core::Plan,
     start: Startup,
-    out: dive_explore::Outcome,
+    mut out: dive_explore::Outcome,
 ) -> CheckResult {
     let expanded = out.expanded;
     let Search {
@@ -1125,7 +1125,10 @@ pub(crate) fn safety_result(
             .seen
             .as_ref()
             .is_some_and(|usage| usage.first_failure.is_some());
-    let owned_budget = out.verdict == dive_explore::Verdict::Budget || storage_failed;
+    let owned_budget = matches!(
+        out.verdict,
+        dive_explore::Verdict::Budget | dive_explore::Verdict::TraceBudget
+    ) || storage_failed;
     // A reached owned budget publishes observed prefix facts, not a model
     // verdict or an effect/replay parity claim. Preserve that stop and output.
     if plan.effects.registers && !owned_budget && out.verdict != dive_explore::Verdict::Success {
@@ -1186,15 +1189,20 @@ pub(crate) fn safety_result(
             message: "a core failure without its site".into(),
         },
         dive_explore::Verdict::Unsupported { feature } => unsupported(feature),
-        dive_explore::Verdict::Budget => match budget.poll() {
-            Ok(Some(exhausted)) => Verdict::Stopped(Box::new(
-                exhausted.during(dive_runtime::budget::Phase::Search),
-            )),
-            Err(error) => Verdict::BudgetMeasurement { error },
-            Ok(None) => Verdict::InternalError {
-                message: "the core stopped for a budget that is not exhausted".into(),
-            },
-        },
+        dive_explore::Verdict::Budget | dive_explore::Verdict::TraceBudget => {
+            let phase = if out.verdict == dive_explore::Verdict::TraceBudget {
+                dive_runtime::budget::Phase::Trace
+            } else {
+                dive_runtime::budget::Phase::Search
+            };
+            match budget.poll() {
+                Ok(Some(exhausted)) => Verdict::Stopped(Box::new(exhausted.during(phase))),
+                Err(error) => Verdict::BudgetMeasurement { error },
+                Ok(None) => Verdict::InternalError {
+                    message: "the core stopped for a budget that is not exhausted".into(),
+                },
+            }
+        }
         dive_explore::Verdict::Admission {
             limit,
             max,
@@ -1239,7 +1247,7 @@ pub(crate) fn safety_result(
             | Verdict::ModelError { code: 2115, .. }
     ) || (matches!(verdict, Verdict::Stopped(_) | Verdict::ResourceLimit { .. })
         && out.in_init);
-    let mut trace = out.trace.clone();
+    let mut trace = out.trace.take();
     let mut stats = out.stats;
     // Whether the trace ends in the successor a check failed on.
     let mut then = matches!(
@@ -1350,10 +1358,10 @@ pub(crate) fn safety_result(
             .as_ref()
             .filter(|t| !matches!(t, Ok(t) if t.is_empty()))
     {
-        match trace
+        let reconstructed = trace
             .as_ref()
-            .map_err(Clone::clone)
-            .and_then(|t| counterexample(model, store, t))
+            .map_err(trace_error)
+            .and_then(|t| counterexample(model, store, t, budget))
             .and_then(|mut cx| {
                 let ctx = model.evaluator.options().ctx;
                 let mut heap = dive_core::Heap::new(Arc::clone(store), false, false);
@@ -1361,20 +1369,22 @@ pub(crate) fn safety_result(
                     .ending_draws
                     .iter()
                     .map(|action| {
+                        trace_checkpoint(budget)?;
                         action
                             .iter()
-                            .map(|&h| to_value(&mut heap, model, h, ctx))
+                            .map(|&h| to_value(&mut heap, model, h, ctx).map_err(trace_error))
                             .collect::<Result<Vec<_>, _>>()
                     })
                     .collect::<Result<_, _>>()?;
                 Ok(cx)
-            }) {
+            });
+        match reconstructed {
             Ok(cx) => r.counterexample = Some(cx),
-            Err(message) => {
-                r.verdict = Verdict::InternalError {
-                    message: format!("core trace reconstruction: {message}"),
-                };
-                r.stats = None;
+            Err(verdict) => {
+                if matches!(verdict, Verdict::InternalError { .. }) {
+                    r.stats = None;
+                }
+                r.verdict = verdict;
                 r.tlc_prints_stats = false;
             }
         }
@@ -1913,24 +1923,43 @@ fn temporal_on_stack(
     }
 }
 
+fn trace_error(message: impl std::fmt::Display) -> Verdict {
+    Verdict::InternalError {
+        message: format!("core trace reconstruction: {message}"),
+    }
+}
+
+fn trace_checkpoint(budget: &dive_runtime::budget::Budget) -> Result<(), Verdict> {
+    match budget.poll() {
+        Ok(Some(exhausted)) => Err(Verdict::Stopped(Box::new(
+            exhausted.during(dive_runtime::budget::Phase::Trace),
+        ))),
+        Err(error) => Err(Verdict::BudgetMeasurement { error }),
+        Ok(None) => Ok(()),
+    }
+}
+
 /// The counterexample of a core run, as a `dive_runtime` counterexample, so
 /// that the report and its `dive-trace` document are built the same way.
 pub(crate) fn counterexample(
     model: &dive_model::Model,
     store: &Arc<dive_core::Store>,
     trace: &[dive_explore::TraceState],
-) -> Result<dive_runtime::Counterexample, String> {
+    budget: &dive_runtime::budget::Budget,
+) -> Result<dive_runtime::Counterexample, Verdict> {
+    trace_checkpoint(budget)?;
     let ctx = model.evaluator.options().ctx;
     let mut heap = dive_core::Heap::new(Arc::clone(store), false, false);
     let mut states = Vec::with_capacity(trace.len());
     for t in trace {
+        trace_checkpoint(budget)?;
         let mut values = Vec::with_capacity(t.values.len());
         let mut partial = Vec::with_capacity(t.values.len());
         for &h in &t.values {
             partial.push(if h.is_empty() {
                 None
             } else {
-                Some(to_value(&mut heap, model, h, ctx)?)
+                Some(to_value(&mut heap, model, h, ctx).map_err(trace_error)?)
             });
         }
         // Keep display text and partial bindings separate from complete rows.
@@ -1944,7 +1973,7 @@ pub(crate) fn counterexample(
         let draws = t
             .draws
             .iter()
-            .map(|&h| to_value(&mut heap, model, h, ctx))
+            .map(|&h| to_value(&mut heap, model, h, ctx).map_err(trace_error))
             .collect::<Result<Vec<_>, _>>()?;
         let (label, action) = match t.action {
             None => ("<Initial predicate>".to_owned(), None),
@@ -1952,7 +1981,7 @@ pub(crate) fn counterexample(
                 let a = model
                     .actions
                     .get(i)
-                    .ok_or_else(|| format!("trace action {i} out of range"))?;
+                    .ok_or_else(|| trace_error(format!("trace action {i} out of range")))?;
                 (a.label().to_owned(), action_name(model, a))
             }
         };

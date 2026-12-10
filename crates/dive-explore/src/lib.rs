@@ -99,8 +99,10 @@ pub enum Verdict {
         /// What it was.
         feature: String,
     },
-    /// The run's budget (time or memory) ran out: the caller's poll said so.
+    /// The caller's poll stopped the search.
     Budget,
+    /// The caller's poll stopped counterexample reconstruction.
+    TraceBudget,
     /// The next new state would exceed a state or depth limit.
     Admission {
         /// Which limit.
@@ -2034,22 +2036,37 @@ fn explore_inner<'p>(
             .push(error.message().to_owned());
     }
     let membership_interrupted = ex.disk.as_ref().is_some_and(|disk| disk.interrupted);
-    let mut trace = ex
+    let replay = trace::Replay {
+        plan,
+        store,
+        opts: config.opts,
+        warn: config.warn,
+        cancel: poll,
+        control,
+    };
+    let trace = ex
         .end
         .take()
         .filter(|_| !membership_interrupted)
-        .map(|end| reconstruct(plan, store, &config, &ex.log, end));
-    // A deadlock of a plan that draws: what the last state's expansion
-    // drew, for the independent validator.
+        .map(|end| reconstruct(&replay, &ex.log, end));
+    // A drawing deadlock also records the last expansion's draws.
     let mut ending_draws = Vec::new();
-    if ex.stop == Some(Verdict::Deadlock)
-        && let Some(Ok(states)) = &trace
-    {
-        match trace::expansion_draws(plan, store, config.opts, config.warn, states) {
-            Ok(draws) => ending_draws = draws,
-            Err(e) => trace = Some(Err(e.message().to_owned())),
+    let mut trace_cancelled = false;
+    let mut trace = trace.and_then(|result| {
+        let checked = result.and_then(|states| {
+            if ex.stop == Some(Verdict::Deadlock) {
+                ending_draws = replay.expansion_draws(&states)?;
+            }
+            Ok(states)
+        });
+        match checked {
+            Err(error) if error.kind() == ErrorKind::Stop => {
+                trace_cancelled = true;
+                None
+            }
+            other => Some(other.map_err(|error| error.message().to_owned())),
         }
-    }
+    });
     let mut verdict = match result {
         Ok(()) => Verdict::Success,
         Err(e) => match e.into_parts() {
@@ -2067,6 +2084,9 @@ fn explore_inner<'p>(
             (ErrorKind::Internal, message) => Verdict::Internal { message },
         },
     };
+    if trace_cancelled {
+        verdict = Verdict::TraceBudget;
+    }
     if let Some(account) = &ex.candidates {
         ex.metrics.storage.candidates = account
             .lock()
@@ -2086,6 +2106,7 @@ fn explore_inner<'p>(
         let validate = !matches!(
             verdict,
             Verdict::Budget
+                | Verdict::TraceBudget
                 | Verdict::Admission { .. }
                 | Verdict::Unsupported { .. }
                 | Verdict::Internal { .. }
@@ -2132,6 +2153,7 @@ fn explore_inner<'p>(
         let validate = !matches!(
             verdict,
             Verdict::Budget
+                | Verdict::TraceBudget
                 | Verdict::Admission { .. }
                 | Verdict::Unsupported { .. }
                 | Verdict::Internal { .. }
@@ -2200,38 +2222,30 @@ fn explore_inner<'p>(
 
 /// Rebuilds the behavior that ends at `end`.
 fn reconstruct(
-    plan: &Plan,
-    store: &Arc<Store>,
-    config: &Config,
+    replay: &trace::Replay<'_>,
     log: &PredecessorLog,
     end: End,
-) -> Result<Vec<TraceState>, String> {
+) -> Result<Vec<TraceState>, Error> {
+    replay.checkpoint()?;
     let mut states = match end.upto {
         None => Vec::new(),
         Some(id) => {
-            let path = log.path(id).map_err(|e| format!("predecessor log: {e}"))?;
-            let states = trace::replay(plan, store, config.opts, config.warn, &path)
-                .map_err(|e| e.message().to_owned())?;
+            let path = log.path_controlled(id, replay.cancel)
+                .map_err(|error| Error::internal(format!("predecessor log: {error}")))?
+                .ok_or_else(Error::stop)?;
+            let states = replay.replay(&path)?;
+            replay.checkpoint()?;
             if !states
                 .last()
-                .is_some_and(|s| replay_values_match(store, &s.values, &end.expect))
+                .is_some_and(|s| replay_values_match(replay.store, &s.values, &end.expect))
             {
-                return Err("trace replay produced a different state than the search".into());
+                return Err(Error::internal("trace replay produced a different state than the search"));
             }
             states
         }
     };
     if let Some((action, values)) = end.last {
-        let draws = trace::last_draws(
-            plan,
-            store,
-            config.opts,
-            config.warn,
-            &states,
-            action,
-            &values,
-        )
-        .map_err(|e| e.message().to_owned())?;
+        let draws = replay.last_draws(&states, action, &values)?;
         states.push(TraceState {
             action,
             values,
@@ -3200,6 +3214,37 @@ mod tests {
     }
 
     #[test]
+    fn cancellation_during_trace_leaves_no_word_or_storage_error() -> Result<(), Error> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let store = Arc::new(Store::new(true));
+        let plan = frontier_plan(&store, true)?;
+        let calls = AtomicUsize::new(0);
+        // The deciding Init emission is the first poll. Stop at the first
+        // reconstruction checkpoint, after the candidate is known.
+        let poll = || calls.fetch_add(1, Ordering::Relaxed) == 1;
+        let out = explore(
+            &plan,
+            &store,
+            Config {
+                opts: Opts::default(),
+                max_states: None,
+                max_depth: None,
+                workers: 1,
+                warn: true,
+                sample: None,
+            },
+            &poll,
+        );
+        assert_eq!(out.verdict, Verdict::TraceBudget);
+        assert_eq!(out.stats.generated, 1);
+        assert!(out.trace.is_none());
+        assert!(out.metrics.storage.predecessor_failures.is_empty());
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        Ok(())
+    }
+
+    #[test]
     #[allow(
         clippy::unwrap_used,
         reason = "owned cancellation during final frontier validation"
@@ -3211,9 +3256,10 @@ mod tests {
             for workers in [1, 4, 8] {
                 let store = Arc::new(Store::new(true));
                 let plan = frontier_plan(&store, initial_violation).unwrap();
-                // One Init plus final validation for a deciding initial word;
-                // otherwise 128 Init + one decoded chunk + 128 expansions.
-                let trigger = if initial_violation { 1 } else { 257 };
+                // One Init and one trace checkpoint precede final validation
+                // for a deciding initial word. Otherwise there are 128 Init,
+                // one decoded chunk and 128 expansions before validation.
+                let trigger = if initial_violation { 2 } else { 257 };
                 let calls = AtomicUsize::new(0);
                 let poll = || calls.fetch_add(1, Ordering::Relaxed) >= trigger;
                 let out = explore_with_storage(
