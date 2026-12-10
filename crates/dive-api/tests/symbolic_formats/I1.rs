@@ -3,8 +3,8 @@
 //! Its seal binds the Python implementation, so under the very key it was
 //! sealed with it authorizes nothing: the certificate is checked in full
 //! and passes. The certificate this engine writes for the same model is the
-//! preview's without the seal, its `binding` digest included, byte for
-//! byte once both are packed.
+//! preview's without the seal and the `binding` digest, which covers the
+//! module's path.
 
 use std::path::PathBuf;
 
@@ -88,21 +88,27 @@ fn the_certificate_written_is_the_previews_without_its_seal() {
     let (status, row) = one(&request);
     assert_eq!(status, Status::Success, "{row}");
     let text = std::fs::read_to_string(&written).expect("a certificate");
-    let ours: Value = serde_json::from_str(&text).expect("JSON");
+    let mut ours: Value = serde_json::from_str(&text).expect("JSON");
+    assert_eq!(
+        text.trim_end(),
+        serde_json::to_string(&ours).expect("text"),
+        "packed with sorted keys and compact separators"
+    );
     let mut preview: Value = serde_json::from_slice(
         &std::fs::read(folder.join("certificate.json")).expect("the preview"),
     )
     .expect("JSON");
-    preview
+    let preview = preview.as_object_mut().expect("an object");
+    preview.remove("seal").expect("a seal");
+    // The bound question holds the module's path, so each folder has its
+    // own binding digest.
+    let binding = ours
         .as_object_mut()
         .expect("an object")
-        .remove("seal")
-        .expect("a seal");
-    assert_eq!(ours, preview);
-    assert_eq!(
-        text.trim_end(),
-        serde_json::to_string(&preview).expect("text"),
-        "packed with sorted keys and compact separators"
-    );
+        .remove("binding")
+        .expect("a binding");
+    assert_eq!(binding.as_str().map(str::len), Some(64));
+    preview.remove("binding").expect("a binding");
+    assert_eq!(&ours, &Value::Object(preview.clone()));
     let _ = std::fs::remove_dir_all(&folder);
 }

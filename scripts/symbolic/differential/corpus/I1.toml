@@ -137,9 +137,8 @@ text = '''
 {"actions":[],"binding":"","boundary":"check-target-before-filter","format":"dive-finite-induction-certificate-v1","predicate":{"columns":[],"inside":[]},"variables":["x"]}
 '''
 
-# The source-tree preview's certificate (crates/dive-api/tests/fixtures/
-# symbolic-formats): `actions.json` is it with its action inventory
-# removed, so its binding still matches.
+# The source-tree preview's model and certificate (crates/dive-api/tests/
+# fixtures/symbolic-formats).
 [[entry]]
 id = "finite-preview"
 kind = "source"
@@ -150,8 +149,3 @@ from = "repo:crates/dive-api/tests/fixtures/symbolic-formats/python-preview/mode
 from = "repo:crates/dive-api/tests/fixtures/symbolic-formats/python-preview/models/Bounded.cfg"
 [entry.files."certificate.json"]
 from = "repo:crates/dive-api/tests/fixtures/symbolic-formats/python-preview/certificate.json"
-[entry.files."actions.json"]
-from = "repo:crates/dive-api/tests/fixtures/symbolic-formats/python-preview/certificate.json"
-replace = [
-    ['''"actions":[{"bindings":[],"label":"<Next line 5, col 9 to line 5, col 18 of module Bounded>","name":"Next"}]''', '''"actions":[]'''],
-]

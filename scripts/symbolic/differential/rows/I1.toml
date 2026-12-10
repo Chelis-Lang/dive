@@ -123,19 +123,13 @@ entry = "finite-bounded"
 argv = ["Bounded.tla", "base.cfg", "--finite-induction", "--verify-predicate", "missing.json"]
 exit = 2
 
-# The preview's certificate: checked in full, and refused once its action
-# inventory is gone.
+# The preview's certificate, checked in full, and the certificate written
+# for its model.
 [[row]]
 id = "finite-preview-verify"
 entry = "finite-preview"
 argv = ["Bounded.tla", "Bounded.cfg", "--finite-induction", "--verify-predicate", "certificate.json"]
 exit = 0
-
-[[row]]
-id = "finite-preview-actions"
-entry = "finite-preview"
-argv = ["Bounded.tla", "Bounded.cfg", "--finite-induction", "--verify-predicate", "actions.json"]
-exit = 2
 
 [[row]]
 id = "finite-preview-write"

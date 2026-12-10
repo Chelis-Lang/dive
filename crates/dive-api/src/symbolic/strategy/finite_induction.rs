@@ -548,9 +548,8 @@ fn same_number(left: Number, right: Number) -> bool {
 /// `None`.
 fn same(left: Option<&Value>, right: Option<&Value>) -> bool {
     match (left, right) {
-        (None, None) => true,
         (Some(left), Some(right)) => same_value(left, right),
-        (None, Some(Value::Null)) | (Some(Value::Null), None) => true,
+        (None, None | Some(Value::Null)) | (Some(Value::Null), None) => true,
         _ => false,
     }
 }
