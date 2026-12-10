@@ -114,7 +114,9 @@ impl Admitted {
 /// # Errors
 /// A resource stop or an unexpected failure during admission.
 pub fn select(input: &SymbolicInput, limits: &Limits) -> Result<Selection, Error> {
-    admit(input, limits, None).map(|selected| selected.selection())
+    let admitted = admit(input, limits, None)?;
+    limits.check()?;
+    Ok(admitted.selection())
 }
 
 /// Admits the first population model, or the first finite layout, in
@@ -127,6 +129,7 @@ pub fn admit(
     limits: &Limits,
     max_memory: Option<u64>,
 ) -> Result<Admitted, Error> {
+    limits.check()?;
     for invariant in &input.invariants {
         limits.check()?;
         match source::admit(input, &invariant.name) {

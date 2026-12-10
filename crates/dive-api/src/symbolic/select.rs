@@ -22,6 +22,10 @@ use super::request::{Budget, Unsupported};
 /// let input = symbolic::export(&analysis, "INIT Init\nNEXT Next\n", InputFormat::Safety)?;
 /// let choice = symbolic::select(&input, &Budget::default())?;
 /// assert!(matches!(choice, symbolic::Selection::Core { .. }));
+/// let mut cancelled = Budget::default();
+/// cancelled.cancel = Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)));
+/// let refused = symbolic::select(&input, &cancelled).err().map(|error| error.reason);
+/// assert_eq!(refused.as_deref(), Some("interrupted"));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
@@ -36,8 +40,11 @@ pub fn select(input: &SymbolicInput, budget: &Budget) -> Result<Selection, Unsup
     let choose = || {
         let watch = budget::limits(&budget)?;
         let selected = on_engine_stack(|| {
-            dive_symbolic::select::admit(input, watch.limits(), budget::bounded(budget.max_memory))
-                .map(|admitted| admitted.selection())
+            let limits = watch.limits();
+            let admitted =
+                dive_symbolic::select::admit(input, limits, budget::bounded(budget.max_memory))?;
+            limits.check()?;
+            Ok(admitted.selection())
         })
         .and_then(|selected| selected);
         selected.map_err(|error| watch.reason(error))
