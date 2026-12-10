@@ -33,7 +33,7 @@ use dive_symbolic::limits::{DEFAULT_MEMORY_ESTIMATE, RECOMMENDED_STACK};
 use dive_symbolic::packed::search::{BITSET_EXHAUSTED, MEMORY_EXHAUSTED};
 use dive_symbolic::{Error, Limits, Row, StopReason};
 
-use super::request::{Budget, CheckRequest, Outcome, Strategy};
+use super::request::{Budget, CheckRequest, Strategy};
 
 /// The stop reason of a deadline, as the Python worker words it.
 pub(super) const TIME_LIMIT: &str = "time limit";
@@ -170,9 +170,6 @@ pub(super) fn limits(budget: &Budget) -> Result<Watch, Error> {
 pub(super) fn bounded(max_memory: Option<u64>) -> Option<u64> {
     max_memory.filter(|bytes| *bytes != u64::MAX)
 }
-
-/// A strategy: runs `request`, delivering its rows.
-pub(super) type Run = fn(&CheckRequest, &mut dyn FnMut(&Row)) -> Result<Outcome, Error>;
 
 /// What the check's thread sends the supervisor.
 enum Message<T> {
