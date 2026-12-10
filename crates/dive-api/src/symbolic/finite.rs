@@ -46,12 +46,26 @@ use dive_value::Value as TlaValue;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use dive_symbolic::CancelHook;
+
 use super::{
     ExportError, candidate, failed, internal, io, limit, rejected, sorted_ir, unsupported,
 };
 
 const MAX_STATES: usize = 100_000;
 const MAX_GENERATED: u64 = 5_000_000;
+/// How many generated states pass between two polls of the cancel hook.
+const POLL_EVERY: u64 = 1024;
+/// The limit reported when the cancel hook asks the question to stop.
+const INTERRUPTED: &str = "finite induction interrupted";
+
+/// Whether `cancel` asks to stop.
+fn cancelled(cancel: Option<&CancelHook>) -> Result<(), ExportError> {
+    if cancel.is_some_and(|hook| hook()) {
+        return Err(limit(INTERRUPTED));
+    }
+    Ok(())
+}
 
 fn lower(analysis: &dive_sema::Analysis) -> Result<Arc<Ir>, ExportError> {
     if !analysis.accepted() {
@@ -262,6 +276,7 @@ fn admitted(model: &Model, row: &StateVals) -> Result<bool, ExportError> {
 
 #[derive(Default)]
 struct Coverage {
+    cancel: Option<CancelHook>,
     generated: u64,
     initial: u64,
     outside: u64,
@@ -274,6 +289,9 @@ impl Coverage {
         self.generated += 1;
         if self.generated > MAX_GENERATED {
             return Err(limit("finite induction generated-state limit"));
+        }
+        if self.generated.is_multiple_of(POLL_EVERY) {
+            cancelled(self.cancel.as_ref())?;
         }
         Ok(())
     }
@@ -383,14 +401,17 @@ fn exact_cover(
     model: &Model,
     rows: Option<Vec<StateVals>>,
     packed: bool,
+    cancel: Option<&CancelHook>,
 ) -> Result<FiniteCover, ExportError> {
     let mut coverage = Coverage {
+        cancel: cancel.cloned(),
         action: vec![(0, 0); model.actions.len()],
         ..Coverage::default()
     };
     let mut candidate = Candidate::new(model, rows, packed)?;
     initial(model, &mut candidate, &mut coverage)?;
     while let Some(source) = candidate.rows.get(coverage.expansions).cloned() {
+        cancelled(cancel)?;
         let mut ordinal = 0;
         for (index, action) in model.actions.iter().enumerate() {
             let mut failure: Result<(), ExportError> = Ok(());
@@ -660,7 +681,11 @@ fn bound_question(model: &Model) -> Result<BoundQuestion, ExportError> {
     })
 }
 
-fn target_checks(model: &Model, table: &Value) -> Result<usize, ExportError> {
+fn target_checks(
+    model: &Model,
+    table: &Value,
+    cancel: Option<&CancelHook>,
+) -> Result<usize, ExportError> {
     let (inside, boundary) = (
         decode_table(model, table, false)?,
         decode_table(model, table, true)?,
@@ -669,6 +694,7 @@ fn target_checks(model: &Model, table: &Value) -> Result<usize, ExportError> {
         return Err(candidate("empty finite predicate"));
     }
     for row in inside.iter().chain(&boundary) {
+        cancelled(cancel)?;
         satisfies(model, &model.invariants, row)?;
     }
     if !model.take_output().is_empty() {
@@ -993,6 +1019,7 @@ pub struct TargetChecks {
 /// ```
 pub struct FiniteQuestion {
     model: Model,
+    cancel: Option<CancelHook>,
 }
 
 impl std::fmt::Debug for FiniteQuestion {
@@ -1014,7 +1041,10 @@ impl FiniteQuestion {
     /// missing `INIT`, `NEXT` or `INVARIANT`.
     pub fn bind(analysis: &dive_sema::Analysis, config: &str) -> Result<Self, ExportError> {
         let model = load(lower(analysis)?, config)?;
-        Ok(Self { model })
+        Ok(Self {
+            model,
+            cancel: None,
+        })
     }
 
     /// Reads a module and a model configuration from disk and binds them, as
@@ -1029,7 +1059,38 @@ impl FiniteQuestion {
         let ir = lower(&analysis)?;
         let text = std::fs::read_to_string(config).map_err(|error| io(config, &error))?;
         let model = load(ir, &text)?;
-        Ok(Self { model })
+        Ok(Self {
+            model,
+            cancel: None,
+        })
+    }
+
+    /// The question with `cancel` polled while it enumerates states: once
+    /// the hook answers `true`, every check ends with the limit
+    /// `finite induction interrupted`.
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use dive_api::symbolic::{ExportError, finite::FiniteQuestion};
+    ///
+    /// let analysis = dive_api::dive_sema::analyze_source(
+    ///     "Flag.tla",
+    ///     "---- MODULE Flag ----\nVARIABLE on\nInit == on = FALSE\nNext == on' = ~on\n\
+    ///      TypeOK == on \\in BOOLEAN\n====\n",
+    ///     &dive_api::dive_sema::Options::default(),
+    /// );
+    /// let question = FiniteQuestion::bind(&analysis, "INIT Init\nNEXT Next\nINVARIANT TypeOK\n")?
+    ///     .with_cancel(Arc::new(|| true));
+    /// let Err(ExportError::Limit { message }) = question.produce() else {
+    ///     return Err("expected the interrupt".into());
+    /// };
+    /// assert_eq!(message, "finite induction interrupted");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn with_cancel(mut self, cancel: CancelHook) -> Self {
+        self.cancel = Some(cancel);
+        self
     }
 
     fn certified(&self, mut cover: FiniteCover) -> Result<FiniteCover, ExportError> {
@@ -1046,7 +1107,7 @@ impl FiniteQuestion {
     /// A target invariant is false on a generated state, an admitted state
     /// deadlocks while deadlock is checked, or a size limit is reached.
     pub fn cover(&self) -> Result<FiniteCover, ExportError> {
-        exact_cover(&self.model, None, false)
+        exact_cover(&self.model, None, false, self.cancel.as_ref())
     }
 
     /// Checks that `rows`, a JSON array with one array of values per state,
@@ -1064,7 +1125,7 @@ impl FiniteQuestion {
             .iter()
             .map(|row| decode(&self.model, row))
             .collect::<Result<Vec<_>, _>>()?;
-        exact_cover(&self.model, Some(rows), false)
+        exact_cover(&self.model, Some(rows), false, self.cancel.as_ref())
     }
 
     /// Computes the cover as [`FiniteQuestion::cover`] does and reports it as
@@ -1074,7 +1135,7 @@ impl FiniteQuestion {
     ///
     /// As [`FiniteQuestion::cover`].
     pub fn produce(&self) -> Result<FiniteCover, ExportError> {
-        self.certified(exact_cover(&self.model, None, true)?)
+        self.certified(exact_cover(&self.model, None, true, self.cancel.as_ref())?)
     }
 
     /// Checks that the `inside` rows of `table`, the JSON form of a
@@ -1085,7 +1146,12 @@ impl FiniteQuestion {
     /// As [`FiniteQuestion::cover_rows`].
     pub fn check(&self, table: &Value) -> Result<FiniteCover, ExportError> {
         let rows = decode_table(&self.model, table, false)?;
-        self.certified(exact_cover(&self.model, Some(rows), false)?)
+        self.certified(exact_cover(
+            &self.model,
+            Some(rows),
+            false,
+            self.cancel.as_ref(),
+        )?)
     }
 
     /// Checks `table` as [`FiniteQuestion::check`] does and reports the
@@ -1096,7 +1162,12 @@ impl FiniteQuestion {
     /// As [`FiniteQuestion::cover_rows`].
     pub fn freeze(&self, table: &Value) -> Result<FiniteCover, ExportError> {
         let rows = decode_table(&self.model, table, false)?;
-        self.certified(exact_cover(&self.model, Some(rows), true)?)
+        self.certified(exact_cover(
+            &self.model,
+            Some(rows),
+            true,
+            self.cancel.as_ref(),
+        )?)
     }
 
     /// Evaluates the target invariants on every `inside` and `boundary` row
@@ -1106,7 +1177,7 @@ impl FiniteQuestion {
     ///
     /// `table` is malformed or empty, or a target is false on a row.
     pub fn targets(&self, table: &Value) -> Result<TargetChecks, ExportError> {
-        let checked = target_checks(&self.model, table)?;
+        let checked = target_checks(&self.model, table, self.cancel.as_ref())?;
         Ok(TargetChecks {
             binding: bound_question(&self.model)?,
             checked,

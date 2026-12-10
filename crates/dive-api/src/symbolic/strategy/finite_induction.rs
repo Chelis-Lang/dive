@@ -15,12 +15,16 @@
 
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use dive_symbolic::{Error, Json, Limits, Row, Status, StopReason, formats, pyjson, pyrepr, seal};
+use dive_symbolic::{
+    CancelHook, Error, Json, Limits, Row, Status, StopReason, formats, pyjson, pyrepr, seal,
+};
 
 use super::super::finite::FiniteQuestion;
 use super::super::request::{CheckRequest, Outcome, Revision};
@@ -70,12 +74,20 @@ pub(in crate::symbolic) fn run(
     let watch = budget::limits(&request.budget)?;
     let (sender, receiver) = mpsc::channel();
     let job = request.clone();
-    let limits = watch.limits().clone();
+    let control = Control {
+        limits: watch.limits().clone(),
+        gate: Arc::new(Gate::default()),
+        deadline: request
+            .budget
+            .time_limit
+            .and_then(|limit| Instant::now().checked_add(limit)),
+    };
+    let gate = Arc::clone(&control.gate);
     std::thread::Builder::new()
         .name("dive-finite-induction".to_owned())
         .stack_size(dive_eval::RECOMMENDED_STACK)
         .spawn(move || {
-            let result = certify(&job, &limits, &sender);
+            let result = certify(&job, &control, &sender);
             let _ = sender.send(Message::Done(result));
         })
         .map_err(|_| {
@@ -92,7 +104,10 @@ pub(in crate::symbolic) fn run(
                     .map_err(|error| watch.reason(error));
             }
             Err(RecvTimeoutError::Timeout) => {
-                watch.limits().check().map_err(|stop| watch.reason(stop))?;
+                if let Err(stop) = watch.limits().check() {
+                    gate.report();
+                    return Err(watch.reason(stop));
+                }
             }
             Err(RecvTimeoutError::Disconnected) => {
                 return Err(Error::Bug("the engine thread panicked".to_owned()));
@@ -101,19 +116,82 @@ pub(in crate::symbolic) fn run(
     }
 }
 
+/// What the caller's thread and the check share: the check publishes no
+/// file once the caller has reported a stop. The lock covers each whole
+/// publication, so a file is either published before the stop is reported
+/// or not at all.
+#[derive(Debug, Default)]
+struct Gate {
+    lock: Mutex<()>,
+    reported: AtomicBool,
+}
+
+impl Gate {
+    /// Records that the caller reported a stop, after any publication in
+    /// progress.
+    fn report(&self) {
+        let _held = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        self.reported.store(true, Ordering::SeqCst);
+    }
+
+    fn reported(&self) -> bool {
+        self.reported.load(Ordering::SeqCst)
+    }
+
+    /// Publishes `bytes` at `path` unless a stop was reported.
+    fn publish(&self, path: &Path, bytes: &[u8]) -> Result<(), Error> {
+        let _held = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.reported() {
+            return Err(Error::Stopped(StopReason::Cancelled));
+        }
+        files::write_atomic(path, bytes).map_err(|error| Error::refusal(error.to_string()))
+    }
+}
+
+/// The budget of the check's thread.
+struct Control {
+    limits: Limits,
+    gate: Arc<Gate>,
+    deadline: Option<Instant>,
+}
+
+impl Control {
+    /// Stops at a deadline, an interrupt or a reported stop.
+    fn check(&self) -> Result<(), Error> {
+        self.limits.check()?;
+        if self.gate.reported() {
+            return Err(Error::Stopped(StopReason::Cancelled));
+        }
+        Ok(())
+    }
+
+    /// The hook the finite question polls while it enumerates.
+    fn hook(&self) -> CancelHook {
+        let limits = self.limits.clone();
+        let gate = Arc::clone(&self.gate);
+        Arc::new(move || limits.cancelled() || gate.reported())
+    }
+
+    /// The time left before the deadline.
+    fn remaining(&self) -> Option<Duration> {
+        self.deadline
+            .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+    }
+}
+
 /// `finite_certificate.py`'s `main`: the check of `request`, its rows sent
 /// to `sender`. A deadline or an interrupt is an error, which the caller
 /// reports as Python's supervisor does; every other end is a row.
 fn certify(
     request: &CheckRequest,
-    limits: &Limits,
+    control: &Control,
     sender: &mpsc::Sender<Message>,
 ) -> Result<Status, Error> {
     let revision = request
         .revisions
         .first()
         .ok_or_else(|| Error::Bug("a check without a revision".to_owned()))?;
-    let job = Job::new(request, revision, limits, sender)?;
+    let job = Job::new(request, revision, control, sender)?;
     if request.compat_tlc {
         let mut row = job.row();
         row.insert("verdict", "unsupported")
@@ -152,7 +230,7 @@ fn certify(
 struct Job<'a> {
     request: &'a CheckRequest,
     revision: &'a Revision,
-    limits: &'a Limits,
+    control: &'a Control,
     sender: &'a mpsc::Sender<Message>,
     key: Option<Vec<u8>>,
     module: String,
@@ -164,7 +242,7 @@ impl<'a> Job<'a> {
     fn new(
         request: &'a CheckRequest,
         revision: &'a Revision,
-        limits: &'a Limits,
+        control: &'a Control,
         sender: &'a mpsc::Sender<Message>,
     ) -> Result<Self, Error> {
         let started = Instant::now();
@@ -176,7 +254,7 @@ impl<'a> Job<'a> {
         Ok(Self {
             request,
             revision,
-            limits,
+            control,
             sender,
             key: keyfile::proof_key(&request.proof_key)?,
             module: resolved(&revision.module)?,
@@ -208,14 +286,15 @@ impl<'a> Job<'a> {
             .map_err(|_| Error::Bug("the caller stopped taking rows".to_owned()))
     }
 
-    /// Stops at a deadline or an interrupt.
+    /// Stops at a deadline, an interrupt or a reported stop.
     fn checkpoint(&self) -> Result<(), Error> {
-        self.limits.check()
+        self.control.check()
     }
 
     /// The bound question of the revision.
     fn load(&self) -> Result<FiniteQuestion, ExportError> {
         FiniteQuestion::load(&self.revision.module, &self.revision.config)
+            .map(|question| question.with_cancel(self.control.hook()))
     }
 
     /// The success row: `proved`.
@@ -325,9 +404,9 @@ impl<'a> Job<'a> {
             question.freeze(&table)
         } else {
             question.check(&table)
-        }
-        .map_err(|error| refusal(&error))?;
+        };
         self.checkpoint()?;
+        let result = result.map_err(|error| refusal(&error))?;
         let result = value(&result)?;
         let bound = result.get("binding").unwrap_or(&NULL);
         if !same(artifact.get("variables"), bound.get("variables")) {
@@ -369,7 +448,7 @@ impl<'a> Job<'a> {
         }
         let bytes = certificate_bytes(&artifact)?;
         self.checkpoint()?;
-        files::write_atomic(path, &bytes).map_err(|error| Error::refusal(error.to_string()))
+        self.control.gate.publish(path, &bytes)
     }
 
     /// The certificate of a fresh check, or the reachable failure when a
@@ -405,8 +484,9 @@ impl<'a> Job<'a> {
     /// states, and the word it finds is replayed independently before it is
     /// reported.
     fn reachable_failure(&self) -> Result<Status, Error> {
-        let found = core_search::reachable_failure(self.revision)?;
+        let found = core_search::reachable_failure(self.revision, self.control.remaining());
         self.checkpoint()?;
+        let found = found?;
         let trace = json(&found.trace);
         let depth = found
             .trace
@@ -424,7 +504,7 @@ impl<'a> Job<'a> {
             let mut bytes = pyjson::pack(&trace)?;
             bytes.push(b'\n');
             self.checkpoint()?;
-            files::write_atomic(path, &bytes).map_err(|error| Error::refusal(error.to_string()))?;
+            self.control.gate.publish(path, &bytes)?;
         }
         Ok(Status::Violation)
     }
@@ -626,12 +706,14 @@ fn python_path(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, PoisonError};
     use std::time::Duration;
 
     use serde_json::Value;
 
     use super::{
-        ACTIONS, BOUNDARY, FILE_LIMIT, FORMAT, LAYOUT, NOT_ESTABLISHED, PROFILE, TABLE,
+        ACTIONS, BOUNDARY, FILE_LIMIT, FORMAT, Gate, LAYOUT, NOT_ESTABLISHED, PROFILE, TABLE,
         certificate_bytes, files, json, refusal, same,
     };
     use crate::symbolic::{
@@ -973,5 +1055,57 @@ mod tests {
             );
         }
         assert!(!same(None, parse("[]").as_ref()));
+    }
+
+    #[test]
+    fn nothing_is_published_after_a_stop_is_reported() -> Checked {
+        let folder = Folder::new("gate", BOUNDED, BASE)?;
+        let gate = Arc::new(Gate::default());
+        gate.publish(&folder.path("before.json"), b"{}\n")?;
+        assert!(folder.path("before.json").exists());
+
+        // A publication in progress holds the lock: the stop is reported
+        // only after it.
+        let held = gate.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let reporter = {
+            let gate = Arc::clone(&gate);
+            std::thread::spawn(move || gate.report())
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!gate.reported());
+        drop(held);
+        reporter.join().map_err(|_| "the reporter panicked")?;
+        assert!(gate.reported());
+
+        assert_eq!(
+            gate.publish(&folder.path("after.json"), b"{}\n"),
+            Err(dive_symbolic::Error::Stopped(
+                dive_symbolic::StopReason::Cancelled
+            ))
+        );
+        assert!(!folder.path("after.json").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn an_interrupted_check_writes_no_certificate() -> Checked {
+        let folder = Folder::new(
+            "interrupted",
+            BOUNDED,
+            &format!("{BASE}INVARIANT Nonnegative\n"),
+        )?;
+        let mut request = written(&folder);
+        request.budget.cancel = Some(Arc::new(AtomicBool::new(true)));
+        let (status, row) = one(&request)?;
+        assert_eq!(status, Status::Stopped);
+        assert_eq!(
+            row,
+            serde_json::json!({"verdict": "stopped", "reason": "interrupted"})
+        );
+        // The abandoned check stops at its next stage; give it the time to
+        // try to publish.
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!folder.path("certificate.json").exists());
+        Ok(())
     }
 }
