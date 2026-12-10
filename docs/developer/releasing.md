@@ -88,7 +88,10 @@ packs them with the license files and a SHA-256 checksum file.
 archive outside the checkout and, with an empty `PATH` and environment, runs
 `dive --version`, checks a small model, validates the counterexample of a
 violated invariant with `dive validate-trace` and runs the same violation
-through `tlc`. It also runs all six finite strategies, including a proof, a
+through `tlc`. For R3, the smoke fetches a fresh, shallow checkout at the
+Examples commit in `conformance/corpora.toml`. The unpacked Dive analyzes and
+checks all ten original models with an empty PATH and no module or library
+options. It also runs all six finite strategies, including a proof, a
 bounded-path query and a validated counterexample. The same finite smoke runs
 on a clean Cargo install of the candidate from source. A target is uploaded
 after its smoke passes.
