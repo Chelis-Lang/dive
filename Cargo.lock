@@ -239,6 +239,7 @@ dependencies = [
  "dive-api",
  "mimalloc3",
  "serde_json",
+ "signal-hook",
 ]
 
 [[package]]

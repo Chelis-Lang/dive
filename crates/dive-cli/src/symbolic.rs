@@ -471,7 +471,12 @@ fn in_process(
     if let Err(reason) = super::engine_from_env() {
         return super::simulation_usage_error(err, &reason);
     }
-    match symbolic::check(&request, &mut |row| print(out, row)) {
+    let mut request = request;
+    let signals = signals::Watch::install();
+    request.budget.cancel = Some(signals.flag());
+    let checked = symbolic::check(&request, &mut |row| print(out, row));
+    drop(signals);
+    match checked {
         Err(error) => super::simulation_usage_error(err, error.message()),
         Ok(Outcome::Done(status)) => ExitCode::from(status.exit_code()),
         Ok(Outcome::UseCore { reason, .. }) => match (&core, request.revisions.first()) {

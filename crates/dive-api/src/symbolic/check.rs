@@ -9,7 +9,7 @@ use dive_symbolic::{Error, Row, SymbolicInput};
 use super::request::{
     CheckOptions, CheckRequest, Mode, Outcome, Status, Strategy, Unsupported, UsageError,
 };
-use super::{files, strategy};
+use super::{budget, files, strategy};
 
 /// The area the in-memory check is refused under until it is ported.
 const IN_MEMORY: &str = "in-memory check";
@@ -19,6 +19,13 @@ const IN_MEMORY: &str = "in-memory check";
 /// Every result row goes to `rows` as it is produced; the command line
 /// prints each as one line of JSON ([`Row::dumps`]). An engine refusal,
 /// stop or failure is a row too, and the outcome carries its status.
+///
+/// The strategy runs on a thread of its own while this one watches the
+/// budget (`check.py`'s supervisor): at the time limit, when the cancel
+/// flag is set, or when the process has grown by more than `max_memory`,
+/// the check ends at once as [`Status::Stopped`] with a `time limit`,
+/// `interrupted` or `memory exhausted` row, after the rows delivered
+/// before it.
 ///
 /// Until the port of the engine lands (ADR 0168), a strategy not ported yet
 /// ends as [`Status::Unsupported`] with a row that names the part not ported.
@@ -45,7 +52,17 @@ const IN_MEMORY: &str = "in-memory check";
 pub fn check(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Outcome, UsageError> {
     request.validate()?;
     files::separate_paths(request)?;
-    let result = match (&request.strategy, &request.mode) {
+    let result = budget::supervise(request, rows, dispatch);
+    Ok(result.unwrap_or_else(|error| {
+        rows(&Row::terminal(&error));
+        Outcome::Done(error.status())
+    }))
+}
+
+/// The strategy of `request`, run on the thread [`budget::supervise`]
+/// starts.
+fn dispatch(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Outcome, Error> {
+    match (&request.strategy, &request.mode) {
         (Strategy::Auto { .. }, _) => strategy::auto::run(request, rows),
         (Strategy::Symbolic, Mode::PropertyProof { .. }) => strategy::property::run(request, rows),
         (Strategy::Symbolic, _) => strategy::symbolic::run(request, rows),
@@ -53,11 +70,7 @@ pub fn check(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Outco
         (Strategy::Compiled { .. }, _) => strategy::compiled::run(request, rows),
         (Strategy::FiniteInduction, _) => strategy::finite_induction::run(request, rows),
         (Strategy::SymbolicPath { .. }, _) => strategy::path::run(request, rows),
-    };
-    Ok(result.unwrap_or_else(|error| {
-        rows(&Row::terminal(&error));
-        Outcome::Done(error.status())
-    }))
+    }
 }
 
 /// Checks a document that is already in memory, for Sail and for tests. No

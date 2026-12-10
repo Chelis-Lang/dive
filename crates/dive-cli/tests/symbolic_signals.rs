@@ -1,0 +1,107 @@
+//! `dive check --strategy symbolic` on the Rust engine under a signal and a
+//! time limit: SIGTERM, SIGINT and SIGHUP during the check print the
+//! `interrupted` row and exit 4, as `check.py`'s supervisor does.
+
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+type Checked = Result<(), Box<dyn std::error::Error>>;
+
+struct Directory(PathBuf);
+
+impl Drop for Directory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A counter with 65536 states in as many layers: the search runs
+/// for far longer than the tests wait.
+const COUNT: &str = "---- MODULE Count ----
+EXTENDS Naturals
+VARIABLE x
+TypeInvariant == x \\in 0..65535
+Init == x = 0
+Next == x < 65535 /\\ x' = x + 1
+====
+";
+
+fn count(name: &str) -> std::io::Result<Directory> {
+    let folder =
+        std::env::temp_dir().join(format!("dive-cli-symbolic-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder)?;
+    std::fs::write(folder.join("Count.tla"), COUNT)?;
+    std::fs::write(
+        folder.join("Count.cfg"),
+        "INIT Init\nNEXT Next\nINVARIANT TypeInvariant\n",
+    )?;
+    Ok(Directory(folder))
+}
+
+fn command(folder: &Path, extra: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_dive"));
+    command
+        .current_dir(folder)
+        .args(["check", "Count.tla", "--strategy", "symbolic"])
+        .args(extra)
+        .env("DIVE_SYMBOLIC_ENGINE", "rust")
+        .env_remove("DIVE_COMPAT")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+#[test]
+fn a_signal_during_the_check_prints_the_interrupted_row() -> Checked {
+    let folder = count("signal")?;
+    for (signal, wait) in [("TERM", 1500), ("INT", 300), ("HUP", 3000)] {
+        let mut child = command(&folder.0, &[]).spawn()?;
+        std::thread::sleep(Duration::from_millis(wait));
+        assert!(
+            child.try_wait()?.is_none(),
+            "the check ended before SIG{signal}"
+        );
+        let sent = Command::new("kill")
+            .arg(format!("-{signal}"))
+            .arg(child.id().to_string())
+            .status()?;
+        assert!(sent.success());
+        let sent_at = Instant::now();
+        let output = child.wait_with_output()?;
+        assert!(
+            sent_at.elapsed() < Duration::from_secs(5),
+            "SIG{signal} took {:?}",
+            sent_at.elapsed()
+        );
+        let stdout = String::from_utf8(output.stdout)?;
+        assert_eq!(output.status.code(), Some(4), "SIG{signal}: {stdout}");
+        assert_eq!(
+            stdout,
+            "{\"verdict\": \"stopped\", \"reason\": \"interrupted\"}\n",
+            "SIG{signal}"
+        );
+        assert_eq!(String::from_utf8(output.stderr)?, "");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_time_limit_stops_the_check() -> Checked {
+    let folder = count("time-limit")?;
+    for limit in ["1ms", "2s"] {
+        let started = Instant::now();
+        let output = command(&folder.0, &["--time-limit", limit]).output()?;
+        assert!(started.elapsed() < Duration::from_secs(10), "{limit}");
+        assert_eq!(output.status.code(), Some(4), "{limit}");
+        assert_eq!(
+            String::from_utf8(output.stdout)?,
+            "{\"verdict\": \"stopped\", \"reason\": \"time limit\"}\n",
+            "{limit}"
+        );
+    }
+    Ok(())
+}
