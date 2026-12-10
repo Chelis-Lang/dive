@@ -1,0 +1,133 @@
+# Slice N1: named induction (`check_named_induction.verify`). Each entry binds
+# the induction model and ends in the certificate (`result`) or the refusal
+# of the first undischarged obligation, cut at its picked valuation.
+
+# A proved certificate with two named action roots, a comparison guard,
+# tuple indexing and a constraint that some successors leave.
+[[entry]]
+id = "named-ring"
+kind = "induction"
+revisions = [["Ring.tla", "Ring.cfg"]]
+[entry.options]
+layout = "Layout"
+candidate = "Cand"
+property = "Safety"
+[entry.files."Ring.tla"]
+text = '''
+---- MODULE Ring ----
+EXTENDS Integers
+VARIABLES pc, n, pair
+Init == /\ pc = "a" /\ n = 0 /\ pair = <<0, 1>>
+Inc == /\ pc = "a" /\ n < 2 /\ n' = n + 1 /\ pc' = "b" /\ pair' = pair
+Back == /\ pc = "b" /\ pc' = "a" /\ n' = n /\ pair' = <<pair[2], pair[1]>>
+Next == Inc \/ Back
+Layout == /\ pc \in {"a", "b"} /\ n \in 0..2 /\ pair \in {<<0, 1>>, <<1, 0>>}
+Safety == n <= 2
+Small == n <= 1
+Cand == /\ n \in 0..2 /\ pair \in {<<0, 1>>, <<1, 0>>}
+Weak == n <= 1
+====
+'''
+[entry.files."Ring.cfg"]
+text = '''
+INIT Init
+NEXT Next
+CONSTRAINT Small
+INVARIANT Safety
+CHECK_DEADLOCK FALSE
+'''
+
+# A clause an action does not preserve: Inc takes n from 1 to 2.
+[[entry]]
+id = "named-ring-weak"
+kind = "induction"
+revisions = [["Ring.tla", "Ring.cfg"]]
+[entry.options]
+layout = "Layout"
+candidate = "Weak"
+property = "Safety"
+[entry.files."Ring.tla"]
+text = '''
+---- MODULE Ring ----
+EXTENDS Integers
+VARIABLES pc, n, pair
+Init == /\ pc = "a" /\ n = 0 /\ pair = <<0, 1>>
+Inc == /\ pc = "a" /\ n < 2 /\ n' = n + 1 /\ pc' = "b" /\ pair' = pair
+Back == /\ pc = "b" /\ pc' = "a" /\ n' = n /\ pair' = <<pair[2], pair[1]>>
+Next == Inc \/ Back
+Layout == /\ pc \in {"a", "b"} /\ n \in 0..2 /\ pair \in {<<0, 1>>, <<1, 0>>}
+Safety == n <= 2
+Small == n <= 1
+Cand == /\ n \in 0..2 /\ pair \in {<<0, 1>>, <<1, 0>>}
+Weak == n <= 1
+====
+'''
+[entry.files."Ring.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Safety
+CHECK_DEADLOCK FALSE
+'''
+
+# A candidate that does not imply the property.
+[[entry]]
+id = "named-ring-unsafe"
+kind = "induction"
+revisions = [["Ring.tla", "Ring.cfg"]]
+[entry.options]
+layout = "Layout"
+candidate = "Cand"
+property = "Small"
+[entry.files."Ring.tla"]
+text = '''
+---- MODULE Ring ----
+EXTENDS Integers
+VARIABLES pc, n, pair
+Init == /\ pc = "a" /\ n = 0 /\ pair = <<0, 1>>
+Inc == /\ pc = "a" /\ n < 2 /\ n' = n + 1 /\ pc' = "b" /\ pair' = pair
+Back == /\ pc = "b" /\ pc' = "a" /\ n' = n /\ pair' = <<pair[2], pair[1]>>
+Next == Inc \/ Back
+Layout == /\ pc \in {"a", "b"} /\ n \in 0..2 /\ pair \in {<<0, 1>>, <<1, 0>>}
+Safety == n <= 2
+Small == n <= 1
+Cand == /\ n \in 0..2 /\ pair \in {<<0, 1>>, <<1, 0>>}
+Weak == n <= 1
+====
+'''
+[entry.files."Ring.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Safety Small
+CHECK_DEADLOCK FALSE
+'''
+
+# An admitted state whose successor leaves the layout.
+[[entry]]
+id = "named-escape"
+kind = "induction"
+revisions = [["Escape.tla", "Escape.cfg"]]
+[entry.options]
+layout = "Layout"
+candidate = "Cand"
+property = "Safety"
+[entry.files."Escape.tla"]
+text = '''
+---- MODULE Escape ----
+EXTENDS Naturals
+VARIABLES n
+Init == n = 0
+Next == n' = n + 1
+Layout == n \in 0..1
+Safety == n <= 1
+Cand == n \in 0..1
+====
+'''
+[entry.files."Escape.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Safety
+CHECK_DEADLOCK FALSE
+'''
