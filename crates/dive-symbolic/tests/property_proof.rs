@@ -91,7 +91,8 @@ WithinLayout == x \in {0,1,2}
 ";
 
 /// A model whose property needs closure sweeps: `x` walks 0, 1, 2 and the
-/// property excludes 3, which the layout has but `Init` cannot reach.
+/// property excludes 3, which only the unreachable states with `y` lead
+/// to, so the property alone is not inductive.
 const WALK: &str = r"---- MODULE Walk ----
 EXTENDS Naturals
 VARIABLES x, y
@@ -99,7 +100,7 @@ TypeOK == x \in {0,1,2,3} /\ y \in BOOLEAN
 Init == x = 0 /\ y = FALSE
 Next == \/ /\ x = 0 /\ x' = 1 /\ UNCHANGED y
         \/ /\ x = 1 /\ x' = 2 /\ UNCHANGED y
-        \/ /\ y' = ~y /\ UNCHANGED x
+        \/ /\ y /\ x' = 3 /\ UNCHANGED y
 Safe == x # 3
 ====
 ";
@@ -351,8 +352,8 @@ fn a_later_revision_reuses_the_previous_proof() -> Outcome<()> {
 
     // A new action keeps the encoding: only its effect is checked.
     let edited = WALK.replace(
-        "        \\/ /\\ y' = ~y /\\ UNCHANGED x\n",
-        "        \\/ /\\ y' = ~y /\\ UNCHANGED x\n        \\/ /\\ x = 2 /\\ y /\\ x' = 0 /\\ UNCHANGED y\n",
+        "        \\/ /\\ y /\\ x' = 3 /\\ UNCHANGED y\n",
+        "        \\/ /\\ y /\\ x' = 3 /\\ UNCHANGED y\n        \\/ /\\ x = 2 /\\ x' = 0 /\\ UNCHANGED y\n",
     );
     assert_ne!(edited, WALK);
     let edited = document(&edited, &["Safe"])?;
