@@ -268,6 +268,10 @@ file. Copy `sail/*` to `~/tools/` on the node.
   records that Sail links `<dive-rev>`, and runs every part fresh (`rc`) and
   then latency, loop and throughput as built (`rcreplay`). `sail/s7-env.sh`
   points them at the pinned oracle's JRE and jar.
+  For 0.3.0, `sail/s7-chain-0.3.sh SAIL_SHA DIVE_SHA --smoke-only` also
+  builds the fixtures and checks symbolic proof reuse and the authenticated
+  native temporal receipt. `SMOKE_DONE` records the setup check. Run the
+  chain without `--smoke-only` for the timed qualification.
   For 0.3, `sail/s7-chain-0.3.sh SAIL_SHA DIVE_SHA` verifies the linked
   source and oracle pins, checks cold and authenticated warm symbolic proofs
   with an empty `PATH`, then runs the fresh S7 comparisons and the receipt
@@ -277,9 +281,9 @@ file. Copy `sail/*` to `~/tools/` on the node.
   record and its tables; `sail/s7agg.py <raw-dir>` is a quick look while a
   chain runs.
 
-`s7.py`, `sail_temporal.py`, `temporal_bench.rs` and `s7-chain-0.2.sh` are
-byte-identical to the files whose SHA-256 the 0.2.0 S7 record lists under
-`harness_sha256`; the 0.1.0 record's `s7.py` is in git history.
+The 0.2.0 S7 record lists the SHA-256 of the timing scripts under
+`harness_sha256`. Use the recorded source revision to reproduce those
+versions. The 0.1.0 record's `s7.py` is also in git history.
 
 ## Simulation throughput (S4)
 
