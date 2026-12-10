@@ -3,7 +3,7 @@
 //! `dive-stdlib`'s streams, the start-up
 //! stream for `Init` and, for each expanded state, the stream TLC seeds with
 //! the state's fingerprint. So at every seed and in both profiles a run the
-//! core completes gives the agreed result (`support/agreed.rs`): verdict, counts,
+//! core completes on the existing random fixtures gives the agreed result (`support/agreed.rs`): verdict, counts,
 //! output and the counterexample's states; `--seed` replays it; and under
 //! `--compat=tlc` the `Rd*` fixtures (`tests/fixtures/core-lib`) give the
 //! pinned TLC's counts and printed lines at `-seed 0`.
@@ -137,6 +137,24 @@ fn draws_match_the_reference_engine() {
     // Rd*: four fixtures; Rnd*: the ten start-up error endings;
     // TmRandomStartup, whose start-up draws `Init` does not continue.
     assert!(agreed >= 15 * 8, "only {agreed} runs agreed");
+}
+
+/// Core shares a LET-bound draw within an action conjunct in both profiles.
+/// TLC can redraw at each use and reach the state excluded by this invariant.
+#[test]
+fn a_let_bound_draw_is_reused_within_one_conjunct() {
+    let spec = repo().join(
+        "conformance/corpus/let-random-reuse/specifications/LetRandomReuse/LetRandomReuse.tla",
+    );
+    for compat in [false, true] {
+        for seed in 0..=8 {
+            let report = run(&spec, compat, seed, 1);
+            let at = format!("compat={compat} seed={seed}");
+            assert_eq!(report["verdict"], "success", "{at}: {report:#}");
+            assert_eq!(report["exit"], 0, "{at}: {report:#}");
+            assert!(report["counterexample"].is_null(), "{at}: {report:#}");
+        }
+    }
 }
 
 /// The same seed gives the same run, at any requested worker count (the

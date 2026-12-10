@@ -22,6 +22,8 @@ reproduce TLC:
   after canonical function construction, for example on an enumerated domain.
 - Random operators need a supported draw placement and a replayable stream;
   dive does not match TLC's draw order in general, including with VIEW.
+  Core reuses a LET-bound draw within one conjunct in both profiles
+  ([D-050](#d-050-reuse-of-a-let-bound-random-draw)).
   Simulation draws `Init` per trace and never reports a deadlock on one draw
   ([D-044](#d-044-randomelement-in-simulation)).
 - Simulation's `num` (`--traces`) is a total, not a per-worker count, so
@@ -80,8 +82,8 @@ still applies.
 |---|---|
 | **Kind** | Same answer, better path |
 | **Default** | Deterministic parallel search; workers on by default |
-| **TLC behavior** | `--workers 1` reproduces TLC's exact breadth-first results |
-| **Status** | implemented (`dive check --workers N`). Every result is identical at every worker count and under randomized scheduling, and equals TLC's `-workers 1` result under `--compat=tlc`. Specs that depend on TLC's sequential side effects run in sequential mode and say so. |
+| **TLC behavior** | `--workers 1` uses exact breadth-first search under the selected evaluation semantics |
+| **Status** | implemented (`dive check --workers N`). Every result is identical at every worker count and under randomized scheduling. `--compat=tlc` matches TLC's single-worker exploration where the evaluation behavior agrees. Specs that depend on TLC's sequential side effects run in sequential mode and say so. |
 
 [Distributed safety workers](user/distributed-safety.md) extend the same
 ordered commit to trusted worker processes. Distribution is off by default and
@@ -123,7 +125,7 @@ dive explores one breadth-first level at a time. Workers expand states in parall
 |---|---|
 | **Kind** | Same answer, better path (reporting); different answer only when you fix a seed |
 | **Default** | Fresh seed per run, as in TLC, but **the seed is always reported**; `--seed S` alone replays a run exactly, at any worker count |
-| **TLC behavior** | TLC's seeding and TLC's draws, bit for bit, under `--compat=tlc` (given TLC's `-seed S` and `-fp N`) |
+| **TLC behavior** | Under `--compat=tlc`, the same random calls and arguments give TLC's draws, bit for bit, with TLC's `-seed S` and `-fp N`. Draw placement has known gaps ([LET-bound draws](#d-050-reuse-of-a-let-bound-random-draw)). |
 | **Status** | implemented in both profiles. `dive check` accepts `--seed`, always reports the seed and the fingerprint polynomial, and draws `RandomElement`, `RandomSubset` and `RandomSetOfSubsets` from the run's streams: a start-up stream for constant definitions, `ASSUME`s and `Init`, and a stream per expanded state. `RandomSubsetSet` refuses by name. The trace validator accepts a check's random step only when it can decide the draw without the search's stream position; any other random step refuses by name. |
 
 **What TLC does.** `RandomElement`, `RandomSubset` and `RandomSetOfSubsets` draw from an unseeded random source during model checking unless you pass `-seed`. A spec that uses them can produce a different state space on every run.
@@ -147,7 +149,7 @@ The seed is not shown in the normal results, so a surprising run cannot easily b
   ```
 
   With `-seed 7` the trace is missing; with `-seed 0` it is printed. It depends on which initial state reaches the violation first.
-- **A `LET` does not fix a random value.** In `Init` and in actions, TLC draws a `LET`-bound `RandomElement` again in each conjunct that uses it, so the value printed is not the value assigned. With `Twice(y) == <<y, y>>`, this `Init`:
+- **TLC can redraw a `LET`-bound value in `Init` and actions.** Different conjuncts can observe different draws, and TLC can redraw within one action conjunct ([D-050](#d-050-reuse-of-a-let-bound-random-draw)). With `Twice(y) == <<y, y>>`, this `Init`:
 
   ```tla
   Init == LET d == RandomElement(1..1000000) IN
@@ -165,7 +167,13 @@ The seed is not shown in the normal results, so a surprising run cannot easily b
 
 The operators choose with TLC's algorithms (which element, which subset); only the source of randomness differs. A dive run that cannot be reproduced from its reported inputs is a bug.
 
-Under `--compat=tlc`, ordinary checking reproduces TLC's choices for a fixed `-seed` and `-fp`: Java's `java.util.Random`, TLC's per-state seeding and each operator's algorithm. Next-state draws follow TLC's variable order, and `LET` expressions are evaluated where TLC evaluates them. This covers the draws, not TLC's trace printing at every random stopping point. Randomness during checking runs inline, and the report gives the worker count used.
+Under `--compat=tlc`, ordinary checking uses Java's `java.util.Random`, TLC's
+per-state seeding and each operator's algorithm for a fixed seed and fingerprint
+polynomial. Next-state draws follow TLC's variable order where the calls
+match. A `LET`-bound draw reused within a conjunct can change which calls occur
+([D-050](#d-050-reuse-of-a-let-bound-random-draw)). TLC's trace printing has its
+own replay behavior. Randomness during checking runs
+inline, and the report gives the worker count used.
 
 `RandomSubset` and `RandomSetOfSubsets` in `Init` and `Next` use the same streams as `RandomElement`. Under `--compat=tlc` the thirteen models of `conformance/corpus/random-subset` give TLC's verdicts, counts and depth at `-seed 0 -fp 0`. They draw from intervals, powersets, filtered and mapped sets, unions, and function, record and product sets, in one action, in two, and under `\E`. In the default profile the counts of the eight successful draw-dependent models differ, a registered difference. A counterexample lists what each step drew under `draws`, as a simulation trace does. `dive validate-trace` evaluates each operator's arguments itself and uses a recorded value only when the operator can return it, so a draw bound by `LET` or passed to another operator validates, and a changed state fails whatever the record says. Without a usable record it tries every result of a `RandomSubset` with at most 4,096 of them and otherwise answers `unsupported`. A deadlock also lists what `Next` drew on its last state, under `ending_draws`, one list per action, and `dive validate-trace` confirms it by generating that state's successors once with those results, each place that draws keeping one result on every branch and in every action; see [counterexample traces](user/traces.md). The deadlock stays `unsupported` when one place draws two different results on the last state, as under `\E`, in a recursive definition, or when two disjuncts of `Next` draw different results through one helper operator. A draw that reaches `Init` or `Next` only through a configuration substitution (`CONSTANT Pick <- Real`, or a replaced standard operator such as `Cardinality <- Rc`) is validated as one written in the module. When `Next` calls `RandomSubset` with a negative count or `RandomElement` on an empty set, TLC exits with 75 and dive with 255; the message is TLC's. A draw in an invariant, a constraint or an implied action refuses by name, as does a draw while a temporal property's graph is captured.
 
@@ -226,6 +234,25 @@ at 1 to 8 threads and in any processing order. The tests are `tlc_random.rs`,
 match TLC's under `--compat=tlc`, for the per-state and start-up streams.
 
 ---
+
+## D-050: Reuse of a LET-bound random draw
+
+```tla
+Init == x = 0
+Next == LET s == RandomElement({1, 2}) IN x' = s + s
+Inv == x # 3
+```
+
+TLC can draw once for each occurrence of `s` in the same action conjunct.
+When those draws differ, it reaches `x = 3` and reports a violation of `Inv`.
+Core evaluates the bound value once within that conjunct, then uses it twice.
+It can reach `x = 2` or `x = 4`, so `Inv` holds on the explored states. Both
+profiles use this binding rule.
+
+Bindings with effects used in more than one conjunct still receive a named
+refusal. A replayed dive run uses its recorded seed and profile.
+
+[Conformance probe](../conformance/corpus/let-random-reuse/specifications/LetRandomReuse/LetRandomReuse.tla).
 
 ## D-003: Simulation is reproducible
 
