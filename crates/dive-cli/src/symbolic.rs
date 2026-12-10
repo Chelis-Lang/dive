@@ -147,8 +147,7 @@ fn parse(args: &[String]) -> Result<CheckRequest, String> {
     };
     let module = module.ok_or_else(|| "missing TLA+ module".to_owned())?;
     let config = config.unwrap_or_else(|| module.with_extension("cfg"));
-    // Only the in-process engine supports parallel BDD images. The preview
-    // worker's option table still treats --workers as a packed-search flag.
+    // Symbolic workers tune BDD images. Packed searches use a separate worker count.
     let image_threads = if flags.strategy == StrategyKind::Symbolic {
         flags
             .workers

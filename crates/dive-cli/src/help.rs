@@ -50,7 +50,7 @@ Finite strategies:\n\
     --refine-domains             learn set members for the symbolic layout\n\
     --trace FILE                 write a validated counterexample\n\
     --max-orbits N               limit occupancy representations\n\
-    --workers N                  1..8 workers for compiled and auto (default 1)\n\
+    --workers N                  1..8 workers for symbolic, compiled and auto (default 1)\n\
     --time-limit DURATION|none --max-memory BYTES|none (at least 1 MiB)\n\
     Finite checks print JSON lines. Exit statuses are 0 completed, 1 violation,\n\
     2 refused or inconclusive, 3 internal error and 4 stopped or interrupted.\n\n\
