@@ -1687,7 +1687,8 @@ dive check Receipts.tla --strategy symbolic --prove-inductive --output json
 TLC establishes safety by visiting every reachable state, and its success
 report gives the number it visited. dive's symbolic strategies can also prove
 safety by induction: the candidate holds in every initial state, every action
-preserves it, and it implies every configured invariant. The report then says
+preserves it, and it implies the requested safety obligations. For a named
+property proof, the obligation is the selected invariant. The report then says
 `proof: "inductive-safety"`, exits 0 and gives no state counts, because no
 states were enumerated. A `symbolic-path` row with `--k-induction` says
 `verdict: "inductive-safety"` and `model_proved: true`.
