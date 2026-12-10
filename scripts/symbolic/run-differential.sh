@@ -77,7 +77,7 @@ case $impl in python|rust|both) ;; *) echo "unknown implementation: $impl" >&2; 
 # $rust_checker, $base, $allow_ahead. Entry `port` tests belong to --impl rust,
 # the others to python.
 tests=(
-    'check_source|fast|worker|"$py" "$here/check_source.py" "$examples/KeyValueStore" --dive "$dive" --exporter "$exporter"'
+    'check_source|slow|worker|"$py" "$here/check_source.py" "$examples/KeyValueStore" --dive "$dive" --exporter "$exporter"'
     'check_occupancy|fast|worker|"$py" "$here/check_occupancy.py" "$examples/transaction_commit" --dive "$dive" --exporter "$exporter"'
     'check_occupancy_installed|fast|cli|"$py" "$here/check_occupancy.py" "$examples/transaction_commit" --installed --dive "$installed"'
     'check_transaction_commit|fast|worker|"$py" "$here/check_transaction_commit.py" "$examples/transaction_commit" --dive "$dive" --exporter "$exporter"'

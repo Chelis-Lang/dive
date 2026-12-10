@@ -49,7 +49,12 @@ to the slow tier in the same PR (the nextest `ci` profile filter, or the
 differential suite's `slow` tier). Do not add a hosted job instead. The slow
 tier runs locally or on an AWS gate node (`scripts/aws/remote-gate.sh`) at
 milestones. Push a PR's fixes in one batch: every push to a ready PR is a full
-run. The scheduled `conformance.yml` run is weekly. In the differential suite,
+run. The scheduled `conformance.yml` run is weekly. The Conformance gate builds with the release profile's
+optimisation but without fat LTO, one codegen unit or line tables, so it
+spends its time on checks rather than links; release artifacts keep the full
+profile. `check_source` (the Python worker against Core on
+KeyValueStore, about 70 s) runs in the slow tier: the port's `checker_rows`
+holds the Rust checker to the same rows on every run. In the differential suite,
 `probe_selftest` checks only the corpus entries a change adds or edits unless
 its other inputs changed (`scripts/symbolic/differential/README.md`).
 
