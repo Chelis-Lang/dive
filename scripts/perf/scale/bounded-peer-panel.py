@@ -16,6 +16,7 @@ MANYAN = "a39816a873a2c2aabc00dbcef50908e996f3d44b"
 EXAMPLES = "ca168055339d5cbcee95b7eefcb97c1ee59f9914"
 TLAPM = "c8ddc44a80b621989f96a9ee2c371301c52b109f"
 APALACHE = "0.63.0"
+APALACHE_MODULE_SHA256 = "a9115b404e72c58fd085f81bc59cc918f8adac49feabfb57f8e285bc7ab5cfac"
 COMMUNITY = "202611060952"
 BOUND = 5
 PEER_RECORD = Path(__file__).resolve().parents[3] / "conformance/reports/perf/2026-11-22-bounded-peers.json"
@@ -222,9 +223,13 @@ def main():
     examples = obj / f"Examples-{EXAMPLES}"
     apalache = obj / f"apalache-{APALACHE}"
     libraries = [obj / f"CommunityModules-{COMMUNITY}", obj / f"tlapm-{TLAPM}" / "library"]
+    apalache_module = obj / f"Apalache-{APALACHE}" / "Apalache.tla"
     paths = {"manyan": root / "manyan", "apalache": apalache / "bin/apalache-mc"}
     if args.dive:
         paths = {"dive": args.dive.resolve()}
+        if not apalache_module.is_file() or digest(apalache_module) != APALACHE_MODULE_SHA256:
+            parser.error(f"missing or changed Einstein dependency: {apalache_module}")
+        libraries.append(apalache_module.parent)
     elif args.dive_prefix:
         paths = {"core_prefix": args.dive_prefix.resolve()}
     selected = list(models(examples, args.only))
@@ -263,6 +268,7 @@ def main():
             parser.error("missing a pinned CommunityModules or TLAPS library directory")
         report.update(schema="dive-bounded-peer-column-v1",
                       peer_record=PEER_RECORD.name, peer_record_sha256=digest(PEER_RECORD),
+                      apalache_module_sha256=APALACHE_MODULE_SHA256,
                       dive_version=subprocess.check_output([paths["dive"], "--version"], text=True).strip(),
                       dive_engine=args.dive_engine, address_space_limit_mib=8192 if args.dive_engine == "python" else None,
                       checker_workers="symbolic-path default (one worker)",
