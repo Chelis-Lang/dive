@@ -6,7 +6,8 @@
 //! | Python override | What it adds |
 //! |---|---|
 //! | `layout_expression` | the layout is a top-level operator of the specification, not a configured invariant |
-//! | `layout_types` | `TypeInvariant` by default; an inferred layout (slice R3) when there is none |
+//! | `layout_types` | `TypeInvariant` by default; an inferred layout ([`infer`]) when there is none |
+//! | `layout_escape` | an action leaving an inferred layout is recorded for the next trial, not refused |
 //! | `complete_layout` | a variable the layout leaves out is a projected integer counter ([`counters`]) |
 //! | `eval` | `x \in Nat`, `Int` and their negations over finite integer alternatives; tuples and Cartesian products; `BOOLEAN` as a reducible set; no read of a counter; closed state predicates evaluated once |
 //! | `static_set` | members whose condition is false are left out |
@@ -30,21 +31,19 @@
 //!   [`Property::counters`] and [`Property::infer_layout`], and rebuilds a
 //!   projected counterexample with [`crate::dialect::witness`], which
 //!   replays the counters.
-//! - **R3** (inferred layouts) fills the inferred branch of
-//!   [`Property::layout_types`] (now [`Error::NotPorted`]), adds the
-//!   `layout_escape` hook to [`Property`] (it records
-//!   [`Property::escapes`]), and turns [`bind_property`] into the trial
-//!   loop: [`bind()`] is one trial, taking the previous trial's layout as
-//!   `inferred`; the caller calls [`Probe::trial`] before every trial after
-//!   the first.
+//! - **R3** (inferred layouts, [`infer`]) fills the inferred branch of
+//!   `layout_types` and the `layout_escape` hook (it records
+//!   [`Property::escapes`]), and [`bind_property`] is the trial loop:
+//!   [`bind()`] is one trial, taking the previous trial's layout as
+//!   `inferred`; [`Probe::trial`] announces every trial after the first.
 //! - **N1** (named induction) wraps a [`Property`] in a dialect of its own
 //!   and binds it with [`bind()`]. Its `super()` calls are the hooks of the
 //!   wrapped [`Property`] (each returns `None` or `false` where the property
 //!   model itself defers to the base body; call the base body then), and
 //!   every engine call goes through the context's outermost dialect.
 //!
-//! Ported from `scripts/symbolic/property_proof.py` (`PropertyModel`
-//! without its inferred-layout methods, `bind_property`).
+//! Ported from `scripts/symbolic/property_proof.py` (`PropertyModel`,
+//! whose inferred-layout methods are in [`infer`], and `bind_property`).
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -119,8 +118,10 @@ pub struct Property {
     /// The previous trial's inferred layout.
     inferred: Option<Types>,
     /// Alternatives enabled assignments escape an inferred layout to, by
-    /// variable name (R3).
-    escapes: RefCell<OrderedMap<String, BTreeSet<Key>>>,
+    /// variable name.
+    escapes: RefCell<infer::Escapes>,
+    /// The encoded states of an inferred layout, once an escape needs them.
+    layout_domain: RefCell<Option<Bdd>>,
     /// Whether `Init` is being read as whole functions of the layout.
     symbolic_function_init: Cell<bool>,
 }
@@ -153,6 +154,7 @@ impl Property {
             infer_layout,
             inferred,
             escapes: RefCell::new(OrderedMap::new()),
+            layout_domain: RefCell::new(None),
             symbolic_function_init: Cell::new(false),
         }
     }
@@ -193,9 +195,10 @@ impl Property {
     }
 
     /// The alternatives enabled assignments escape the inferred layout to,
-    /// by variable name. Empty unless R3's `layout_escape` recorded some.
+    /// by variable name, each in the order first found. Empty unless the
+    /// layout is inferred.
     #[must_use]
-    pub fn escapes(&self) -> OrderedMap<String, BTreeSet<Key>> {
+    pub fn escapes(&self) -> infer::Escapes {
         self.escapes.borrow().clone()
     }
 
@@ -513,8 +516,26 @@ impl Dialect for Property {
         if let Some(inferred) = &self.inferred {
             return Ok(Some(inferred.clone()));
         }
-        // R3: the layout read from the values of `Init`.
-        Err(Error::not_ported(infer::AREA))
+        infer::initial_layout(cx).map(Some)
+    }
+
+    fn layout_escape(
+        &self,
+        cx: &mut Cx<'_>,
+        path: &crate::model::Path,
+        outside: &OrderedMap<Key, Bdd>,
+        guard: Option<&Bdd>,
+        reason: &'static str,
+    ) -> Result<bool, Error> {
+        let _ = reason;
+        let Some(guard) = guard else {
+            return Ok(false);
+        };
+        if !self.infer_layout {
+            return Ok(false);
+        }
+        infer::escape(cx, &self.layout_domain, &self.escapes, path, outside, guard)?;
+        Ok(true)
     }
 
     fn complete_layout(&self, cx: &mut Cx<'_>, found: &mut Types) -> Result<bool, Error> {
@@ -974,8 +995,7 @@ impl Dialect for Property {
 /// # Errors
 ///
 /// The refusal `expected one configured invariant named <property>`, the
-/// bind's refusals, a stop, or [`Error::NotPorted`] for an inferred layout
-/// (slice R3).
+/// bind's refusals, or a stop.
 pub fn bind(
     manager: &mut Manager,
     input: &SymbolicInput,
@@ -1044,12 +1064,17 @@ fn trial(
 /// `layout`: `bind_property`.
 ///
 /// A layout the caller names, or the specification's `TypeInvariant`, is
-/// bound once. Growing an inferred layout over several trials is slice R3's
-/// (until then an inferred layout is [`Error::NotPorted`]).
+/// bound once. An inferred layout is a trial: the relation is used for a
+/// proof or a witness only once no enabled assignment escapes the trial's
+/// layout; otherwise the next trial binds over the layout grown by the
+/// escapes ([`infer::grow_layout`]), announced to the probe with
+/// [`Probe::trial`], up to [`infer::TRIALS`] trials.
 ///
 /// # Errors
 ///
-/// As [`bind()`].
+/// As [`bind()`], the refusals of [`infer::grow_layout`], and
+/// `cannot certify inferred finite layout: enabled assignment leaves bounds
+/// for <variables>` after the last trial.
 pub fn bind_property(
     manager: &mut Manager,
     input: &SymbolicInput,
@@ -1058,8 +1083,35 @@ pub fn bind_property(
     limits: &Limits,
     probe: &mut dyn Probe,
 ) -> Result<Bound, Error> {
-    let dialect = Box::new(Property::new(input, layout, None));
-    bind(manager, input, layout, property, dialect, limits, probe)
+    let mut inferred = None;
+    let mut escaped = infer::Escapes::new();
+    for number in 0..infer::TRIALS {
+        if number > 0 {
+            let announced = crate::probe::property_infer::escapes(&*probe, &escaped)?;
+            probe.trial(&announced);
+        }
+        let dialect = Box::new(Property::new(input, layout, inferred.take()));
+        let mut bound = bind(manager, input, layout, property, dialect, limits, probe)?;
+        escaped = Property::of(&bound)
+            .ok_or_else(|| Error::Bug("a property bind without its dialect".to_owned()))?
+            .escapes();
+        if escaped.is_empty() {
+            return Ok(bound);
+        }
+        let Bound { model, dialect } = &mut bound;
+        let ir = std::sync::Arc::clone(&model.doc.ir);
+        let mut cx = Cx::new(&ir, manager, model, &**dialect, limits, probe);
+        match infer::grow_layout(&mut cx, &escaped) {
+            Ok(types) => inferred = Some(types),
+            Err(error) => {
+                probe.failed(&error);
+                return Err(error);
+            }
+        }
+    }
+    let error = infer::gave_up(&escaped);
+    probe.failed(&error);
+    Err(error)
 }
 
 #[cfg(test)]

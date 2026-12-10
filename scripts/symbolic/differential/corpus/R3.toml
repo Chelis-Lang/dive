@@ -1,0 +1,275 @@
+# Slice R3: inferred layouts.
+#
+# test_inferred_layout.py's models: GrantTable proved and, unguarded,
+# violated at depth 3; ToyMutex with EnterCS unprotected, violated at depth
+# 3 after its layout grew (toy-mutex and toy-mutex-unguarded are in
+# H1.toml). Then one entry per refusal property_proof.py raises while it
+# infers a layout. rows/R3.toml compares the checker rows.
+
+# A function table whose Init layout closes in one trial.
+[[entry]]
+id = "grant-table"
+kind = "property"
+revisions = [["GrantTable.tla", "GrantTable.cfg"]]
+[entry.options]
+property = "OneGrant"
+[entry.files."GrantTable.tla"]
+text = '''
+---- MODULE GrantTable ----
+Peers == {"a","b"}
+VARIABLE flags
+Init == flags = [p \in Peers |-> FALSE]
+Next == \E p \in Peers :
+    \/ /\ \A q \in Peers : ~flags[q]
+       /\ flags' = [flags EXCEPT ![p] = TRUE]
+    \/ /\ flags[p]
+       /\ flags' = [flags EXCEPT ![p] = FALSE]
+OneGrant == \A p,q \in Peers : flags[p] /\ flags[q] => p=q
+====
+'''
+[entry.files."GrantTable.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT OneGrant
+CHECK_DEADLOCK FALSE
+'''
+
+# The grant guard dropped: violated at depth 3.
+[[entry]]
+id = "grant-table-unguarded"
+kind = "property"
+revisions = [["GrantTable.tla", "GrantTable.cfg"]]
+[entry.options]
+property = "OneGrant"
+[entry.files."GrantTable.tla"]
+text = '''
+---- MODULE GrantTable ----
+Peers == {"a","b"}
+VARIABLE flags
+Init == flags = [p \in Peers |-> FALSE]
+Next == \E p \in Peers :
+    \/ /\ TRUE
+       /\ flags' = [flags EXCEPT ![p] = TRUE]
+    \/ /\ flags[p]
+       /\ flags' = [flags EXCEPT ![p] = FALSE]
+OneGrant == \A p,q \in Peers : flags[p] /\ flags[q] => p=q
+====
+'''
+[entry.files."GrantTable.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT OneGrant
+CHECK_DEADLOCK FALSE
+'''
+
+# EnterCS without its lock test: the layout grows, then a violation at depth 3.
+[[entry]]
+id = "toy-mutex-unprotected"
+kind = "property"
+revisions = [["ToyMutex.tla", "ToyMutex.cfg"]]
+[entry.options]
+property = "Mutex"
+[entry.files."ToyMutex.tla"]
+from = "recomp:toy_mutex/2/ToyMutex.tla"
+replace = [
+    ['''EnterCS(proc) ==
+    /\ isLocked = FALSE
+''', '''EnterCS(proc) ==
+'''],
+]
+[entry.files."ToyMutex.cfg"]
+from = "recomp:toy_mutex/2/ToyMutex.cfg"
+
+# Init exceeds 100000 expanded witnesses
+[[entry]]
+id = "infer-refuse-witnesses"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+EXTENDS Naturals
+VARIABLES x, y
+Init == x \in 0..400 /\ y \in 0..250
+Next == x' = x /\ y' = y
+Safe == x = x
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Safe
+'''
+
+# incomplete inferred Init layout
+[[entry]]
+id = "infer-refuse-incomplete"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+EXTENDS Naturals
+VARIABLES x, y
+Init == x = 0
+Next == x' = x /\ y' = y
+Safe == x = x
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Safe
+'''
+
+# no initial values for inferred layout
+[[entry]]
+id = "infer-refuse-empty"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+EXTENDS Naturals
+VARIABLES x, y
+Init == FALSE /\ x = 0 /\ y = 0
+Next == x' = x /\ y' = y
+Safe == x = x
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Safe
+'''
+
+# unsupported value in inferred Init layout
+[[entry]]
+id = "infer-refuse-value"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+EXTENDS Naturals
+VARIABLES x, y
+Init == x = 0 /\ y = [{1} -> {0}]
+Next == x' = x /\ y' = y
+Safe == x = x
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Safe
+'''
+
+# inconsistent shapes in inferred layout
+[[entry]]
+id = "infer-refuse-shape"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+EXTENDS Naturals
+VARIABLES x, y
+Init == y = 0 /\ (x = 0 \/ x = {1})
+Next == x' = x /\ y' = y
+Safe == x = x
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Safe
+'''
+
+# changing function domain in inferred layout
+[[entry]]
+id = "infer-refuse-domain"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+EXTENDS Naturals
+VARIABLES x, y
+Init == y = 0 /\ (x = [i \in {1} |-> 0] \/ x = [i \in {1, 2} |-> 0])
+Next == x' = x /\ y' = y
+Safe == x = x
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Safe
+'''
+
+# inferred layout exceeds 256 alternatives at one field
+[[entry]]
+id = "infer-refuse-wide"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+EXTENDS Naturals
+VARIABLES x, y
+Init == x = 0 /\ y = 0
+Next == (\E i \in 0..300 : x' = i) /\ y' = y
+Safe == x = x
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Safe
+'''
+
+# cannot certify inferred finite layout: enabled assignment leaves bounds for x, y
+[[entry]]
+id = "infer-refuse-trials"
+kind = "property"
+revisions = [["Refuse.tla", "Refuse.cfg"]]
+[entry.options]
+property = "Safe"
+[entry.files."Refuse.tla"]
+text = '''
+---- MODULE Refuse ----
+EXTENDS Naturals
+VARIABLES x, y
+Init == x = 0 /\ y = 0
+Next == y' = y + 1 /\ x' = x + 1
+Safe == x = x
+====
+'''
+[entry.files."Refuse.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Safe
+'''

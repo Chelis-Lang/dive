@@ -411,13 +411,11 @@ fn names_and_layouts_are_refused_by_name() -> Outcome<()> {
         "expected one source layout operator named Nope"
     );
     // Without a layout operator named and without TypeInvariant the layout
-    // is inferred, which is slice R3's.
+    // is inferred (tests/inferred_layout.rs).
     let doc = document(&source, &["Safe"])?;
     let mut manager = Manager::new(&Limits::default()).map_err(text)?;
-    assert!(matches!(
-        bind(&mut manager, &doc, None, "Safe"),
-        Err(Error::NotPorted("inferred layouts"))
-    ));
+    let bound = bind(&mut manager, &doc, None, "Safe").map_err(text)?;
+    assert!(Property::of(&bound).is_some_and(Property::infer_layout));
     Ok(())
 }
 
