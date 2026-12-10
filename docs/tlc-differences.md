@@ -1678,7 +1678,7 @@ both tools: `=>` and `~` of temporal formulas, `[][A]_v`, `[]<><<A>>_v` and
 `<>[][A]_v` are checked, and `<>A` or `[]A` of a bare action, `[]<<A>>_v`,
 `<>[A]_v` and `<<A>>_v ~> P` are rejected when the module is analysed.
 
-## D-0XX: Inductive-safety proofs
+## D-049: Inductive-safety proofs
 
 ```sh
 dive check Receipts.tla --strategy symbolic --prove-inductive --output json
@@ -1705,8 +1705,8 @@ a concrete counterexample.
 Only an explicit `--strategy` gives this verdict: `--prove-inductive`,
 `--verify-predicate`, `--property-proof`, `--strategy finite-induction` and
 `--strategy symbolic-path --k-induction`. TLC has no counterpart, so
-`--compat=tlc` does not change it, and `--strategy finite-induction` refuses
-`--compat=tlc`. See [symbolic checking](user/symbolic.md#prove-safety-by-induction).
+`DIVE_COMPAT=tlc` does not change it, and `--strategy finite-induction` refuses
+`DIVE_COMPAT=tlc`. See [symbolic checking](user/symbolic.md#prove-safety-by-induction).
 
 ## D-030: Finite symbolic safety evidence
 
@@ -1744,7 +1744,7 @@ the model and validates independently. Both answers are correct: the model is
 unsafe. The occupancy strategy
 also reports the number of reachable population vectors and exact counts as
 decimal strings. Proofs are described under
-[inductive-safety proofs](#d-0xx-inductive-safety-proofs). Use `dive check`
+[inductive-safety proofs](#d-049-inductive-safety-proofs). Use `dive check`
 without `--strategy` for Core's usual report and checking order. See
 [symbolic checking](user/symbolic.md).
 

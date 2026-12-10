@@ -32,6 +32,29 @@ worker proves no model. Give it the same build, FILE.tla, configuration,\n\
 }
 
 const CHECK: &str = "USAGE: dive check FILE.tla [OPTIONS]\n\n\
+Finite strategies:\n\
+    --strategy auto              select a finite strategy or run Core\n\
+    --strategy symbolic          exhaust reachable states with decision diagrams\n\
+    --strategy compiled          exhaust reachable states in a packed layout\n\
+    --strategy occupancy         exhaust reachable populations of interchangeable processes\n\
+    --strategy finite-induction  establish a portable inductive predicate\n\
+    --strategy symbolic-path     check bounded paths through a finite relation\n\
+    --path-bound N               symbolic-path bound in Next steps (required, repeatable)\n\
+    --k-induction K              add a K-step induction check to symbolic-path\n\
+    --write-path-receipt FILE | --verify-path-receipt FILE\n\
+    --type-invariant NAME        select the finite layout invariant\n\
+    --property-proof NAME        prove a named invariant with symbolic\n\
+    --prove-inductive            discharge induction obligations for the configured invariants\n\
+    --write-predicate FILE | --verify-predicate FILE\n\
+    --recheck MODULE CFG         check another revision with symbolic (repeatable)\n\
+    --refine-domains             learn set members for the symbolic layout\n\
+    --trace FILE                 write a validated counterexample\n\
+    --max-orbits N               limit occupancy representations\n\
+    --workers N                  1..8 workers for compiled and auto (default 1)\n\
+    --time-limit DURATION|none --max-memory BYTES|none (at least 1 MiB)\n\
+    Finite checks print JSON lines. Exit statuses are 0 completed, 1 violation,\n\
+    2 refused or inconclusive, 3 internal error and 4 stopped or interrupted.\n\n\
+Core options:\n\
     --strategy bounded-path --path-bound K  check paths through K explicit Next transitions\n\
     --config FILE.cfg       configuration (default FILE.cfg beside the source)\n\
     --compat=tlc            select existing TLC-compatible behavior\n\
@@ -69,10 +92,8 @@ Supported distributed options (pure safety; see\n\
     --distributed-retries N retries of a lost source unit, 0..8 (2)\n\
     Requires --seed and --fp; temporal properties, SYMMETRY, VIEW and runtime\n\
     effects refuse by name. Worker loss past the retries stops with exit 3.\n\n\
-Core is the only engine. Options it does not implement are not listed here;\n\
-they and unsupported combinations refuse by name (exit 3), for example\n\
---symmetry-liveness tlc (the --compat=tlc default) with SYMMETRY and temporal\n\
-properties.\n\
+Core refuses unsupported options and combinations by name (exit 3), including\n\
+--symmetry-liveness tlc (the --compat=tlc default) with SYMMETRY and temporal properties.\n\
 There is no default time limit, as in TLC; the default memory\n\
 limit is half of physical memory. Native process statuses are 0 success,\n\
 1 rejected input, 10 property violation, 11 deadlock, 12 assumption failure,\n\

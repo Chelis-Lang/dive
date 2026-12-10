@@ -99,4 +99,5 @@ if [[ "$status" != 12 ]] || ! grep -q "Invariant StrictBound is violated" tlc.ou
   cat tlc.out >&2
   exit 1
 fi
+"$repo_root/scripts/symbolic/test-installed.sh" "$package/dive"
 echo "smoke: $name passed"
