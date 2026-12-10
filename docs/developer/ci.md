@@ -24,9 +24,10 @@ xtask protect-main`:
   name `engine: core`, and the fast tier of the symbolic differential suite
   (`scripts/symbolic/run-differential.sh --tier fast --impl both`; see
   [Run the differential tests](symbolic-preview.md#run-the-differential-tests)).
-  That step builds `symbolic_input` and the Rust port's `probe` example, installs the `dd` wheel (which bundles
-  CUDD) from the pip cache, and fetches the pinned Recomp-Verify inputs into
-  their own cache. A test that takes more than a couple of minutes on a
+  The installed CLI tests use `target/release/dive`. The Python oracle and
+  comparison tests use the `dd` wheel with CUDD. The runner also uses the
+  `symbolic_input` and Rust `probe` examples and the cached Recomp-Verify
+  inputs. A test that takes more than a couple of minutes on a
   hosted runner belongs in the slow tier, not here.
 
 The push run on `main` checks the merged result (branch protection is not
@@ -353,12 +354,11 @@ already passed a nightly skips the baseline job; after a failed nightly the
 next one always runs.
 
 The `symbolic` job runs on the same nightly and small-tier dispatch
-conditions. It packages the worker with `scripts/symbolic/package-worker.sh`
-(bundled CPython and CUDD built from source, cached by
-`DIVE_SYMBOLIC_RUNTIME_CACHE` on the hash of that script and
-`release-requirements.txt`) and runs
-`scripts/symbolic/run-differential.sh --tier all --impl both` against that
-release layout. The same job runs the 17 CLI and worker regression drivers
+conditions. It prepares the Python oracle with
+`scripts/symbolic/package-worker.sh` and caches its CPython and CUDD build.
+`scripts/symbolic/run-differential.sh --tier all --impl both` runs the direct
+Python checks, the row and probe comparisons, and the installed Rust CLI
+from `target/release`. The same job runs the 17 CLI and worker regression drivers
 against Rust using a fresh Python 3.11 virtual environment. That run checks
 that `dd` is absent and uses `dive check` for the CLI drivers and the
 `symbolic_worker` example for the direct worker drivers. To repeat it with
