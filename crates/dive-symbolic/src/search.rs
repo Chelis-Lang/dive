@@ -489,7 +489,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let analysis = dive_sema::analyze_source(
             "Flag.tla",
-            "---- MODULE Flag ----\nVARIABLE on\nInit == on = FALSE\nNext == on' = ~on\nTypeInvariant == on \\in {FALSE, TRUE}\nSafe == ~on\n====\n",
+            "---- MODULE Flag ----\nEXTENDS Integers\nVARIABLE x\nInit == x = 0\nNext == x' = (x + 1) % 2\nTypeInvariant == x \\in 0..1\nSafe == x = 0\n====\n",
             &dive_sema::Options::default(),
         );
         let ir = Arc::new(dive_ir::lower(&analysis).map_err(|error| format!("{error:?}"))?);
