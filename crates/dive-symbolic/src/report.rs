@@ -435,14 +435,29 @@ mod tests {
     }
 
     #[test]
-    fn terminal_rows_name_the_verdict() {
-        let stopped = Row::terminal(&Error::Stopped(StopReason::Cancelled));
-        assert_eq!(
-            stopped.get("verdict").and_then(Json::as_str),
-            Some("stopped")
-        );
-        let bug = Row::terminal(&Error::Bug("missing predecessor".into()));
-        assert_eq!(bug.get("verdict").and_then(Json::as_str), Some("error"));
+    fn terminal_rows_keep_their_json_and_exit() -> Result<(), Error> {
+        for (error, code, golden) in [
+            (
+                Error::refusal("outside finite layout"),
+                2,
+                r#"{"verdict": "unsupported", "reason": "outside finite layout"}"#,
+            ),
+            (
+                Error::Bug("missing predecessor".into()),
+                3,
+                r#"{"verdict": "error", "reason": "missing predecessor"}"#,
+            ),
+            (
+                Error::Stopped(StopReason::Cancelled),
+                4,
+                r#"{"verdict": "stopped", "reason": "interrupted"}"#,
+            ),
+        ] {
+            assert_eq!(Row::terminal(&error).dumps()?, golden);
+            assert_eq!(error.status().exit_code(), code);
+        }
+        assert_eq!(Status::Success.exit_code(), 0);
         assert_eq!(Status::Violation.exit_code(), 1);
+        Ok(())
     }
 }

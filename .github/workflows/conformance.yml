@@ -205,10 +205,15 @@ jobs:
         || (github.event_name == 'workflow_dispatch' && inputs.scope != 'frontend' && inputs.tier == 'small')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Install pinned toolchain (rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
@@ -225,10 +230,11 @@ jobs:
         with:
           path: ${{ runner.temp }}/symbolic-runtime
           key: dive-symbolic-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/symbolic/package-worker.sh', 'scripts/symbolic/release-requirements.txt') }}
-      - name: Build harness, dive and the exporter
+      - name: Build the harness and both symbolic checkers
         run: |
           cargo build --release --locked -p dive-conformance -p dive-cli
-          cargo build --release --locked -p dive-api --example symbolic_input
+          cargo build --release --locked -p dive-api --example symbolic_input --example symbolic_worker
+          cargo build --release --locked -p dive-symbolic --example probe
       - name: Fetch and verify the examples corpus
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -243,15 +249,29 @@ jobs:
             "$RUNNER_TEMP/install/libexec/dive-symbolic"
       - name: Symbolic differential suite (fast and slow tiers)
         run: |
-          scripts/symbolic/run-differential.sh --tier all --install "$RUNNER_TEMP/install" \
+          scripts/symbolic/run-differential.sh --tier all --impl both --base 'HEAD^1' --install "$RUNNER_TEMP/install" \
             --python "$RUNNER_TEMP/install/libexec/dive-symbolic/python/bin/python3.11" \
             --logs "$RUNNER_TEMP/symbolic-differential"
+      - name: Set up Python for the native symbolic regressions
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Native symbolic regressions without the Python worker
+        run: |
+          scripts/symbolic/run-differential.sh --tier all --impl native \
+            --python "$(command -v python3.11)" --logs "$RUNNER_TEMP/symbolic-native"
+      - name: Rust symbolic KVS growth controls
+        run: |
+          cargo test --release --locked -p dive-api --test symbolic_kvs \
+            widened_kvs_matches_two_transaction_history -- --ignored
       - name: Upload test output
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: symbolic-differential-${{ github.run_id }}
-          path: ${{ runner.temp }}/symbolic-differential
+          path: |
+            ${{ runner.temp }}/symbolic-differential
+            ${{ runner.temp }}/symbolic-native
           if-no-files-found: warn
           retention-days: 7
   conformance:

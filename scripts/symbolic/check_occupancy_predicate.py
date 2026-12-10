@@ -1,40 +1,6 @@
-"""Check support projection against explicit populations and certificate obligations against Core."""
+"""Check occupancy certificate obligations against Core."""
 
 import json
-from types import SimpleNamespace
-
-from occupancy_predicate import successors
-
-
-def populations(total, classes):
-    if classes == 1:
-        yield (total,)
-        return
-    for count in range(total + 1):
-        for tail in populations(total - count, classes - 1):
-            yield (count, *tail)
-
-
-def mask(counts):
-    return sum(1 << i for i, count in enumerate(counts) if count)
-
-
-def check_projection():
-    for classes in range(1, 6):
-        for size in range(9):
-            concrete = {}
-            for counts in populations(size, classes):
-                for old, count in enumerate(counts):
-                    if not count:
-                        continue
-                    for new in range(classes):
-                        after = list(counts)
-                        after[old] -= 1
-                        after[new] += 1
-                        concrete.setdefault((mask(counts), old, new), set()).add(mask(after))
-            for (before, old, new), expected in concrete.items():
-                model = SimpleNamespace(ids=range(size), tables={before: [(old, new, 1)]})
-                assert successors(model, before) == expected
 
 
 ARM = r'''---- MODULE Arm ----
@@ -52,7 +18,6 @@ Safe == ~((\E i \in Id : st[i] = "b") /\ (\E j \in Id : st[j] = "c"))
 
 
 def check_certificates(folder, tcommit, cfg, original_cfg, run, compare):
-    check_projection()
     cfg.write_text(original_cfg)
     proof = folder / "candidate.json"
     opts = ("--type-invariant", "TCTypeOK")

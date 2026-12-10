@@ -66,6 +66,8 @@ fn tiny_fixture_replays<M: BddManager>() {
         );
         assert_eq!(outcome.distinct, Some(7u8.into()));
         assert_eq!(outcome.generated, Some(19u8.into()));
+        assert_eq!(outcome.depth, 5);
+        assert_eq!(outcome.iterations.len(), 6);
         assert_eq!(
             outcome.exported.is_empty(),
             options.layers != Layers::Export
@@ -86,14 +88,19 @@ fn tiny_fixture_replays<M: BddManager>() {
 
 /// A changed expectation is reported by name.
 fn tampered_expectation_is_named<M: BddManager>() {
-    let tampered = TINY.replace(r#""distinct":"7""#, r#""distinct":"8""#);
+    let tampered = TINY
+        .replace(r#""distinct":"7""#, r#""distinct":"8""#)
+        .replacen(r#""frontier_nodes":25"#, r#""frontier_nodes":26"#, 1);
     let fixture = Fixture::parse(&tampered).expect("fixture");
     let options = Options::default();
     let (mut m, problem) = fixture
         .load::<M>(Config::default(), &options)
         .expect("load");
     let outcome = replay::replay(&mut m, &problem, &options, None).expect("replay");
-    assert_eq!(fixture.expected.mismatches(&outcome), vec!["distinct"]);
+    assert_eq!(
+        fixture.expected.mismatches(&outcome),
+        vec!["iterations", "distinct"]
+    );
 }
 
 /// A layer check that fails on the initial state stops at depth 1.

@@ -4,13 +4,14 @@
 //! a strategy fills that file and leaves this one alone. The option rules
 //! are in [`usage`](super::usage).
 
-use dive_symbolic::{Error, Row, SymbolicInput};
+use dive_symbolic::limits::on_engine_stack;
+use dive_symbolic::probe::Silent;
+use dive_symbolic::{Error, Flow, InputFormat, Options, Row, Session, SymbolicInput};
 
-use super::request::{CheckOptions, CheckRequest, Mode, Outcome, Status, Strategy, UsageError};
-use super::{budget, files, strategy};
-
-/// The area the in-memory check is refused under until it is ported.
-const IN_MEMORY: &str = "in-memory check";
+use super::request::{
+    Budget, CheckOptions, CheckRequest, Mode, Outcome, Status, Strategy, UsageError,
+};
+use super::{Flags, budget, files, strategy, usage};
 
 /// Runs a symbolic check.
 ///
@@ -25,9 +26,6 @@ const IN_MEMORY: &str = "in-memory check";
 /// `interrupted` or `memory exhausted` row, after the rows delivered
 /// before it. The compiled strategy publishes its trace file after the
 /// supervisor accepts the terminal finding.
-///
-/// Until the port of the engine lands (ADR 0168), a strategy not ported yet
-/// ends as [`Status::Unsupported`] with a row that names the part not ported.
 ///
 /// ```
 /// use dive_api::symbolic::{self, CheckRequest, Json, Outcome, Status, Strategy};
@@ -83,26 +81,120 @@ fn dispatch(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Finish
     .map(Finished::Ordinary)
 }
 
-/// Checks a document that is already in memory, for Sail and for tests. No
-/// file is read or written.
+/// Checks an already-bound safety document in memory. This entry point can
+/// establish reachability counts and proofs. When the engine finds a
+/// counterexample candidate, use [`check`] with the original sources for
+/// independent replay. The bound document alone yields a named refusal.
 ///
 /// ```
 /// use dive_api::symbolic::{self, CheckOptions, InputFormat, Status};
-///
 /// let analysis = dive_api::dive_sema::analyze_source(
 ///     "Flag.tla",
-///     "---- MODULE Flag ----\nVARIABLE on\nInit == on = FALSE\nNext == on' = ~on\n====\n",
+///     "---- MODULE Flag ----\nVARIABLE on\nTypeInvariant == on \\in {\"no\", \"yes\"}\n\
+///      Init == on = \"no\"\nNext == on' = IF on = \"no\" THEN \"yes\" ELSE \"no\"\n====\n",
 ///     &dive_api::dive_sema::Options::default(),
 /// );
-/// let input = symbolic::export(&analysis, "INIT Init\nNEXT Next\n", InputFormat::Safety)?;
+/// let input = symbolic::export(&analysis, "INIT Init\nNEXT Next\nINVARIANT TypeInvariant\n", InputFormat::Safety)?;
 /// let (status, row) = symbolic::check_input(&input, &CheckOptions::default());
-/// assert_eq!(status, Status::Unsupported);
-/// assert!(row.get("reason").is_some());
+/// assert_eq!(status, Status::Success);
+/// assert_eq!(row.get("distinct"), Some(&symbolic::Json::from(2_u64)));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[must_use]
 pub fn check_input(input: &SymbolicInput, options: &CheckOptions) -> (Status, Row) {
-    let _ = (input, options);
-    let error = Error::not_ported(IN_MEMORY);
-    (error.status(), Row::terminal(&error))
+    budget::supervise_job(options.budget.clone(), &mut |_| {}, || {
+        let input = input.clone();
+        let options = options.clone();
+        move |budget, _rows: &mut dyn FnMut(&Row)| {
+            on_engine_stack(|| in_memory(&input, &options, &budget))?
+        }
+    })
+    .unwrap_or_else(|error| (error.status(), Row::terminal(&error)))
+}
+
+fn in_memory(
+    input: &SymbolicInput,
+    request: &CheckOptions,
+    budget: &Budget,
+) -> Result<(Status, Row), Error> {
+    validate_input(input)?;
+    let flags = Flags {
+        property_proof: match &request.mode {
+            Mode::PropertyProof { property } => Some(property.clone()),
+            _ => None,
+        },
+        refine_domains: request.refine_domains,
+        prove_inductive: request.mode == Mode::ProveInductive,
+        order_by_path: request.ablation.order_by_path,
+        single_partition: request.ablation.single_partition,
+        ..Flags::default()
+    };
+    usage(&flags).map_err(|error| Error::refusal(error.to_string()))?;
+    if request.refine_domains && request.mode != Mode::Search {
+        return Err(Error::refusal(strategy::symbolic::REFINE_ONLY));
+    }
+    let watch = budget::limits(budget)?;
+    let mut options = Options::default();
+    options.mode = request.mode.clone();
+    options.type_invariant.clone_from(&request.type_invariant);
+    options.refine_domains = request.refine_domains;
+    options.order_by_path = request.ablation.order_by_path;
+    options.single_partition = request.ablation.single_partition;
+    options.image_threads = budget.image_threads;
+    let mut session = Session::new(watch.limits().clone());
+    let step = session
+        .step(input, &options, &mut Silent)
+        .map_err(|error| watch.reason(error))?;
+    if step.finding.is_some() {
+        return Err(Error::refusal(
+            "in-memory counterexample validation requires the original sources",
+        ));
+    }
+    let status = match step.flow {
+        Flow::Continue => session.finish(),
+        Flow::Stop(status) => status,
+    };
+    Ok((status, step.row))
+}
+
+fn validate_input(input: &SymbolicInput) -> Result<(), Error> {
+    if input.format != InputFormat::Safety {
+        return Err(Error::refusal(
+            "in-memory checking requires a bound safety document",
+        ));
+    }
+    dive_eval::validate_ir(&input.ir).map_err(|error| Error::refusal(error.to_string()))?;
+    let predicates = [input.init, input.next]
+        .into_iter()
+        .chain(input.constraints.iter().copied())
+        .chain(
+            input
+                .assumptions
+                .iter()
+                .chain(&input.invariants)
+                .map(|entry| entry.expr),
+        );
+    if predicates
+        .into_iter()
+        .any(|id| id.index() >= input.ir.nodes().len())
+    {
+        return Err(Error::refusal(
+            "in-memory predicate does not belong to its IR",
+        ));
+    }
+    if input
+        .overrides
+        .keys()
+        .any(|id| id.index() >= input.ir.defs().len())
+    {
+        return Err(Error::refusal(
+            "in-memory override does not belong to its IR",
+        ));
+    }
+    if input.constants.len() != input.ir.consts().len() || input.step_properties.is_some() {
+        return Err(Error::refusal(
+            "in-memory bindings do not describe a safety question",
+        ));
+    }
+    Ok(())
 }
