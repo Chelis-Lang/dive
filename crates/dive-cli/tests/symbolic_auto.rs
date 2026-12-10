@@ -90,7 +90,7 @@ fn auto_core_fallback_keeps_the_normal_signal_exit() -> io::Result<()> {
 
     let model = Model::new(
         "interrupt",
-        "---- MODULE Auto ----\nVARIABLE x\nInit == x = 0\nNext == x' = x + 1\n====",
+        "---- MODULE Auto ----\nEXTENDS Naturals\nVARIABLE x\nInit == x = 0\nNext == x' = x + 1\n====",
         "INIT Init NEXT Next",
     )?;
     let mut child = model
