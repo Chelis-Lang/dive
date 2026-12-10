@@ -70,6 +70,8 @@ mod validate;
 
 pub use check::{check, check_input};
 pub use obligations::source_obligations;
+#[doc(hidden)]
+pub use obligations::{NamedInduction, named_induction};
 pub use request::{
     Ablation, Budget, CheckOptions, CheckRequest, Mode, ObligationRequest, Outcome, PathReceipt,
     ProofKey, Replay, Revision, Status, Strategy, Unsupported, UsageError,

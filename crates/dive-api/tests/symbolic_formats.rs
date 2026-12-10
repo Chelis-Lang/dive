@@ -163,3 +163,88 @@ fn a_preview_closure_predicate_verifies_and_is_written_as_python_wrote_it() {
     assert!(written.get("closure_receipt").is_none());
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn a_preview_named_induction_certificate_is_reproduced() {
+    use dive_api::symbolic::{NamedInduction, ObligationRequest, ProofKey, Revision, Status};
+    use dive_symbolic::{Json, formats, seal};
+
+    let models = fixtures().join("python-preview/models");
+    let work = std::env::temp_dir().join(format!("dive-named-preview-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).expect("a scratch directory");
+    for name in ["Bounds.tla", "Bounds.cfg"] {
+        std::fs::copy(models.join(name), work.join(name)).expect("a copied model");
+    }
+    let manifest = manifest();
+    let hex = manifest["key"].as_str().expect("a key");
+    let mut key = [0_u8; 32];
+    for (at, byte) in key.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[2 * at..2 * at + 2], 16).expect("hex");
+    }
+    let mut request = ObligationRequest::new(Revision::new(
+        work.join("Bounds.tla"),
+        work.join("Bounds.cfg"),
+    ));
+    request.layout = Some("Layout".to_owned());
+    request.candidate = Some("All".to_owned());
+    request.property = Some("Safety".to_owned());
+    request.proof_key = ProofKey::Bytes(key);
+    request.obligation_cache = Some(work.join("cache.json"));
+    let mut run = NamedInduction::new(request);
+    run.save = Some(work.join("named.json"));
+    let (status, _) = symbolic::named_induction(&run);
+    assert_eq!(status, Status::Success);
+
+    // The certificate Python saved, field for field. The input digest binds
+    // the exporter's document, which changes whenever the IR does.
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(work.join("named.json")).expect("a certificate"))
+            .expect("JSON");
+    let python: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(fixtures().join("python-preview/named.json")).expect("the preview"),
+    )
+    .expect("JSON");
+    let without_input = |value: &serde_json::Value| {
+        let mut value = value.clone();
+        value
+            .as_object_mut()
+            .expect("an object")
+            .remove("input_sha256");
+        value
+    };
+    assert_eq!(without_input(&saved), without_input(&python));
+    assert_eq!(saved["format"], formats::NAMED_INDUCTION);
+
+    // The cache namespace is the one VerifiedObligations was opened with:
+    // the file's context is that namespace under this implementation.
+    let namespace = &manifest["artifacts"]["cache"]["namespace"];
+    let cache: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(work.join("cache.json")).expect("a cache"))
+            .expect("JSON");
+    let context = seal::digest(&Json::Array(vec![
+        Json::from(formats::OBLIGATION_CACHE),
+        to_json(namespace),
+        Json::from(formats::IMPLEMENTATION),
+    ]))
+    .expect("a digest");
+    assert_eq!(cache["context"].as_str(), Some(context.as_str()));
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+/// A fixture value as the engine's JSON.
+fn to_json(value: &serde_json::Value) -> dive_symbolic::Json {
+    use dive_symbolic::Json;
+    match value {
+        serde_json::Value::Null => Json::Null,
+        serde_json::Value::Bool(flag) => Json::Bool(*flag),
+        serde_json::Value::Number(number) => Json::from(number.as_i64().expect("an integer")),
+        serde_json::Value::String(text) => Json::from(text.as_str()),
+        serde_json::Value::Array(items) => Json::Array(items.iter().map(to_json).collect()),
+        serde_json::Value::Object(members) => Json::object(
+            members
+                .iter()
+                .map(|(key, member)| (key.clone(), to_json(member))),
+        ),
+    }
+}
