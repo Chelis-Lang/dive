@@ -1,0 +1,1432 @@
+# Slice K8b: the full fragment through the result. Fresh single-revision
+# checks of test_fragment's models that compose the layout, witness, bind and
+# search stages with the arithmetic, record and comprehension evaluators:
+# the 18 Init domains of check_initial_enumeration, the Limits and
+# message-set models of check_constraints, Wide 1..Last at 2048 and 2049,
+# Flags, PairTruth, the LayerEdits relations and PathControls.
+
+# check_initial_enumeration: domains that enumerate two distinct elements
+# exactly once (6/2/1 with the overlapping action).
+
+# Safe: Init == x \in ({[a |-> 0], [a |-> 1]}).
+[[entry]]
+id = "init-domain-01"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in ({[a |-> 0], [a |-> 1]})
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Safe: Init == x \in ({[a |-> 0], [a |-> 1], [a |-> 0]}).
+[[entry]]
+id = "init-domain-02"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in ({[a |-> 0], [a |-> 1], [a |-> 0]})
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Safe: Init == x \in ([a : {1,0,1}]).
+[[entry]]
+id = "init-domain-03"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in ([a : {1,0,1}])
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Safe: Init == x \in ([a : {0}] \cup [a : {1}]).
+[[entry]]
+id = "init-domain-04"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in ([a : {0}] \cup [a : {1}])
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Safe: Init == x \in ({v : v \in Lazy}).
+[[entry]]
+id = "init-domain-05"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in ({v : v \in Lazy})
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Safe: Init == x \in (Product \cap Lazy).
+[[entry]]
+id = "init-domain-06"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in (Product \cap Lazy)
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Safe: Init == x \in (Identity(LET S == {1,1,0} IN S)).
+[[entry]]
+id = "init-domain-07"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in {0,1}
+Init == x \in (Identity(LET S == {1,1,0} IN S))
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Safe: Init == x \in (C \cup Replacement).
+[[entry]]
+id = "init-domain-08"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in {0,1}
+Init == x \in (C \cup Replacement)
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Safe: Init == x \in ({v \in {1,0,1} : TRUE}).
+[[entry]]
+id = "init-domain-09"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in {0,1}
+Init == x \in ({v \in {1,0,1} : TRUE})
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# check_initial_enumeration: domains refused because Init membership may
+# enumerate duplicate witnesses.
+
+# Refused: Init == x \in ([a : {0}] \cup Product).
+[[entry]]
+id = "init-domain-10"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in ([a : {0}] \cup Product)
+Next == UNCHANGED x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Refused: Init == x \in (Lazy).
+[[entry]]
+id = "init-domain-11"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in (Lazy)
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Refused: Init == x \in (Identity(LET S == Lazy IN S)).
+[[entry]]
+id = "init-domain-12"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in (Identity(LET S == Lazy IN S))
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Refused: Init == x \in (IF TRUE THEN Lazy ELSE Product).
+[[entry]]
+id = "init-domain-13"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in (IF TRUE THEN Lazy ELSE Product)
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Refused: Init == x \in ([i \in {0} |-> Lazy][0]).
+[[entry]]
+id = "init-domain-14"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in ([i \in {0} |-> Lazy][0])
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Refused: Init == x \in ({v \in Lazy : TRUE}).
+[[entry]]
+id = "init-domain-15"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in ({v \in Lazy : TRUE})
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Refused: Init == x \in (Lazy \cap Product).
+[[entry]]
+id = "init-domain-16"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in (Lazy \cap Product)
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Refused: Init == x \in (Lazy \ {}).
+[[entry]]
+id = "init-domain-17"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in Product
+Init == x \in (Lazy \ {})
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# Refused: Init == x \in ([z : Lazy]).
+[[entry]]
+id = "init-domain-18"
+kind = "source"
+revisions = [["Choice.tla", "Choice.cfg"]]
+[entry.files."Choice.tla"]
+text = '''
+---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Replacement == {99}
+Product == [a : {0,1}]
+Lazy == [a : {0}] \cup Product
+Identity(p) == p
+TypeInvariant == x \in [z : Product]
+Init == x \in ([z : Lazy])
+Next == (x = x \/ x = x) /\ x' = x
+====
+'''
+[entry.files."Choice.cfg"]
+text = '''
+CONSTANTS C = {1,0,1} Replacement = {0,1,0}
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+# check_constraints: a filtered state counts as generated and is checked
+# for violations, but is never a source or a deadlock.
+
+# Passes with (3, 1, 1).
+[[entry]]
+id = "limits-pass"
+kind = "source"
+revisions = [["Limits.tla", "Limits.cfg"]]
+[entry.files."Limits.tla"]
+text = '''
+---- MODULE Limits ----
+EXTENDS Integers, FiniteSets
+CONSTANT Cap
+VARIABLE x
+ASSUME Cap <= 2
+TypeInvariant == x \in 0..2
+Init == x \in {0, 1}
+Single == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE IF x = 1 THEN 2 ELSE x
+Keep == x = Cap
+Bad == x = 0
+BelowTwo == x < 2
+Wider == x <= 1
+NoneKept == x > 1
+Mixed == x # "zero"
+====
+'''
+[entry.files."Limits.cfg"]
+text = '''
+CONSTANT Cap = 0
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+CONSTRAINT Keep
+'''
+
+# A constraint that admits no state: (2, 0, 1).
+[[entry]]
+id = "limits-none-kept"
+kind = "source"
+revisions = [["Limits.tla", "Limits.cfg"]]
+[entry.files."Limits.tla"]
+text = '''
+---- MODULE Limits ----
+EXTENDS Integers, FiniteSets
+CONSTANT Cap
+VARIABLE x
+ASSUME Cap <= 2
+TypeInvariant == x \in 0..2
+Init == x \in {0, 1}
+Single == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE IF x = 1 THEN 2 ELSE x
+Keep == x = Cap
+Bad == x = 0
+BelowTwo == x < 2
+Wider == x <= 1
+NoneKept == x > 1
+Mixed == x # "zero"
+====
+'''
+[entry.files."Limits.cfg"]
+text = '''
+CONSTANT Cap = 0
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+CONSTRAINT NoneKept
+'''
+
+# Expanding the excluded x = 1 would visit x = 2 and falsify BelowTwo.
+[[entry]]
+id = "limits-below-two"
+kind = "source"
+revisions = [["Limits.tla", "Limits.cfg"]]
+[entry.files."Limits.tla"]
+text = '''
+---- MODULE Limits ----
+EXTENDS Integers, FiniteSets
+CONSTANT Cap
+VARIABLE x
+ASSUME Cap <= 2
+TypeInvariant == x \in 0..2
+Init == x \in {0, 1}
+Single == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE IF x = 1 THEN 2 ELSE x
+Keep == x = Cap
+Bad == x = 0
+BelowTwo == x < 2
+Wider == x <= 1
+NoneKept == x > 1
+Mixed == x # "zero"
+====
+'''
+[entry.files."Limits.cfg"]
+text = '''
+CONSTANT Cap = 0
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+CONSTRAINT Keep
+INVARIANT BelowTwo
+'''
+
+# An initial state violates Bad at depth 1.
+[[entry]]
+id = "limits-bad-fresh"
+kind = "source"
+revisions = [["Limits.tla", "Limits.cfg"]]
+[entry.files."Limits.tla"]
+text = '''
+---- MODULE Limits ----
+EXTENDS Integers, FiniteSets
+CONSTANT Cap
+VARIABLE x
+ASSUME Cap <= 2
+TypeInvariant == x \in 0..2
+Init == x \in {0, 1}
+Single == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE IF x = 1 THEN 2 ELSE x
+Keep == x = Cap
+Bad == x = 0
+BelowTwo == x < 2
+Wider == x <= 1
+NoneKept == x > 1
+Mixed == x # "zero"
+====
+'''
+[entry.files."Limits.cfg"]
+text = '''
+CONSTANT Cap = 0
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+CONSTRAINT Keep
+INVARIANT Bad
+'''
+
+# A wider constraint lets the search reach x = 2 at depth 3.
+[[entry]]
+id = "limits-wider"
+kind = "source"
+revisions = [["Limits.tla", "Limits.cfg"]]
+[entry.files."Limits.tla"]
+text = '''
+---- MODULE Limits ----
+EXTENDS Integers, FiniteSets
+CONSTANT Cap
+VARIABLE x
+ASSUME Cap <= 2
+TypeInvariant == x \in 0..2
+Init == x \in {0, 1}
+Single == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE IF x = 1 THEN 2 ELSE x
+Keep == x = Cap
+Bad == x = 0
+BelowTwo == x < 2
+Wider == x <= 1
+NoneKept == x > 1
+Mixed == x # "zero"
+====
+'''
+[entry.files."Limits.cfg"]
+text = '''
+CONSTANT Cap = 0
+INIT Single
+NEXT Next
+INVARIANT TypeInvariant
+CONSTRAINT Wider
+INVARIANT BelowTwo
+'''
+
+# Comparing an integer with a string is refused as incomparable.
+[[entry]]
+id = "limits-mixed"
+kind = "source"
+revisions = [["Limits.tla", "Limits.cfg"]]
+[entry.files."Limits.tla"]
+text = '''
+---- MODULE Limits ----
+EXTENDS Integers, FiniteSets
+CONSTANT Cap
+VARIABLE x
+ASSUME Cap <= 2
+TypeInvariant == x \in 0..2
+Init == x \in {0, 1}
+Single == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE IF x = 1 THEN 2 ELSE x
+Keep == x = Cap
+Bad == x = 0
+BelowTwo == x < 2
+Wider == x <= 1
+NoneKept == x > 1
+Mixed == x # "zero"
+====
+'''
+[entry.files."Limits.cfg"]
+text = '''
+CONSTANT Cap = 0
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+CONSTRAINT Keep
+INVARIANT Mixed
+'''
+
+# Cap = 3 falsifies the ASSUME.
+[[entry]]
+id = "limits-cap"
+kind = "source"
+revisions = [["Limits.tla", "Limits.cfg"]]
+[entry.files."Limits.tla"]
+text = '''
+---- MODULE Limits ----
+EXTENDS Integers, FiniteSets
+CONSTANT Cap
+VARIABLE x
+ASSUME Cap <= 2
+TypeInvariant == x \in 0..2
+Init == x \in {0, 1}
+Single == x = 0
+Next == x' = IF x = 0 THEN 1 ELSE IF x = 1 THEN 2 ELSE x
+Keep == x = Cap
+Bad == x = 0
+BelowTwo == x < 2
+Wider == x <= 1
+NoneKept == x > 1
+Mixed == x # "zero"
+====
+'''
+[entry.files."Limits.cfg"]
+text = '''
+CONSTANT Cap = 3
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+CONSTRAINT Keep
+'''
+
+# check_constraints: a message set under a Cardinality constraint, (3, 10, 2).
+[[entry]]
+id = "limits-net"
+kind = "source"
+revisions = [["Limits.tla", "Limits.cfg"]]
+[entry.files."Limits.tla"]
+text = '''
+---- MODULE Limits ----
+EXTENDS Naturals, FiniteSets
+VARIABLE net
+Msg == [n : 0..1, key : {"a"}]
+TypeInvariant == net \subseteq Msg
+Init == net = {}
+Next == \/ \E m \in Msg : net' = net \cup {m}
+        \/ UNCHANGED net
+Capacity == Cardinality(net) <= 1
+NoOne == [key |-> "a", n |-> 1] \notin net
+====
+'''
+[entry.files."Limits.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+CONSTRAINT Capacity
+'''
+
+# The same model with a record membership invariant violated at depth 2.
+[[entry]]
+id = "limits-net-bad"
+kind = "source"
+revisions = [["Limits.tla", "Limits.cfg"]]
+[entry.files."Limits.tla"]
+text = '''
+---- MODULE Limits ----
+EXTENDS Naturals, FiniteSets
+VARIABLE net
+Msg == [n : 0..1, key : {"a"}]
+TypeInvariant == net \subseteq Msg
+Init == net = {}
+Next == \/ \E m \in Msg : net' = net \cup {m}
+        \/ UNCHANGED net
+Capacity == Cardinality(net) <= 1
+NoOne == [key |-> "a", n |-> 1] \notin net
+====
+'''
+[entry.files."Limits.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+CONSTRAINT Capacity
+INVARIANT NoOne
+'''
+
+# check_direct_proof_width: 2048 state bits exceed the search limit of 512.
+[[entry]]
+id = "wide-2048-search"
+kind = "source"
+revisions = [["Wide.tla", "Wide.cfg"]]
+[entry.files."Wide.tla"]
+text = '''
+---- MODULE Wide ----
+EXTENDS Naturals
+CONSTANT Last
+VARIABLE got
+TypeInvariant == got \subseteq 1..Last
+Empty == got = {}
+Init == got = {}
+Next == UNCHANGED got
+====
+'''
+[entry.files."Wide.cfg"]
+text = '''
+CONSTANT Last = 2048
+INIT Init
+NEXT Next
+INVARIANTS TypeInvariant Empty
+'''
+
+# The direct proof admits 2048 bits and proves the frame.
+[[entry]]
+id = "wide-2048-prove"
+kind = "source"
+revisions = [["Wide.tla", "Wide.cfg"]]
+[entry.options]
+prove_inductive = true
+[entry.files."Wide.tla"]
+text = '''
+---- MODULE Wide ----
+EXTENDS Naturals
+CONSTANT Last
+VARIABLE got
+TypeInvariant == got \subseteq 1..Last
+Empty == got = {}
+Init == got = {}
+Next == UNCHANGED got
+====
+'''
+[entry.files."Wide.cfg"]
+text = '''
+CONSTANT Last = 2048
+INIT Init
+NEXT Next
+INVARIANTS TypeInvariant Empty
+'''
+
+# The direct proof of a growing set fails the Next closure.
+[[entry]]
+id = "wide-2048-grow"
+kind = "source"
+revisions = [["Wide.tla", "Wide.cfg"]]
+[entry.options]
+prove_inductive = true
+[entry.files."Wide.tla"]
+text = '''
+---- MODULE Wide ----
+EXTENDS Naturals
+CONSTANT Last
+VARIABLE got
+TypeInvariant == got \subseteq 1..Last
+Empty == got = {}
+Init == got = {}
+Next == got' = got \cup {1}
+====
+'''
+[entry.files."Wide.cfg"]
+text = '''
+CONSTANT Last = 2048
+INIT Init
+NEXT Next
+INVARIANTS TypeInvariant Empty
+'''
+
+# 2049 state bits exceed the proof limit of 2048.
+[[entry]]
+id = "wide-2049-grow"
+kind = "source"
+revisions = [["Wide.tla", "Wide.cfg"]]
+[entry.options]
+prove_inductive = true
+[entry.files."Wide.tla"]
+text = '''
+---- MODULE Wide ----
+EXTENDS Naturals
+CONSTANT Last
+VARIABLE got
+TypeInvariant == got \subseteq 1..Last
+Empty == got = {}
+Init == got = {}
+Next == got' = got \cup {1}
+====
+'''
+[entry.files."Wide.cfg"]
+text = '''
+CONSTANT Last = 2049
+INIT Init
+NEXT Next
+INVARIANTS TypeInvariant Empty
+'''
+
+# check_pair_exclusion: a pair quantifier over one table holds.
+[[entry]]
+id = "flags-same-index"
+kind = "source"
+revisions = [["Flags.tla", "Flags.cfg"]]
+[entry.files."Flags.tla"]
+text = '''
+---- MODULE Flags ----
+CONSTANT Ids
+VARIABLE f, g
+TypeInvariant == f \in [Ids -> {0,1}] /\ g \in [Ids -> {0,1}]
+Init == f = [i \in Ids |-> 0] /\ g = [i \in Ids |-> 0]
+Next == \/ \E i \in Ids : /\ f' = [f EXCEPT ![i]=1] /\ UNCHANGED g
+        \/ \E i \in Ids : /\ g' = [g EXCEPT ![i]=1] /\ UNCHANGED f
+        \/ UNCHANGED <<f,g>>
+Separate == \A i,j \in Ids : ~(f[i]=1 /\ 1=g[j])
+SameIndex == \A i,j \in Ids : ~(f[i]=1 /\ f[i]=0)
+====
+'''
+[entry.files."Flags.cfg"]
+text = '''
+CONSTANT Ids = {a,b}
+INIT Init
+NEXT Next
+INVARIANTS TypeInvariant SameIndex
+'''
+
+# A factored pair exclusion over two tables fails at depth 3.
+[[entry]]
+id = "flags-separate"
+kind = "source"
+revisions = [["Flags.tla", "Flags.cfg"]]
+[entry.files."Flags.tla"]
+text = '''
+---- MODULE Flags ----
+CONSTANT Ids
+VARIABLE f, g
+TypeInvariant == f \in [Ids -> {0,1}] /\ g \in [Ids -> {0,1}]
+Init == f = [i \in Ids |-> 0] /\ g = [i \in Ids |-> 0]
+Next == \/ \E i \in Ids : /\ f' = [f EXCEPT ![i]=1] /\ UNCHANGED g
+        \/ \E i \in Ids : /\ g' = [g EXCEPT ![i]=1] /\ UNCHANGED f
+        \/ UNCHANGED <<f,g>>
+Separate == \A i,j \in Ids : ~(f[i]=1 /\ 1=g[j])
+SameIndex == \A i,j \in Ids : ~(f[i]=1 /\ f[i]=0)
+====
+'''
+[entry.files."Flags.cfg"]
+text = '''
+CONSTANT Ids = {a,b}
+INIT Init
+NEXT Next
+INVARIANTS TypeInvariant Separate
+'''
+
+# The same pair quantifier over an empty domain.
+[[entry]]
+id = "flags-empty"
+kind = "source"
+revisions = [["Flags.tla", "Flags.cfg"]]
+[entry.files."Flags.tla"]
+text = '''
+---- MODULE Flags ----
+CONSTANT Ids
+VARIABLE f, g
+TypeInvariant == f \in [Ids -> {0,1}] /\ g \in [Ids -> {0,1}]
+Init == f = [i \in Ids |-> 0] /\ g = [i \in Ids |-> 0]
+Next == \/ \E i \in Ids : /\ f' = [f EXCEPT ![i]=1] /\ UNCHANGED g
+        \/ \E i \in Ids : /\ g' = [g EXCEPT ![i]=1] /\ UNCHANGED f
+        \/ UNCHANGED <<f,g>>
+Separate == \A i,j \in Ids : ~(f[i]=1 /\ 1=g[j])
+SameIndex == \A i,j \in Ids : ~(f[i]=1 /\ f[i]=0)
+====
+'''
+[entry.files."Flags.cfg"]
+text = '''
+CONSTANT Ids = {}
+INIT Init
+NEXT Next
+INVARIANTS TypeInvariant Separate
+'''
+
+# check_pair_truth: the five pair predicates over domains of size 0 to 3.
+
+[[entry]]
+id = "pair-truth-0"
+kind = "source"
+revisions = [["PairTruth.tla", "PairTruth.cfg"]]
+[entry.files."PairTruth.tla"]
+text = '''
+---- MODULE PairTruth ----
+CONSTANTS Ids, Left
+VARIABLES f, g
+TypeInvariant == f \in [Left -> {0,1}] /\ g \in [Ids -> {0,1}]
+Init == f = [i \in Left |-> 0] /\ g = [i \in Ids |-> 0]
+Next == UNCHANGED <<f,g>>
+Separate == \A i,j \in Ids : ~(f[i]=1 /\ 1=g[j])
+Swapped == \A i,j \in Ids : ~(0=g[j] /\ f[i]=1)
+OneTable == \A i,j \in Ids : ~(f[j]=0 /\ f[i]=1)
+SameSlot == \A i,j \in Ids : ~(f[i]=1 /\ g[i]=1)
+UnequalSlots == \A i,j \in Ids : ~(i /= j /\ f[i]=1 /\ g[j]=1)
+BadType == \A i,j \in Ids : ~(f[i]=2 /\ g[j]="yes")
+====
+'''
+[entry.files."PairTruth.cfg"]
+text = '''
+CONSTANTS Ids={} Left={}
+INIT Init NEXT Next
+INVARIANTS TypeInvariant Separate Swapped OneTable SameSlot UnequalSlots
+'''
+
+[[entry]]
+id = "pair-truth-1"
+kind = "source"
+revisions = [["PairTruth.tla", "PairTruth.cfg"]]
+[entry.files."PairTruth.tla"]
+text = '''
+---- MODULE PairTruth ----
+CONSTANTS Ids, Left
+VARIABLES f, g
+TypeInvariant == f \in [Left -> {0,1}] /\ g \in [Ids -> {0,1}]
+Init == f = [i \in Left |-> 0] /\ g = [i \in Ids |-> 0]
+Next == UNCHANGED <<f,g>>
+Separate == \A i,j \in Ids : ~(f[i]=1 /\ 1=g[j])
+Swapped == \A i,j \in Ids : ~(0=g[j] /\ f[i]=1)
+OneTable == \A i,j \in Ids : ~(f[j]=0 /\ f[i]=1)
+SameSlot == \A i,j \in Ids : ~(f[i]=1 /\ g[i]=1)
+UnequalSlots == \A i,j \in Ids : ~(i /= j /\ f[i]=1 /\ g[j]=1)
+BadType == \A i,j \in Ids : ~(f[i]=2 /\ g[j]="yes")
+====
+'''
+[entry.files."PairTruth.cfg"]
+text = '''
+CONSTANTS Ids={a} Left={a}
+INIT Init NEXT Next
+INVARIANTS TypeInvariant Separate Swapped OneTable SameSlot UnequalSlots
+'''
+
+[[entry]]
+id = "pair-truth-2"
+kind = "source"
+revisions = [["PairTruth.tla", "PairTruth.cfg"]]
+[entry.files."PairTruth.tla"]
+text = '''
+---- MODULE PairTruth ----
+CONSTANTS Ids, Left
+VARIABLES f, g
+TypeInvariant == f \in [Left -> {0,1}] /\ g \in [Ids -> {0,1}]
+Init == f = [i \in Left |-> 0] /\ g = [i \in Ids |-> 0]
+Next == UNCHANGED <<f,g>>
+Separate == \A i,j \in Ids : ~(f[i]=1 /\ 1=g[j])
+Swapped == \A i,j \in Ids : ~(0=g[j] /\ f[i]=1)
+OneTable == \A i,j \in Ids : ~(f[j]=0 /\ f[i]=1)
+SameSlot == \A i,j \in Ids : ~(f[i]=1 /\ g[i]=1)
+UnequalSlots == \A i,j \in Ids : ~(i /= j /\ f[i]=1 /\ g[j]=1)
+BadType == \A i,j \in Ids : ~(f[i]=2 /\ g[j]="yes")
+====
+'''
+[entry.files."PairTruth.cfg"]
+text = '''
+CONSTANTS Ids={a,b} Left={a,b}
+INIT Init NEXT Next
+INVARIANTS TypeInvariant Separate Swapped OneTable SameSlot UnequalSlots
+'''
+
+[[entry]]
+id = "pair-truth-3"
+kind = "source"
+revisions = [["PairTruth.tla", "PairTruth.cfg"]]
+[entry.files."PairTruth.tla"]
+text = '''
+---- MODULE PairTruth ----
+CONSTANTS Ids, Left
+VARIABLES f, g
+TypeInvariant == f \in [Left -> {0,1}] /\ g \in [Ids -> {0,1}]
+Init == f = [i \in Left |-> 0] /\ g = [i \in Ids |-> 0]
+Next == UNCHANGED <<f,g>>
+Separate == \A i,j \in Ids : ~(f[i]=1 /\ 1=g[j])
+Swapped == \A i,j \in Ids : ~(0=g[j] /\ f[i]=1)
+OneTable == \A i,j \in Ids : ~(f[j]=0 /\ f[i]=1)
+SameSlot == \A i,j \in Ids : ~(f[i]=1 /\ g[i]=1)
+UnequalSlots == \A i,j \in Ids : ~(i /= j /\ f[i]=1 /\ g[j]=1)
+BadType == \A i,j \in Ids : ~(f[i]=2 /\ g[j]="yes")
+====
+'''
+[entry.files."PairTruth.cfg"]
+text = '''
+CONSTANTS Ids={a,b,c} Left={a,b,c}
+INIT Init NEXT Next
+INVARIANTS TypeInvariant Separate Swapped OneTable SameSlot UnequalSlots
+'''
+
+# An incomparable scalar in the second operand is refused.
+[[entry]]
+id = "pair-truth-bad-type"
+kind = "source"
+revisions = [["PairTruth.tla", "PairTruth.cfg"]]
+[entry.files."PairTruth.tla"]
+text = '''
+---- MODULE PairTruth ----
+CONSTANTS Ids, Left
+VARIABLES f, g
+TypeInvariant == f \in [Left -> {0,1}] /\ g \in [Ids -> {0,1}]
+Init == f = [i \in Left |-> 0] /\ g = [i \in Ids |-> 0]
+Next == UNCHANGED <<f,g>>
+Separate == \A i,j \in Ids : ~(f[i]=1 /\ 1=g[j])
+Swapped == \A i,j \in Ids : ~(0=g[j] /\ f[i]=1)
+OneTable == \A i,j \in Ids : ~(f[j]=0 /\ f[i]=1)
+SameSlot == \A i,j \in Ids : ~(f[i]=1 /\ g[i]=1)
+UnequalSlots == \A i,j \in Ids : ~(i /= j /\ f[i]=1 /\ g[j]=1)
+BadType == \A i,j \in Ids : ~(f[i]=2 /\ g[j]="yes")
+====
+'''
+[entry.files."PairTruth.cfg"]
+text = '''
+CONSTANTS Ids={a,b} Left={a,b}
+INIT Init NEXT Next
+INVARIANTS TypeInvariant BadType
+'''
+
+# A partial table is undefined at the missing domain entry.
+[[entry]]
+id = "pair-truth-partial"
+kind = "source"
+revisions = [["PairTruth.tla", "PairTruth.cfg"]]
+[entry.files."PairTruth.tla"]
+text = '''
+---- MODULE PairTruth ----
+CONSTANTS Ids, Left
+VARIABLES f, g
+TypeInvariant == f \in [Left -> {0,1}] /\ g \in [Ids -> {0,1}]
+Init == f = [i \in Left |-> 0] /\ g = [i \in Ids |-> 0]
+Next == UNCHANGED <<f,g>>
+Separate == \A i,j \in Ids : ~(f[i]=1 /\ 1=g[j])
+Swapped == \A i,j \in Ids : ~(0=g[j] /\ f[i]=1)
+OneTable == \A i,j \in Ids : ~(f[j]=0 /\ f[i]=1)
+SameSlot == \A i,j \in Ids : ~(f[i]=1 /\ g[i]=1)
+UnequalSlots == \A i,j \in Ids : ~(i /= j /\ f[i]=1 /\ g[j]=1)
+BadType == \A i,j \in Ids : ~(f[i]=2 /\ g[j]="yes")
+====
+'''
+[entry.files."PairTruth.cfg"]
+text = '''
+CONSTANTS Ids={a,b} Left={a}
+INIT Init NEXT Next
+INVARIANTS TypeInvariant Separate
+'''
+
+# With no bound assignments the incomparable literal is never evaluated.
+[[entry]]
+id = "pair-truth-unbound"
+kind = "source"
+revisions = [["PairTruth.tla", "PairTruth.cfg"]]
+[entry.files."PairTruth.tla"]
+text = '''
+---- MODULE PairTruth ----
+CONSTANTS Ids, Left
+VARIABLES f, g
+TypeInvariant == f \in [Left -> {0,1}] /\ g \in [Ids -> {0,1}]
+Init == f = [i \in Left |-> 0] /\ g = [i \in Ids |-> 0]
+Next == UNCHANGED <<f,g>>
+Separate == \A i,j \in Ids : ~(f[i]=1 /\ 1=g[j])
+Swapped == \A i,j \in Ids : ~(0=g[j] /\ f[i]=1)
+OneTable == \A i,j \in Ids : ~(f[j]=0 /\ f[i]=1)
+SameSlot == \A i,j \in Ids : ~(f[i]=1 /\ g[i]=1)
+UnequalSlots == \A i,j \in Ids : ~(i /= j /\ f[i]=1 /\ g[j]=1)
+BadType == \A i,j \in Ids : ~(f[i]=2 /\ g[j]="yes")
+====
+'''
+[entry.files."PairTruth.cfg"]
+text = '''
+CONSTANTS Ids={} Left={}
+INIT Init NEXT Next
+INVARIANTS TypeInvariant BadType
+'''
+
+# check_layer_edits: each relation of the session as a fresh check.
+
+[[entry]]
+id = "layer-edits-walk"
+kind = "source"
+revisions = [["LayerEdits.tla", "LayerEdits.cfg"]]
+[entry.files."LayerEdits.tla"]
+text = '''
+---- MODULE LayerEdits ----
+EXTENDS Integers
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..6 /\ mail \subseteq 0..1
+Init == /\ x = 0 /\ mail = {0}
+Step == /\ x # 5 /\ x' = IF x=0 THEN 1 ELSE IF x=1 THEN 2 ELSE IF x=2 THEN 3 ELSE IF x=3 THEN 4 ELSE 5
+Reset == x' = 0
+Late == /\ x=3 /\ x'=6
+Shortcut == /\ x=1 /\ x'=4
+Walk == (Step \/ UNCHANGED x) /\ UNCHANGED mail
+Back == Walk \/ (Reset /\ UNCHANGED mail)
+Jump == Back \/ (Shortcut /\ UNCHANGED mail)
+Grow == Jump \/ (Late /\ UNCHANGED mail)
+EmitSix == Walk \/ (x=0 /\ x'=6 /\ UNCHANGED mail)
+Keep == x # 6
+Safe == x # 6
+BeforeFive == x # 5
+====
+'''
+[entry.files."LayerEdits.cfg"]
+text = '''
+INIT Init
+NEXT Walk
+INVARIANT TypeInvariant
+'''
+
+[[entry]]
+id = "layer-edits-back"
+kind = "source"
+revisions = [["LayerEdits.tla", "LayerEdits.cfg"]]
+[entry.files."LayerEdits.tla"]
+text = '''
+---- MODULE LayerEdits ----
+EXTENDS Integers
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..6 /\ mail \subseteq 0..1
+Init == /\ x = 0 /\ mail = {0}
+Step == /\ x # 5 /\ x' = IF x=0 THEN 1 ELSE IF x=1 THEN 2 ELSE IF x=2 THEN 3 ELSE IF x=3 THEN 4 ELSE 5
+Reset == x' = 0
+Late == /\ x=3 /\ x'=6
+Shortcut == /\ x=1 /\ x'=4
+Walk == (Step \/ UNCHANGED x) /\ UNCHANGED mail
+Back == Walk \/ (Reset /\ UNCHANGED mail)
+Jump == Back \/ (Shortcut /\ UNCHANGED mail)
+Grow == Jump \/ (Late /\ UNCHANGED mail)
+EmitSix == Walk \/ (x=0 /\ x'=6 /\ UNCHANGED mail)
+Keep == x # 6
+Safe == x # 6
+BeforeFive == x # 5
+====
+'''
+[entry.files."LayerEdits.cfg"]
+text = '''
+INIT Init
+NEXT Back
+INVARIANT TypeInvariant
+'''
+
+[[entry]]
+id = "layer-edits-jump"
+kind = "source"
+revisions = [["LayerEdits.tla", "LayerEdits.cfg"]]
+[entry.files."LayerEdits.tla"]
+text = '''
+---- MODULE LayerEdits ----
+EXTENDS Integers
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..6 /\ mail \subseteq 0..1
+Init == /\ x = 0 /\ mail = {0}
+Step == /\ x # 5 /\ x' = IF x=0 THEN 1 ELSE IF x=1 THEN 2 ELSE IF x=2 THEN 3 ELSE IF x=3 THEN 4 ELSE 5
+Reset == x' = 0
+Late == /\ x=3 /\ x'=6
+Shortcut == /\ x=1 /\ x'=4
+Walk == (Step \/ UNCHANGED x) /\ UNCHANGED mail
+Back == Walk \/ (Reset /\ UNCHANGED mail)
+Jump == Back \/ (Shortcut /\ UNCHANGED mail)
+Grow == Jump \/ (Late /\ UNCHANGED mail)
+EmitSix == Walk \/ (x=0 /\ x'=6 /\ UNCHANGED mail)
+Keep == x # 6
+Safe == x # 6
+BeforeFive == x # 5
+====
+'''
+[entry.files."LayerEdits.cfg"]
+text = '''
+INIT Init
+NEXT Jump
+INVARIANT TypeInvariant
+'''
+
+[[entry]]
+id = "layer-edits-grow"
+kind = "source"
+revisions = [["LayerEdits.tla", "LayerEdits.cfg"]]
+[entry.files."LayerEdits.tla"]
+text = '''
+---- MODULE LayerEdits ----
+EXTENDS Integers
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..6 /\ mail \subseteq 0..1
+Init == /\ x = 0 /\ mail = {0}
+Step == /\ x # 5 /\ x' = IF x=0 THEN 1 ELSE IF x=1 THEN 2 ELSE IF x=2 THEN 3 ELSE IF x=3 THEN 4 ELSE 5
+Reset == x' = 0
+Late == /\ x=3 /\ x'=6
+Shortcut == /\ x=1 /\ x'=4
+Walk == (Step \/ UNCHANGED x) /\ UNCHANGED mail
+Back == Walk \/ (Reset /\ UNCHANGED mail)
+Jump == Back \/ (Shortcut /\ UNCHANGED mail)
+Grow == Jump \/ (Late /\ UNCHANGED mail)
+EmitSix == Walk \/ (x=0 /\ x'=6 /\ UNCHANGED mail)
+Keep == x # 6
+Safe == x # 6
+BeforeFive == x # 5
+====
+'''
+[entry.files."LayerEdits.cfg"]
+text = '''
+INIT Init
+NEXT Grow
+INVARIANT TypeInvariant
+'''
+
+[[entry]]
+id = "layer-edits-emitsix"
+kind = "source"
+revisions = [["LayerEdits.tla", "LayerEdits.cfg"]]
+[entry.files."LayerEdits.tla"]
+text = '''
+---- MODULE LayerEdits ----
+EXTENDS Integers
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..6 /\ mail \subseteq 0..1
+Init == /\ x = 0 /\ mail = {0}
+Step == /\ x # 5 /\ x' = IF x=0 THEN 1 ELSE IF x=1 THEN 2 ELSE IF x=2 THEN 3 ELSE IF x=3 THEN 4 ELSE 5
+Reset == x' = 0
+Late == /\ x=3 /\ x'=6
+Shortcut == /\ x=1 /\ x'=4
+Walk == (Step \/ UNCHANGED x) /\ UNCHANGED mail
+Back == Walk \/ (Reset /\ UNCHANGED mail)
+Jump == Back \/ (Shortcut /\ UNCHANGED mail)
+Grow == Jump \/ (Late /\ UNCHANGED mail)
+EmitSix == Walk \/ (x=0 /\ x'=6 /\ UNCHANGED mail)
+Keep == x # 6
+Safe == x # 6
+BeforeFive == x # 5
+====
+'''
+[entry.files."LayerEdits.cfg"]
+text = '''
+INIT Init
+NEXT EmitSix
+INVARIANT TypeInvariant
+'''
+
+# The filtered Grow relation reaches the excluded state 6 at depth 5.
+[[entry]]
+id = "layer-edits-filtered-grow"
+kind = "source"
+revisions = [["LayerEdits.tla", "LayerEdits.cfg"]]
+[entry.files."LayerEdits.tla"]
+text = '''
+---- MODULE LayerEdits ----
+EXTENDS Integers
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..6 /\ mail \subseteq 0..1
+Init == /\ x = 0 /\ mail = {0}
+Step == /\ x # 5 /\ x' = IF x=0 THEN 1 ELSE IF x=1 THEN 2 ELSE IF x=2 THEN 3 ELSE IF x=3 THEN 4 ELSE 5
+Reset == x' = 0
+Late == /\ x=3 /\ x'=6
+Shortcut == /\ x=1 /\ x'=4
+Walk == (Step \/ UNCHANGED x) /\ UNCHANGED mail
+Back == Walk \/ (Reset /\ UNCHANGED mail)
+Jump == Back \/ (Shortcut /\ UNCHANGED mail)
+Grow == Jump \/ (Late /\ UNCHANGED mail)
+EmitSix == Walk \/ (x=0 /\ x'=6 /\ UNCHANGED mail)
+Keep == x # 6
+Safe == x # 6
+BeforeFive == x # 5
+====
+'''
+[entry.files."LayerEdits.cfg"]
+text = '''
+INIT Init
+NEXT Grow
+INVARIANT TypeInvariant Safe
+CONSTRAINT Keep
+'''
+
+# The excluded emission of EmitSix: BeforeFive fails at depth 6.
+[[entry]]
+id = "layer-edits-emit-six-filtered"
+kind = "source"
+revisions = [["LayerEdits.tla", "LayerEdits.cfg"]]
+[entry.files."LayerEdits.tla"]
+text = '''
+---- MODULE LayerEdits ----
+EXTENDS Integers
+VARIABLES x, mail
+TypeInvariant == /\ x \in 0..6 /\ mail \subseteq 0..1
+Init == /\ x = 0 /\ mail = {0}
+Step == /\ x # 5 /\ x' = IF x=0 THEN 1 ELSE IF x=1 THEN 2 ELSE IF x=2 THEN 3 ELSE IF x=3 THEN 4 ELSE 5
+Reset == x' = 0
+Late == /\ x=3 /\ x'=6
+Shortcut == /\ x=1 /\ x'=4
+Walk == (Step \/ UNCHANGED x) /\ UNCHANGED mail
+Back == Walk \/ (Reset /\ UNCHANGED mail)
+Jump == Back \/ (Shortcut /\ UNCHANGED mail)
+Grow == Jump \/ (Late /\ UNCHANGED mail)
+EmitSix == Walk \/ (x=0 /\ x'=6 /\ UNCHANGED mail)
+Keep == x # 6
+Safe == x # 6
+BeforeFive == x # 5
+====
+'''
+[entry.files."LayerEdits.cfg"]
+text = '''
+INIT Init
+NEXT EmitSix
+INVARIANT TypeInvariant BeforeFive
+CONSTRAINT Keep
+'''
+
+# test_bounded_path: the PathControls model as a reachability search.
+[[entry]]
+id = "path-controls-search"
+kind = "source"
+revisions = [["PathControls.tla", "PathControls.cfg"]]
+[entry.options]
+type_invariant = "TypeOK"
+[entry.files."PathControls.tla"]
+text = '''
+---- MODULE PathControls ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == \/ /\ x = 0 /\ x' = 0
+        \/ /\ x \in 1..2 /\ x' = x + 1
+TypeOK == x \in 0..3
+Safe == x # 3
+Weaker == x \in 0..3
+Admitted == x # 3
+====
+'''
+[entry.files."PathControls.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANTS TypeOK Safe
+CHECK_DEADLOCK FALSE
+'''
+
