@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use dive_model::symmetry::{Limits, Mode};
 use dive_model::{BindOptions, ErrorKind, Model};
 
 fn model(name: &str, source: &str, config: &str) -> Model {
@@ -108,7 +109,7 @@ fn snapshot_preserves_cfg_substitution_and_assignment_distinction() {
 fn oversized_permutation_declarations_stop_before_startup_allocates_their_maps() {
     let config = "CONSTANT Owners = {o1,o2,o3,o4,o5,o6,o7,o8,o9,o10,o11,o12}\n\
                   INIT Init\nNEXT Next\nSYMMETRY Sym\n";
-    for (declaration, layout) in [
+    for (declaration, computed_definition) in [
         ("Sym == Permutations(Owners)", "Sym"),
         (
             "Wrap(Op(_), S) == Op(S)\nMaps == Wrap(Permutations, Owners)\nSym == Maps",
@@ -125,13 +126,17 @@ fn oversized_permutation_declarations_stop_before_startup_allocates_their_maps()
              {declaration}\n====\n"
         );
         let model = model("M", &source, config);
-        let layout = model.ir.root_def(layout).unwrap();
-        assert!(model.evaluator.precomputed(layout).is_none());
+        let def = model.ir.root_def(computed_definition).unwrap();
+        assert!(model.evaluator.precomputed(def).is_none());
         let small = model.ir.root_def("Small").unwrap();
         assert!(model.evaluator.precomputed(small).is_some());
         let error = model.symmetry_declaration().unwrap_err();
-        assert!(matches!(error.kind, ErrorKind::Unsupported { .. }));
-        assert_eq!(error.message, "SYMMETRY generator work limit");
+        assert_eq!(
+            error.kind,
+            ErrorKind::Unsupported {
+                feature: "SYMMETRY generator work limit".to_owned(),
+            }
+        );
     }
 }
 
@@ -142,7 +147,6 @@ fn permutation_declaration_uses_the_preparation_work_limit() {
     let config = "CONSTANT S={a,b}\nINIT Init\nNEXT Next\nSYMMETRY Sym\n";
     let model = model("M", source, config);
     let cfg = dive_config::parse(config).into_config().unwrap();
-    use dive_model::symmetry::{Limits, Mode};
     let accepted = model
         .prepare_symmetry(&cfg, Mode::Checked, Limits::default())
         .unwrap()
@@ -158,7 +162,21 @@ fn permutation_declaration_uses_the_preparation_work_limit() {
             },
         )
         .unwrap_err();
-    assert_eq!(error.message, "SYMMETRY generator work limit");
+    assert_eq!(
+        error.kind,
+        ErrorKind::Unsupported {
+            feature: "SYMMETRY generator work limit".to_owned(),
+        }
+    );
+    assert_eq!(
+        model
+            .symmetry_declaration()
+            .unwrap()
+            .unwrap()
+            .functions
+            .len(),
+        2
+    );
 }
 
 #[test]
