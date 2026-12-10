@@ -28,7 +28,7 @@ use serde_json::Value;
 
 const KEY: [u8; 32] = [0x5a; 32];
 
-/// `check.py --write-predicate` on test_whole_value_predicate's model,
+/// `check.py --write-predicate` on `test_whole_value_predicate.py`'s model,
 /// without a key: the reached set over the layout.
 const PYTHON_PREDICATE: &str = include_str!("fixtures/whole-predicate.json");
 
@@ -78,7 +78,7 @@ fn document(source: &str, invariants: &[&str], check_deadlock: bool) -> Symbolic
     }
 }
 
-/// test_whole_value_predicate's `ORIGINAL`, with `ControlInputs`'s
+/// `test_whole_value_predicate.py`'s `ORIGINAL`, with `ControlInputs`'s
 /// `StepValue` inlined.
 const CONTROL: &str = r#"---- MODULE WholeControl ----
 VARIABLE item
@@ -335,7 +335,7 @@ fn a_cancelled_verification_stops() {
     });
 }
 
-/// test_fragment's `Whole` module.
+/// `test_fragment.py`'s `Whole` module.
 fn whole(init: &str, step: &str, safe: &str) -> String {
     format!(
         "---- MODULE Whole ----\nVARIABLES r,x,flag\nTypeInvariant == r \\in [i : {{0, 1}}] /\\ x \\in {{0,1}}\n\
@@ -353,9 +353,9 @@ fn session(revisions: &[SymbolicInput]) -> Vec<Result<Step, Error>> {
     let mut steps = Vec::new();
     for input in revisions {
         let step = session.step(input, &options, &mut Silent);
-        let stop = step.is_err();
+        let refused = step.is_err();
         steps.push(step);
-        if stop {
+        if refused {
             break;
         }
     }
