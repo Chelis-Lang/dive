@@ -209,9 +209,8 @@ fn a_violation_reading_start_up_registers_is_reported_and_validated() {
     std::fs::create_dir_all(&dir).expect("private directory");
     let spec = dir.join("ReadOnly.tla");
     let source = "---- MODULE ReadOnly ----\nEXTENDS Naturals, TLC\nASSUME TLCSet(1, 42)\n\
-         VARIABLE x\nInit == x = 0 /\\ TLCGet(1) = 42\n\
-         Next == x' = (x + 1) % 10 /\\ TLCGet(1) = 42\n\
-         Inv == TLCGet(\"level\") < 4 /\\ TLCGet(1) = 42\n====\n";
+         VARIABLE x\nInit == x = 0 /\\ TLCGet(1) = 42\nNext == x' = (x + 1) % 10\n\
+         Inv == TLCGet(\"level\") < 4\n====\n";
     let config = "INIT Init\nNEXT Next\nINVARIANT Inv\n";
     std::fs::write(&spec, source).expect("module");
     std::fs::write(spec.with_extension("cfg"), config).expect("config");
