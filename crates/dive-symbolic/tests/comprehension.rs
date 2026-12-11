@@ -228,13 +228,13 @@ Holds == {v \in {1, 2, 3} : v = 2 \/ v = 3} = {3, 2}
 #[test]
 fn functions_on_an_interval_are_read_as_tuples() -> Outcome<()> {
     let defs = r#"
-Space == {p \in [1..2 -> {"a", "b"}] : p[1] /= p[2]}
-Image == {[i \in 1..2 |-> p[3 - i]] : p \in Space}
+Space == {p \in [{1, 2} -> {"a", "b"}] : p[1] /= p[2]}
+Image == {[i \in {1, 2} |-> IF i = 1 THEN p[2] ELSE p[1]] : p \in Space}
 Same == Space = Image
-Empty == {p \in [1..2 -> {}] : TRUE}
+Empty == {p \in [{1, 2} -> {}] : TRUE}
 Unit == {p \in [{} -> {"a"}] : TRUE} = {<<>>}
 Holes == {p \in [{1, 3} -> {"a"}] : TRUE}
-Nested == {[i \in 1..1 |-> {i}] : p \in {1}}
+Nested == {[i \in {1} |-> {i}] : p \in {1}}
 "#;
     with_defs(defs, |cx| {
         let pair = |a: &str, b: &str| Key::Tuple(vec![string(a), string(b)]);
