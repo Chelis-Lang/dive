@@ -38,6 +38,7 @@ Regenerate this document with `python3 scripts/symbolic/differential/declared.py
 ## [K4](../../scripts/symbolic/differential/normalize/K4.toml)
 
 - `long-conjunction` (probe). Python behaviour — refusal at init or witness, verdict unsupported: RecursionError (`maximum recursion depth exceeded`) once a bulleted Init or Next conjunction has a few thousand items, since the walk nests one generator per conjunct. Rust behaviour — walks the conjunction while the stack holds: on limits::on_engine_stack 10000 conjuncts bind, and past its 56 MiB budget the walk refuses with limits::ENGINE_STACK_REFUSAL; off the engine stack it refuses with limits::CALLER_STACK_REFUSAL after 1 MiB. Operator calls, LET and \E in the walk each count one level against limits::EVAL_DEPTH_LIMIT.
+- `large-product-init` (probe). Python behaviour — refusal at init, verdict unsupported: `Init exceeds 100000 expanded witnesses` for every Init with more than 100000 witnesses, since build_initial enumerates them all. Rust behaviour — an Init that is a conjunction of one `v \in S` or `v = e` per variable over scalars of the layout, with more than encode::INIT_LIMIT states, is built as the predicate over the layout (encode::initial_predicate), with the product of the set sizes as its generated count; every other shape, and every product within the cap, is enumerated as in Python.
 
 ## [K7](../../scripts/symbolic/differential/normalize/K7.toml)
 
@@ -97,6 +98,10 @@ Regenerate this document with `python3 scripts/symbolic/differential/declared.py
 - `preview-receipts`. a v1 receipt (the Python preview's) verifies when its binding has exactly the v1 members, its source digests, layout invariant, bounds and induction length equal the query's, and the result equals the fresh check's. Its exporter and input digests cannot be recomputed and are not compared; the full check stands in for them. Python reads no v2 receipt.
 - `receipt-read`. the receipt is read as json.loads reads bytes (UTF-8, UTF-16 or UTF-32, a UTF-8 BOM, NaN), with exact integers; Python opens it as UTF-8 text, so a UTF-16, UTF-32 or BOM-prefixed file is refused there. A file that is not JSON is "unreadable path receipt: ..." with the reader's position, where Python quotes JSONDecodeError. A file over 16 MiB is refused as "path receipt exceeds the file limit"; Python has no limit.
 - `receipt-equality`. `bound_by` and `same_receipt` compare as Python's == does (true == 1 == 1.0, members in any order).
+
+## [T2](../../scripts/symbolic/differential/normalize/T2.toml)
+
+- `path-inferred-receipt-v2` (probe). Python behaviour — query is dive-symbolic-path-receipt-v1: the digest of the exporter's stdout and of its binary. Rust behaviour — query is dive-symbolic-path-receipt-v2: the canonical digest of the document, no exporter digest.
 
 ## [X1](../../scripts/symbolic/differential/normalize/X1.toml)
 
