@@ -976,14 +976,16 @@ fn a_specification_is_init_and_a_stuttering_next() -> Outcome<()> {
         check(r"Init /\ [][Next]_<<Xs, <<y>>>>", "Xs == <<x>>")?,
         Ok(())
     );
-    // Fairness after the stuttering Next leaves the reachable states.
+    // Fairness after the stuttering Next leaves the reachable states. The
+    // fair actions are written out: the document's Next is the first use
+    // of `Next` in the module.
     for (spec, extra) in [
-        (r"Init /\ [][Next]_vars /\ WF_vars(Next)", ""),
+        (r"Init /\ [][Next]_vars /\ WF_vars(x' = y)", ""),
         (
-            r"Init /\ [][Next]_vars /\ (WF_vars(Next) /\ \A i \in {1, 2} : SF_vars(Next))",
+            r"Init /\ [][Next]_vars /\ (WF_vars(x' = y) /\ \A i \in {1, 2} : SF_vars(y' = i))",
             "",
         ),
-        (r"Init /\ [][Next]_vars /\ Fair", "Fair == WF_vars(Next)"),
+        (r"Init /\ [][Next]_vars /\ Fair", "Fair == WF_vars(x' = y)"),
     ] {
         assert_eq!(check(spec, extra)?, Ok(()), "{spec}");
     }
