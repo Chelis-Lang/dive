@@ -31,16 +31,16 @@ MODELS = (
 )
 
 
+# Core's exact refusal of a VIEW with temporal properties, which it keeps
+# until liveness under a VIEW is proved sound (docs/open-questions.md).
+VIEW_REFUSAL = ("temporal properties: graph capture with VIEW requires quotient edge and "
+                "closing-state evidence (core)")
+
+
 def expected_ewd_refusal(model: str, status: int, report: dict) -> bool:
-    # Exact Core refusal messages (owner-approved VIEW refusal; ADR 0153).
-    reasons = {
-        "temporal properties: graph capture with VIEW requires quotient edge and "
-        "closing-state evidence (core)",
-        "a recursive function used other than applied (M1 core)",
-        "an operator parameter of a recursive operator (M1 core)",
-    }
     return (model == "ewd998/EWD998ChanID" and status == 3
-            and report.get("verdict") == "unsupported" and report.get("message") in reasons
+            and report.get("verdict") == "unsupported"
+            and report.get("message") == VIEW_REFUSAL
             and report.get("engine") == "core")
 
 
