@@ -286,7 +286,11 @@ pub fn base(cx: &mut Cx<'_>, call: &Call<'_>, emit: &mut EmitBranch<'_>) -> Resu
 /// TLC evaluates the variable as a Boolean and fails on any other value, so
 /// a variable whose layout holds anything but `TRUE` and `FALSE` (padding
 /// codes aside, which no search reaches) is refused by name.
-fn variable_guard(cx: &mut Cx<'_>, call: &Call<'_>, emit: &mut EmitBranch<'_>) -> Result<(), Error> {
+fn variable_guard(
+    cx: &mut Cx<'_>,
+    call: &Call<'_>,
+    emit: &mut EmitBranch<'_>,
+) -> Result<(), Error> {
     let value = eval::eval(cx, call.expr, call.env, call.assigned)?;
     let holds = match &value {
         Value::Bool(holds) => holds.clone(),

@@ -25,7 +25,7 @@ fn module(next: &str) -> String {
         "---- MODULE Flag ----
 EXTENDS Naturals
 VARIABLES b, n
-TypeOK == b \\in BOOLEAN /\\ n \\in 0..2
+TypeOK == b \\in {{TRUE, FALSE}} /\\ n \\in 0..2
 Init == b = TRUE /\\ n = 0
 Next == {next}
 Small == n < 2
