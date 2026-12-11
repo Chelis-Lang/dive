@@ -1652,7 +1652,8 @@ fn draws_reused_after_a_quantifier_or_through_recursion_refuse_under_compat() {
              Inv == TRUE",
             again,
         ),
-        // An operator argument TLC draws again for each `i` (C1, B2).
+        // An operator argument used under a bound variable: TLC draws it
+        // again for each `i` and finds the violation at seed 0 (C1).
         (
             "ArgQuantInit",
             "Op(d) == \\E i \\in {1, 2} : x = i /\\ y = d\n\
@@ -1660,10 +1661,14 @@ fn draws_reused_after_a_quantifier_or_through_recursion_refuse_under_compat() {
              Next == UNCHANGED <<x, y>>\nInv == ~(x = 2 /\\ y = 240537)",
             again,
         ),
+        // The same in an action, after a conjunct with several successors
+        // (B2).
         (
             "ArgQuantNext",
-            "Op(d) == \\E i \\in {1, 2} : x' = i /\\ y' = d\n\
-             Init == x = 0 /\\ y = 0\nNext == Op(RandomElement(1..3))\nInv == TRUE",
+            "Op(d) == /\\ \\E i \\in {1, 2} : x' = 1\n          /\\ y' = d\n\
+             Init == x = 0 /\\ y = 0\n\
+             Next == (x = 0 /\\ Op(RandomElement(1..1000000))) \\/ (x = 1 /\\ UNCHANGED <<x, y>>)\n\
+             Inv == TRUE",
             again,
         ),
         // A RECURSIVE operator reaches the draw: TLC draws at each use.
@@ -1688,8 +1693,10 @@ fn draws_reused_after_a_quantifier_or_through_recursion_refuse_under_compat() {
             assert_ne!(report["verdict"], "unsupported", "{name}: {report:#}");
         }
     }
-    // One use in a set the raw plan compiles again, and an operator
-    // argument used twice, which TLC caches: both run in either profile.
+    // One use in a set the raw plan compiles again, an operator argument
+    // used twice in one conjunct, which TLC caches, and one under a
+    // quantifier `Next` splits into actions (TLC: 7 generated, 3 distinct):
+    // all run in either profile.
     let runs = [
         (
             "UnionOnce",
@@ -1701,6 +1708,11 @@ fn draws_reused_after_a_quantifier_or_through_recursion_refuse_under_compat() {
             "ArgTwice",
             "Op(a) == a + a\nInit == x = 0 /\\ y = 0\n\
              Next == x' = Op(RandomElement({1, 2})) /\\ y' = y\nInv == x # 3",
+        ),
+        (
+            "ArgSplitNext",
+            "Op(d) == \\E i \\in {1, 2} : x' = i /\\ y' = d\n\
+             Init == x = 0 /\\ y = 0\nNext == Op(RandomElement(1..3))\nInv == TRUE",
         ),
     ];
     for (name, body) in runs {
