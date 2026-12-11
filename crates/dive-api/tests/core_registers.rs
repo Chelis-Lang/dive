@@ -218,7 +218,7 @@ fn a_violation_reading_start_up_registers_is_reported_and_validated() {
         .expect("config");
     for compat in [false, true] {
         let report = run(&spec, compat, 1);
-        assert_eq!(report["verdict"], "safety-violation", "{compat}: {report:#}");
+        assert_eq!(report["verdict"], "invariant-violation", "{compat}: {report:#}");
         assert_eq!(report["property"], "Inv", "{report:#}");
         assert_eq!(report["statistics"]["distinct"], 4, "{report:#}");
         assert_eq!(report["statistics"]["depth"], 4, "{report:#}");

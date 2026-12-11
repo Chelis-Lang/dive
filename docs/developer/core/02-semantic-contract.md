@@ -306,8 +306,8 @@ relation and the checks on its successors.
   after a conjunct with several successors, where TLC evaluates it again
   (D-050). `TLCSet` and `TLCGet` use the reference
   evaluator's registers, and `TLCGet("level")` the engine's level
-  (§6.2 there); a run with registers that does not end in success is
-  refused.
+  (§6.2 there); a run that writes registers or reads a string key and does
+  not end in success is refused.
 - Profile: tlc for bit-exact draws; both for "the same seed gives the same
   run".
 - Evidence: `crates/dive-model/src/reach.rs:229-248`;
