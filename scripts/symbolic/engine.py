@@ -45,6 +45,30 @@ def require(condition, message):
         raise Unsupported(message)
 
 
+# Every JSON reader holds the integers up to 2**53 exactly; beyond, a value
+# integer is written {"int": "<digits>"} (dive_trace::value_json).
+EXACT_INTEGER = 2**53
+
+
+def exact_integer(value):
+    """The trace value form of the integer `value`."""
+    return value if abs(value) <= EXACT_INTEGER else {"int": str(value)}
+
+
+def read_integer(value):
+    """The integer of a trace value form (a bare integer or {"int": digits}), or None."""
+    if type(value) is int:
+        return value
+    if isinstance(value, dict) and set(value) == {"int"}:
+        text = value["int"]
+        digits = text[1:] if isinstance(text, str) and text.startswith("-") else text
+        require(isinstance(digits, str) and digits.isascii() and digits.isdigit(), "malformed exact integer")
+        # int() refuses more than 4300 digits; no profile admits such a value.
+        require(len(digits) <= 4300, "integer outside the nominal TLC range")
+        return int(text)
+    return None
+
+
 # Atom alternatives and set membership have Boolean characteristic functions.
 # Different wrappers keep function domain, set equality and scalar equality distinct.
 class Atom(dict):
@@ -523,8 +547,9 @@ class SourceModel(FiniteRelation):
     def literal(self, value):
         if isinstance(value, bool):
             return self.b.true if value else self.b.false
-        if type(value) is int:
-            return self.atom(self.integer(value))
+        number = read_integer(value)
+        if number is not None:
+            return self.atom(self.integer(number))
         if isinstance(value, str):
             return self.atom(("string", value))
         require(isinstance(value, dict), "unsupported configuration value")
@@ -1210,7 +1235,7 @@ class SourceModel(FiniteRelation):
             if key[0] == "tuple":
                 return {"seq": [scalar(item) for item in key[1]]}
             require(key[0] in ("string", "int"), "invalid encoded scalar in witness")
-            return key[1]
+            return exact_integer(key[1]) if key[0] == "int" else key[1]
 
         def read(schema, path):
             if isinstance(schema, Function):

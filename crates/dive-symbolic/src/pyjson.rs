@@ -158,6 +158,100 @@ impl<T: Into<Json>> From<Option<T>> for Json {
     }
 }
 
+impl From<&serde_json::Value> for Json {
+    /// [`from_serde`].
+    fn from(value: &serde_json::Value) -> Self {
+        from_serde(value)
+    }
+}
+
+/// The largest magnitude a value integer is written as a JSON number, 2^53,
+/// as `dive_trace::value_json` writes it: every JSON reader holds the
+/// integers up to it exactly.
+pub const EXACT_INTEGER: u64 = 1 << 53;
+
+/// An integer of a TLA+ value in the trace value form: a number up to
+/// [`EXACT_INTEGER`] in magnitude, `{"int": "<digits>"}` beyond.
+///
+/// ```
+/// use dive_symbolic::pyjson::{self, Json};
+/// use num_bigint::BigInt;
+///
+/// assert_eq!(pyjson::integer(&BigInt::from(-7)), Json::from(-7_i64));
+/// let big = pyjson::integer(&(BigInt::from(1_u64 << 53) + 1));
+/// assert_eq!(pyjson::dumps(&big)?, r#"{"int": "9007199254740993"}"#);
+/// # Ok::<(), dive_symbolic::Error>(())
+/// ```
+#[must_use]
+pub fn integer(value: &BigInt) -> Json {
+    if value.magnitude() <= &num_bigint::BigUint::from(EXACT_INTEGER) {
+        Json::Int(value.clone())
+    } else {
+        Json::object([("int", Json::Str(value.to_string()))])
+    }
+}
+
+/// The integer a trace value form holds: a bare JSON integer, which
+/// `serde_json` parses exactly in 64 bits, or `{"int": "<digits>"}` of any
+/// size; `None` for anything else. A float is not an integer.
+///
+/// # Errors
+///
+/// A refusal of an `int` object whose text is not a decimal integer.
+pub fn read_integer(value: &serde_json::Value) -> Result<Option<BigInt>, Error> {
+    use serde_json::Value as J;
+    Ok(match value {
+        J::Number(number) => number
+            .as_i64()
+            .map(BigInt::from)
+            .or_else(|| number.as_u64().map(BigInt::from)),
+        J::Object(fields) if fields.len() == 1 => match fields.get("int") {
+            Some(J::String(text)) => Some(decimal(text)?),
+            Some(_) => return Err(Error::refusal(MALFORMED_INTEGER)),
+            None => None,
+        },
+        _ => None,
+    })
+}
+
+/// The refusal for an `int` object whose text is not a decimal integer.
+pub const MALFORMED_INTEGER: &str = "malformed exact integer";
+
+/// `text` as `-?[0-9]+`, which `dive_trace::value_json` reads too.
+fn decimal(text: &str) -> Result<BigInt, Error> {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(Error::refusal(MALFORMED_INTEGER));
+    }
+    text.parse()
+        .map_err(|_| Error::refusal(MALFORMED_INTEGER))
+}
+
+/// `serde_json`'s value as a [`Json`], members in `serde_json`'s order. An
+/// integer is exact; another number is a float. The readers of JSON text
+/// refuse an integer token beyond 64 bits, so no integer arrives here as a
+/// float.
+#[must_use]
+pub fn from_serde(value: &serde_json::Value) -> Json {
+    use serde_json::Value as J;
+    match value {
+        J::Null => Json::Null,
+        J::Bool(flag) => Json::Bool(*flag),
+        J::Number(number) => number
+            .as_i64()
+            .map(Json::from)
+            .or_else(|| number.as_u64().map(Json::from))
+            .unwrap_or_else(|| Json::Float(number.as_f64().unwrap_or(f64::NAN))),
+        J::String(text) => Json::Str(text.clone()),
+        J::Array(items) => Json::Array(items.iter().map(from_serde).collect()),
+        J::Object(members) => Json::object(
+            members
+                .iter()
+                .map(|(key, item)| (key.clone(), from_serde(item))),
+        ),
+    }
+}
+
 impl<T: Into<Json>> From<Vec<T>> for Json {
     fn from(items: Vec<T>) -> Self {
         Self::Array(items.into_iter().map(Into::into).collect())
@@ -513,6 +607,60 @@ mod tests {
 
     fn text(value: &Json) -> String {
         dumps(value).unwrap_or_else(|error| error.to_string())
+    }
+
+    /// The trace value form of an integer round-trips exactly at the
+    /// boundaries: bare up to 2^53, tagged beyond, and read back through
+    /// `serde_json` as the readers of documents read it.
+    #[test]
+    fn integers_round_trip_in_the_trace_value_form() -> Result<(), Error> {
+        use num_bigint::BigInt;
+        let edge = BigInt::from(1_u64 << 53);
+        let cases = [
+            (edge.clone(), "9007199254740992"),
+            (-edge.clone(), "-9007199254740992"),
+            (&edge + 1, r#"{"int": "9007199254740993"}"#),
+            (-(&edge + 1), r#"{"int": "-9007199254740993"}"#),
+            (BigInt::from(i64::MAX), r#"{"int": "9223372036854775807"}"#),
+            (BigInt::from(i64::MIN), r#"{"int": "-9223372036854775808"}"#),
+            (
+                BigInt::from(10).pow(30),
+                r#"{"int": "1000000000000000000000000000000"}"#,
+            ),
+        ];
+        for (value, written) in cases {
+            let json = super::integer(&value);
+            assert_eq!(text(&json), written);
+            let read: serde_json::Value = serde_json::from_str(written)
+                .map_err(|error| Error::Bug(error.to_string()))?;
+            assert_eq!(super::read_integer(&read)?, Some(value.clone()), "{written}");
+            assert_eq!(super::from_serde(&read), json, "{written}");
+        }
+        // dive 0.2's bare 64-bit integers read exactly; a float is not one.
+        for (text, value) in [
+            ("9007199254740993", BigInt::from(9_007_199_254_740_993_u64)),
+            ("-9223372036854775808", BigInt::from(i64::MIN)),
+            ("18446744073709551615", BigInt::from(u64::MAX)),
+        ] {
+            let read: serde_json::Value =
+                serde_json::from_str(text).map_err(|error| Error::Bug(error.to_string()))?;
+            assert_eq!(super::read_integer(&read)?, Some(value), "{text}");
+        }
+        for other in ["1.5", "3.0", "true", "\"7\"", r#"{"int": "7", "x": 1}"#] {
+            let read: serde_json::Value =
+                serde_json::from_str(other).map_err(|error| Error::Bug(error.to_string()))?;
+            assert_eq!(super::read_integer(&read)?, None, "{other}");
+        }
+        for malformed in [r#"{"int": 7}"#, r#"{"int": "+7"}"#, r#"{"int": "-"}"#, r#"{"int": "1e3"}"#] {
+            let read: serde_json::Value = serde_json::from_str(malformed)
+                .map_err(|error| Error::Bug(error.to_string()))?;
+            assert_eq!(
+                super::read_integer(&read),
+                Err(Error::refusal(super::MALFORMED_INTEGER)),
+                "{malformed}"
+            );
+        }
+        Ok(())
     }
 
     // Each expectation is the output of CPython 3.11's json.dumps.

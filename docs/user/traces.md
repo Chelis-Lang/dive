@@ -224,6 +224,11 @@ another. Readers accept all eight and fail closed on an unknown version or
 ending. Tags, endings and loop indexing follow the
 [compatibility policy](reports-and-errors.md#report-compatibility).
 
+An integer up to 2^53 in magnitude is a JSON number. A larger one is written
+`{"int": "9007199254740993"}`, because many JSON readers hold numbers as
+doubles and would round it. Readers take either form, and take a bare
+integer anywhere in the 64-bit range, as dive 0.2 wrote it.
+
 Validation of an error ending re-runs the real evaluation on fresh runtimes:
 the claimed source and codes are hints to confirm, never instructions about
 what to evaluate. Use the fallible Rust entry points for these endings (see

@@ -7,7 +7,7 @@ from math import prod
 from pathlib import Path
 
 from dd import cudd
-from engine import SourceModel, Unsupported, require, unpack
+from engine import SourceModel, Unsupported, exact_integer, require, unpack
 import induction
 from obligation_receipt import implementation, local_key, pack
 
@@ -557,7 +557,7 @@ class FiniteValueModel(SourceModel):
                 return {"set": [concrete(item) for item in sorted(value, key=order)]}
             if isinstance(value, tuple):
                 return {"record": {field: concrete(item) for field, item in value}}
-            return value
+            return exact_integer(value) if type(value) is int else value
 
         result = {}
         for index, name in enumerate(self.names):

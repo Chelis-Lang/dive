@@ -33,7 +33,9 @@ is Rust's Debug print of its `Err(String)` (`Error: "..."`)."""
 #   refused where Python's float() reads 10.
 # - capped-json-read: files.rs reports a file that is not JSON with its own
 #   byte position, where Python quotes json.JSONDecodeError; it reads nesting
-#   up to 1000 levels and refuses deeper documents by name.
+#   up to 1000 levels and refuses deeper documents by name. An integer token
+#   beyond 64 bits is refused as "JSON integer beyond 64 bits", where
+#   json.loads reads it exactly; an exact one is written {"int": "..."}.
 # - validation-tail: a rejected candidate quotes the validator's JSON report
 #   (its last 1500 characters on the engine route), as `dive validate-trace`
 #   prints it; when the model cannot be loaded or replayed, the reason is

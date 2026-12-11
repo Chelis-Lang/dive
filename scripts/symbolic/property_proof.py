@@ -9,7 +9,7 @@ from pathlib import Path
 import time
 
 from dd import cudd
-from engine import Atom, Enumeration, Function, FunctionSpace, Members, PowerSet, SourceModel, Unsupported, require
+from engine import Atom, Enumeration, Function, FunctionSpace, Members, PowerSet, SourceModel, Unsupported, exact_integer, require
 import induction
 import obligation_receipt
 from worker_process import profiled, run_helper
@@ -307,7 +307,7 @@ class PropertyModel(SourceModel):
                       if self.b.let(points[0], cube) == self.b.true), None)
         require(first is not None and first.keys() == self.counters, "missing initial counter values")
         integers = {name: update.value for name, update in first.items()}
-        trace["states"][0]["values"].update(integers)
+        trace["states"][0]["values"].update({name: exact_integer(value) for name, value in integers.items()})
         for index, (old, new) in enumerate(zip(points, points[1:]), 1):
             for guard, change, updates in self.step_recipes:
                 if self.b.let(old, guard) != self.b.true:
@@ -317,7 +317,7 @@ class PropertyModel(SourceModel):
                     continue
                 for name, update in updates.items():
                     integers[name] = integers[name] + update.value if update.relative else update.value
-                trace["states"][index]["values"].update(integers)
+                trace["states"][index]["values"].update({name: exact_integer(value) for name, value in integers.items()})
                 break
             else:
                 raise ValueError("missing transition for concrete counter trace")

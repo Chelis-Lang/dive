@@ -65,6 +65,10 @@ pub(super) const MAX_DEPTH: usize = 1000;
 /// The refusal of a document nested deeper than [`MAX_DEPTH`].
 pub(super) const TOO_DEEP: &str = "JSON document nests deeper than 1000 levels";
 
+/// The refusal of an integer token beyond 64 bits, which `serde_json`
+/// would read as a float.
+pub(super) const WIDE_INTEGER: &str = "JSON integer beyond 64 bits";
+
 /// `bytes` as JSON, nested at most [`MAX_DEPTH`] deep. The structure is
 /// read here and each string and number by `serde_json`, so only the depth
 /// bound differs from `serde_json::from_slice`.
@@ -191,7 +195,22 @@ impl JsonReader<'_> {
                     .iter()
                     .position(|byte| b",]}: \t\n\r\"[{".contains(byte))
                     .unwrap_or(rest.len());
-                self.token(self.at + length)
+                let at = self.at;
+                let value: Value = self.token(at + length)?;
+                // `serde_json` reads an integer beyond 64 bits as a float;
+                // an exact one is written `{"int": "<digits>"}`.
+                let integer = rest[..length]
+                    .strip_prefix(b"-")
+                    .unwrap_or(&rest[..length])
+                    .iter()
+                    .all(u8::is_ascii_digit);
+                if integer && value.as_i64().is_none() && value.as_u64().is_none() {
+                    self.at = at;
+                    return Err(Error::refusal(format!(
+                        "{WIDE_INTEGER} at byte {at}"
+                    )));
+                }
+                Ok(value)
             }
             None => Err(self.invalid()),
         }
@@ -607,6 +626,21 @@ mod tests {
         );
         for broken in ["", "[1,]", "{\"a\" 1}", "[1] x", "\"open", "{1: 2}", "tru"] {
             assert!(parse_json(broken.as_bytes()).is_err(), "{broken}");
+        }
+        // 64-bit integer tokens are exact; a wider one is refused, never a
+        // float.
+        assert_eq!(
+            parse_json(b"[18446744073709551615, -9223372036854775808]").ok(),
+            Some(serde_json::json!([u64::MAX, i64::MIN]))
+        );
+        for wide in ["[18446744073709551616]", "[-9223372036854775809]"] {
+            let refused = parse_json(wide.as_bytes()).err().map(|e| e.to_string());
+            assert!(
+                refused
+                    .as_deref()
+                    .is_some_and(|reason| reason.starts_with(super::WIDE_INTEGER)),
+                "{wide}: {refused:?}"
+            );
         }
         std::fs::remove_dir_all(&folder)?;
         Ok(())

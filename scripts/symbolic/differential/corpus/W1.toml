@@ -631,3 +631,30 @@ INIT Init
 NEXT Next
 INVARIANT TypeInvariant Bad
 '''
+
+# Integers beyond 2^53 in a witness: written {"int": "<digits>"} by both
+# engines and read back exactly by dive validate-trace. Bad fails at depth 2.
+[[entry]]
+id = "whole-exact-integers"
+kind = "whole"
+revisions = [["Wide.tla", "Wide.cfg"]]
+[entry.files."Wide.tla"]
+text = '''
+---- MODULE Wide ----
+VARIABLES r,x
+TypeInvariant == r \in [i : {0, 1}] /\ x \in {0, 9007199254740992, 9007199254740993, 18446744073709551616}
+Init == r = [i |-> 0] /\ x = 0
+Next == /\ \/ x = 0 /\ x' = 9007199254740993
+           \/ x = 9007199254740993 /\ x' = 18446744073709551616
+           \/ x = 18446744073709551616 /\ x' = 9007199254740992
+        /\ UNCHANGED r
+Bad == x # 18446744073709551616
+====
+'''
+[entry.files."Wide.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+INVARIANT Bad
+'''

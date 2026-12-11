@@ -23,7 +23,7 @@ use crate::error::Error;
 use crate::eval;
 use crate::model::{Bits, Cx, Point};
 use crate::ordered::OrderedMap;
-use crate::pyjson::Json;
+use crate::pyjson;
 use crate::value::IntegerUpdate;
 use crate::witness::Trace;
 
@@ -250,7 +250,7 @@ fn write(
         let name = cx.model.names.get(var.index()).cloned().ok_or_else(|| {
             Error::Bug(format!("state variable {} is outside the document", var.0))
         })?;
-        values.insert(name, Json::Int(value.clone()));
+        values.insert(name, pyjson::integer(value));
     }
     Ok(())
 }

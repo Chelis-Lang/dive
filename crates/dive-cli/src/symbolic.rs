@@ -257,26 +257,6 @@ fn print(out: &mut impl std::io::Write, row: &Row) {
     let _ = out.flush();
 }
 
-/// `value` as the engine's JSON.
-fn to_json(value: &serde_json::Value) -> Json {
-    match value {
-        serde_json::Value::Null => Json::Null,
-        serde_json::Value::Bool(flag) => Json::Bool(*flag),
-        serde_json::Value::Number(number) => number
-            .as_i64()
-            .map(Json::from)
-            .or_else(|| number.as_u64().map(Json::from))
-            .unwrap_or_else(|| Json::Float(number.as_f64().unwrap_or(f64::NAN))),
-        serde_json::Value::String(text) => Json::Str(text.clone()),
-        serde_json::Value::Array(items) => Json::Array(items.iter().map(to_json).collect()),
-        serde_json::Value::Object(members) => Json::object(
-            members
-                .iter()
-                .map(|(key, value)| (key.clone(), to_json(value))),
-        ),
-    }
-}
-
 pub(super) fn run(
     args: &[String],
     out: &mut impl std::io::Write,

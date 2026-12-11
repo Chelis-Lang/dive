@@ -594,24 +594,7 @@ fn read(path: &Path) -> Result<Value, Error> {
 /// `json` as the engine's JSON. Object members keep `serde_json`'s order;
 /// every use packs with sorted keys or compares by value.
 fn json(value: &Value) -> Json {
-    match value {
-        Value::Null => Json::Null,
-        Value::Bool(flag) => Json::Bool(*flag),
-        Value::Number(number) => {
-            if let Some(small) = number.as_i64() {
-                Json::from(small)
-            } else if let Some(large) = number.as_u64() {
-                Json::from(large)
-            } else {
-                Json::Float(number.as_f64().unwrap_or(f64::NAN))
-            }
-        }
-        Value::String(text) => Json::Str(text.clone()),
-        Value::Array(items) => Json::Array(items.iter().map(json).collect()),
-        Value::Object(members) => {
-            Json::object(members.iter().map(|(key, item)| (key.clone(), json(item))))
-        }
-    }
+    dive_symbolic::pyjson::from_serde(value)
 }
 
 /// A JSON number or Boolean as Python compares it: `True == 1 == 1.0`.

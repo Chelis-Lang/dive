@@ -225,27 +225,7 @@ pub fn admit(input: &SymbolicInput) -> Result<(), Error> {
 pub fn input_digest(input: &SymbolicInput) -> Result<String, Error> {
     let value = serde_json::to_value(input)
         .map_err(|error| Error::Bug(format!("a document without a JSON form: {error}")))?;
-    seal::digest(&json(&value))
-}
-
-/// The document's JSON as the engine's JSON. The exporter writes integers
-/// only; a float is kept as one.
-fn json(value: &serde_json::Value) -> Json {
-    use serde_json::Value;
-    match value {
-        Value::Null => Json::Null,
-        Value::Bool(flag) => Json::Bool(*flag),
-        Value::Number(number) => number
-            .as_i64()
-            .map(Json::from)
-            .or_else(|| number.as_u64().map(Json::from))
-            .unwrap_or_else(|| Json::Float(number.as_f64().unwrap_or(f64::NAN))),
-        Value::String(text) => Json::from(text.as_str()),
-        Value::Array(items) => Json::Array(items.iter().map(json).collect()),
-        Value::Object(members) => {
-            Json::object(members.iter().map(|(key, item)| (key.clone(), json(item))))
-        }
-    }
+    seal::digest(&crate::pyjson::from_serde(&value))
 }
 
 /// The binding of `query` on `input`: what a receipt of it is bound to and

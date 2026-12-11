@@ -149,3 +149,10 @@ id = "whole-lazy-incomplete"
 entry = "whole-lazy-incomplete"
 argv = ["Lazy.tla", "Lazy.cfg"]
 exit = 2
+
+[[row]]
+id = "whole-exact-integers"
+entry = "whole-exact-integers"
+argv = ["Wide.tla", "Wide.cfg", "--trace", "witness.json"]
+artifacts = ["witness.json"]
+exit = 1
