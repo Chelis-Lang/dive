@@ -263,6 +263,7 @@ fn a_violation_reading_start_up_registers_is_reported_and_validated() {
 #[test]
 fn register_counterexamples_the_validator_refuses_keep_the_refusal() {
     const HEAD: &str = "EXTENDS Naturals, TLC\n";
+    const REFUSAL: &str = "TLCSet or TLCGet in a run that does not end in success";
     let cases: &[(&str, &str, &str)] = &[
         (
             "RMulti",
@@ -321,8 +322,11 @@ fn register_counterexamples_the_validator_refuses_keep_the_refusal() {
     .expect("module");
     for &(name, body, config) in cases {
         let spec = dir.join(format!("{name}.tla"));
-        std::fs::write(&spec, format!("---- MODULE {name} ----\n{HEAD}{body}====\n"))
-            .expect("module");
+        std::fs::write(
+            &spec,
+            format!("---- MODULE {name} ----\n{HEAD}{body}====\n"),
+        )
+        .expect("module");
         std::fs::write(spec.with_extension("cfg"), config).expect("config");
         for compat in [false, true] {
             for workers in [1, 4] {
@@ -338,9 +342,9 @@ fn register_counterexamples_the_validator_refuses_keep_the_refusal() {
                 );
                 assert_eq!(report["exit"], 3, "{name}: {report:#}");
                 assert!(
-                    report["message"].as_str().is_some_and(
-                        |m| m.contains("TLCSet or TLCGet in a run that does not end in success")
-                    ),
+                    report["message"]
+                        .as_str()
+                        .is_some_and(|m| m.contains(REFUSAL)),
                     "{name}: {report:#}"
                 );
                 assert!(report["counterexample"].is_null(), "{name}: {report:#}");
