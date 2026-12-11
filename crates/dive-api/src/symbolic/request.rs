@@ -398,20 +398,31 @@ impl std::fmt::Display for UsageError {
 
 impl std::error::Error for UsageError {}
 
-/// Why no finite representation could be selected.
+/// Why no finite representation could be selected: a refusal
+/// ([`Status::Unsupported`]), a stop of the budget or the cancel flag
+/// ([`Status::Stopped`]), or an internal error ([`Status::Error`]).
+///
+/// ```
+/// use dive_api::symbolic::{SelectError, Status};
+///
+/// let stopped = SelectError { status: Status::Stopped, reason: "time limit".into() };
+/// assert_eq!(stopped.to_string(), "time limit");
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Unsupported {
+pub struct SelectError {
+    /// What kind of failure, with the exit code a result row would carry.
+    pub status: Status,
     /// The reason, as a result row reports it.
     pub reason: String,
 }
 
-impl std::fmt::Display for Unsupported {
+impl std::fmt::Display for SelectError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.reason)
     }
 }
 
-impl std::error::Error for Unsupported {}
+impl std::error::Error for SelectError {}
 
 /// The verdict class of a finished check.
 pub use dive_symbolic::Status;

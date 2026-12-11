@@ -5,7 +5,7 @@ use dive_symbolic::limits::on_engine_stack;
 pub use dive_symbolic::select::Selection;
 
 use super::budget;
-use super::request::{Budget, Unsupported};
+use super::request::{Budget, SelectError};
 
 /// The finite representation `auto` would check `input` with, without
 /// checking it. [`Selection::Core`] says no finite representation admits the
@@ -24,15 +24,19 @@ use super::request::{Budget, Unsupported};
 /// assert!(matches!(choice, symbolic::Selection::Core { .. }));
 /// let mut cancelled = Budget::default();
 /// cancelled.cancel = Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)));
-/// let refused = symbolic::select(&input, &cancelled).err().map(|error| error.reason);
-/// assert_eq!(refused.as_deref(), Some("interrupted"));
+/// let stopped = symbolic::select(&input, &cancelled).err();
+/// assert_eq!(
+///     stopped.map(|error| (error.status, error.reason)),
+///     Some((symbolic::Status::Stopped, "interrupted".to_owned()))
+/// );
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
 /// # Errors
 ///
-/// [`Unsupported`] when selection stops or fails before deciding.
-pub fn select(input: &SymbolicInput, budget: &Budget) -> Result<Selection, Unsupported> {
+/// [`SelectError`] when selection is refused, stops or fails before
+/// deciding; its status says which.
+pub fn select(input: &SymbolicInput, budget: &Budget) -> Result<Selection, SelectError> {
     let mut budget = budget.clone();
     if budget.max_memory.is_none() {
         budget.max_memory = budget::auto_memory();
@@ -49,7 +53,8 @@ pub fn select(input: &SymbolicInput, budget: &Budget) -> Result<Selection, Unsup
         .and_then(|selected| selected);
         selected.map_err(|error| watch.reason(error))
     };
-    choose().map_err(|error| Unsupported {
+    choose().map_err(|error| SelectError {
+        status: error.status(),
         reason: error.to_string(),
     })
 }
