@@ -291,9 +291,10 @@ pub fn as_sequence(cx: &mut Cx<'_>, function: &Function) -> Result<Option<Atom>,
     };
     let mut values = Vec::with_capacity(length);
     for position in 1..=length {
-        let index = Key::Int(i64::try_from(position).map_err(|_| {
-            Error::Bug("a sequence longer than the integer range".to_owned())
-        })?);
+        let index = Key::Int(
+            i64::try_from(position)
+                .map_err(|_| Error::Bug("a sequence longer than the integer range".to_owned()))?,
+        );
         let value = match function.0.get(&index) {
             Some(Value::Atom(atom)) => Rc::clone(atom),
             Some(Value::Bool(function)) => match ops::boolean_atom(cx, function)? {

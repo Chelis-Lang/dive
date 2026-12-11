@@ -259,10 +259,7 @@ Nested == {[i \in 1..1 |-> {i}] : p \in {1}}
         assert!(truth(cx, "Same")?);
         assert!(members(cx, "Empty")?.items.is_empty());
         assert!(truth(cx, "Unit")?);
-        assert_eq!(
-            refusal(value(cx, "Holes"))?,
-            "filter over a non-atomic set"
-        );
+        assert_eq!(refusal(value(cx, "Holes"))?, "filter over a non-atomic set");
         assert_eq!(refusal(value(cx, "Nested"))?, "set map of compound values");
         Ok(())
     })
