@@ -54,6 +54,12 @@ pub(crate) enum Levels {
 /// Regenerates TLC's breadth-first search through level `states.len()` and
 /// compares each state's discovery level with its position.
 ///
+/// With `last_excluded`, the last state may instead be a successor that the
+/// constraints exclude, generated from a state at the level before it and
+/// not discovered earlier: TLC checks invariants and action properties on a
+/// successor before the constraints exclude it, so such a state ends an
+/// honest counterexample without ever being recorded.
+///
 /// # Errors
 /// An interruption, resource limit or internal evaluator error. Ordinary
 /// evaluation errors and refusals give [`Levels::Unproven`].
@@ -61,6 +67,7 @@ pub(crate) fn prove(
     model: &Model,
     host: &TraceHost,
     states: &[State],
+    last_excluded: bool,
     control: Option<&dyn HostControl>,
 ) -> Result<Levels, EvalError> {
     let (inits, next) = match actions(model) {
@@ -68,40 +75,30 @@ pub(crate) fn prove(
         Ok(Err(why)) => return Ok(Levels::Unproven(why.to_owned())),
         Err(error) => return failed(error),
     };
+    let Some(last) = states.len().checked_sub(1) else {
+        return Ok(Levels::Proven);
+    };
     let poll = || control.map_or(Ok(()), |c| c.check().map_err(EvalError::interrupted));
     let mut search = Search {
         model,
         host,
         seen: HashMap::new(),
         poll: &poll,
+        excluded_last: false,
     };
     // Init is generated at startup level 0; its states are checked at level 1.
     host.set_replay_level(0);
     host.startup.store(true, Ordering::Relaxed);
-    let mut generated = Vec::new();
-    let outcome = model.evaluator.init_states(&inits, &mut |c| {
-        if poll().is_err() {
-            return Flow::Stop;
-        }
-        generated.push(
-            c.complete()
-                .then(|| c.state.iter().cloned().collect::<State>()),
-        );
-        Flow::Continue
-    });
+    let generated = generate(&poll, |sink| model.evaluator.init_states(&inits, sink));
     host.startup.store(false, Ordering::Relaxed);
-    poll()?;
-    if let Err(failure) = outcome {
-        return failed(failure.error);
-    }
+    let generated = match generated? {
+        Ok(generated) => generated,
+        Err(why) => return Ok(Levels::Unproven(why)),
+    };
     let mut frontier = Vec::new();
     for state in generated {
-        let Some(state) = state else {
-            return Ok(Levels::Unproven(
-                "an initial state does not assign every variable".into(),
-            ));
-        };
-        match search.admit(state, None, 1)? {
+        let at_last = last == 0 && state == states[0];
+        match search.admit(state, None, 1, at_last)? {
             Admit::New(state) => frontier.push(state),
             Admit::Seen | Admit::Excluded => {}
             Admit::Unproven(why) => return Ok(Levels::Unproven(why)),
@@ -112,6 +109,7 @@ pub(crate) fn prove(
         let k = level - 1;
         match search.seen.get(&states[k]) {
             Some(&found) if found == level => {}
+            None if k == last && last_excluded && search.excluded_last => {}
             found => {
                 return Ok(Levels::Mismatch {
                     state: k,
@@ -126,28 +124,16 @@ pub(crate) fn prove(
         for source in &frontier {
             poll()?;
             host.set_replay_level(level);
-            let mut successors = Vec::new();
-            let outcome = model.evaluator.next_states(&next, source, 0, &mut |c| {
-                if poll().is_err() {
-                    return Flow::Stop;
-                }
-                successors.push(
-                    c.complete()
-                        .then(|| c.state.iter().cloned().collect::<State>()),
-                );
-                Flow::Continue
+            let generated = generate(&poll, |sink| {
+                model.evaluator.next_states(&next, source, 0, sink)
             });
-            poll()?;
-            if let Err(failure) = outcome {
-                return failed(failure.error);
-            }
+            let successors = match generated? {
+                Ok(successors) => successors,
+                Err(why) => return Ok(Levels::Unproven(why)),
+            };
             for successor in successors {
-                let Some(successor) = successor else {
-                    return Ok(Levels::Unproven(
-                        "a successor does not assign every variable".into(),
-                    ));
-                };
-                match search.admit(successor, Some(source), level + 1)? {
+                let at_last = level == last && successor == states[last];
+                match search.admit(successor, Some(source), level + 1, at_last)? {
                     Admit::New(state) => reached.push(state),
                     Admit::Seen | Admit::Excluded => {}
                     Admit::Unproven(why) => return Ok(Levels::Unproven(why)),
@@ -157,6 +143,44 @@ pub(crate) fn prove(
         frontier = reached;
     }
     Ok(Levels::Proven)
+}
+
+/// The complete states one generator call emits, or why they cannot be
+/// used. The call stops once it emits more than [`STATE_LIMIT`] states, so
+/// the search never holds many more states than its bound.
+fn generate(
+    poll: &dyn Fn() -> Result<(), EvalError>,
+    run: impl FnOnce(
+        &mut dyn FnMut(&dive_eval::next::Successor<'_>) -> Flow,
+    ) -> Result<dive_eval::next::Outcome, dive_eval::next::NextError>,
+) -> Result<Result<Vec<State>, String>, EvalError> {
+    let mut states = Vec::new();
+    let mut refused = None;
+    let outcome = run(&mut |c| {
+        if poll().is_err() {
+            return Flow::Stop;
+        }
+        if !c.complete() {
+            refused = Some("a generated state does not assign every variable".to_owned());
+            return Flow::Stop;
+        }
+        if states.len() >= STATE_LIMIT {
+            refused = Some(format!(
+                "one expansion generates more than {STATE_LIMIT} states"
+            ));
+            return Flow::Stop;
+        }
+        states.push(c.state.iter().cloned().collect::<State>());
+        Flow::Continue
+    });
+    poll()?;
+    if let Some(why) = refused {
+        return Ok(Err(why));
+    }
+    if let Err(failure) = outcome {
+        return passed_on(failure.error).map(|why| Err(format!("the search fails: {why}")));
+    }
+    Ok(Ok(states))
 }
 
 /// The initial predicates and the next-state relation as generator actions,
@@ -276,18 +300,22 @@ struct Search<'a> {
     host: &'a TraceHost,
     seen: HashMap<State, usize>,
     poll: &'a dyn Fn() -> Result<(), EvalError>,
+    /// The constraints excluded the trace's last state at its level.
+    excluded_last: bool,
 }
 
 impl Search<'_> {
     /// TLC's `isInModel` and `isInActions`, then the fingerprint set: a
     /// generated state is recorded at `level` when the constraints admit it
     /// and it is new. Constraints read the state's level, action
-    /// constraints the source's.
+    /// constraints the source's. `last` marks the trace's last state at its
+    /// position's level.
     fn admit(
         &mut self,
         state: State,
         source: Option<&State>,
         level: usize,
+        last: bool,
     ) -> Result<Admit, EvalError> {
         (self.poll)()?;
         let here = St::state(state.clone());
@@ -295,7 +323,10 @@ impl Search<'_> {
         for c in &self.model.constraints {
             match self.truth(c, &here)? {
                 Ok(true) => {}
-                Ok(false) => return Ok(Admit::Excluded),
+                Ok(false) => {
+                    self.excluded_last |= last;
+                    return Ok(Admit::Excluded);
+                }
                 Err(why) => return Ok(Admit::Unproven(why)),
             }
         }
@@ -305,7 +336,10 @@ impl Search<'_> {
             for c in &self.model.action_constraints {
                 match self.truth(c, &step)? {
                     Ok(true) => {}
-                    Ok(false) => return Ok(Admit::Excluded),
+                    Ok(false) => {
+                        self.excluded_last |= last;
+                        return Ok(Admit::Excluded);
+                    }
                     Err(why) => return Ok(Admit::Unproven(why)),
                 }
             }

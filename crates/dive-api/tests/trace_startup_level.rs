@@ -262,3 +262,131 @@ Inv == x # 100
         }
     }
 }
+
+fn inline(src: &str, cfg: &str, compat_tlc: bool) -> SpecModel {
+    let opts = TraceOptions {
+        compat_tlc,
+        ..TraceOptions::default()
+    };
+    SpecModel::from_source("Lv.tla", src, cfg, &opts).expect("model")
+}
+
+#[test]
+fn a_last_state_outside_the_constraint_keeps_its_level() {
+    const SPEC: &str = r#"---- MODULE Lv ----
+EXTENDS Naturals, TLC
+VARIABLE x
+Init == x = 0
+Next == x' = x + 1
+Inv == TLCGet("level") < 3
+Prop == [][TLCGet("level") < 2]_x
+Bound == x < 2
+====
+"#;
+    for compat_tlc in [false, true] {
+        for (cfg, ending) in [
+            (
+                "INIT Init\nNEXT Next\nINVARIANT Inv\nCONSTRAINT Bound\n",
+                Ending::Invariant("Inv".into()),
+            ),
+            (
+                "INIT Init\nNEXT Next\nPROPERTY Prop\nCONSTRAINT Bound\n",
+                Ending::Property("Prop".into()),
+            ),
+        ] {
+            let m = inline(SPEC, cfg, compat_tlc);
+            for lossy in [false, true] {
+                // TLC checks 2 at level 3 before the constraint excludes it.
+                assert_eq!(
+                    m.validate(&doc(&[0, 1, 2], lossy, ending.clone()))
+                        .validation,
+                    Validation::Valid,
+                    "{cfg}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_level_dependent_invariant_error_needs_the_search_level() {
+    const SPEC: &str = r#"---- MODULE Lv ----
+EXTENDS Naturals, TLC
+CONSTANT L
+VARIABLE x
+Init == x = 0
+Next == x' = (x + 1) % 3 \/ x' = 2
+Inv == x = 2 => Assert(TLCGet("level") < L, "lvl")
+====
+"#;
+    let ending = || Ending::InvariantError {
+        name: "Inv".into(),
+        ec: "TLC_VALUE_ASSERT_FAILED".into(),
+    };
+    for compat_tlc in [false, true] {
+        let cfg = |l: u8| format!("CONSTANT L = {l}\nINIT Init\nNEXT Next\nINVARIANT Inv\n");
+        let honest = inline(SPEC, &cfg(2), compat_tlc);
+        let later = inline(SPEC, &cfg(3), compat_tlc);
+        for lossy in [false, true] {
+            assert_eq!(
+                honest.validate(&doc(&[0, 2], lossy, ending())).validation,
+                Validation::Valid
+            );
+            // Search first reaches 2 at level 2, where the Assert holds.
+            assert!(matches!(
+                later.validate(&doc(&[0, 1, 2], lossy, ending())).validation,
+                Validation::Invalid(failure)
+                    if failure.state == 2 && failure.detail.contains("at level 2")
+            ));
+        }
+    }
+}
+
+#[test]
+fn a_level_dependent_next_error_needs_the_search_level() {
+    use dive_api::{CheckRequest, check_file};
+    let tla = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/bfs-level/NextLevelError.tla");
+    let later_cfg = tla.with_file_name("NextLevelErrorLater.cfg");
+    for compat_tlc in [false, true] {
+        let report = check_file(&CheckRequest {
+            file: tla.clone(),
+            config: Some(tla.with_extension("cfg")),
+            compat_tlc,
+            seed: Some(0),
+            fp: Some(0),
+            workers: Some(1),
+            ..CheckRequest::default()
+        })
+        .expect("check")
+        .to_json();
+        assert_eq!(report["verdict"], "evaluation-error", "{report}");
+        let honest = report["counterexample"]["trace"].clone();
+        let opts = TraceOptions {
+            compat_tlc,
+            ..TraceOptions::default()
+        };
+        let m = SpecModel::load(&tla, &tla.with_extension("cfg"), &opts).expect("model");
+        let doc = TraceDoc::from_json(&honest).expect("trace");
+        assert_eq!(
+            m.try_validate(&doc).expect("validation").validation,
+            Validation::Valid
+        );
+        // The same error, claimed at 2 reached by the longer path.
+        let mut forged = honest.clone();
+        let first = forged["states"][0].clone();
+        let mut states = Vec::new();
+        for x in [0, 1, 2] {
+            let mut state = first.clone();
+            state["values"]["x"] = json!(x);
+            states.push(state);
+        }
+        forged["states"] = json!(states);
+        let later = SpecModel::load(&tla, &later_cfg, &opts).expect("model");
+        let forged = TraceDoc::from_json(&forged).expect("forged trace");
+        assert!(matches!(
+            later.try_validate(&forged).expect("validation").validation,
+            Validation::Invalid(failure) if failure.state == 2
+        ));
+    }
+}

@@ -590,7 +590,11 @@ impl<'a> Run<'a> {
         let path_level = (self.finite_scope == FiniteScope::Behavior
             && matches!(
                 goal,
-                Goal::Invariant(_) | Goal::ImpliedAction(_) | Goal::Deadlock
+                Goal::Invariant(_)
+                    | Goal::InvariantError(..)
+                    | Goal::ImpliedAction(_)
+                    | Goal::Deadlock
+                    | Goal::NextStateError
             ))
         .then(|| LevelWatch::new(Arc::clone(&self.host)));
         for k in 0..=last {
@@ -727,6 +731,10 @@ impl<'a> Run<'a> {
                     self.invariant_error(*i, ec, &here, k)?;
                     // An invariant evaluation error decides before implied
                     // properties or later invariants are checked.
+                    if path_level.as_ref().is_some_and(LevelWatch::read) {
+                        drop(path_level);
+                        return self.bfs_levels(trace, last, true);
+                    }
                     return Ok(None);
                 }
                 _ => {
@@ -781,9 +789,12 @@ impl<'a> Run<'a> {
         }
         let path_read = path_level.as_ref().is_some_and(LevelWatch::read);
         drop(path_level);
+        // An invariant or action property also holds TLC to its check on a
+        // successor the constraints then exclude.
+        let excluded = matches!(goal, Goal::Invariant(_) | Goal::ImpliedAction(_));
         if path_read
-            && matches!(goal, Goal::Invariant(_) | Goal::ImpliedAction(_))
-            && let Some(why) = self.bfs_levels(trace, last)?
+            && (excluded || matches!(goal, Goal::NextStateError))
+            && let Some(why) = self.bfs_levels(trace, last, excluded)?
         {
             return Ok(Some(why));
         }
@@ -839,7 +850,7 @@ impl<'a> Run<'a> {
                     match decided {
                         None if path_read || level.as_ref().is_some_and(LevelWatch::read) => {
                             drop(level);
-                            self.bfs_levels(trace, last)?
+                            self.bfs_levels(trace, last, false)?
                         }
                         decided => decided,
                     }
@@ -851,7 +862,7 @@ impl<'a> Run<'a> {
                     let read = path_read || level.as_ref().is_some_and(LevelWatch::read);
                     drop(level);
                     match successor {
-                        Ok(false) if read => self.bfs_levels(trace, last)?,
+                        Ok(false) if read => self.bfs_levels(trace, last, false)?,
                         Ok(false) => None,
                         Ok(true) => {
                             return Err(invalid(
@@ -1575,13 +1586,19 @@ impl<'a> Run<'a> {
     /// `TLCGet("level")` at a state's position. The claim stands only if
     /// every state of the trace is discovered by TLC's breadth-first search
     /// at its position's level ([`crate::bfs_level`]); `None` when it is.
-    fn bfs_levels(&mut self, trace: &Trace, last: usize) -> Result<Option<String>, Stop> {
+    fn bfs_levels(
+        &mut self,
+        trace: &Trace,
+        last: usize,
+        last_excluded: bool,
+    ) -> Result<Option<String>, Stop> {
         self.poll(Some(last), Some(Check::Ending))?;
         self.host.set_witnesses(None);
         let proof = crate::bfs_level::prove(
             self.model,
             &self.host,
             &trace.states[..=last],
+            last_excluded,
             self.control.as_deref(),
         );
         self.host.set_replay_level(last + 1);
@@ -2602,6 +2619,14 @@ pub(crate) fn replay_next_controlled(
         i64::try_from(last.saturating_add(1)).unwrap_or(i64::MAX),
         Ordering::Relaxed,
     );
+    // The erroring expansion's source; a candidate error's last row is the
+    // generated candidate, never a discovered state.
+    let source = if matches!(trace.ending, Ending::CandidateStateError { .. }) {
+        last.saturating_sub(1)
+    } else {
+        last
+    };
+    let level = (source > 0).then(|| LevelWatch::new(Arc::clone(&run.host)));
     let replay = match &trace.ending {
         Ending::ViewSourceError { ec, endpoint } => crate::ordered_prefix::view(
             model,
@@ -2673,6 +2698,14 @@ pub(crate) fn replay_next_controlled(
             progress: progress(&run, Some(last)),
         },
     })?;
+    let read = level.as_ref().is_some_and(LevelWatch::read);
+    drop(level);
+    if read && validation == Validation::Valid {
+        let proved = run
+            .bfs_levels(trace, source, false)
+            .map(|why| why.map_or(Validation::Valid, Validation::Unsupported));
+        validation = controlled_result(&mut run, proved)?;
+    }
     if let Some(feature) = run.refusal() {
         validation = Validation::Unsupported(feature);
     }
