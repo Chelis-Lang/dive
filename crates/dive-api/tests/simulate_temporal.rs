@@ -488,13 +488,15 @@ fn a_drawing_redirect_admits_fairness_over_bound_variables() -> Result {
     };
     let cases = [
         ("RedirBound", "Next == \\E i \\in {0, 1} : x' = i", true),
-        ("RedirParam", "Step(n) == x' = n\nNext == Step(1 - x)", false),
+        (
+            "RedirParam",
+            "Step(n) == x' = n\nNext == Step(1 - x)",
+            false,
+        ),
     ];
     for (name, next, sampled) in cases {
-        let directory = std::env::temp_dir().join(format!(
-            "dive-sim-redirect-{}-{name}",
-            std::process::id()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("dive-sim-redirect-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&directory)?;
         let _scratch = Scratch(directory.clone());
         let file = directory.join(format!("{name}.tla"));
@@ -517,11 +519,14 @@ fn a_drawing_redirect_admits_fairness_over_bound_variables() -> Result {
                 // The same seed gives the same traces.
                 assert_eq!(run(&request)?["traces"], report["traces"], "{name}");
             } else {
-                assert_eq!(report["result"], "unsupported", "{name} {compat_tlc}: {report}");
+                assert_eq!(
+                    report["result"], "unsupported",
+                    "{name} {compat_tlc}: {report}"
+                );
                 assert!(
-                    report["message"]
-                        .as_str()
-                        .is_some_and(|m| m.contains("effects or dynamic bindings in temporal planning")),
+                    report["message"].as_str().is_some_and(
+                        |m| m.contains("effects or dynamic bindings in temporal planning")
+                    ),
                     "{report}"
                 );
             }
