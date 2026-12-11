@@ -67,9 +67,8 @@ fn counterexample_values_past_2_53_are_tagged_and_exact() -> Checked {
 
 #[test]
 fn simulate_report_trees_hold_values_past_2_64_exactly() -> Checked {
-    let folder = Directory(
-        std::env::temp_dir().join(format!("dive-exact-simulate-{}", std::process::id())),
-    );
+    let folder =
+        Directory(std::env::temp_dir().join(format!("dive-exact-simulate-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&folder.0);
     std::fs::create_dir_all(&folder.0)?;
     let module = folder.0.join("Wide.tla");
@@ -98,8 +97,7 @@ fn simulate_report_trees_hold_values_past_2_64_exactly() -> Checked {
     for (index, expected) in wide.iter().enumerate() {
         assert_eq!(&trace["tlc_states"][index]["x"], expected, "{tree}");
         assert_eq!(
-            &trace["document"]["states"][index]["values"]["x"],
-            expected,
+            &trace["document"]["states"][index]["values"]["x"], expected,
             "{tree}"
         );
     }
