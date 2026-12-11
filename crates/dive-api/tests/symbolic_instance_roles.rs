@@ -88,6 +88,14 @@ VARIABLE x
 Init == x = 0
 Next == x' = (x + 1) % N
 Spec == Init /\ [][Next]_x
+FairSpec == Init /\ [][Next]_x /\ WF_x(Next)
+Fairness == \A i \in 1..2 : SF_x(Next /\ x # i)
+ListSpec ==
+    /\ Init
+    /\ [][Next]_x
+    /\ WF_x(Next)
+    /\ Fairness
+BoxSpec == Init /\ [][Next]_x /\ [](x # 3)
 TypeOK == x \in 0..4
 Safe == x # 3
 ====
@@ -200,5 +208,41 @@ fn the_exported_document_has_no_substitution_left() -> Checked {
     assert_eq!(names, ["TypeOK", "Safe"]);
     let json = serde_json::to_string(&input)?;
     assert!(!json.contains("SubstRef"), "{json}");
+    Ok(())
+}
+
+#[test]
+fn fairness_in_the_specification_leaves_the_invariant_question() -> Checked {
+    let folder = Folder::new("fairness")?;
+    // Fairness constrains only infinite behaviors: the length-five answer is
+    // the one of `Init /\ [][Next]_x`, as Core gives it.
+    for spec in ["FairSpec", "ListSpec"] {
+        let cfg = format!("CONSTANT N = 5\nSPECIFICATION {spec}\nINVARIANT TypeOK Safe\n");
+        let (status, row) = folder.check(WRAP, &cfg)?;
+        assert_eq!(status, Status::Violation, "{spec}: {row:?}");
+        assert_eq!(depth(&row), Some(3));
+        assert_eq!(ending(&row), "Safe");
+        folder.replay()?;
+        let (status, row) = folder.check(WRAP, &cfg.replace("N = 5", "N = 3"))?;
+        assert_eq!(status, Status::Success, "{spec}: {row:?}");
+        assert_eq!(text(&row, "verdict"), "bounded-safe");
+    }
+    // `[](x # 3)` is not fairness: as a premise it makes `Safe` hold on every
+    // behavior of the specification, so dropping it would change the
+    // question. It keeps the refusal, as does a configured property.
+    for (cfg, reason) in [
+        (
+            "CONSTANT N = 5\nSPECIFICATION BoxSpec\nINVARIANT TypeOK Safe\n",
+            "Dive frontend: temporal or implied obligations",
+        ),
+        (
+            "CONSTANT N = 5\nSPECIFICATION FairSpec\nINVARIANT TypeOK Safe\nPROPERTY Spec\n",
+            "Dive frontend: symbolic checking admits safety invariants and deadlock only",
+        ),
+    ] {
+        let (status, row) = folder.check(WRAP, cfg)?;
+        assert_eq!(status, Status::Unsupported, "{cfg}: {row:?}");
+        assert_eq!(text(&row, "reason"), reason, "{cfg}");
+    }
     Ok(())
 }
