@@ -462,7 +462,11 @@ feature:
   Module-scoped bindings (`C <- [M] D`), constant operators and
   `Op <- Other` for a definition are refused;
 - a state value outside the declared layout, an unbounded set in Init, and an
-  Init choice whose duplicates TLC's enumeration would count differently;
+  Init choice whose duplicates TLC's enumeration would count differently.
+  `x \in [S -> T]` in Init is accepted for a constant `S` and a set `T` of
+  integers, strings or model values, one initial state per function; other
+  codomains are refused (`Init choice over a function set with a non-atomic
+  codomain`), as are `\E f \in [S -> T]`, `BOOLEAN` and `CHOOSE`;
 - a configuration the selected strategy does not admit, such as constraints
   for `compiled` or symmetry for `symbolic-path`;
 - `DIVE_COMPAT=tlc` with `--strategy finite-induction`;

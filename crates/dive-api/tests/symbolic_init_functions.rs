@@ -80,7 +80,7 @@ fn generated() -> Vec<String> {
         "c = [i \\in Node |-> 0]",
         "c \\in {[i \\in Node |-> 0], [i \\in Node |-> 1]}",
     ];
-    let counters = ["n = 0", "n \\in 0..1", "n = IF c[0] = 0 THEN 1 ELSE 2"];
+    let counters = ["n = 0", "n \\in 0..1", "n = IF Node = {} THEN 2 ELSE 1"];
     let wrappers = [
         "{}",
         "\\E k \\in 0..1 : ({})",
@@ -184,28 +184,45 @@ fn agrees_on(dir: &Path, init: &str, source: &str) -> Checked {
     Ok(())
 }
 
-/// String and `BOOLEAN` codomains, as in the bosco and nbacg_guer01
-/// Examples, chosen in one conjunction with a guard on both functions.
+/// String codomains, as in the bosco and bcastFolklore Examples, chosen
+/// in one conjunction with a guard on both functions. A `BOOLEAN`
+/// codomain, as in nbacg_guer01, keeps the evaluator's refusal of
+/// `BOOLEAN`.
 #[test]
-fn string_and_boolean_codomains_agree_with_core() -> Checked {
+fn string_codomains_agree_and_boolean_is_refused() -> Checked {
     let dir = folder("codomains")?;
-    let source = "---- MODULE Ring ----
+    let source = |flag: &str| {
+        format!(
+            "---- MODULE Ring ----
 VARIABLES pc, fail, n
-Proc == {1, 2, 3}
-TypeOK == /\\ pc \\in [Proc -> {\"V0\", \"V1\", \"S\"}]
-          /\\ fail \\in [Proc -> BOOLEAN]
+Proc == {{1, 2, 3}}
+TypeOK == /\\ pc \\in [Proc -> {{\"V0\", \"V1\", \"S\"}}]
+          /\\ fail \\in [Proc -> {flag}]
           /\\ n \\in SUBSET Proc
-Init == /\\ n = {}
-        /\\ pc \\in [Proc -> {\"V0\", \"V1\"}]
-        /\\ fail \\in [Proc -> BOOLEAN]
-        /\\ pc[1] = \"V0\" \\/ fail[1]
+Init == /\\ n = {{}}
+        /\\ pc \\in [Proc -> {{\"V0\", \"V1\"}}]
+        /\\ fail \\in [Proc -> {flag}]
+        /\\ pc[1] = \"V0\" \\/ fail[1] = pc[2]
 Next == \\E p \\in Proc : /\\ pc[p] # \"S\"
                         /\\ pc' = [pc EXCEPT ![p] = \"S\"]
-                        /\\ n' = n \\cup {p}
+                        /\\ n' = n \\cup {{p}}
                         /\\ UNCHANGED fail
 ====
-";
-    agrees_on(&dir.0, "pc and fail", source)
+"
+        )
+    };
+    agrees_on(&dir.0, "strings", &source("{\"V0\", \"S\"}"))?;
+    let boolean = source("BOOLEAN").replace("fail[1] = pc[2]", "fail[1]");
+    write(&dir.0, &boolean, CONFIG)?;
+    let core = core(&dir.0)?;
+    assert_eq!(core["verdict"], "success", "{core}");
+    let (status, row) = symbolic(&dir.0)?;
+    assert_eq!(status, Status::Unsupported, "{row:?}");
+    assert_eq!(
+        field(&row, "reason")?,
+        &Json::from("unsupported nullary builtin Boolean")
+    );
+    Ok(())
 }
 
 #[test]

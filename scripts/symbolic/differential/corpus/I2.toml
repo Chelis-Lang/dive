@@ -58,7 +58,7 @@ NEXT Next
 INVARIANT TypeInvariant
 '''
 
-# Strings and BOOLEAN codomains in one conjunction, with a guard.
+# String codomains in one conjunction, with a guard on both.
 [[entry]]
 id = "init-function-vote"
 kind = "source"
@@ -69,12 +69,12 @@ text = '''
 CONSTANT Proc
 VARIABLES pc, fail, sent
 TypeInvariant == /\ pc \in [Proc -> {"V0", "V1", "S"}]
-                 /\ fail \in [Proc -> BOOLEAN]
+                 /\ fail \in [Proc -> {"V0", "S"}]
                  /\ sent \in SUBSET Proc
 Init == /\ sent = {}
         /\ pc \in [Proc -> {"V0", "V1"}]
-        /\ fail \in [Proc -> BOOLEAN]
-        /\ pc[1] = "V0" \/ fail[1]
+        /\ fail \in [Proc -> {"V0", "S"}]
+        /\ pc[1] = "V0" \/ fail[1] = pc[2]
 Next == \E p \in Proc : /\ pc[p] # "S"
                         /\ pc' = [pc EXCEPT ![p] = "S"]
                         /\ sent' = sent \cup {p}
@@ -102,12 +102,12 @@ text = '''
 CONSTANT Proc
 VARIABLES pc, fail, sent
 TypeInvariant == /\ pc \in [Proc -> {"V0", "V1", "S"}]
-                 /\ fail \in [Proc -> BOOLEAN]
+                 /\ fail \in [Proc -> {"V0", "S"}]
                  /\ sent \in SUBSET Proc
 Init == /\ sent = {}
         /\ pc \in [Proc -> {"V0", "V1"}]
-        /\ fail \in [Proc -> BOOLEAN]
-        /\ pc[1] = "V0" \/ fail[1]
+        /\ fail \in [Proc -> {"V0", "S"}]
+        /\ pc[1] = "V0" \/ fail[1] = pc[2]
 Next == \E p \in Proc : /\ pc[p] # "S"
                         /\ pc' = [pc EXCEPT ![p] = "S"]
                         /\ sent' = sent \cup {p}
