@@ -8,9 +8,18 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use dive_runtime::CheckOptions;
 
-/// A violation at depth 4 whose states hold a 300-element sequence, so
-/// that interning the deciding state consults the work control.
-const SPEC: &str = "---- MODULE B ----\nEXTENDS Naturals\nVARIABLES x, s\nInit == x = 0 /\\ s = [i \\in 1..300 |-> i]\nNext == x' = x + 1 /\\ s' = s\nInv == x < 3\n====\n";
+/// A violation at depth 4 of a model with more state variables than the
+/// heap's work polls between two consultations of its control, so that
+/// recording the deciding state consults it at least once.
+fn spec() -> String {
+    let vars: Vec<String> = (0..80).map(|i| format!("v{i}")).collect();
+    let init: String = vars.iter().map(|v| format!(" /\\ {v} = 0")).collect();
+    format!(
+        "---- MODULE B ----\nEXTENDS Naturals\nVARIABLES x, {}\nInit == x = 0{init}\nNext == x' = x + 1 /\\ UNCHANGED <<{}>>\nInv == x < 3\n====\n",
+        vars.join(", "),
+        vars.join(", ")
+    )
+}
 
 /// Lets evaluation proceed for `left` more consultations, then stops it
 /// for good, as an expired budget does.
@@ -26,7 +35,7 @@ impl dive_core::eval::WorkControl for Expires {
         self.consulted.fetch_add(1, Ordering::Relaxed);
         if self
             .left
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
             .is_err()
         {
             self.expired.store(true, Ordering::Relaxed);
@@ -36,7 +45,7 @@ impl dive_core::eval::WorkControl for Expires {
 }
 
 fn explore(workers: usize, left: usize) -> (dive_explore::Outcome, usize) {
-    let source = SPEC.to_owned();
+    let source = spec();
     let analysis = dive_sema::analyze_source("B.tla", &source, &dive_sema::Options::default());
     assert!(analysis.accepted(), "{analysis:?}");
     let ir = Arc::new(dive_ir::lower(&analysis).expect("IR"));
