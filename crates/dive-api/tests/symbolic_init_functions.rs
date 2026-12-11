@@ -54,7 +54,8 @@ const INITS: &[&str] = &[
 
 /// Init shapes that bind several variables together: nested `\E`, one
 /// conjunction choosing both variables, overlapping and disjoint
-/// disjunctions, guard conjuncts, `CHOOSE` and `IF`.
+/// disjunctions, guard conjuncts and `IF`. `CHOOSE` is refused by name
+/// everywhere in the symbolic evaluator, also in `Init`.
 const SHAPES: &[&str] = &[
     "\\E a \\in 0..1 : \\E b \\in 0..1 :
         /\\ n = a + b
@@ -66,7 +67,6 @@ const SHAPES: &[&str] = &[
         \\/ n = 0 /\\ c = [i \\in Node |-> 0]",
     "n = 0 /\\ n < 1 /\\ c \\in [Node -> 0..1] /\\ c[0] = c[1]",
     "c \\in [Node -> 0..1] /\\ n \\in 0..1 /\\ n <= c[2]",
-    "n = (CHOOSE m \\in 0..3 : m > 1) /\\ c \\in [Node -> 0..1]",
     "n = 0 /\\ c = IF n = 0 THEN [i \\in Node |-> 0] ELSE [i \\in Node |-> 1]",
     "n \\in 0..1 /\\ c \\in [Node -> IF n = 0 THEN {0} ELSE 0..1]",
 ];
@@ -80,7 +80,7 @@ fn generated() -> Vec<String> {
         "c = [i \\in Node |-> 0]",
         "c \\in {[i \\in Node |-> 0], [i \\in Node |-> 1]}",
     ];
-    let counters = ["n = 0", "n \\in 0..1", "n = CHOOSE m \\in 0..3 : m > 1"];
+    let counters = ["n = 0", "n \\in 0..1", "n = IF c[0] = 0 THEN 1 ELSE 2"];
     let wrappers = [
         "{}",
         "\\E k \\in 0..1 : ({})",
@@ -168,7 +168,12 @@ fn initial_function_sets_agree_with_core() -> Checked {
 /// Asserts that the symbolic route and Core agree on `init`'s verdict,
 /// distinct and generated counts and depth.
 fn agrees(dir: &Path, init: &str) -> Checked {
-    write(dir, &module(init), CONFIG)?;
+    agrees_on(dir, init, &module(init))
+}
+
+/// [`agrees`] on a whole module, `init` naming it in failures.
+fn agrees_on(dir: &Path, init: &str, source: &str) -> Checked {
+    write(dir, source, CONFIG)?;
     let core = core(dir)?;
     assert_eq!(core["verdict"], "success", "{init}: {core}");
     let (status, row) = symbolic(dir)?;
@@ -177,6 +182,30 @@ fn agrees(dir: &Path, init: &str) -> Checked {
         assert_eq!(field(&row, key)?, &number(&core, key)?, "{init}: {key}");
     }
     Ok(())
+}
+
+/// String and `BOOLEAN` codomains, as in the bosco and nbacg_guer01
+/// Examples, chosen in one conjunction with a guard on both functions.
+#[test]
+fn string_and_boolean_codomains_agree_with_core() -> Checked {
+    let dir = folder("codomains")?;
+    let source = "---- MODULE Ring ----
+VARIABLES pc, fail, n
+Proc == {1, 2, 3}
+TypeOK == /\\ pc \\in [Proc -> {\"V0\", \"V1\", \"S\"}]
+          /\\ fail \\in [Proc -> BOOLEAN]
+          /\\ n \\in SUBSET Proc
+Init == /\\ n = {}
+        /\\ pc \\in [Proc -> {\"V0\", \"V1\"}]
+        /\\ fail \\in [Proc -> BOOLEAN]
+        /\\ pc[1] = \"V0\" \\/ fail[1]
+Next == \\E p \\in Proc : /\\ pc[p] # \"S\"
+                        /\\ pc' = [pc EXCEPT ![p] = \"S\"]
+                        /\\ n' = n \\cup {p}
+                        /\\ UNCHANGED fail
+====
+";
+    agrees_on(&dir.0, "pc and fail", source)
 }
 
 #[test]
@@ -220,17 +249,31 @@ fn a_binder_over_a_function_set_in_init_is_refused() -> Checked {
         "\\E m \\in 0..1 : \\E f \\in [Node -> 0..m] : n = m /\\ c = f",
         "\\E f \\in [Node -> 0..1] : c = f /\\ n = f[0] + f[1]",
     ] {
-        write(&dir.0, &module(init), CONFIG)?;
-        let core = core(&dir.0)?;
-        assert_eq!(core["verdict"], "success", "{init}: {core}");
-        let (status, row) = symbolic(&dir.0)?;
-        assert_eq!(status, Status::Unsupported, "{init}: {row:?}");
-        assert_eq!(
-            field(&row, "reason")?,
-            &Json::from("binder over a non-atomic set"),
-            "{init}"
-        );
+        refused(&dir.0, init, "binder over a non-atomic set")?;
     }
+    Ok(())
+}
+
+/// `CHOOSE` in `Init` keeps the evaluator's refusal.
+#[test]
+fn choose_in_init_is_refused() -> Checked {
+    let dir = folder("choose")?;
+    refused(
+        &dir.0,
+        "n = (CHOOSE m \\in 0..3 : m > 1) /\\ c \\in [Node -> 0..1]",
+        "quantifier Choose",
+    )
+}
+
+/// Asserts that Core checks `init` and the symbolic route refuses it with
+/// `reason`.
+fn refused(dir: &Path, init: &str, reason: &str) -> Checked {
+    write(dir, &module(init), CONFIG)?;
+    let core = core(dir)?;
+    assert_eq!(core["verdict"], "success", "{init}: {core}");
+    let (status, row) = symbolic(dir)?;
+    assert_eq!(status, Status::Unsupported, "{init}: {row:?}");
+    assert_eq!(field(&row, "reason")?, &Json::from(reason), "{init}");
     Ok(())
 }
 
