@@ -2157,3 +2157,7 @@ pub(crate) fn search_work_control(
     }
     Arc::new(Control(budget.clone()))
 }
+
+#[cfg(test)]
+#[path = "core_engine_budget_tests.rs"]
+mod budget_tests;
