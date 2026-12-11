@@ -244,9 +244,9 @@ fn a_violation_reading_start_up_registers_is_reported_and_validated() {
         let report = run(&later, compat, 1);
         assert_eq!(report["verdict"], "unsupported", "{compat}: {report:#}");
         assert!(
-            report["message"]
-                .as_str()
-                .is_some_and(|m| m.contains("TLCSet or TLCGet in a run that does not end in success")),
+            report["message"].as_str().is_some_and(
+                |m| m.contains("TLCSet or TLCGet in a run that does not end in success")
+            ),
             "{report:#}"
         );
     }
