@@ -461,6 +461,15 @@ when the selected configuration never uses it. Selecting the definition under
 `SYMMETRY` still evaluates it and applies the normal symmetry limits.
 [Bounded export and checker controls](../../conformance/reports/perf/2026-11-21-symbolic-source-binding.json).
 
+Roles can come from another module through `INSTANCE`, named or not, when
+every instance in the specification substitutes each of that module's
+constants and variables with the root symbol of the same name, as an
+annotation wrapper's `INSTANCE M` does, or with one root constant or literal.
+The checker then reads the instantiated definitions as if the root module
+defined them. Any other substitution, or two instances that give one
+declaration different values, refuses with `unsupported captured role` or an
+instantiated-operator refusal.
+
 Finite scalar fields can contain integers, strings, untyped model values and records over supported scalars. Subsets and fixed-domain functions can use those finite domains. Ground assumptions must evaluate to TRUE. Boolean configuration flags can select constant branches. Each enabled Init witness must give a ground, complete assignment. Next can use bounded choices, disjunction,
 `UNCHANGED` and deterministic assignments to all variables per action
 witness. A primed value must be assigned before it is read. The expression

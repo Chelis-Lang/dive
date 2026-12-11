@@ -251,9 +251,57 @@ fn internal(message: impl Into<String>) -> ExportError {
     }
 }
 
-fn role(m: &dive_model::Model, p: &dive_model::Pred) -> Result<ExprId, ExportError> {
+/// Whether evaluating `root` in `ir` can reach an instance substitution or
+/// a substituted declaration: through its subexpressions, the definitions
+/// it uses and their bodies.
+fn reaches_substitution(ir: &Ir, root: ExprId) -> bool {
+    use dive_ir::{Expr, OpRef};
+    let mut seen = vec![false; ir.defs().len()];
+    let mut exprs = vec![root];
+    while let Some(e) = exprs.pop() {
+        let node = ir.expr(e);
+        if matches!(node, Expr::Subst { .. } | Expr::SubstRef { .. }) {
+            return true;
+        }
+        let mut defs = Vec::new();
+        match node {
+            Expr::Def(d) => defs.push(*d),
+            Expr::Let { defs: local, .. } => defs.extend(local.iter().copied()),
+            _ => {}
+        }
+        for r in node.op_refs() {
+            match r {
+                OpRef::Subst(_) => return true,
+                OpRef::Def(d) => defs.push(*d),
+                _ => {}
+            }
+        }
+        for d in defs {
+            if let Some(hit) = seen.get_mut(d.index())
+                && !*hit
+            {
+                *hit = true;
+                // The TLA+ body of a Java override is never evaluated.
+                if ir.def(d).std.is_none() {
+                    exprs.push(ir.def(d).body);
+                }
+            }
+        }
+        node.for_each_child(|child| exprs.push(child));
+    }
+    false
+}
+
+/// The expression of a role, evaluated in the exported specification
+/// `exported` (see [`Ir::with_renamings_resolved`]).
+fn role(m: &dive_model::Model, exported: &Ir, p: &dive_model::Pred) -> Result<ExprId, ExportError> {
     let def = m.ir.def(p.scope.def());
-    if p.scope.has_substitutions() || def.source.is_some() || !def.params.is_empty() {
+    // A role found under an instance keeps its substitutions in its scope.
+    // They cannot change its value once nothing it evaluates reads one.
+    if !def.params.is_empty()
+        || ((p.scope.has_substitutions() || def.source.is_some())
+            && reaches_substitution(exported, p.expr))
+    {
         return Err(unsupported("unsupported captured role"));
     }
     for i in 0..def.frame.len() {
@@ -270,6 +318,7 @@ fn role(m: &dive_model::Model, p: &dive_model::Pred) -> Result<ExprId, ExportErr
 
 fn named(
     m: &dive_model::Model,
+    exported: &Ir,
     roles: &[dive_model::Named],
 ) -> Result<Vec<NamedExpr>, ExportError> {
     roles
@@ -277,7 +326,7 @@ fn named(
         .map(|x| {
             Ok(NamedExpr {
                 name: x.name.clone(),
-                expr: role(m, &x.pred)?,
+                expr: role(m, exported, &x.pred)?,
             })
         })
         .collect()
@@ -398,9 +447,16 @@ fn bind(ir: &Arc<Ir>, config: &str, format: InputFormat) -> Result<SymbolicInput
             "unsupported initial-role multiplicity or stateful operator",
         ));
     }
-    let init = role(&m, &m.init[0].pred)?;
-    let next = role(&m, m.next.as_ref().ok_or_else(|| rejected("missing NEXT"))?)?;
-    let invariants = named(&m, &m.invariants)?;
+    // The engines do not model dynamic substitution; they read the
+    // specification with its plain renamings resolved.
+    let exported = Arc::new(ir.with_renamings_resolved());
+    let init = role(&m, &exported, &m.init[0].pred)?;
+    let next = role(
+        &m,
+        &exported,
+        m.next.as_ref().ok_or_else(|| rejected("missing NEXT"))?,
+    )?;
+    let invariants = named(&m, &exported, &m.invariants)?;
     let assumptions = m
         .assumptions
         .iter()
@@ -415,7 +471,7 @@ fn bind(ir: &Arc<Ir>, config: &str, format: InputFormat) -> Result<SymbolicInput
     let constraints = m
         .constraints
         .iter()
-        .map(|p| role(&m, &p.pred))
+        .map(|p| role(&m, &exported, &p.pred))
         .collect::<Result<Vec<_>, _>>()?;
     let symmetry = symmetry.and_then(|p| p.reduction).map(|r| Symmetry {
         atoms: r
@@ -428,7 +484,7 @@ fn bind(ir: &Arc<Ir>, config: &str, format: InputFormat) -> Result<SymbolicInput
     let constants = constants(&m, orbits)?;
     let overrides = value_overrides(&m)?;
     let step_properties = if orbits {
-        Some(named(&m, &m.implied_actions)?)
+        Some(named(&m, &exported, &m.implied_actions)?)
     } else {
         None
     };
@@ -441,7 +497,7 @@ fn bind(ir: &Arc<Ir>, config: &str, format: InputFormat) -> Result<SymbolicInput
         format,
         init,
         invariants,
-        ir: Arc::clone(ir),
+        ir: exported,
         next,
         overrides,
         specification: cfg.specification.as_ref().map(|n| n.text.clone()),
@@ -470,8 +526,10 @@ fn lower(analysis: &dive_sema::Analysis) -> Result<Arc<Ir>, ExportError> {
 /// The specification or configuration is rejected, the model cannot be
 /// bound, or it uses something the symbolic engine does not model: temporal
 /// properties (outside [`InputFormat::OrbitProof`]), `VIEW`, `ALIAS`, action
-/// constraints, operator or scoped constant bindings, roles reached through
-/// an instance substitution, or a `SYMMETRY` that starts with a warning.
+/// constraints, operator or scoped constant bindings, roles that read an
+/// instance substitution other than a renaming of each declaration to the
+/// same root variable of its name, root constant or literal, or a
+/// `SYMMETRY` that starts with a warning.
 ///
 /// ```
 /// use dive_api::symbolic::{self, Constant, InputFormat};

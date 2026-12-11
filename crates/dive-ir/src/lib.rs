@@ -47,6 +47,7 @@ mod intern;
 mod lower;
 pub mod origin;
 mod prefix;
+mod renaming;
 mod pretty;
 pub mod std_op;
 pub mod validate;
