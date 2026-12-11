@@ -26,6 +26,7 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::sync::Arc;
 
+use dive_ir::ExprId;
 use num_bigint::BigInt;
 use num_traits::{FromPrimitive as _, Zero as _};
 
@@ -36,6 +37,7 @@ use crate::count;
 use crate::dialect::{self, Dialect};
 use crate::error::{Error, require};
 use crate::formats;
+use crate::init_predicate::{self, InitEncoding};
 use crate::input::SymbolicInput;
 use crate::layout;
 use crate::limits::Limits;
@@ -103,6 +105,8 @@ pub struct Query<'a> {
     pub bounds: &'a [u32],
     /// The length of the k-induction step, when one is asked for.
     pub k_induction: Option<u32>,
+    /// How the initial states are built ([`init_predicate`]).
+    pub init: InitEncoding,
 }
 
 impl Query<'_> {
@@ -126,7 +130,10 @@ impl Query<'_> {
 /// on its exact source guard instead of refusing the model. Reading `Init`
 /// still refuses.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PathDialect;
+pub struct PathDialect {
+    /// How the initial states are built.
+    pub init: InitEncoding,
+}
 
 impl Dialect for PathDialect {
     fn kind(&self) -> &'static str {
@@ -135,6 +142,10 @@ impl Dialect for PathDialect {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+
+    fn build_initial(&self, cx: &mut Cx<'_>, init: ExprId) -> Result<bool, Error> {
+        build_initial(cx, self.init, init)
     }
 
     fn layout_escape(
@@ -169,6 +180,8 @@ pub struct InferredPathDialect {
     escapes: RefCell<infer::Escapes>,
     /// The encoded states, once an escape needs them.
     domain: RefCell<Option<Bdd>>,
+    /// How the initial states are built.
+    init: InitEncoding,
 }
 
 impl Dialect for InferredPathDialect {
@@ -209,6 +222,19 @@ impl Dialect for InferredPathDialect {
         };
         infer::escape(cx, &self.domain, &self.escapes, path, outside, guard)?;
         Ok(true)
+    }
+
+    fn build_initial(&self, cx: &mut Cx<'_>, init: ExprId) -> Result<bool, Error> {
+        build_initial(cx, self.init, init)
+    }
+}
+
+/// The initial states of a path dialect: the predicate where `Init` has
+/// its shape, unless `encoding` asks for the expansion.
+fn build_initial(cx: &mut Cx<'_>, encoding: InitEncoding, init: ExprId) -> Result<bool, Error> {
+    match encoding {
+        InitEncoding::Predicate => init_predicate::build(cx, init),
+        InitEncoding::Expand => Ok(false),
     }
 }
 
@@ -703,7 +729,7 @@ pub fn check(
     let Some(type_invariant) = query.type_invariant else {
         return inferred(manager, input, query, limits, probe, clock);
     };
-    let dialect = Box::new(PathDialect);
+    let dialect = Box::new(PathDialect { init: query.init });
     let mut bound = bind_path(manager, input, Some(type_invariant), dialect, limits, probe)?;
     answer(manager, &mut bound, query, limits, probe, clock, started)
 }
@@ -736,6 +762,7 @@ fn inferred(
         let started = clock();
         let dialect = Box::new(InferredPathDialect {
             inferred: layout.take(),
+            init: query.init,
             ..InferredPathDialect::default()
         });
         let mut bound = bind_path(manager, input, None, dialect, limits, probe)?;

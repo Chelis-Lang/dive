@@ -17,6 +17,7 @@ use std::time::Instant;
 
 use dive_symbolic::bdd::Manager;
 use dive_symbolic::limits::on_engine_stack;
+use dive_symbolic::init_predicate::InitEncoding;
 use dive_symbolic::path::{self as engine, Query};
 use dive_symbolic::predicate;
 use dive_symbolic::probe::{self, Silent};
@@ -80,8 +81,20 @@ fn check(
         type_invariant: engine::layout_invariant(&input, request.type_invariant.as_deref()),
         bounds,
         k_induction,
+        init: init_encoding(),
     };
     solve(request, revision, &input, &query, &sources, receipt, &watch).map_err(stop)
+}
+
+/// The initial-state encoding: the predicate, unless the internal A/B
+/// switch `DIVE_INTERNAL_INIT_EXPAND` asks for the expansion of ground
+/// witnesses (`docs/developer/symbolic-preview.md`).
+fn init_encoding() -> InitEncoding {
+    if std::env::var_os("DIVE_INTERNAL_INIT_EXPAND").is_some() {
+        InitEncoding::Expand
+    } else {
+        InitEncoding::Predicate
+    }
 }
 
 /// The part of `check` after the export: the query, the receipt, the

@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use dive_symbolic::bdd::Manager;
+use dive_symbolic::init_predicate::InitEncoding;
 use dive_symbolic::probe::Stream;
 use dive_symbolic::report::Row;
 use dive_symbolic::{
@@ -190,6 +191,11 @@ fn path<W: Write>(
         type_invariant: path::layout_invariant(&input, type_invariant.as_deref()),
         bounds: &bounds,
         k_induction,
+        init: if options.get("init_encoding").and_then(Value::as_str) == Some("expand") {
+            InitEncoding::Expand
+        } else {
+            InitEncoding::Predicate
+        },
     };
     let limits = Limits::default();
     let solved = Manager::new(&limits)

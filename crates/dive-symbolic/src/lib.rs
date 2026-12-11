@@ -27,6 +27,7 @@ pub mod eval;
 pub mod fixture;
 pub mod formats;
 pub mod induction;
+pub mod init_predicate;
 pub mod input;
 pub mod layout;
 pub mod limits;
