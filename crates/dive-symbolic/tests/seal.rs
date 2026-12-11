@@ -2,10 +2,11 @@
 //!
 //! `fixtures/seal.json` is a frozen record of the engine's own `pack`,
 //! `ObligationReceipt` and `VerifiedObligations` over fixed inputs, with the
-//! implementation identity and the key injected; its generator was removed with the Python engine.
+//! implementation identity and the key injected; its generator was removed
+//! with the Python engine.
 //!
-//! The four scenarios of `scripts/symbolic/test_verified_obligations.py` are
-//! the tests named `scenario_*`.
+//! The four scenarios of the Python engine's `test_verified_obligations.py`
+//! are the tests named `scenario_*`.
 
 #![allow(
     clippy::expect_used,
