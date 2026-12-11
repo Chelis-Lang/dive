@@ -614,6 +614,14 @@ fn safety_only(ir: &Ir, m: &dive_model::Model, orbits: bool) -> Result<(), Expor
     Ok(())
 }
 
+/// How `profile` reads a cfg file and binds a model.
+fn profile_options(profile: Profile) -> (dive_config::Options, dive_model::BindOptions) {
+    match profile {
+        Profile::Tlc => (dive_config::Options::tlc(), dive_model::BindOptions::tlc()),
+        Profile::Default => (dive_config::Options::dive(), dive_model::BindOptions::dive()),
+    }
+}
+
 fn bind(
     ir: &Arc<Ir>,
     config: &str,
@@ -621,10 +629,7 @@ fn bind(
     profile: Profile,
 ) -> Result<SymbolicInput, ExportError> {
     let orbits = format == InputFormat::OrbitProof;
-    let (reading, binding) = match profile {
-        Profile::Tlc => (dive_config::Options::tlc(), dive_model::BindOptions::tlc()),
-        Profile::Default => (dive_config::Options::dive(), dive_model::BindOptions::dive()),
-    };
+    let (reading, binding) = profile_options(profile);
     let cfg = dive_config::parse_with(config, reading)
         .into_config()
         .ok_or_else(|| rejected("invalid configuration"))?;
