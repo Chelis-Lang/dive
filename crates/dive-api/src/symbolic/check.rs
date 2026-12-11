@@ -53,7 +53,7 @@ pub fn check(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Outco
     // Every row names the profile, as Core's report does in
     // `options.profile`.
     let profile = request.profile().as_str();
-    let mut outer = rows;
+    let outer = rows;
     let rows = &mut |row: &Row| {
         let mut row = row.clone();
         row.insert("profile", profile);
