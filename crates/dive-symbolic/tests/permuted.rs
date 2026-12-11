@@ -297,7 +297,10 @@ fn rename_value_moves_model_values_only() -> Result<(), dive_symbolic::Error> {
         rename_value(&record, &mapping)?,
         Key::Record(vec![
             ("p".to_owned(), q.clone()),
-            ("inner".to_owned(), Key::Record(vec![("x".to_owned(), q.clone())])),
+            (
+                "inner".to_owned(),
+                Key::Record(vec![("x".to_owned(), q.clone())])
+            ),
         ])
     );
     // A tuple's components are renamed, also inside a record.
