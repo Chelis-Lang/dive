@@ -209,7 +209,12 @@ fn frontend_config_and_unverified_errors_remain_distinct() -> Result<(), Box<dyn
     let report = dive_api::check_file(&request(&file, false))?;
     assert_eq!(report.exit_code_for(ExitConvention::Native), 1);
     assert_eq!(report.exit_code_for(ExitConvention::Tlc), 151);
-    assert!(report.to_json_with_exit_convention(ExitConvention::Tlc)["tlc"].is_null());
+    // TLC's cfg reader rejects the unknown word with 5006, as dive-config's
+    // `tlc_oracle` checks for `BOGUS` (`crlf_error.cfg`).
+    let tlc = report.to_json_with_exit_convention(ExitConvention::Tlc)["tlc"].clone();
+    assert_eq!(tlc["code"], 5006, "{tlc}");
+    assert_eq!(tlc["exit_status"], 151, "{tlc}");
+    assert_eq!(tlc["verified"], true, "{tlc}");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/checker/errors/specs");
     for (name, native, tlc) in [("ErNextAssert", 13, 14), ("ErNextDivZero", 13, 255)] {
         let report = dive_api::check_file(&request(
