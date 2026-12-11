@@ -12,7 +12,7 @@ from dd import cudd
 from engine import Atom, Enumeration, Function, FunctionSpace, Members, PowerSet, SourceModel, Unsupported, require
 import induction
 import obligation_receipt
-from worker_process import profiled, run_helper
+from worker_process import run_helper
 
 
 @dataclass(frozen=True)
@@ -518,7 +518,7 @@ def check_revisions(args, manager):
                            reused_obligations=len(actions & checked) if actions is not None else 0,
                            transition_obligations=len(actions) if actions is not None else None,
                            seconds=round(time.monotonic() - start, 6))
-                print(json.dumps(profiled(row)), flush=True)
+                print(json.dumps(row), flush=True)
                 return 0 if actions is not None else 2
         if actions is not None:
             reused = len(actions & checked)
@@ -545,7 +545,7 @@ def check_revisions(args, manager):
                     row["trace_file"] = str(args.trace)
                 else:
                     row["trace"] = trace
-                print(json.dumps(profiled(row)), flush=True)
+                print(json.dumps(row), flush=True)
                 return 1
             if actions is None:
                 failed, actions = certify(model, states, set())
@@ -557,6 +557,6 @@ def check_revisions(args, manager):
         row.update(proof="inductive-safety", failed_obligation=None,
                    transition_obligations=len(actions), reused_obligations=reused,
                    seconds=round(time.monotonic() - start, 6))
-        print(json.dumps(profiled(row)), flush=True)
+        print(json.dumps(row), flush=True)
         previous, checked = model, actions
     return 0

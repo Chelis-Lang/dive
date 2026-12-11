@@ -347,7 +347,7 @@ fn an_accepted_command_reaches_the_engine() -> Checked {
             (
                 2,
                 "{\"verdict\": \"unsupported\", \"reason\": \"Dive frontend: \
-                 semantic analysis: []\", \"profile\": \"dive\"}\n"
+                 semantic analysis: []\"}\n"
                     .to_owned(),
                 String::new()
             ),

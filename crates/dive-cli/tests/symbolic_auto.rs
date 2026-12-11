@@ -126,17 +126,6 @@ fn same_as_core(
     file: &str,
     code: i32,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
-    same_as_core_with(folder, file, code, &[])
-}
-
-/// [`same_as_core`] with `finite` given to auto only: options Core does
-/// not read.
-fn same_as_core_with(
-    folder: &std::path::Path,
-    file: &str,
-    code: i32,
-    finite: &[&str],
-) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     let check = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_dive"))
             .current_dir(folder)
@@ -147,7 +136,7 @@ fn same_as_core_with(
             .output()
     };
     let plain = check(&[])?;
-    let auto = check(&[&["--strategy", "auto"][..], finite].concat())?;
+    let auto = check(&["--strategy", "auto"])?;
     let stderr = String::from_utf8_lossy(&auto.stderr);
     assert!(stderr.starts_with("dive: auto selected Core ("), "{stderr}");
     assert_eq!(plain.status.code(), Some(code), "{plain:?}");
@@ -262,74 +251,6 @@ fn auto_core_fallback_reports_what_core_reports() -> Result<(), Box<dyn std::err
             replayed.then_some("valid"),
             "{test}: {row}"
         );
-    }
-    Ok(())
-}
-
-/// `--type-invariant` selects auto's finite layout and stays out of the Core
-/// fallback, in both spellings.
-#[test]
-fn auto_takes_the_type_invariant_through_a_fallback() -> Result<(), Box<dyn std::error::Error>> {
-    let next = "Next == x' = (x + 1) % 3";
-    for (test, layout, fallback) in [("unbounded", "Nat", true), ("bounded", "0..2", false)] {
-        let module = format!(
-            "---- MODULE Auto ----\nEXTENDS Naturals\nVARIABLE x\nInit == x = 0\n{next}\nTypeOK == x \\in {layout}\n===="
-        );
-        let model = Model::new(test, &module, "INIT Init NEXT Next INVARIANT TypeOK")?;
-        for finite in [
-            &["--type-invariant", "TypeOK"][..],
-            &["--type-invariant=TypeOK"],
-        ] {
-            if fallback {
-                let row = same_as_core_with(&model.0, "Auto.tla", 0, finite)?;
-                assert_eq!(row["verdict"], "success", "{row}");
-                continue;
-            }
-            let args = [&["--strategy", "auto", "--output", "json"][..], finite].concat();
-            let run = model.check(&args)?;
-            assert!(run.status.success(), "{run:?}");
-            assert!(!String::from_utf8_lossy(&run.stderr).contains("auto selected Core"));
-        }
-    }
-    Ok(())
-}
-
-/// Every option only another finite strategy reads is refused by name
-/// before auto runs anything, since Core cannot read it either.
-#[test]
-fn auto_names_each_option_of_another_strategy() -> io::Result<()> {
-    let model = Model::new(
-        "other-options",
-        "---- MODULE Auto ----\nEXTENDS Naturals\nVARIABLE x\nInit == x = 0\nNext == x' = x + 1\n====",
-        "INIT Init NEXT Next",
-    )?;
-    let options: [&[&str]; 12] = [
-        &["--property-proof", "Inv"],
-        &["--write-predicate", "p.json"],
-        &["--verify-predicate=p.json"],
-        &["--trace", "t.json"],
-        &["--max-orbits", "2"],
-        &["--path-bound", "2"],
-        &["--k-induction", "1"],
-        &["--write-path-receipt", "r.json"],
-        &["--verify-path-receipt", "r.json"],
-        &["--recheck", "Auto.tla", "Auto.cfg"],
-        &["--prove-inductive"],
-        &["--refine-domains"],
-    ];
-    for option in options {
-        for output in ["json", "human"] {
-            let args = [&["--strategy", "auto", "--output", output][..], option].concat();
-            let run = model.check(&args)?;
-            let stderr = String::from_utf8_lossy(&run.stderr);
-            assert_eq!(run.status.code(), Some(2), "{option:?}: {stderr}");
-            let flag = option[0].split('=').next().unwrap_or_default();
-            assert!(
-                stderr.contains(&format!("--strategy auto does not take {flag}:")),
-                "{option:?}: {stderr}"
-            );
-            assert!(run.stdout.is_empty(), "{option:?}");
-        }
     }
     Ok(())
 }

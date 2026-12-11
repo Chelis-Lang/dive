@@ -725,8 +725,8 @@ fn builtin_name(op: BuiltinOp) -> String {
     format!("{op:?}")
 }
 
-/// `=`, `/=`, `\in`, `\notin`, `\subseteq`, `\cup`, `\cap`, `\` and `SUBSET`
-/// (`Builtin`). The first operand is evaluated before the arity of the
+/// `=`, `/=`, `\in`, `\notin`, `\subseteq`, `\cup`, `\cap`, `\`, `SUBSET` and
+/// `DOMAIN` (`Builtin`). The first operand is evaluated before the arity of the
 /// operator is checked, the second after.
 ///
 /// # Errors
@@ -749,6 +749,9 @@ pub fn builtin(
     let a = eval::eval(cx, first, env, assigned)?;
     if op == BuiltinOp::PowerSet {
         return Ok(Value::powerset(a));
+    }
+    if op == BuiltinOp::Domain {
+        return super::domain::domain(cx, &a);
     }
     let &[second] = rest else {
         return Err(Error::refusal(format!(

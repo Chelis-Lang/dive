@@ -57,55 +57,6 @@ pub(super) fn finite_request(args: &[String]) -> bool {
     true
 }
 
-/// The options only the finite strategies read. `auto` takes
-/// `--type-invariant` and leaves it out of a Core fallback; it refuses the
-/// others by name, since Core cannot read them.
-pub(super) const FINITE_ONLY: [&str; 13] = [
-    "--type-invariant",
-    "--property-proof",
-    "--write-predicate",
-    "--verify-predicate",
-    "--trace",
-    "--max-orbits",
-    "--path-bound",
-    "--k-induction",
-    "--write-path-receipt",
-    "--verify-path-receipt",
-    "--recheck",
-    "--prove-inductive",
-    "--refine-domains",
-];
-
-/// `args` without `--type-invariant NAME`, which only selects the finite
-/// layout: Core checks every configured invariant without it.
-pub(super) fn for_core(args: &[String]) -> Vec<String> {
-    let mut core = Vec::with_capacity(args.len());
-    let mut it = args.iter();
-    while let Some(arg) = it.next() {
-        if arg == "--type-invariant" {
-            it.next();
-        } else if !arg.starts_with("--type-invariant=") {
-            core.push(arg.clone());
-        }
-    }
-    core
-}
-
-/// Why auto refuses `args`: the first option only another finite strategy
-/// reads, which Core cannot take either.
-pub(super) fn refusal(args: &[String]) -> Option<String> {
-    let option = args.iter().find_map(|arg| {
-        let key = arg.split_once('=').map_or(arg.as_str(), |(key, _)| key);
-        FINITE_ONLY
-            .iter()
-            .find(|option| **option == key && **option != "--type-invariant")
-    })?;
-    Some(format!(
-        "--strategy auto does not take {option}: auto checks one configuration \
-         exhaustively, and Core does not read it; choose the strategy that does"
-    ))
-}
-
 pub(super) fn ordinary(
     args: &[String],
     out: &mut impl std::io::Write,
