@@ -40,10 +40,13 @@ Replay evaluates `TLCGet("level")` at each state's position: level 1 for an
 initial state, level `n` for state `n`. TLC's level is the level at which
 breadth-first search first reached the state, and a path given as data can be
 longer than that. So when a check past the first state reads the level, for a
-deadlock, invariant or action-property ending, the validator runs its own
-breadth-first search through the trace's length, with the `CONSTRAINT`s and
-`ACTION_CONSTRAINT`s, and checks that every state of the trace is first
-reached at its position. A state reached earlier makes the trace `invalid`.
+deadlock, invariant, action-property, invariant-error or `Next`-error ending,
+the validator runs its own breadth-first search through the trace's length,
+with the `CONSTRAINT`s and `ACTION_CONSTRAINT`s, and checks that every state
+of the trace is first reached at its position. The last state of an invariant
+or action-property ending may instead be a successor the constraints exclude,
+since TLC checks it before excluding it. A state reached earlier makes the
+trace `invalid`.
 The claim is `unsupported`, naming the reason, when the search exceeds 100,000
 states, fails, or cannot be repeated from the states alone: under `VIEW` or
 `SYMMETRY`, with a `<-` substitution, or when `Init`, `Next` or a constraint
