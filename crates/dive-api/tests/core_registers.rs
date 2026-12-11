@@ -197,3 +197,35 @@ fn tlc_module_fixtures_match_or_are_refused() {
         }
     }
 }
+
+/// A violation in a run that only reads integer registers the `ASSUME`s
+/// wrote: TLC reads the same values again while it rebuilds the trace, so
+/// Core reports its result (the `P5TLCGetSet` probe: `Inv` fails at depth 4
+/// after 4 distinct states, pinned TLC).
+#[test]
+fn a_violation_reading_start_up_registers_is_reported_and_validated() {
+    let dir = std::env::temp_dir().join(format!("dive-core-registers-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("private directory");
+    let spec = dir.join("ReadOnly.tla");
+    std::fs::write(
+        &spec,
+        "---- MODULE ReadOnly ----\nEXTENDS Naturals, TLC\nASSUME TLCSet(1, 42)\nVARIABLE x\n\
+         Init == x = 0 /\\ TLCGet(1) = 42\nNext == x' = (x + 1) % 10 /\\ TLCGet(1) = 42\n\
+         Inv == TLCGet(\"level\") < 4 /\\ TLCGet(1) = 42\n====\n",
+    )
+    .expect("module");
+    std::fs::write(spec.with_extension("cfg"), "INIT Init\nNEXT Next\nINVARIANT Inv\n")
+        .expect("config");
+    for compat in [false, true] {
+        let report = run(&spec, compat, 1);
+        assert_eq!(report["verdict"], "safety-violation", "{compat}: {report:#}");
+        assert_eq!(report["property"], "Inv", "{report:#}");
+        assert_eq!(report["statistics"]["distinct"], 4, "{report:#}");
+        assert_eq!(report["statistics"]["depth"], 4, "{report:#}");
+        assert_eq!(
+            report["counterexample"]["validation"]["result"], "valid",
+            "{report:#}"
+        );
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
