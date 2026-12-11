@@ -74,7 +74,7 @@ TypeInvariant == /\ pc \in [Proc -> {"V0", "V1", "S"}]
 Init == /\ sent = {}
         /\ pc \in [Proc -> {"V0", "V1"}]
         /\ fail \in [Proc -> {"V0", "S"}]
-        /\ pc[1] = "V0" \/ fail[1] = pc[2]
+        /\ pc[1] /= fail[2]
 Next == \E p \in Proc : /\ pc[p] # "S"
                         /\ pc' = [pc EXCEPT ![p] = "S"]
                         /\ sent' = sent \cup {p}
@@ -107,7 +107,7 @@ TypeInvariant == /\ pc \in [Proc -> {"V0", "V1", "S"}]
 Init == /\ sent = {}
         /\ pc \in [Proc -> {"V0", "V1"}]
         /\ fail \in [Proc -> {"V0", "S"}]
-        /\ pc[1] = "V0" \/ fail[1] = pc[2]
+        /\ pc[1] /= fail[2]
 Next == \E p \in Proc : /\ pc[p] # "S"
                         /\ pc' = [pc EXCEPT ![p] = "S"]
                         /\ sent' = sent \cup {p}

@@ -78,7 +78,7 @@ fn generated() -> Vec<String> {
         "c \\in [Node -> 0..1]",
         "c \\in [Node -> {1}]",
         "c = [i \\in Node |-> 0]",
-        "c \\in {[i \\in Node |-> 0], [i \\in Node |-> 1]}",
+        "c \\in [{0, 1, 2} -> 0..1]",
     ];
     let counters = ["n = 0", "n \\in 0..1", "n = IF Node = {} THEN 2 ELSE 1"];
     let wrappers = [
@@ -202,7 +202,7 @@ TypeOK == /\\ pc \\in [Proc -> {{\"V0\", \"V1\", \"S\"}}]
 Init == /\\ n = {{}}
         /\\ pc \\in [Proc -> {{\"V0\", \"V1\"}}]
         /\\ fail \\in [Proc -> {flag}]
-        /\\ pc[1] = \"V0\" \\/ fail[1] = pc[2]
+        /\\ pc[1] /= fail[2]
 Next == \\E p \\in Proc : /\\ pc[p] # \"S\"
                         /\\ pc' = [pc EXCEPT ![p] = \"S\"]
                         /\\ n' = n \\cup {{p}}
@@ -212,7 +212,7 @@ Next == \\E p \\in Proc : /\\ pc[p] # \"S\"
         )
     };
     agrees_on(&dir.0, "strings", &source("{\"V0\", \"S\"}"))?;
-    let boolean = source("BOOLEAN").replace("fail[1] = pc[2]", "fail[1]");
+    let boolean = source("BOOLEAN").replace("pc[1] /= fail[2]", "fail[2]");
     write(&dir.0, &boolean, CONFIG)?;
     let core = core(&dir.0)?;
     assert_eq!(core["verdict"], "success", "{core}");
@@ -269,6 +269,23 @@ fn a_binder_over_a_function_set_in_init_is_refused() -> Checked {
         refused(&dir.0, init, "binder over a non-atomic set")?;
     }
     Ok(())
+}
+
+/// A Boolean disjunction whose arms assign nothing, which TLC counts once
+/// per true arm, and a set of functions written out keep their refusals.
+#[test]
+fn guard_disjunctions_and_sets_of_functions_in_init_are_refused() -> Checked {
+    let dir = folder("guards")?;
+    refused(
+        &dir.0,
+        "n = 0 /\\ c \\in [Node -> 0..1] /\\ (c[0] = 0 \\/ c[1] = 0)",
+        "choice without assignment in action guard",
+    )?;
+    refused(
+        &dir.0,
+        "n = 0 /\\ c \\in {[i \\in Node |-> 0], [i \\in Node |-> 1]}",
+        "set of nonscalars",
+    )
 }
 
 /// `CHOOSE` in `Init` keeps the evaluator's refusal.
