@@ -155,14 +155,17 @@ fn a_layout_that_keeps_growing_is_refused_by_name() -> Checked {
 /// answer.
 const RIDDLE: &str = r#"---- MODULE Model ----
 EXTENDS Naturals
-VARIABLES colors, pets
+VARIABLES color1, color2, pet1, pet2
+vars == <<color1, color2, pet1, pet2>>
 Init ==
-    /\ colors \in [1..2 -> {"red", "blue"}]
-    /\ pets \in [1..2 -> {"cat", "dog"}]
-Next == UNCHANGED <<colors, pets>>
-Spec == Init /\ [][Next]_<<colors, pets>>
-Solution == /\ colors[1] = "red" /\ colors[2] = "blue"
-            /\ pets[2] = "cat" /\ pets[1] # pets[2]
+    /\ color1 \in {"red", "blue"}
+    /\ color2 \in {"red", "blue"}
+    /\ pet1 \in {"cat", "dog"}
+    /\ pet2 \in {"cat", "dog"}
+Next == UNCHANGED vars
+Spec == Init /\ [][Next]_vars
+Solution == /\ color1 = "red" /\ color2 = "blue"
+            /\ pet2 = "cat" /\ pet1 # pet2
 FindSolution == ~Solution
 ====
 "#;
@@ -176,7 +179,7 @@ fn an_init_of_memberships_is_its_own_layout() -> Checked {
     assert_eq!(depth(&row), Some(0), "a one-state word");
     folder.replay()?;
     // A clue no initial state meets: the claim holds on every state.
-    let changed = RIDDLE.replace(r#"pets[2] = "cat""#, r#"pets[2] = "fish""#);
+    let changed = RIDDLE.replace(r#"pet2 = "cat""#, r#"pet2 = "fish""#);
     let (status, row) = folder.check(&changed, cfg, 5)?;
     assert_eq!(status, Status::Success, "{row:?}");
     assert_eq!(text(&row, "verdict"), "bounded-safe");
