@@ -162,8 +162,19 @@ fn uses_random_except(
         if let Expr::Def(d) = e {
             out.push(d.index());
         }
-        if let Expr::Const(c) = e {
-            out.extend(constant(*c).map(dive_ir::DefId::index));
+        // With no instance substitution active, a substituted declaration
+        // reads the root module's constant of that declaration.
+        let declared = |decl: dive_ir::DeclId| {
+            ir.decls()
+                .get(decl.index())
+                .and_then(|d| d.constant)
+                .and_then(&constant)
+                .map(dive_ir::DefId::index)
+        };
+        match e {
+            Expr::Const(c) => out.extend(constant(*c).map(dive_ir::DefId::index)),
+            Expr::SubstRef { decl, .. } => out.extend(declared(*decl)),
+            _ => {}
         }
         for r in e.op_refs() {
             match r {
@@ -173,6 +184,7 @@ fn uses_random_except(
                 }
                 OpRef::Def(d) => out.push(d.index()),
                 OpRef::Const(c) => out.extend(constant(*c).map(dive_ir::DefId::index)),
+                OpRef::Subst(decl) => out.extend(declared(*decl)),
                 _ => {}
             }
         }

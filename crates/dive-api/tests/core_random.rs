@@ -353,8 +353,9 @@ fn subset_draws_outside_init_and_next_refuse_by_name() {
 
 /// A random helper that no role reaches is never evaluated, so a temporal
 /// property's graph is captured. A draw that a role reaches, in the role's
-/// own body, through a helper or through a configured redirect, still
-/// refuses graph capture by name (#1666).
+/// own body, through a helper, through a configured redirect or through an
+/// instantiated module's substituted constant, still refuses graph capture
+/// by name (#1666).
 #[test]
 #[allow(clippy::too_many_lines, reason = "one table of cases")]
 fn an_unused_random_helper_does_not_refuse_graph_capture() {
@@ -425,6 +426,24 @@ fn an_unused_random_helper_does_not_refuse_graph_capture() {
             capture,
         ),
         (
+            "RsSubstOperator",
+            format!(
+                "CONSTANT F(_)\nINSTANCE Inner\nD(v) == RandomElement({{v, 1 - v}})\n{init}\
+                 Next == Step\n{prop}"
+            ),
+            format!("{plain_cfg}CONSTANT F <- D\n"),
+            capture,
+        ),
+        (
+            "RsSubstNamed",
+            format!(
+                "CONSTANT F(_)\nI == INSTANCE Inner\nD(v) == RandomElement({{v, 1 - v}})\n{init}\
+                 Next == I!Step\n{prop}"
+            ),
+            format!("{plain_cfg}CONSTANT F <- D\n"),
+            capture,
+        ),
+        (
             "RsNativeRedirect",
             format!(
                 "Card(S) == RandomElement({{1, 2}})\n{init}\
@@ -454,6 +473,12 @@ fn an_unused_random_helper_does_not_refuse_graph_capture() {
             Some("randomness under VIEW is not supported"),
         ),
     ];
+    // A module whose constant operator the cases above substitute.
+    std::fs::write(
+        dir.join("Inner.tla"),
+        "---- MODULE Inner ----\nEXTENDS Naturals\nCONSTANT F(_)\nVARIABLE x\nStep == x' = F(x)\n====\n",
+    )
+    .expect("instantiated module");
     for (name, body, cfg, refusal) in cases {
         let spec = dir.join(format!("{name}.tla"));
         let module = format!(
