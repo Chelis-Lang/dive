@@ -1,0 +1,325 @@
+//! Configured constant substitutions (`C <- D`) on the symbolic routes.
+//!
+//! The Apalache-style configurations of the bounded peer panel bind each
+//! constant to a definition of the root module (`Peers <- PeersVal`). The
+//! symbolic engine sees the value Core gives the constant, so its verdicts,
+//! counts and replayed counterexamples agree with Core's on the same files.
+//! Bindings whose value is not one fixed value are refused by name.
+
+use std::path::{Path, PathBuf};
+
+use dive_api::symbolic::{
+    self, CheckRequest, Constant, ExportError, InputFormat, Outcome, PathReceipt, ProofKey, Replay,
+    Revision, Row, Status, Strategy,
+};
+use dive_symbolic::Json;
+
+type Checked = Result<(), Box<dyn std::error::Error>>;
+
+struct Directory(PathBuf);
+
+impl Drop for Directory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The constants the configurations bind, and the definitions they bind
+/// them to.
+const ROOT: &str = "---- MODULE Bound ----
+EXTENDS Naturals, TLC
+CONSTANTS Peers, Limit, Cap
+VARIABLES owner, count
+TypeOK == owner \\in Peers /\\ count \\in 0..Limit
+Init == owner \\in Peers /\\ count = 0
+Next == \\E p \\in Peers :
+          owner' = p /\\ count' = IF count < Limit THEN count + 1 ELSE count
+Below == count < 2
+PeersVal == {\"p1\", \"p2\"}
+LimitVal == Cap + 1
+Pair(a) == {a}
+Owned == {owner}
+====
+";
+
+/// `C <- D` for both constants; `Cap` is an ordinary value.
+const BOUND: &str = "CONSTANTS\n  Peers <- PeersVal\n  Limit <- LimitVal\n  Cap = 2\n\
+                     INIT Init\nNEXT Next\nINVARIANT TypeOK\n";
+
+/// The same constants assigned as values.
+const VALUES: &str = "CONSTANTS\n  Peers = {\"p1\", \"p2\"}\n  Limit = 3\n  Cap = 2\n\
+                      INIT Init\nNEXT Next\nINVARIANT TypeOK\n";
+
+fn folder(name: &str, configs: &[(&str, &str)]) -> std::io::Result<Directory> {
+    let path = std::env::temp_dir().join(format!(
+        "dive-symbolic-substitution-{name}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(&path)?;
+    let folder = Directory(path);
+    std::fs::write(folder.0.join("Bound.tla"), ROOT)?;
+    for (config, text) in configs {
+        std::fs::write(folder.0.join(config), text)?;
+    }
+    Ok(folder)
+}
+
+fn run(request: &CheckRequest) -> Result<(Status, Row), Box<dyn std::error::Error>> {
+    let mut rows = Vec::new();
+    let outcome = symbolic::check(request, &mut |row| rows.push(row.clone()))?;
+    let Outcome::Done(status) = outcome else {
+        return Err(format!("no rows: {outcome:?}").into());
+    };
+    let row = rows.pop().ok_or("no row")?;
+    Ok((status, row))
+}
+
+fn symbolic(folder: &Path, config: &str) -> CheckRequest {
+    let mut request = CheckRequest::new(
+        folder.join("Bound.tla"),
+        folder.join(config),
+        Strategy::Symbolic,
+    );
+    request.proof_key = ProofKey::None;
+    request.type_invariant = Some("TypeOK".to_owned());
+    request
+}
+
+/// Core's report on the same files, at one worker.
+fn core(folder: &Path, config: &str) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let request = dive_api::CheckRequest {
+        file: folder.join("Bound.tla"),
+        config: Some(folder.join(config)),
+        workers: Some(1),
+        ..dive_api::CheckRequest::default()
+    };
+    Ok(dive_api::check_file(&request)?.to_json())
+}
+
+fn field<'a>(row: &'a Row, key: &str) -> Result<&'a Json, String> {
+    row.get(key).ok_or_else(|| format!("no {key} in {row:?}"))
+}
+
+#[test]
+fn substituted_constants_export_the_value_core_gives_them() -> Checked {
+    let folder = folder("export", &[("Bound.cfg", BOUND)])?;
+    let input = symbolic::export_file(
+        &folder.0.join("Bound.tla"),
+        &folder.0.join("Bound.cfg"),
+        InputFormat::Safety,
+    )?;
+    assert_eq!(
+        input.constants,
+        [
+            Constant::Value(serde_json::json!({"set": ["p1", "p2"]})),
+            Constant::Value(serde_json::json!(3)),
+            Constant::Value(serde_json::json!(2)),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn substituted_constants_agree_with_core() -> Checked {
+    let violated = BOUND.replace("INVARIANT TypeOK", "INVARIANT TypeOK\nINVARIANT Below");
+    // `C <- D` with `D` also assigned a value: `C` is that value, in TLC
+    // (one distinct state for one peer) as in Core.
+    let reassigned = BOUND.replace("Cap = 2", "Cap = 2\n  PeersVal = {\"q\"}");
+    let folder = folder(
+        "agree",
+        &[
+            ("Bound.cfg", BOUND),
+            ("Violated.cfg", &violated),
+            ("Values.cfg", VALUES),
+            ("Reassigned.cfg", &reassigned),
+        ],
+    )?;
+    for (config, states) in [("Values.cfg", 8), ("Bound.cfg", 8), ("Reassigned.cfg", 4)] {
+        let core = core(&folder.0, config)?;
+        assert_eq!(core["verdict"], "success", "{core}");
+        let (status, row) = run(&symbolic(&folder.0, config))?;
+        assert_eq!(status, Status::Success, "{config}: {row:?}");
+        assert_eq!(field(&row, "verdict")?, &Json::from("success"));
+        let distinct = core["statistics"]["distinct"].as_u64().ok_or("distinct")?;
+        assert_eq!(distinct, states, "{config}: {core}");
+        assert_eq!(field(&row, "distinct")?, &Json::from(distinct), "{config}");
+    }
+
+    let core = core(&folder.0, "Violated.cfg")?;
+    assert_eq!(core["verdict"], "invariant-violation", "{core}");
+    let (status, row) = run(&symbolic(&folder.0, "Violated.cfg"))?;
+    assert_eq!(status, Status::Violation, "{row:?}");
+    assert_eq!(field(&row, "verdict")?, &Json::from("invariant-violation"));
+    assert_eq!(field(&row, "trace_validated")?, &Json::from(true));
+    let depth = core["statistics"]["depth"].as_u64().ok_or("depth")?;
+    assert_eq!(field(&row, "depth")?, &Json::from(depth), "{core}");
+
+    // The bounded path route proves the same property to length five.
+    let mut path = CheckRequest::new(
+        folder.0.join("Bound.tla"),
+        folder.0.join("Bound.cfg"),
+        Strategy::symbolic_path(vec![5], None, PathReceipt::default()),
+    );
+    path.proof_key = ProofKey::None;
+    path.type_invariant = Some("TypeOK".to_owned());
+    let (status, row) = run(&path)?;
+    assert_eq!(status, Status::Success, "{row:?}");
+    Ok(())
+}
+
+#[test]
+fn unfixed_or_scoped_substitutions_are_refused_by_name() -> Checked {
+    let scoped = BOUND.replace("Peers <- PeersVal", "Peers <- [Bound] PeersVal");
+    let drawn = BOUND.replace("Peers <- PeersVal", "Peers <- Drawn");
+    let operator = BOUND.replace("Peers <- PeersVal", "Peers <- Pair");
+    let state = BOUND.replace("Peers <- PeersVal", "Peers <- Owned");
+    let folder = folder(
+        "refused",
+        &[
+            ("Scoped.cfg", &scoped),
+            ("Drawn.cfg", &drawn),
+            ("Operator.cfg", &operator),
+            ("State.cfg", &state),
+        ],
+    )?;
+    let export = |config: &str| {
+        symbolic::export_file(
+            &folder.0.join("Bound.tla"),
+            &folder.0.join(config),
+            InputFormat::Safety,
+        )
+        .map(|_| ())
+    };
+    assert_eq!(
+        export("Scoped.cfg"),
+        Err(ExportError::Unsupported {
+            feature: "unsupported scoped or operator constant binding".into()
+        })
+    );
+    // A drawn target has no fixed value. The binder already refuses a
+    // model with an unseeded draw.
+    std::fs::write(
+        folder.0.join("Drawn.tla"),
+        ROOT.replace("MODULE Bound", "MODULE Drawn").replace(
+            "Pair(a) ==",
+            "Drawn == {RandomElement({\"p1\", \"p2\"})}\nPair(a) ==",
+        ),
+    )?;
+    let drawn = symbolic::export_file(
+        &folder.0.join("Drawn.tla"),
+        &folder.0.join("Drawn.cfg"),
+        InputFormat::Safety,
+    );
+    assert!(
+        matches!(
+            &drawn,
+            Err(ExportError::Unsupported { feature: message } | ExportError::Rejected { message })
+                if message.contains("RandomElement")
+        ),
+        "{drawn:?}"
+    );
+    // TLC's start-up errors for a state-level target and a wrong arity.
+    for config in ["State.cfg", "Operator.cfg"] {
+        let refused = export(config);
+        assert!(
+            matches!(refused, Err(ExportError::Rejected { .. })),
+            "{config}: {refused:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Targets whose value depends on the value order: `Flip` picks `"a"` in
+/// dive's default order and `"b"` in TLC's; `ChS` picks the first or the
+/// last of three strings, so its violation depth differs too. `One`
+/// chooses from a single string and has one value in every order.
+const CHOICE: &str = "---- MODULE Choice ----
+CONSTANT C
+VARIABLE x
+Flip == CHOOSE s \\in {\"b\", \"a\"} : TRUE
+ChS == CHOOSE s \\in {\"c\", \"b\", \"a\"} : TRUE
+One == CHOOSE s \\in {\"c\"} : TRUE
+TypeOK == x \\in {\"a\", \"b\", \"c\"}
+Init == x = \"a\"
+Next == x' = IF x = \"a\" THEN \"b\" ELSE \"c\"
+Inv == x # C
+====
+";
+
+/// Core's report on `Choice.tla` under `config`, in the default profile.
+fn core_choice(
+    folder: &Path,
+    config: &str,
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let request = dive_api::CheckRequest {
+        file: folder.join("Choice.tla"),
+        config: Some(folder.join(config)),
+        workers: Some(1),
+        ..dive_api::CheckRequest::default()
+    };
+    Ok(dive_api::check_file(&request)?.to_json())
+}
+
+#[test]
+fn order_dependent_targets_are_refused_and_fixed_ones_agree_with_core() -> Checked {
+    let folder = folder("choice", &[])?;
+    std::fs::write(folder.0.join("Choice.tla"), CHOICE)?;
+    for target in ["Flip", "ChS", "One"] {
+        std::fs::write(
+            folder.0.join(format!("{target}.cfg")),
+            format!(
+                "CONSTANT C <- {target}\nINIT Init\nNEXT Next\nINVARIANT TypeOK\nINVARIANT Inv\n"
+            ),
+        )?;
+    }
+    for (target, depth) in [("Flip", 1), ("ChS", 1)] {
+        let core = core_choice(&folder.0, &format!("{target}.cfg"))?;
+        assert_eq!(core["verdict"], "invariant-violation", "{target}: {core}");
+        assert_eq!(core["statistics"]["depth"], depth, "{target}: {core}");
+        let refused = symbolic::export_file(
+            &folder.0.join("Choice.tla"),
+            &folder.0.join(format!("{target}.cfg")),
+            InputFormat::Safety,
+        )
+        .map(|_| ());
+        assert_eq!(
+            refused,
+            Err(ExportError::Unsupported {
+                feature: format!(
+                    "unsupported constant substitution C <- {target}: its value depends on \
+                     the profile's value order (CHOOSE or enumeration order)"
+                )
+            })
+        );
+    }
+
+    // `One` is "c": the walk reaches it at depth 3 in Core and here, and the
+    // trace replays in the route's profile and in the default one.
+    let core = core_choice(&folder.0, "One.cfg")?;
+    assert_eq!(core["verdict"], "invariant-violation", "{core}");
+    let mut request = CheckRequest::new(
+        folder.0.join("Choice.tla"),
+        folder.0.join("One.cfg"),
+        Strategy::Symbolic,
+    );
+    request.proof_key = ProofKey::None;
+    request.type_invariant = Some("TypeOK".to_owned());
+    let (status, row) = run(&request)?;
+    assert_eq!(status, Status::Violation, "{row:?}");
+    assert_eq!(field(&row, "trace_validated")?, &Json::from(true));
+    let depth = core["statistics"]["depth"].as_u64().ok_or("depth")?;
+    assert_eq!(depth, 3, "{core}");
+    assert_eq!(field(&row, "depth")?, &Json::from(depth));
+    let trace = field(&row, "trace")?.clone();
+    let revision = Revision::new(folder.0.join("Choice.tla"), folder.0.join("One.cfg"));
+    assert_eq!(
+        symbolic::validate_trace(&revision, &trace, Replay::Tlc),
+        Ok(())
+    );
+    assert_eq!(
+        symbolic::validate_trace(&revision, &trace, Replay::Default),
+        Ok(())
+    );
+    Ok(())
+}

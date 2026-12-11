@@ -346,6 +346,10 @@ fn check_config(cfg: &dive_config::ModelConfig, orbits: bool) -> Result<(), Expo
     if cfg.constants.iter().any(|entry| {
         !matches!(entry,
         dive_config::ConstantEntry::Assignment { args, module: None, .. } if args.is_empty())
+            && !matches!(
+                entry,
+                dive_config::ConstantEntry::Substitution { module: None, .. }
+            )
     }) {
         return Err(unsupported(
             "unsupported scoped or operator constant binding",
@@ -354,10 +358,31 @@ fn check_config(cfg: &dive_config::ModelConfig, orbits: bool) -> Result<(), Expo
     Ok(())
 }
 
-fn constants(m: &dive_model::Model, orbits: bool) -> Result<Vec<Constant>, ExportError> {
+/// The model bound again in dive's default profile, for a `C <- D` whose
+/// value must not depend on the profile's value order.
+type Rebind<'a> = &'a dyn Fn() -> Result<dive_model::Model, ExportError>;
+
+/// `ir` bound to `cfg` in dive's default profile.
+fn rebind_default(
+    ir: &Arc<Ir>,
+    cfg: &dive_config::ModelConfig,
+) -> Result<dive_model::Model, ExportError> {
+    dive_model::bind_reachable(ir.clone(), cfg, &dive_model::BindOptions::dive()).map_err(|e| {
+        unsupported(format!(
+            "constant substitution: binding in the default profile failed: {e:?}"
+        ))
+    })
+}
+
+fn constants(
+    m: &dive_model::Model,
+    orbits: bool,
+    rebind: Rebind<'_>,
+) -> Result<Vec<Constant>, ExportError> {
     // A constant of an instantiated module that every instance renames is
     // no longer read; it is written with the value of its target.
     let renamed = m.ir.renamed_constants();
+    let mut canonical = None;
     let mut constants = Vec::new();
     for &decl in m.ir.consts() {
         let c = m.ir.decl(decl);
@@ -372,6 +397,13 @@ fn constants(m: &dive_model::Model, orbits: bool) -> Result<Vec<Constant>, Expor
                 dive_trace::value_json::to_json(&v, m.evaluator.options().ctx)
                     .map_err(unsupported)?,
             ),
+            Some(ConstBinding::Def(target)) => {
+                if canonical.is_none() {
+                    canonical = Some(rebind()?);
+                }
+                let canonical = canonical.as_ref().ok_or_else(|| internal("rebinding"))?;
+                Constant::Value(substituted(m, canonical, &c.name, target)?)
+            }
             None if orbits => Constant::Unbound {
                 unbound: c.name.clone(),
             },
@@ -384,6 +416,111 @@ fn constants(m: &dive_model::Model, orbits: bool) -> Result<Vec<Constant>, Expor
         });
     }
     Ok(constants)
+}
+
+/// The value of a constant the configuration replaces by a definition
+/// (`C <- D`): the value of `D` (after any `D <- E` redirect), evaluated by
+/// Core's evaluator.
+///
+/// Exact only when that value is one fixed value: `D` is an ordinary
+/// zero-arity top-level definition of a module that is not instantiated,
+/// it is constant-level and pure, and so is every definition the
+/// configuration binds any constant or definition to (so that the
+/// constants `D` reads are fixed too). Anything else is refused by name,
+/// as are a `D` the configuration also assigns a value, an evaluation
+/// error and output.
+///
+/// `m` is bound in TLC's profile, as the symbolic routes replay. A `D` such
+/// as `CHOOSE s \in {"b", "a"} : TRUE` has another value in dive's default
+/// value order, where `dive check` evaluates it, so `D` is also evaluated in
+/// `canonical`, the model bound in the default profile, and refused unless
+/// both values are equal.
+fn substituted(
+    m: &dive_model::Model,
+    canonical: &dive_model::Model,
+    name: &str,
+    target: DefId,
+) -> Result<serde_json::Value, ExportError> {
+    let ir = &m.ir;
+    let forbidden = dive_ir::Effects::IMPURE.union(dive_ir::Effects::LIVE_TLCGET);
+    let fixed = |id: DefId| {
+        let def = ir.def(m.evaluator.redirected(id));
+        def.level == dive_ir::Level::Constant && !def.effects.intersects(forbidden)
+    };
+    let id = m.evaluator.redirected(target);
+    let def = ir.def(id);
+    let refuse = |why: &str| {
+        unsupported(format!(
+            "unsupported constant substitution {name} <- {}: {why}",
+            def.name
+        ))
+    };
+    if !def.params.is_empty()
+        || def.scope != dive_ir::DefScope::TopLevel
+        || !matches!(
+            def.kind,
+            dive_ir::DefKind::Operator | dive_ir::DefKind::Function
+        )
+        || def.std.is_some()
+        || ir.module(def.module).instantiated
+    {
+        return Err(refuse("not a zero-arity top-level definition"));
+    }
+    if !fixed(id) {
+        return Err(refuse("not a constant-level pure definition"));
+    }
+    // The binder gives `C` the value assigned to `D`, as TLC does, so a
+    // definition binding to an assigned `D` is unexpected: refuse it.
+    if m.evaluator.is_value_override(id) {
+        return Err(refuse("the target is also assigned a value"));
+    }
+    let bound_fixed = (0..ir.consts().len()).all(|i| {
+        let Ok(i) = u32::try_from(i) else {
+            return false;
+        };
+        match m.evaluator.constant_binding(dive_ir::ConstId(i)) {
+            Some(ConstBinding::Def(d)) => fixed(d),
+            _ => true,
+        }
+    }) && (0..ir.defs().len()).all(|i| {
+        let Ok(i) = u32::try_from(i) else {
+            return false;
+        };
+        let d = DefId(i);
+        m.evaluator.redirected(d) == d || fixed(d)
+    });
+    if !bound_fixed {
+        return Err(refuse(
+            "another configured binding is not constant-level and pure",
+        ));
+    }
+    let value = m
+        .evaluator
+        .eval_def(id, &dive_eval::St::constant())
+        .map_err(|e| refuse(&format!("evaluation error: {e}")))?;
+    if !m.evaluator.take_output().is_empty() || m.evaluator.external_input_refusal().is_some() {
+        return Err(refuse("evaluation produced output or read external input"));
+    }
+    let json =
+        dive_trace::value_json::to_json(&value, m.evaluator.options().ctx).map_err(unsupported)?;
+    let other = &canonical.evaluator;
+    let default = other
+        .eval_def(other.redirected(target), &dive_eval::St::constant())
+        .map_err(|e| refuse(&format!("evaluation error in the default profile: {e}")))?;
+    if !other.take_output().is_empty() || other.external_input_refusal().is_some() {
+        return Err(refuse("evaluation produced output or read external input"));
+    }
+    let read = dive_trace::value_json::from_json(&json, &canonical.names, other.options().ctx)
+        .map_err(unsupported)?;
+    let same = other
+        .equal_values(&default, &read)
+        .map_err(|e| refuse(&format!("comparison error: {e}")))?;
+    if !same {
+        return Err(refuse(
+            "its value depends on the profile's value order (CHOOSE or enumeration order)",
+        ));
+    }
+    Ok(json)
 }
 
 fn value_overrides(
@@ -484,7 +621,7 @@ fn bind(ir: &Arc<Ir>, config: &str, format: InputFormat) -> Result<SymbolicInput
             .collect(),
         maps: r.maps().iter().map(|map| map.images().to_vec()).collect(),
     });
-    let constants = constants(&m, orbits)?;
+    let constants = constants(&m, orbits, &|| rebind_default(ir, &cfg))?;
     let overrides = value_overrides(&m)?;
     let step_properties = if orbits {
         Some(named(&m, &exported, &m.implied_actions)?)
@@ -529,10 +666,11 @@ fn lower(analysis: &dive_sema::Analysis) -> Result<Arc<Ir>, ExportError> {
 /// The specification or configuration is rejected, the model cannot be
 /// bound, or it uses something the symbolic engine does not model: temporal
 /// properties (outside [`InputFormat::OrbitProof`]), `VIEW`, `ALIAS`, action
-/// constraints, operator or scoped constant bindings, roles that read an
+/// constraints, operator or scoped constant bindings, `C <- D` where `D` is
+/// not a pure constant-level zero-arity definition, roles that read an
 /// instance substitution other than a renaming of each declaration to the
-/// same root variable of its name or one root constant, or a
-/// `SYMMETRY` that starts with a warning.
+/// same root variable of its name or one root constant, or a `SYMMETRY`
+/// that starts with a warning.
 ///
 /// ```
 /// use dive_api::symbolic::{self, Constant, InputFormat};
