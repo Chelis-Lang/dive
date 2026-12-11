@@ -274,7 +274,7 @@ fn a_long_branching_forall_runs_under_simulation_and_temporal_checking() {
         for workers in [1, 4] {
             let report = run(&spec, compat, workers);
             assert_eq!(report["property"], "Live", "{report:#}");
-            assert_eq!(report["exit"], 13, "{report:#}");
+            assert_eq!(report["verdict"], "liveness-violation", "{report:#}");
         }
     }
     std::fs::remove_dir_all(dir).expect("cleanup");
