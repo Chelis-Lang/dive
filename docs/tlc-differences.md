@@ -398,6 +398,7 @@ The same order decides how TLC *prints* values, in `Print`, error messages and c
   - The parser then stores identifiers in source order.
   - String contents are stored after that.
   - So `{"a", "b", "zebra", "Init", "c"}` prints in that order, and `[qfb |-> 1, qfa |-> {1}]` prints `qfb` first when `qfb` appears first in the module.
+  - Identifiers in extended modules count too: `EXTENDS Naturals` stores its operators' parameter names `a` and `b`, so it turns `CHOOSE s \in {"b", "a"} : TRUE` from `"b"` into `"a"`. Which names TLC stores before parsing also depends on how it is invoked (its classpath and start-up modules); the goldens and `--compat=tlc` follow the conformance harness's invocation.
 - **Sets** order by size first, then element by element: `{{}, {1}, {2}, {0, 5}, {1, 2}}`.
 - **Tuples and other functions** order by length (domain size) first, then by domain, then by values: `{<<>>, <<1>>, <<2>>, <<0, 9>>, <<1, 2>>}`.
 - **Kinds:**
