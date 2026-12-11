@@ -181,12 +181,10 @@ fn uses_random_except(
     }
     let reaches = |out: &[usize]| out.iter().any(|&d| random.get(d).copied().unwrap_or(true));
     let counted: Vec<bool> = match roots {
-        Some(roots) => {
-            let Some(visited) = reached_definitions(ir, roots, &owned, &refs) else {
-                return true;
-            };
-            visited
-        }
+        Some(roots) => match reached_definitions(ir, roots, &owned, &refs, &fixed, &referenced) {
+            Some((_, true)) | None => return true,
+            Some((visited, false)) => visited,
+        },
         None => defs
             .iter()
             .map(|def| !ir.module(def.module).standard)
@@ -204,20 +202,41 @@ fn uses_random_except(
 }
 
 /// The definitions reachable from `roots` and from every node that belongs
-/// to no definition, following the references `refs` records for each
-/// definition's body (with its redirect) and the `LET` definitions of each
-/// visited node. `None` for a malformed reference.
+/// to no definition, and whether a visited node calls a random native
+/// operator itself. The walk follows each visited node's references as
+/// `referenced` reports them (definitions, constants' bound definitions),
+/// the `LET` definitions of each visited node, and, for each reached
+/// definition, the references `refs` records for its body (with its
+/// redirect) and, unless it is `fixed`, its body. A root that is a
+/// definition's body reaches that definition.
+/// `None` for a malformed reference.
 fn reached_definitions(
     ir: &dive_ir::Ir,
     roots: Vec<dive_ir::ExprId>,
     owned: &[bool],
     refs: &[Vec<usize>],
-) -> Option<Vec<bool>> {
-    use dive_ir::{Expr, OpRef};
+    fixed: &[bool],
+    referenced: &dyn Fn(&dive_ir::Expr, &mut Vec<usize>) -> bool,
+) -> Option<(Vec<bool>, bool)> {
+    use dive_ir::Expr;
     let defs = ir.defs();
     let mut reached = vec![false; defs.len()];
     let mut seen = vec![false; ir.nodes().len()];
-    let mut exprs = roots;
+    let mut pending: Vec<usize> = Vec::new();
+    let mut exprs = Vec::with_capacity(roots.len());
+    for root in roots {
+        let owners: Vec<usize> = defs
+            .iter()
+            .enumerate()
+            .filter(|(_, def)| def.body == root)
+            .map(|(d, _)| d)
+            .collect();
+        // A fixed value's body is never evaluated again.
+        if !owners.iter().any(|&d| fixed.get(d).copied().unwrap_or(false)) {
+            exprs.push(root);
+        }
+        pending.extend(owners);
+    }
     exprs.extend(
         owned
             .iter()
@@ -225,7 +244,7 @@ fn reached_definitions(
             .filter(|(_, owned)| !**owned)
             .filter_map(|(i, _)| u32::try_from(i).ok().map(dive_ir::ExprId)),
     );
-    let mut pending: Vec<usize> = Vec::new();
+    let mut random = false;
     loop {
         while let Some(e) = exprs.pop() {
             let slot = seen.get_mut(e.index())?;
@@ -234,15 +253,9 @@ fn reached_definitions(
             }
             *slot = true;
             let node = ir.nodes().get(e.index())?;
-            match &node.expr {
-                Expr::Def(d) => pending.push(d.index()),
-                Expr::Let { defs: local, .. } => pending.extend(local.iter().map(|d| d.index())),
-                _ => {}
-            }
-            for r in node.expr.op_refs() {
-                if let OpRef::Def(d) = r {
-                    pending.push(d.index());
-                }
+            random |= referenced(&node.expr, &mut pending);
+            if let Expr::Let { defs: local, .. } = &node.expr {
+                pending.extend(local.iter().map(|d| d.index()));
             }
             exprs.extend(node.expr.children());
         }
@@ -256,9 +269,12 @@ fn reached_definitions(
         // A definition's references (constants' bound definitions and its
         // redirect included) and its body.
         pending.extend(refs.get(d)?.iter().copied());
-        exprs.push(def.body);
+        // A fixed value is never evaluated again.
+        if !fixed.get(d)? {
+            exprs.push(def.body);
+        }
     }
-    Some(reached)
+    Some((reached, random))
 }
 
 /// Whether a configured constant binding or redirect of the bound model
