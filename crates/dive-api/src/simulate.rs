@@ -514,34 +514,32 @@ pub fn simulate_file(req: &SimulateRequest) -> Result<SimulateReport, crate::Api
         crate::core_modes::preflight_report(outcome)
     } else {
         let executed = std::thread::scope(|scope| {
-            std::thread::Builder::new()
-                .stack_size(dive_eval::RECOMMENDED_STACK)
-                .spawn_scoped(scope, || {
-                    let poll = || run_budget.budget.poll() != Ok(None);
-                    if let Some(native) = &mut native {
-                        native.simulate(
-                            model.model(),
-                            &options,
-                            &runtime,
-                            &poll,
-                            trace_dir
-                                .as_ref()
-                                .map(|dir| dir as &dyn crate::core_modes::sample::TraceExport),
-                        )
-                    } else {
-                        crate::core_modes::preflight_report(Outcome::Internal(
-                            "Core simulation was neither prepared nor refused".to_owned(),
-                        ))
-                    }
-                })
-                .map_err(|e| (0_u8, format!("cannot start simulation worker: {e}")))?
-                .join()
-                .map_err(|_| {
-                    (
-                        1_u8,
-                        "simulation worker failed internally; statistics unavailable".to_owned(),
+            dive_core::spawn_worker(scope, || {
+                let poll = || run_budget.budget.poll() != Ok(None);
+                if let Some(native) = &mut native {
+                    native.simulate(
+                        model.model(),
+                        &options,
+                        &runtime,
+                        &poll,
+                        trace_dir
+                            .as_ref()
+                            .map(|dir| dir as &dyn crate::core_modes::sample::TraceExport),
                     )
-                })
+                } else {
+                    crate::core_modes::preflight_report(Outcome::Internal(
+                        "Core simulation was neither prepared nor refused".to_owned(),
+                    ))
+                }
+            })
+            .map_err(|e| (0_u8, format!("cannot start simulation worker: {e}")))?
+            .join()
+            .map_err(|_| {
+                (
+                    1_u8,
+                    "simulation worker failed internally; statistics unavailable".to_owned(),
+                )
+            })
         });
         match executed {
             Ok(result) => result,

@@ -521,11 +521,37 @@ pub fn check_file_checkpoint(
     check_file_in(req, Some(checkpoint), false, None, InitialStates::All)
 }
 
+pub(crate) fn check_file_in(
+    req: &CheckRequest,
+    checkpoint: Option<&dive_runtime::checkpoint::Request>,
+    config_first: bool,
+    core_switches: Option<&str>,
+    initial_states: InitialStates,
+) -> Result<CheckReport, crate::ApiError> {
+    // Core's successor generation nests on the stack up to its depth limit
+    // (#1654), so the check runs on a thread with the stack it needs rather
+    // than the caller's.
+    // A thread that cannot be created leaves the check on the caller's
+    // stack, with no generation budget, as before.
+    std::thread::scope(|scope| {
+        match dive_core::spawn_worker(scope, || {
+            check_file_on_stack(req, checkpoint, config_first, core_switches, initial_states)
+        }) {
+            Ok(thread) => thread
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            Err(_) => {
+                check_file_on_stack(req, checkpoint, config_first, core_switches, initial_states)
+            }
+        }
+    })
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "single ordered loader dispatch for ordinary and native recovery admission"
 )]
-pub(crate) fn check_file_in(
+fn check_file_on_stack(
     req: &CheckRequest,
     checkpoint: Option<&dive_runtime::checkpoint::Request>,
     config_first: bool,

@@ -522,6 +522,18 @@ products, function sets and record sets of concrete finite components also
 yield candidates one at a time; `SUBSET ({1, TRUE} \X {})` yields the empty
 set without comparing the dead mixed column.
 
+A `\A` conjunct in Next whose body only tests, such as
+`\A i \in 1..100000 : P(i)`, is checked one element after another, at any
+domain size. The body may combine conditions with `/\`, `IF`, `CASE`, `=>`,
+`LET`, operators and further such `\A`. TLC runs out of Java stack on these
+shapes. A body with `\/` or `\E` runs the rest of the action once for each way
+it holds, so the generator nests one step deeper per element. Checks,
+simulation and their workers run on a 1 GiB stack, which holds at least
+400,000 elements of `\A i \in S : i = 0 \/ i > 0` or
+`\A i \in S : \E j \in {i} : j > 0`. Past three quarters of the stack dive
+refuses by name (`Core successor-generation stack budget`, exit 3) rather
+than exhausting it.
+
 Candidate loops poll the run budget even when every candidate is rejected, so
 a time limit can stop a search such as `x' \in 0..50000000 /\ FALSE`. A
 parallel stop keeps its ordered prefix and leaves the unfinished state queued,
