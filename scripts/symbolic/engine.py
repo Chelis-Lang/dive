@@ -24,7 +24,7 @@ except ImportError:
     print(json.dumps(dict(verdict="unsupported", reason="install dd==0.6.0 with its CUDD extension")))
     sys.exit(2)
 from finite_relation import FiniteRelation
-from worker_process import Stopped, limit_memory, profiled, replay_options, run_helper
+from worker_process import Stopped, limit_memory, replay_options, run_helper
 import induction
 
 
@@ -734,6 +734,26 @@ class SourceModel(FiniteRelation):
     def padding(key):
         return isinstance(key, tuple) and key[0] == "padding"
 
+    def domain(self, value):
+        """DOMAIN of a function, record or tuple: a function's indices, or each
+        field name or index 1..Len under the alternatives that have it."""
+        if isinstance(value, Function):
+            return Members(((k, self.b.true) for k in value), enumeration=Enumeration.UNIQUE)
+        require(isinstance(value, Atom), "DOMAIN of a value that is not a function")
+        result = Members()
+        for key, guard in value.items():
+            if self.padding(key) or guard == self.b.false:
+                continue
+            if isinstance(key, tuple) and key[0] == "record":
+                indices = [("string", name) for name, _ in key[1]]
+            elif isinstance(key, tuple) and key[0] == "tuple":
+                indices = [self.integer(i) for i in range(1, len(key[1]) + 1)]
+            else:
+                raise Unsupported("DOMAIN of a value that is not a function")
+            for index in indices:
+                result[index] = result.get(index, self.b.false) | guard
+        return result
+
     @staticmethod
     def integer(value):
         require(-(2**31) <= value < 2**31, "integer outside the nominal TLC range")
@@ -973,6 +993,8 @@ class SourceModel(FiniteRelation):
             a = sub(x["args"][0])
             if op == "PowerSet":
                 return PowerSet(a)
+            if op == "Domain":
+                return self.domain(a)
             require(len(x["args"]) == 2, "unsupported builtin " + op)
             b = sub(x["args"][1])
             if op in ("Eq", "Neq"):
@@ -1838,7 +1860,7 @@ def refine_one(args, worker, module, config, hints, trace, last):
                    learned_members=len(learned) if selected is None else len(current),
                    initial_hint_members=0 if discarded_hints else len(hints.keys() & current.keys()),
                    seconds=round(time.monotonic() - started, 6))
-        print(json.dumps(profiled(row)), flush=True)
+        print(json.dumps(row), flush=True)
         return (1 if status == 11 else status), current
 
 
@@ -1997,7 +2019,7 @@ def check_revisions(args, revisions, owner):
             )
             if whole:
                 row.update(encoding="whole-values", authorized_closure=authorized)
-            print(json.dumps(profiled(row)), flush=True)
+            print(json.dumps(row), flush=True)
             if failed:
                 return 2
             continue
@@ -2025,7 +2047,7 @@ def check_revisions(args, revisions, owner):
             violated = True
         row.update(format="dive-symbolic-report-v1", module=str(module), config=str(config))
         row["seconds"] = round(time.monotonic() - start, 6)
-        print(json.dumps(profiled(row)), flush=True)
+        print(json.dumps(row), flush=True)
         if args.refine_domains and trace is not None:
             return 1
         previous = None if whole else model
@@ -2046,17 +2068,17 @@ def main():
         print(json.dumps(sorted(extra, key=repr)), flush=True)
         return 6
     except Stopped as err:
-        print(json.dumps(profiled(dict(verdict="stopped", reason=str(err)))), flush=True)
+        print(json.dumps(dict(verdict="stopped", reason=str(err))), flush=True)
         return 4
     except MemoryError:
-        print(json.dumps(profiled(dict(verdict="stopped", reason="memory exhausted"))), flush=True)
+        print(json.dumps(dict(verdict="stopped", reason="memory exhausted")), flush=True)
         return 4
     except (Unsupported, ValueError, KeyError, IndexError, TypeError, OSError, RecursionError) as err:
-        print(json.dumps(profiled(dict(verdict="unsupported", reason=str(err)))), flush=True)
+        print(json.dumps(dict(verdict="unsupported", reason=str(err))), flush=True)
         return 2
     except Exception as err:
         # An internal or CUDD failure can never publish a safety verdict.
-        print(json.dumps(profiled(dict(verdict="error", reason=f"{type(err).__name__}: {err}"))), flush=True)
+        print(json.dumps(dict(verdict="error", reason=f"{type(err).__name__}: {err}")), flush=True)
         return 3
 
 

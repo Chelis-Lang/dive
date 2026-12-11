@@ -571,7 +571,6 @@ Mixed == \/ /\ \A id \in IDs : got[id] = {}
                 "module",
                 "config",
                 "seconds",
-                "profile",
             ]
         );
         Ok(())
@@ -730,7 +729,7 @@ Mixed == \/ /\ \A id \in IDs : got[id] = {}
         assert_eq!(
             names,
             [
-                "verdict", "reason", "format", "strategy", "module", "config", "seconds", "profile"
+                "verdict", "reason", "format", "strategy", "module", "config", "seconds"
             ]
         );
         assert!(destination.is_dir());
@@ -765,7 +764,7 @@ Mixed == \/ /\ \A id \in IDs : got[id] = {}
         assert_eq!(status, Status::Stopped);
         assert_eq!(
             row,
-            serde_json::json!({"verdict": "stopped", "reason": "time limit", "profile": "dive"})
+            serde_json::json!({"verdict": "stopped", "reason": "time limit"})
         );
 
         // An exporter refusal is the worker's row.

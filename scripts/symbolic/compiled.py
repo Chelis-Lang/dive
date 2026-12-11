@@ -15,7 +15,7 @@ from dd import cudd
 from engine import SourceModel, Unsupported, require
 from induction import write_atomic
 from packed_codegen import Rust
-from worker_process import Stopped, limit_memory, profile, profiled, replay_options, run_helper
+from worker_process import Stopped, limit_memory, profile, replay_options, run_helper
 
 TOOLCHAIN = "1.99.0"
 
@@ -186,7 +186,7 @@ def main():
         row, status = dict(verdict="error", reason=f"{type(error).__name__}: {error}"), 3
     row.update(format="dive-symbolic-report-v1", strategy="compiled", module=args.module,
                config=args.config, seconds=round(time.monotonic() - start, 6))
-    print(json.dumps(profiled(row)), flush=True)
+    print(json.dumps(row), flush=True)
     return status
 
 

@@ -85,11 +85,11 @@ fn a_complete_search_reports_exact_counts_in_the_occupancy_format() -> Checked {
     assert_eq!(status, Status::Success);
     assert_eq!(
         stable,
-        r#"{"verdict": "success", "distinct": 4, "generated": 9, "distinct_decimal": "4", "generated_decimal": "9", "depth": 3, "occupancies": 3, "invariants": ["TypeInvariant"], "format": "dive-occupancy-report-v1", "profile": "dive"}"#
+        r#"{"verdict": "success", "distinct": 4, "generated": 9, "distinct_decimal": "4", "generated_decimal": "9", "depth": 3, "occupancies": 3, "invariants": ["TypeInvariant"], "format": "dive-occupancy-report-v1"}"#
     );
     assert_eq!(
         keys(&row)[8..],
-        ["format", "module", "config", "seconds", "profile"],
+        ["format", "module", "config", "seconds"],
         "the envelope follows the result fields"
     );
     assert_eq!(
@@ -118,8 +118,7 @@ fn a_violation_is_validated_and_written_to_the_trace_file() -> Checked {
             "format",
             "module",
             "config",
-            "seconds",
-            "profile"
+            "seconds"
         ]
     );
     assert!(stable.starts_with(
@@ -132,7 +131,7 @@ fn a_violation_is_validated_and_written_to_the_trace_file() -> Checked {
     assert_eq!(status, Status::Violation);
     assert_eq!(
         stable,
-        r#"{"verdict": "invariant-violation", "depth": 3, "ending": {"kind": "invariant", "name": "SomeOff"}, "trace_validated": true, "format": "dive-occupancy-report-v1", "profile": "dive"}"#
+        r#"{"verdict": "invariant-violation", "depth": 3, "ending": {"kind": "invariant", "name": "SomeOff"}, "trace_validated": true, "format": "dive-occupancy-report-v1"}"#
     );
     assert_eq!(keys(&row)[3..5], ["trace_file", "trace_validated"]);
     assert_eq!(
@@ -154,7 +153,7 @@ fn max_orbits_stops_the_search_without_counts() -> Checked {
     assert_eq!(status, Status::Stopped);
     assert_eq!(
         stable,
-        r#"{"verdict": "stopped", "reason": "occupancy limit", "format": "dive-occupancy-report-v1", "profile": "dive"}"#
+        r#"{"verdict": "stopped", "reason": "occupancy limit", "format": "dive-occupancy-report-v1"}"#
     );
     Ok(())
 }
@@ -168,7 +167,7 @@ fn a_deadline_ends_with_the_bare_stop_row() -> Checked {
     assert_eq!(status, Status::Stopped);
     assert_eq!(
         row.dumps()?,
-        r#"{"verdict": "stopped", "reason": "time limit", "profile": "dive"}"#
+        r#"{"verdict": "stopped", "reason": "time limit"}"#
     );
     Ok(())
 }
@@ -188,7 +187,7 @@ fn support_proofs_hold_at_8193_owners_where_exact_search_refuses() -> Checked {
     assert_eq!(status, Status::Unsupported);
     assert_eq!(
         stable,
-        r#"{"verdict": "unsupported", "reason": "exact search owner count exceeds 8192", "format": "dive-occupancy-report-v1", "profile": "dive"}"#
+        r#"{"verdict": "unsupported", "reason": "exact search owner count exceeds 8192", "format": "dive-occupancy-report-v1"}"#
     );
 
     request.mode = Mode::ProveInductive;
@@ -196,7 +195,7 @@ fn support_proofs_hold_at_8193_owners_where_exact_search_refuses() -> Checked {
     assert_eq!(status, Status::Success);
     assert_eq!(
         stable,
-        r#"{"proof": "inductive-safety", "failed_obligation": null, "predicate_format": "dive-occupancy-support-v1", "invariants": ["TypeInvariant"], "format": "dive-occupancy-report-v1", "profile": "dive"}"#
+        r#"{"proof": "inductive-safety", "failed_obligation": null, "predicate_format": "dive-occupancy-support-v1", "invariants": ["TypeInvariant"], "format": "dive-occupancy-report-v1"}"#
     );
     assert!(row.get("distinct").is_none() && row.get("verdict").is_none());
 
@@ -229,7 +228,7 @@ fn an_inconclusive_proof_names_the_failed_obligation() -> Checked {
     assert_eq!(status, Status::Unsupported);
     assert_eq!(
         stable,
-        r#"{"proof": "inconclusive", "failed_obligation": "SomeOff", "predicate_format": "dive-occupancy-support-v1", "invariants": ["TypeInvariant", "SomeOff"], "format": "dive-occupancy-report-v1", "profile": "dive"}"#
+        r#"{"proof": "inconclusive", "failed_obligation": "SomeOff", "predicate_format": "dive-occupancy-support-v1", "invariants": ["TypeInvariant", "SomeOff"], "format": "dive-occupancy-report-v1"}"#
     );
 
     request.mode = Mode::Search;
@@ -300,7 +299,7 @@ fn refusals_carry_the_occupancy_envelope() -> Checked {
     assert_eq!(status, Status::Unsupported);
     assert_eq!(
         stable,
-        r#"{"verdict": "unsupported", "reason": "expected a configured table type invariant named Bounds", "format": "dive-occupancy-report-v1", "profile": "dive"}"#
+        r#"{"verdict": "unsupported", "reason": "expected a configured table type invariant named Bounds", "format": "dive-occupancy-report-v1"}"#
     );
     Ok(())
 }
@@ -320,7 +319,7 @@ fn an_output_may_not_be_a_module_the_specification_extends() -> Checked {
     assert_eq!(status, Status::Unsupported);
     assert_eq!(
         stable,
-        r#"{"verdict": "unsupported", "reason": "output path aliases a source module", "format": "dive-occupancy-report-v1", "profile": "dive"}"#
+        r#"{"verdict": "unsupported", "reason": "output path aliases a source module", "format": "dive-occupancy-report-v1"}"#
     );
     assert_eq!(
         std::fs::read_to_string(&base)?,
@@ -339,7 +338,7 @@ fn a_witness_over_16_mib_stops_before_validation() -> Checked {
     assert_eq!(status, Status::Stopped);
     assert_eq!(
         stable,
-        r#"{"verdict": "stopped", "reason": "concrete witness exceeds 16 MiB", "format": "dive-occupancy-report-v1", "profile": "dive"}"#
+        r#"{"verdict": "stopped", "reason": "concrete witness exceeds 16 MiB", "format": "dive-occupancy-report-v1"}"#
     );
     Ok(())
 }

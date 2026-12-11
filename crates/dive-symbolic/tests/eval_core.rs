@@ -548,7 +548,8 @@ Clauses == [[p \in {1, 2} |-> 0] EXCEPT ![1] = 1, ![2] = 1]
 Through == [[p \in {1} |-> 1] EXCEPT ![1][2] = 2]
 Outside == [[p \in {1} |-> 1] EXCEPT ![2] = 2]
 Nullary == BOOLEAN
-Unary == DOMAIN [p \in {1} |-> 1]
+Unary == UNION {1}
+NotAFunction == DOMAIN 1
 SetKind == {1} \cup [p \in {1} |-> 1]
 Mixed == {1, "one"}
 Case == CASE TRUE -> TRUE
@@ -563,7 +564,8 @@ Equiv == TRUE <=> TRUE
             ("Through", "EXCEPT through a nonfunction"),
             ("Outside", "EXCEPT index outside finite function domain"),
             ("Nullary", "unsupported nullary builtin Boolean"),
-            ("Unary", "unsupported builtin Domain"),
+            ("Unary", "unsupported builtin BigUnion"),
+            ("NotAFunction", "DOMAIN of a value that is not a function"),
             ("SetKind", "set operation kind"),
             ("Mixed", "incomparable finite values"),
             ("Case", "IR expression Case"),

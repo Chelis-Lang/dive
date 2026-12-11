@@ -68,8 +68,7 @@ counter of `--property-proof`, including one that never grows past 32 bits,
 such as `n' = n + 1` taken once; run such a proof in the default profile
 ([compat gaps](../tlc-differences.md#compat-gaps)).
 `DIVE_COMPAT` must be exactly `tlc` or `dive`; an empty one is unset, and any
-other value is a usage error. Every row names its profile as
-`"profile": "dive"` or `"profile": "tlc"`.
+other value is a usage error.
 
 The configuration defaults to the module name with a `.cfg` extension;
 `--config FILE` names another. Each strategy prints one JSON object per line,
@@ -89,8 +88,8 @@ Supported state values are integers, strings, model values, records over
 them, subsets and functions with a fixed finite domain. Init may choose from
 finite sets, use bounded `\E` and have several branches; each enabled branch
 must assign every variable. `Next` may use bounded choices, disjunction,
-`UNCHANGED`, `IF`, `EXCEPT` through known indices and the usual Boolean,
-set and arithmetic operators. A primed variable must be assigned before it is
+`UNCHANGED`, `IF`, `EXCEPT` through known indices, `DOMAIN` and the usual
+Boolean, set and arithmetic operators. A primed variable must be assigned before it is
 read.
 
 `INIT` and `NEXT`, or a `SPECIFICATION` of the form `Init /\ [][Next]_vars`
@@ -345,11 +344,7 @@ liveness word is also replayed independently and carries
 `counterexample.validation: "valid"`. Evaluation errors, assertions and
 incomplete states are Core's report unchanged.
 Core gets what is left of `--time-limit` after the finite attempt. `auto`
-checks one configuration exhaustively. `--type-invariant NAME` selects the
-finite layout; Core checks every configured invariant and does not read it.
-`auto` refuses, by name, the options only another strategy reads, such as
-`--trace`, `--recheck`, predicates, `--refine-domains`, `--max-orbits` and
-`--path-bound`. Without
+checks one configuration exhaustively; it refuses `--trace`, `--recheck`, predicates and `--refine-domains`. Without
 `--max-memory`, its finite strategies use at most half of physical memory.
 Options owned by Core, such as `--store`, `--compat`, `--seed` and human output,
 route directly to Core. That route prints `dive: auto selected Core` and uses

@@ -87,8 +87,7 @@ fn a_signal_during_the_check_prints_the_interrupted_row() -> Checked {
         let stdout = String::from_utf8(output.stdout)?;
         assert_eq!(output.status.code(), Some(4), "SIG{signal}: {stdout}");
         assert_eq!(
-            stdout,
-            "{\"verdict\": \"stopped\", \"reason\": \"interrupted\", \"profile\": \"dive\"}\n",
+            stdout, "{\"verdict\": \"stopped\", \"reason\": \"interrupted\"}\n",
             "SIG{signal}"
         );
         assert_eq!(String::from_utf8(output.stderr)?, "");
@@ -106,7 +105,7 @@ fn a_time_limit_stops_the_check() -> Checked {
         assert_eq!(output.status.code(), Some(4), "{limit}");
         assert_eq!(
             String::from_utf8(output.stdout)?,
-            "{\"verdict\": \"stopped\", \"reason\": \"time limit\", \"profile\": \"dive\"}\n",
+            "{\"verdict\": \"stopped\", \"reason\": \"time limit\"}\n",
             "{limit}"
         );
     }

@@ -50,15 +50,6 @@ use super::{Flags, budget, files, strategy, usage};
 pub fn check(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Outcome, UsageError> {
     request.validate()?;
     files::separate_paths(request)?;
-    // Every row names the profile, as Core's report does in
-    // `options.profile`.
-    let profile = request.profile().as_str();
-    let outer = rows;
-    let rows = &mut |row: &Row| {
-        let mut row = row.clone();
-        row.insert("profile", profile);
-        outer(&row);
-    };
     let result = budget::supervise(request, rows, dispatch).map(|finished| match finished {
         Finished::Ordinary(outcome) => outcome,
         Finished::Compiled(completion) => completion.deliver(rows),
