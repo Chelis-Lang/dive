@@ -4,11 +4,11 @@
 
 [[gate]]
 entries = [
-    "layout-dependent",
-    "layout-dependent-violation",
-    "layout-dependent-outside",
-    "layout-dependent-subset",
-    "layout-dependent-later",
-    "layout-dependent-function",
+    "dependent-bound",
+    "dependent-bound-violation",
+    "dependent-bound-outside",
+    "dependent-bound-subset",
+    "dependent-bound-later",
+    "dependent-bound-function",
 ]
 through = "end"

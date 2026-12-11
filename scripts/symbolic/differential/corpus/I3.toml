@@ -2,7 +2,7 @@
 
 # Bounds that read earlier variables: a scalar and a function codomain.
 [[entry]]
-id = "layout-dependent"
+id = "dependent-bound"
 kind = "source"
 revisions = [["Dep.tla", "Dep.cfg"]]
 [entry.files."Dep.tla"]
@@ -30,7 +30,7 @@ CHECK_DEADLOCK FALSE
 
 # A violation under dependent bounds.
 [[entry]]
-id = "layout-dependent-violation"
+id = "dependent-bound-violation"
 kind = "source"
 revisions = [["Dep.tla", "Dep.cfg"]]
 [entry.files."Dep.tla"]
@@ -59,7 +59,7 @@ INVARIANT Small
 
 # A state the joined layout holds but the type invariant excludes: a violation.
 [[entry]]
-id = "layout-dependent-outside"
+id = "dependent-bound-outside"
 kind = "source"
 revisions = [["Dep.tla", "Dep.cfg"]]
 [entry.files."Dep.tla"]
@@ -87,7 +87,7 @@ CHECK_DEADLOCK FALSE
 
 # A subseteq bound that reads an earlier variable.
 [[entry]]
-id = "layout-dependent-subset"
+id = "dependent-bound-subset"
 kind = "source"
 revisions = [["Dep.tla", "Dep.cfg"]]
 [entry.files."Dep.tla"]
@@ -110,7 +110,7 @@ CHECK_DEADLOCK FALSE
 
 # A bound that reads a variable bounded later keeps the evaluator's refusal.
 [[entry]]
-id = "layout-dependent-later"
+id = "dependent-bound-later"
 kind = "source"
 revisions = [["Dep.tla", "Dep.cfg"]]
 [entry.files."Dep.tla"]
@@ -138,7 +138,7 @@ CHECK_DEADLOCK FALSE
 
 # A bound that reads a function-valued variable is refused by name.
 [[entry]]
-id = "layout-dependent-function"
+id = "dependent-bound-function"
 kind = "source"
 revisions = [["Dep.tla", "Dep.cfg"]]
 [entry.files."Dep.tla"]
