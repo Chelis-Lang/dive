@@ -1,4 +1,5 @@
-//! Arithmetic, comparison, intervals and `Cardinality`.
+//! Arithmetic, comparison, intervals and `Cardinality`; the `Sequences`
+//! operators are in [`super::sequences`].
 //!
 //! Every application of a standard-module operator comes here. An
 //! operator outside this list is refused as `IR standard operator <name>`,
@@ -77,6 +78,9 @@ pub fn apply_std(
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Value, Error> {
+    if op == StdOp::SequencesSelectSeq {
+        return super::sequences::select_seq(cx, args, env, assigned);
+    }
     if matches!(op, StdOp::NaturalsLeq | StdOp::IntegersLeq) {
         let [lhs, rhs] = args else {
             return Err(arity(op));
@@ -178,6 +182,9 @@ pub fn numeric(cx: &mut Cx<'_>, op: StdOp, args: &[Value]) -> Result<Value, Erro
         return cardinality(cx, members);
     }
     let name = python_name(op);
+    if super::sequences::handles(op) {
+        return super::sequences::apply(cx, op, &name, args);
+    }
     let Some(kind) = binary(op) else {
         return Err(Error::refusal(format!("IR standard operator {name}")));
     };
