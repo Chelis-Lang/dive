@@ -356,6 +356,7 @@ fn subset_draws_outside_init_and_next_refuse_by_name() {
 /// own body, through a helper or through a configured redirect, still
 /// refuses graph capture by name (#1666).
 #[test]
+#[allow(clippy::too_many_lines, reason = "one table of cases")]
 fn an_unused_random_helper_does_not_refuse_graph_capture() {
     let dir = std::env::temp_dir().join(format!("dive-core-random-unused-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("private directory");
@@ -367,7 +368,8 @@ fn an_unused_random_helper_does_not_refuse_graph_capture() {
     let helper = "RInit == x \\in RandomSubset(1, {0, 1})\n";
     let fair = "Spec == Init /\\ [][Next]_x /\\ WF_x(Next)\n";
     let capture = Some("graph capture with random operators");
-    // Name, definitions, configuration, and the refusal's words, if any.
+    // Name, definitions, configuration, and the refusal's words, if any. A
+    // property makes graph capture the first check a draw meets.
     let cases: Vec<(&str, String, String, Option<&str>)> = vec![
         (
             "RsUnused",
@@ -437,7 +439,7 @@ fn an_unused_random_helper_does_not_refuse_graph_capture() {
                 "{init}{next}{prop}Con == RandomElement({{TRUE, FALSE}}) \\/ x \\in {{0, 1}}\n"
             ),
             format!("{plain_cfg}CONSTRAINT Con\n"),
-            Some("in an invariant, constraint or implied action"),
+            capture,
         ),
         (
             "RsAlias",
