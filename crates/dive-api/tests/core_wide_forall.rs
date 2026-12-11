@@ -166,11 +166,11 @@ fn a_conjunct_forall_keeps_its_evaluation_order() {
     .expect("module");
     std::fs::write(printed.with_extension("cfg"), "INIT Init\nNEXT Next\n").expect("config");
     // Main's distinct counts for seeds 0 to 9, by profile.
-    let draws = [
+    let seeded = [
         (false, [1, 2, 1, 1, 2, 1, 2, 2, 1, 1]),
         (true, [1, 2, 2, 1, 1, 1, 2, 1, 2, 1]),
     ];
-    for (compat, distinct) in draws {
+    for (compat, distinct) in seeded {
         for workers in [1, 4, 8] {
             let report = run(&error, compat, workers);
             assert_eq!(report["verdict"], "evaluation-error", "{report:#}");

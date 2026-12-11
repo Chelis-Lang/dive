@@ -524,10 +524,13 @@ set without comparing the dead mixed column.
 
 A `\A` conjunct in Next whose body only tests, such as
 `\A i \in 1..100000 : P(i)`, is checked one element after another, at any
-domain size. Its body may nest `/\`, `IF` and further such `\A`. TLC runs
-out of Java stack on these shapes. A body with `\/` or `\E` runs the rest of
-the action once for each way it holds, so each element nests. Past 4,096
-nested steps dive refuses by name (`Core successor-generation depth limit`,
+domain size. The body may combine conditions with `/\`, `IF`, `CASE`, `=>`,
+`LET`, operators and further such `\A`. TLC runs out of Java stack on these
+shapes. A body with `\/` or `\E` runs the rest of the action once for each way
+it holds, so the generator nests one step deeper per element. A check runs
+on a 256 MiB stack, which holds about 200,000 elements of
+`\A i \in S : i = 0 \/ i > 0` and 100,000 of `\A i \in S : \E j \in {i} : j > 0`.
+Past that dive refuses by name (`Core successor-generation stack budget`,
 exit 3) rather than exhausting its stack.
 
 Candidate loops poll the run budget even when every candidate is rejected, so
