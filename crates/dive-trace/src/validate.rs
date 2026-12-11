@@ -229,8 +229,8 @@ pub const RUNTIME_NAMES_UNSUPPORTED: &str = "runtime string encounter order: dec
 /// draws, when the trace's recorded draws do not establish it.
 pub const DRAWN_DEADLOCK_UNSUPPORTED: &str = "deadlock: the next-state relation draws on the last state, and the trace's recorded draws (`ending_draws`) do not show that it has no successor; every other check passed";
 
-const DEADLOCK_LEVEL: &str =
-    "TLCGet(\"level\") in a deadlock claim without a proven BFS discovery level";
+const PATH_LEVEL: &str =
+    "TLCGet(\"level\") in a counterexample without a proven BFS discovery level";
 
 /// The reason given when a check draws a random value.
 pub const RANDOM_UNSUPPORTED: &str = "a random draw: the value depends on the checking run's stream position, which only the successor generator determines, so the independent validator cannot check it";
@@ -584,9 +584,25 @@ impl<'a> Run<'a> {
         );
         let behavior =
             matches!(goal, Goal::Behavior) && matches!(self.finite_scope, FiniteScope::Behavior);
+        // A BFS counterexample's state k is at level k + 1 only if the path
+        // is as short as the search's. A check that reads the level past
+        // the first state needs that proved (`bfs_levels`).
+        let path_level = (self.finite_scope == FiniteScope::Behavior
+            && matches!(
+                goal,
+                Goal::Invariant(_) | Goal::ImpliedAction(_) | Goal::Deadlock
+            ))
+        .then(|| LevelWatch::new(Arc::clone(&self.host)));
         for k in 0..=last {
             if k.is_multiple_of(1024) {
                 self.poll(Some(k), None)?;
+            }
+            if k == 1
+                && let Some(watch) = &path_level
+            {
+                // Init and the first state are at levels 0 and 1 whatever
+                // the path.
+                watch.reset();
             }
             if let Some(choices) = &self.host.choices {
                 choices.prefer(&trace.states[k]);
@@ -763,6 +779,14 @@ impl<'a> Run<'a> {
             self.periodic_end(trace)?;
             return Ok(None);
         }
+        let path_read = path_level.as_ref().is_some_and(LevelWatch::read);
+        drop(path_level);
+        if path_read
+            && matches!(goal, Goal::Invariant(_) | Goal::ImpliedAction(_))
+            && let Some(why) = self.bfs_levels(trace, last)?
+        {
+            return Ok(Some(why));
+        }
         if let Ending::Lasso { back_to } = trace.ending {
             if m.view.is_some() && !trace.concrete_closure {
                 // TLC closes the loop on the VIEW's value, not the state's:
@@ -813,7 +837,7 @@ impl<'a> Run<'a> {
                 };
                 if let DrawnEnding::Decided(decided) = drawn {
                     match decided {
-                        None if level.as_ref().is_some_and(LevelWatch::read) => {
+                        None if path_read || level.as_ref().is_some_and(LevelWatch::read) => {
                             drop(level);
                             self.bfs_levels(trace, last)?
                         }
@@ -824,7 +848,7 @@ impl<'a> Run<'a> {
                     let successor =
                         crate::enabled::deadlock_successor(m, next, &trace.states[last]);
                     self.seal(false);
-                    let read = level.as_ref().is_some_and(LevelWatch::read);
+                    let read = path_read || level.as_ref().is_some_and(LevelWatch::read);
                     drop(level);
                     match successor {
                         Ok(false) if read => self.bfs_levels(trace, last)?,
@@ -1547,10 +1571,10 @@ impl<'a> Run<'a> {
         Ok(DrawnEnding::Decided(None))
     }
 
-    /// The deadlock query read `TLCGet("level")` at the last state's
-    /// position. The claim stands only if every state of the trace is
-    /// discovered by TLC's breadth-first search at its position's level
-    /// ([`crate::bfs_level`]); `None` when it is.
+    /// A check past the first state, or the deadlock query, read
+    /// `TLCGet("level")` at a state's position. The claim stands only if
+    /// every state of the trace is discovered by TLC's breadth-first search
+    /// at its position's level ([`crate::bfs_level`]); `None` when it is.
     fn bfs_levels(&mut self, trace: &Trace, last: usize) -> Result<Option<String>, Stop> {
         self.poll(Some(last), Some(Check::Ending))?;
         self.host.set_witnesses(None);
@@ -1568,17 +1592,17 @@ impl<'a> Run<'a> {
                 Check::Ending,
                 match level {
                     Some(level) => format!(
-                        "breadth-first search discovers this state at level {level}, not at its position's level {}, so the deadlock claim reads the wrong TLCGet(\"level\")",
+                        "breadth-first search discovers this state at level {level}, not at its position's level {}, so the trace reads the wrong TLCGet(\"level\")",
                         state + 1
                     ),
                     None => format!(
-                        "breadth-first search does not discover this state by level {}, its position's level, so the deadlock claim reads the wrong TLCGet(\"level\")",
+                        "breadth-first search does not discover this state by level {}, its position's level, so the trace reads the wrong TLCGet(\"level\")",
                         state + 1
                     ),
                 },
             )),
             Ok(crate::bfs_level::Levels::Unproven(why)) => {
-                Ok(Some(format!("{DEADLOCK_LEVEL}: {why}")))
+                Ok(Some(format!("{PATH_LEVEL}: {why}")))
             }
             Err(error) => Err(self.evaluation_refusal(&error, Some(last), Check::Ending)),
         }
@@ -1902,6 +1926,10 @@ impl LevelWatch {
 
     fn read(&self) -> bool {
         self.0.level_read.load(Ordering::Relaxed)
+    }
+
+    fn reset(&self) {
+        self.0.level_read.store(false, Ordering::Relaxed);
     }
 }
 

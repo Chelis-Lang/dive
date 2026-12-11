@@ -229,3 +229,36 @@ fn checked_level_deadlocks_validate_in_both_profiles() {
         }
     }
 }
+
+#[test]
+fn a_level_dependent_invariant_violation_needs_the_search_level() {
+    const STUTTER: &str = r#"---- MODULE Stutter ----
+EXTENDS Naturals, TLC
+VARIABLE x
+Init == x = 0
+Next == x' = x \/ (TLCGet("level") >= 2 /\ x' = 100) \/ (x < 2 /\ x' = x + 1)
+Inv == x # 100
+====
+"#;
+    for compat_tlc in [false, true] {
+        let opts = TraceOptions {
+            compat_tlc,
+            ..TraceOptions::default()
+        };
+        let cfg = "INIT Init\nNEXT Next\nINVARIANT Inv\n";
+        let m = SpecModel::from_source("Stutter.tla", STUTTER, cfg, &opts).expect("model");
+        for lossy in [false, true] {
+            let inv = || Ending::Invariant("Inv".into());
+            assert_eq!(
+                m.validate(&doc(&[0, 1, 100], lossy, inv())).validation,
+                Validation::Valid
+            );
+            // TLC never expands 0 at level 2: it is seen at level 1.
+            assert!(matches!(
+                m.validate(&doc(&[0, 0, 100], lossy, inv())).validation,
+                Validation::Invalid(failure)
+                    if failure.state == 1 && failure.detail.contains("at level 1")
+            ));
+        }
+    }
+}
