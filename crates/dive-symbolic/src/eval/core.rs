@@ -38,8 +38,7 @@ use std::rc::Rc;
 
 use dive_ir::{
     Arg, Bound, BuiltinOp, ConstId, Def, DefId, DefScope, ExceptUpdate, ExprId, JunctionKind,
-    LocalRef,
-    OpRef, QuantKind, Slot, VarId,
+    LocalRef, OpRef, QuantKind, Slot, VarId,
 };
 
 use crate::bdd::Bdd;
@@ -211,12 +210,10 @@ fn parameter(env: &Env, param: LocalRef) -> Result<Closure, Error> {
 
 /// The definition `def` names.
 fn definition<'a>(cx: &Cx<'a>, def: DefId) -> Result<&'a Def, Error> {
-    cx.ir.defs().get(def.index()).ok_or_else(|| {
-        Error::Bug(format!(
-            "definition {} is outside the specification",
-            def.0
-        ))
-    })
+    cx.ir
+        .defs()
+        .get(def.index())
+        .ok_or_else(|| Error::Bug(format!("definition {} is outside the specification", def.0)))
 }
 
 /// The frame that encloses the frame of `def` when it is called or passed

@@ -290,7 +290,14 @@ Nested == LET outer(a) == LET inner(b) == a + b IN inner(1) IN outer(2) = 3
 Sequence == AsSeq(<<3, 4>>, 2) = [i \in 1..2 |-> i + 2]
 ";
     with_defs(defs, |cx| {
-        for name in ["Passed", "Lambda", "Captured", "Forwarded", "Nested", "Sequence"] {
+        for name in [
+            "Passed",
+            "Lambda",
+            "Captured",
+            "Forwarded",
+            "Nested",
+            "Sequence",
+        ] {
             assert!(truth(cx, name)?, "{name}");
         }
         Ok(())
