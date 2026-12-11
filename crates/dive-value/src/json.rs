@@ -91,6 +91,7 @@ fn write_json(v: &Value, ctx: Ctx, out: &mut String) -> Result<()> {
                 if f.order() != ctx.order {
                     pairs.sort_by(|a, b| a.0.cmp_with(&b.0, ctx.order));
                 }
+                let mut keys = std::collections::BTreeSet::new();
                 for (i, (d, x)) in pairs.iter().enumerate() {
                     if i > 0 {
                         out.push(',');
@@ -99,6 +100,14 @@ fn write_json(v: &Value, ctx: Ctx, out: &mut String) -> Result<()> {
                         Value::Str(a) => a.as_str().to_owned(),
                         _ => to_tlc_string(d, ctx)?,
                     };
+                    // TLC's Gson object keeps one entry per key, with a value
+                    // that depends on the domain's order: refuse instead.
+                    if !keys.insert(key.clone()) {
+                        return Err(ValueError::new(
+                            ErrorKind::Unsupported,
+                            format!("two domain elements with the same JSON key {}", json_string(&key)),
+                        ));
+                    }
                     out.push_str(&json_string(&key));
                     out.push(':');
                     write_json(x, ctx, out)?;

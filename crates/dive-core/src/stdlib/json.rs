@@ -78,11 +78,20 @@ fn node(value: &Value, ctx: Ctx, depth: usize) -> Result<String, Error> {
             let mut pairs: Vec<_> = function.iter().collect();
             pairs.sort_by(|left, right| left.0.cmp_with(&right.0, ctx.order));
             let mut nodes = Vec::with_capacity(pairs.len());
+            let mut keys = std::collections::BTreeSet::new();
             for (domain, item) in pairs {
                 let key = match domain {
                     Value::Str(atom) => atom.as_str().to_owned(),
                     other => to_tlc_string(&other, ctx).map_err(|e| value_error(&e))?,
                 };
+                // TLC's Gson object keeps one entry per key, with a value
+                // that depends on the domain's order: refuse instead.
+                if !keys.insert(key.clone()) {
+                    return Err(unsupported(&format!(
+                        "two domain elements with the same JSON key {}",
+                        json_string(&key)
+                    )));
+                }
                 nodes.push(format!("{}:{}", json_string(&key), node(item, ctx, depth)?));
             }
             Ok(format!("{{{}}}", nodes.join(",")))
