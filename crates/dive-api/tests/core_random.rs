@@ -383,7 +383,9 @@ fn an_unused_random_helper_does_not_refuse_graph_capture() {
         ),
         (
             "RsPropertyBody",
-            format!("{init}Next == x' = 1 - x\nProp == []<>(RandomElement({{TRUE, FALSE}}) \\/ x = 0)\n"),
+            format!(
+                "{init}Next == x' = 1 - x\nProp == []<>(RandomElement({{TRUE, FALSE}}) \\/ x = 0)\n"
+            ),
             plain_cfg.into(),
             capture,
         ),
@@ -421,8 +423,19 @@ fn an_unused_random_helper_does_not_refuse_graph_capture() {
             capture,
         ),
         (
+            "RsNativeRedirect",
+            format!(
+                "Card(S) == RandomElement({{1, 2}})\n{init}\
+                 Next == x' = Cardinality({{x}}) - 1\n{prop}"
+            ),
+            format!("{plain_cfg}CONSTANT Cardinality <- Card\n"),
+            capture,
+        ),
+        (
             "RsConstraint",
-            format!("{init}{next}{prop}Con == RandomElement({{TRUE, FALSE}}) \\/ x \\in {{0, 1}}\n"),
+            format!(
+                "{init}{next}{prop}Con == RandomElement({{TRUE, FALSE}}) \\/ x \\in {{0, 1}}\n"
+            ),
             format!("{plain_cfg}CONSTRAINT Con\n"),
             Some("in an invariant, constraint or implied action"),
         ),
@@ -442,14 +455,17 @@ fn an_unused_random_helper_does_not_refuse_graph_capture() {
     for (name, body, cfg, refusal) in cases {
         let spec = dir.join(format!("{name}.tla"));
         let module = format!(
-            "---- MODULE {name} ----\nEXTENDS Naturals, TLC, Randomization\nVARIABLE x\n{body}====\n"
+            "---- MODULE {name} ----\nEXTENDS Naturals, FiniteSets, TLC, Randomization\nVARIABLE x\n{body}====\n"
         );
         std::fs::write(&spec, module).expect("module");
         std::fs::write(spec.with_extension("cfg"), cfg).expect("config");
         for compat in [false, true] {
             let report = run(&spec, compat, 0, 1);
             if let Some(words) = refusal {
-                assert_eq!(report["verdict"], "unsupported", "{name} {compat}: {report:#}");
+                assert_eq!(
+                    report["verdict"], "unsupported",
+                    "{name} {compat}: {report:#}"
+                );
                 assert!(
                     report["message"]
                         .as_str()

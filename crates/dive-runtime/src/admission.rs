@@ -117,6 +117,17 @@ fn uses_random_except(
     let mut refs: Vec<Vec<usize>> = Vec::with_capacity(defs.len());
     // Whether a definition's own body calls a random native operator.
     let mut direct = vec![false; defs.len()];
+    // `Java <- D` redirects a native operator's standard definition, so a use
+    // of the operator references `D`.
+    let mut natives: std::collections::HashMap<dive_ir::StdOp, Vec<usize>> =
+        std::collections::HashMap::new();
+    for (def, d) in defs.iter().zip(ids()) {
+        if let (Some(op), Ok(d)) = (def.std, d)
+            && let Some(target) = redirect(d)
+        {
+            natives.entry(op).or_default().push(target.index());
+        }
+    }
     let referenced = |e: &Expr, out: &mut Vec<usize>| -> bool {
         let mut random = false;
         if let Expr::Def(d) = e {
@@ -127,7 +138,10 @@ fn uses_random_except(
         }
         for r in e.op_refs() {
             match r {
-                OpRef::Std(op) => random |= random_op(*op),
+                OpRef::Std(op) => {
+                    random |= random_op(*op);
+                    out.extend(natives.get(op).into_iter().flatten().copied());
+                }
                 OpRef::Def(d) => out.push(d.index()),
                 OpRef::Const(c) => out.extend(constant(*c).map(dive_ir::DefId::index)),
                 _ => {}
@@ -232,7 +246,10 @@ fn reached_definitions(
             .map(|(d, _)| d)
             .collect();
         // A fixed value's body is never evaluated again.
-        if !owners.iter().any(|&d| fixed.get(d).copied().unwrap_or(false)) {
+        if !owners
+            .iter()
+            .any(|&d| fixed.get(d).copied().unwrap_or(false))
+        {
             exprs.push(root);
         }
         pending.extend(owners);
@@ -270,7 +287,7 @@ fn reached_definitions(
         // redirect included) and its body.
         pending.extend(refs.get(d)?.iter().copied());
         // A fixed value is never evaluated again.
-        if !fixed.get(d)? {
+        if !*fixed.get(d)? {
             exprs.push(def.body);
         }
     }
