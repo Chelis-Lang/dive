@@ -104,8 +104,7 @@ fn generate(seed: u64) -> Model {
                     "VARIABLE x\n\
                      TypeInvariant == x \\in ({start})..(({start}) + 3)\n\
                      Init == x = {start}\n\
-                     Next == \\/ x < ({start}) + 3 /\\ x' = x + 1\n\
-                     \x20       \\/ x >= ({start}) + 3 /\\ x' = x\n\
+                     Next == x' = IF x < ({start}) + 3 THEN x + 1 ELSE x\n\
                      Inv == x /= ({start}) + {hit}\n"
                 ),
                 String::new(),
@@ -131,8 +130,8 @@ fn generate(seed: u64) -> Model {
                     "VARIABLES x, n\n\
                      TypeInvariant == n \\in 0..3 /\\ x \\in {{{}}}\n\
                      Init == x = {start} /\\ n = 0\n\
-                     Next == \\/ n < 3 /\\ x' = x {operator} {operand} /\\ n' = n + 1\n\
-                     \x20       \\/ n = 3 /\\ UNCHANGED <<x, n>>\n\
+                     Next == /\\ x' = IF n < 3 THEN x {operator} {operand} ELSE x\n\
+                     \x20       /\\ n' = IF n < 3 THEN n + 1 ELSE n\n\
                      {}\n",
                     values.join(", "),
                     invariant(&mut random, "x"),
