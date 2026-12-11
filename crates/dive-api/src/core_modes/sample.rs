@@ -515,12 +515,12 @@ impl Native {
             let mut failed = None;
             for _ in 1..workers {
                 let started = dive_core::spawn_worker(scope, || {
-                        let mut machine = worker_machine(&store, cx.plan, opts, budget);
-                        if sampling {
-                            machine.unbounded = sampler(options).ok().flatten();
-                        }
-                        work(&mut machine, &cx, &shared);
-                    });
+                    let mut machine = worker_machine(&store, cx.plan, opts, budget);
+                    if sampling {
+                        machine.unbounded = sampler(options).ok().flatten();
+                    }
+                    work(&mut machine, &cx, &shared);
+                });
                 if let Err(error) = started {
                     failed = Some(format!("cannot start simulation worker: {error}"));
                     shared.stop.store(true, Ordering::SeqCst);

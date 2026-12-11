@@ -691,8 +691,7 @@ fn run_workers(
     // A single ordinary machine reaches this scheduler only for candidate storage.
     if !temporal && let [machine] = machines {
         let result = std::thread::scope(|scope| {
-            dive_core::spawn_worker(scope, || work(machine))
-                .map(|handle| handle.join().ok())
+            dive_core::spawn_worker(scope, || work(machine)).map(|handle| handle.join().ok())
         });
         return Ok(match result {
             Ok(slot) => (vec![slot], 1),

@@ -1901,17 +1901,17 @@ fn temporal_on_stack(
 ) -> CoreOutcome {
     let joined = std::thread::scope(|scope| {
         dive_core::spawn_worker(scope, || {
-                crate::core_temporal::check(
-                    ir,
-                    config,
-                    options,
-                    (profile_tlc, core_opts),
-                    prepared,
-                    route,
-                    run,
-                )
-            })
-            .map(std::thread::ScopedJoinHandle::join)
+            crate::core_temporal::check(
+                ir,
+                config,
+                options,
+                (profile_tlc, core_opts),
+                prepared,
+                route,
+                run,
+            )
+        })
+        .map(std::thread::ScopedJoinHandle::join)
     });
     match joined {
         Ok(Ok(outcome)) => outcome,

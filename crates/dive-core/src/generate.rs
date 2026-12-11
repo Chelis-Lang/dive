@@ -43,7 +43,9 @@ pub fn declare_stack(bytes: usize) {
 
 /// The stack successor generation may use on this thread, in bytes.
 fn generation_budget() -> Option<usize> {
-    THREAD_STACK.with(std::cell::Cell::get).map(|bytes| bytes / 4 * 3)
+    THREAD_STACK
+        .with(std::cell::Cell::get)
+        .map(|bytes| bytes / 4 * 3)
 }
 
 /// Spawns `f` on a scoped thread with a [`WORKER_STACK`] stack, declared

@@ -141,16 +141,16 @@ pub(super) fn certify_invariant(
             .with_symmetry_liveness(options.symmetry_liveness);
             let validation = std::thread::scope(|scope| {
                 dive_core::spawn_worker(scope, || {
-                        Session::new(recipe, Some(run_config(options)))
-                            .invariant_error_class(&document, Some(control.clone()))
-                    })
-                    .map_err(|error| Verdict::InternalError {
-                        message: error.to_string(),
-                    })?
-                    .join()
-                    .map_err(|_| Verdict::InternalError {
-                        message: "invariant diagnostic validation thread panicked".into(),
-                    })
+                    Session::new(recipe, Some(run_config(options)))
+                        .invariant_error_class(&document, Some(control.clone()))
+                })
+                .map_err(|error| Verdict::InternalError {
+                    message: error.to_string(),
+                })?
+                .join()
+                .map_err(|_| Verdict::InternalError {
+                    message: "invariant diagnostic validation thread panicked".into(),
+                })
             })?;
             match validation {
                 Ok((report, Some(class)))
@@ -247,16 +247,16 @@ fn verify_document(
     checkpoint(control)?;
     let validation = std::thread::scope(|scope| {
         dive_core::spawn_worker(scope, || {
-                Session::new(recipe, Some(run_config(options)))
-                    .read_controlled(&document, control.clone())
-            })
-            .map_err(|error| Verdict::InternalError {
-                message: format!("could not start candidate validation: {error}"),
-            })?
-            .join()
-            .map_err(|_| Verdict::InternalError {
-                message: "candidate validation thread panicked".into(),
-            })
+            Session::new(recipe, Some(run_config(options)))
+                .read_controlled(&document, control.clone())
+        })
+        .map_err(|error| Verdict::InternalError {
+            message: format!("could not start candidate validation: {error}"),
+        })?
+        .join()
+        .map_err(|_| Verdict::InternalError {
+            message: "candidate validation thread panicked".into(),
+        })
     })?;
     match validation {
         Ok((report, _)) if report.validation == Validation::Valid => checkpoint(control),
