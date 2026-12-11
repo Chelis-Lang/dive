@@ -18,7 +18,7 @@ use crate::error::{Error, require};
 use crate::eval;
 use crate::eval::core::call;
 use crate::model::{Assigned, Cx, Env, Types};
-use crate::value::Value;
+use crate::value::{Members, Value};
 
 /// The body of the configured invariant named `name`. Base body of the
 /// [`layout_expression`](crate::dialect::Dialect::layout_expression) hook.
@@ -123,7 +123,17 @@ fn visit(cx: &mut Cx<'_>, expr: ExprId, found: &mut Types) -> Result<(), Error> 
                     !found.contains_key(&var),
                     &format!("duplicate type declaration {name}"),
                 )?;
-                let bound = eval::eval(cx, rhs, &Env::default(), &Assigned::new())?;
+                let mut bound = eval::eval(cx, rhs, &Env::default(), &Assigned::new())?;
+                if let Value::Members(set) = &bound {
+                    // A member under a false condition, as a filter leaves
+                    // it, is not one.
+                    let live = set
+                        .items
+                        .iter()
+                        .filter(|(_, when)| !cx.manager.is_false(when))
+                        .map(|(key, when)| (key.clone(), when.clone()));
+                    bound = Members::new(live, set.enumeration).into();
+                }
                 let bound = if *op == BuiltinOp::Subseteq {
                     Value::powerset(bound)
                 } else {

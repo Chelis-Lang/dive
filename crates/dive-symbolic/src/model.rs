@@ -61,8 +61,93 @@ pub struct Env {
     /// Bound variables, operator arguments and `LET` values of the current
     /// frame, by slot.
     pub locals: OrderedMap<Slot, Value>,
+    /// The operator arguments, enclosing frame and `@` of the current frame:
+    /// `None` when it has none of them. One pointer keeps the environments
+    /// the walks hold on the stack small.
+    pub context: Option<Rc<Context>>,
+}
+
+/// What a frame binds besides values.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Context {
+    /// Operator arguments, by slot.
+    pub operators: OrderedMap<Slot, Closure>,
+    /// The frame a `LET` operator or `LAMBDA` was created in: `None` for the
+    /// frame of a top-level definition.
+    pub parent: Option<Rc<Env>>,
     /// The value `@` stands for inside an `EXCEPT` update.
     pub at: Option<Value>,
+}
+
+impl Env {
+    /// The value `@` stands for, inside an `EXCEPT` update: this frame's, or
+    /// for a `LET` operator or `LAMBDA` in an update, an enclosing frame's.
+    #[must_use]
+    pub fn at(&self) -> Option<&Value> {
+        let mut frame = self;
+        loop {
+            let context = frame.context.as_deref()?;
+            if let Some(at) = &context.at {
+                return Some(at);
+            }
+            frame = context.parent.as_deref()?;
+        }
+    }
+
+    /// This environment with `@` standing for `value`.
+    #[must_use]
+    pub fn with_at(&self, value: Value) -> Env {
+        let mut context = self.context.as_deref().cloned().unwrap_or_default();
+        context.at = Some(value);
+        Env {
+            locals: self.locals.clone(),
+            context: Some(Rc::new(context)),
+        }
+    }
+
+    /// The frame that encloses this one.
+    #[must_use]
+    pub fn parent(&self) -> Option<&Env> {
+        self.context.as_deref()?.parent.as_deref()
+    }
+
+    /// The operator argument in `slot` of this frame.
+    #[must_use]
+    pub fn operator(&self, slot: Slot) -> Option<&Closure> {
+        self.context.as_deref()?.operators.get(&slot)
+    }
+
+    /// The frame `up` frames out, or `None` past the outermost one.
+    #[must_use]
+    pub fn frame(&self, up: u32) -> Option<&Env> {
+        let mut frame = self;
+        for _ in 0..up {
+            frame = frame.parent()?;
+        }
+        Some(frame)
+    }
+
+    /// How many frames enclose this one.
+    #[must_use]
+    pub fn depth(&self) -> u32 {
+        let mut depth = 0;
+        let mut frame = self;
+        while let Some(parent) = frame.parent() {
+            depth += 1;
+            frame = parent;
+        }
+        depth
+    }
+}
+
+/// An operator passed as an argument: a user definition with the frame it
+/// was created in, which encloses its body's frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Closure {
+    /// The definition.
+    pub def: DefId,
+    /// The enclosing frame: `None` for a top-level definition.
+    pub parent: Option<Rc<Env>>,
 }
 
 /// The bits and alphabet of one layout field.

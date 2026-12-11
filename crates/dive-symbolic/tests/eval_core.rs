@@ -276,6 +276,39 @@ Function == <<1>> = [i \in {1} |-> 1]
 }
 
 #[test]
+fn operators_close_over_the_frame_they_are_created_in() -> Outcome<()> {
+    let defs = r"
+Twice(F(_), v) == F(F(v))
+Inc(v) == v + 1
+MkSeq(N, F(_)) == [i \in 1..N |-> F(i)]
+AsSeq(f, n) == LET elem(i) == f[i] IN MkSeq(n, elem)
+Passed == Twice(Inc, 1) = 3
+Lambda == Twice(LAMBDA v : v + 2, 1) = 5
+Captured == \A k \in {1, 2} : LET add(v) == v + k IN Twice(add, 0) = k + k
+Forwarded == LET Again(G(_), v) == Twice(G, v) IN Again(Inc, 0) = 2
+Nested == LET outer(a) == LET inner(b) == a + b IN inner(1) IN outer(2) = 3
+Sequence == AsSeq(<<3, 4>>, 2) = [i \in 1..2 |-> i + 2]
+AtInside == [[p \in {1} |-> 1] EXCEPT ![1] = LET g(v) == @ + v IN g(1)][1] = 2
+AtLambda == [[p \in {1} |-> 1] EXCEPT ![1] = Twice(LAMBDA v : v + @, 0)][1] = 2
+";
+    with_defs(defs, |cx| {
+        for name in [
+            "Passed",
+            "Lambda",
+            "Captured",
+            "Forwarded",
+            "Nested",
+            "Sequence",
+            "AtInside",
+            "AtLambda",
+        ] {
+            assert!(truth(cx, name)?, "{name}");
+        }
+        Ok(())
+    })
+}
+
+#[test]
 fn functions_sets_and_spaces_keep_python_order() -> Outcome<()> {
     let defs = r#"
 Fcn == [p \in {"b", "a"} |-> p = "a"]
@@ -481,31 +514,37 @@ Order == \A p \in {"a", "b"}, q \in {1, 2} : {p} = {q}
 }
 
 #[test]
-fn calls_are_refused_outside_top_level_definitions() -> Outcome<()> {
+fn calls_are_refused_for_recursive_standard_and_dynamic_operators() -> Outcome<()> {
     let defs = r"
+CONSTANT Op(_)
 RECURSIVE R(_)
 R(n) == TRUE
 Id(v) == v
 Twice(F(_), v) == F(F(v))
+Pair(F(_, _)) == F({1}, {2})
 Recursive == R(1)
-Argument == Twice(Id, TRUE)
-Dynamic == Twice(Id, TRUE)
+Builtin == Pair(\cup)
+Dynamic == Op(1)
 ";
     with_defs(defs, |cx| {
         assert_eq!(
             refusal(value(cx, "Recursive"))?,
             "local, instantiated, recursive or standard operator: R"
         );
-        // Python reads `a["Expr"]` of an operator argument: a KeyError.
-        assert_eq!(refusal(value(cx, "Argument"))?, "operator argument");
-        // The body of Twice applies its parameter.
+        // A built-in passed as an operator argument.
+        assert_eq!(refusal(value(cx, "Builtin"))?, "operator argument");
+        assert_eq!(
+            refusal(value(cx, "Dynamic"))?,
+            "unsupported operator argument or dynamic callee"
+        );
+        // The body of Twice applies its parameter, which this frame lacks.
         let twice = body(cx.ir, "Twice")?;
         let mut env = Env::default();
         let truth = cx.manager.constant(true);
         env.locals.insert(dive_ir::Slot(1), Value::Bool(truth));
         assert_eq!(
             refusal(eval::eval(cx, twice, &env, &Assigned::new()))?,
-            "unsupported operator argument or dynamic callee"
+            "unbound operator parameter"
         );
         // A standard operator's definition, called directly.
         let plus = cx
@@ -697,6 +736,7 @@ fn locals_constants_and_at_are_read_from_their_scope() -> Outcome<()> {
     let defs = r"
 Id(v) == v
 Outer == \A z \in {1} : LET g(y) == z IN g(1)
+Closed == \A z \in {1} : LET h(y) == z = y IN h(1)
 At == [[p \in {1} |-> 1] EXCEPT ![1] = @]
 Read == C
 ";
@@ -707,7 +747,8 @@ Read == C
             refusal(eval::eval(cx, id, &Env::default(), &Assigned::new()))?,
             "unbound local"
         );
-        // `z` inside `g` is a slot of the enclosing frame.
+        // `z` inside `g` is a slot of the enclosing frame, which an empty
+        // environment lacks; a call finds it, as in `Closed`.
         let g = cx
             .ir
             .defs()
@@ -717,8 +758,9 @@ Read == C
             .ok_or("no g")?;
         assert_eq!(
             refusal(eval::eval(cx, g, &Env::default(), &Assigned::new()))?,
-            "captured local"
+            "unbound local"
         );
+        assert!(truth(cx, "Closed")?);
         // `@` outside its update: Python's KeyError.
         let at = cx
             .ir
@@ -731,9 +773,9 @@ Read == C
             refusal(eval::eval(cx, at, &Env::default(), &Assigned::new()))?,
             "@ outside an EXCEPT update"
         );
-        let mut env = Env::default();
+        let env = Env::default();
         let one = atom(cx, &[Key::Int(1)]);
-        env.at = Some(one.clone());
+        let env = env.with_at(one.clone());
         assert!(
             eval::eval(cx, at, &env, &Assigned::new())
                 .map_err(text)?
