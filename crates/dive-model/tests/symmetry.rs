@@ -1,7 +1,7 @@
 //! Direct pinned-kernel controls, without enabling model reduction.
 #![allow(clippy::unwrap_used, reason = "test assertions")]
 
-use dive_model::symmetry::{Error, Group, Limits, Mode};
+use dive_model::symmetry::{Error, Group, Limits, Mode, Permutation};
 
 fn generators(text: &str) -> Vec<Vec<(usize, usize)>> {
     if text.is_empty() {
@@ -224,7 +224,7 @@ fn a_closed_declaration_keeps_its_order_and_needs_no_pairwise_closure() {
     };
     for mode in [Mode::Tlc, Mode::Checked] {
         let group = Group::from_generators(3, &input, mode, limits).unwrap();
-        let maps: Vec<&[usize]> = group.maps().iter().map(|map| map.images()).collect();
+        let maps: Vec<&[usize]> = group.maps().iter().map(Permutation::images).collect();
         assert_eq!(maps, order);
     }
     // Without one of them the closure restores it, last.

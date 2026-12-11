@@ -484,7 +484,9 @@ pub fn simulate_file(req: &SimulateRequest) -> Result<SimulateReport, crate::Api
     let mut symmetry_warnings = Vec::new();
     if let Some(outcome) = dive_sim::preflight(model.model(), &options) {
         setup_failure = Some(outcome);
-    } else if let Err(outcome) = prepare_symmetry(&model, run_budget.budget.memory, &mut symmetry_warnings) {
+    } else if let Err(outcome) =
+        prepare_symmetry(&model, run_budget.budget.memory, &mut symmetry_warnings)
+    {
         setup_failure = Some(outcome);
     } else {
         match crate::core_modes::Native::probe(

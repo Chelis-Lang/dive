@@ -539,9 +539,7 @@ const SYMMETRY_NOTE: &str = "The default profile canonicalizes symmetry keys in 
 /// The symmetry group's bounds for a run with `memory` bytes, or the
 /// machine's memory when the run has no memory budget.
 pub(crate) fn symmetry_limits(memory: Option<u64>) -> dive_model::symmetry::Limits {
-    dive_model::symmetry::Limits::for_memory(
-        memory.or_else(dive_runtime::budget::physical_bytes),
-    )
+    dive_model::symmetry::Limits::for_memory(memory.or_else(dive_runtime::budget::physical_bytes))
 }
 
 fn symmetry(
