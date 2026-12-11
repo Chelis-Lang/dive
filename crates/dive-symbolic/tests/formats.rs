@@ -156,19 +156,36 @@ fn the_epoch_covers_the_discharge_sources() {
         .collect();
     pairs.retain(|(name, _)| name != formats::EPOCH_EXCLUDES);
     pairs.sort();
-    let digest = seal::digest(&Json::Array(
-        pairs
-            .into_iter()
-            .map(|(name, text)| Json::Array(vec![Json::from(name), Json::from(text)]))
-            .collect(),
-    ))
-    .expect("a digest");
-    assert_eq!(
-        digest,
-        formats::EPOCH_SOURCES,
-        "a source the identity epoch covers changed: bump formats::EPOCH to {} and set \
-         formats::EPOCH_SOURCES to \"{digest}\"",
-        formats::EPOCH + 1
+    let pairs: Vec<Json> = pairs
+        .into_iter()
+        .map(|(name, text)| Json::Array(vec![Json::from(name), Json::from(text)]))
+        .collect();
+    // The digest binds the epoch it was taken at, and a failure prints only
+    // the digest for a new epoch: refreshing the digest of changed sources
+    // without bumping the epoch fails.
+    let digest_at = |epoch: u32| {
+        let mut items = vec![Json::from(u64::from(epoch))];
+        items.extend(pairs.iter().cloned());
+        seal::digest(&Json::Array(items)).expect("a digest")
+    };
+    let (epoch, at) = (formats::EPOCH, formats::EPOCH_SOURCES_AT);
+    assert!(
+        at <= epoch,
+        "formats::EPOCH_SOURCES_AT is {at}, past formats::EPOCH {epoch}"
+    );
+    // A lower recorded epoch means the epoch was bumped: record the sources at it.
+    assert!(
+        at == epoch,
+        "formats::EPOCH is {epoch} but its sources were recorded at {at}: set \
+         formats::EPOCH_SOURCES_AT to {epoch} and formats::EPOCH_SOURCES to \"{}\"",
+        digest_at(epoch)
+    );
+    let next = epoch + 1;
+    assert!(
+        digest_at(epoch) == formats::EPOCH_SOURCES,
+        "a source the identity epoch covers changed: bump formats::EPOCH to {next}, set \
+         formats::EPOCH_SOURCES_AT to {next} and formats::EPOCH_SOURCES to \"{}\"",
+        digest_at(next)
     );
 }
 
