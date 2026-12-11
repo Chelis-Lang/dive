@@ -217,10 +217,15 @@ pub fn read_integer(value: &serde_json::Value) -> Result<Option<BigInt>, Error> 
 /// The refusal for an `int` object whose text is not a decimal integer.
 pub const MALFORMED_INTEGER: &str = "malformed exact integer";
 
-/// `text` as `-?[0-9]+`, which `dive_trace::value_json` reads too.
+/// `text` as a canonical decimal integer, `-?[0-9]+` without a leading zero
+/// and other than `-0`, which `dive_trace::value_json` reads too.
 fn decimal(text: &str) -> Result<BigInt, Error> {
     let digits = text.strip_prefix('-').unwrap_or(text);
-    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+    if digits.is_empty()
+        || !digits.bytes().all(|byte| byte.is_ascii_digit())
+        || (digits.starts_with('0') && digits != "0")
+        || text == "-0"
+    {
         return Err(Error::refusal(MALFORMED_INTEGER));
     }
     text.parse().map_err(|_| Error::refusal(MALFORMED_INTEGER))
@@ -659,6 +664,9 @@ mod tests {
             r#"{"int": "+7"}"#,
             r#"{"int": "-"}"#,
             r#"{"int": "1e3"}"#,
+            r#"{"int": "07"}"#,
+            r#"{"int": "-0"}"#,
+            r#"{"int": "-007"}"#,
         ] {
             let read: serde_json::Value =
                 serde_json::from_str(malformed).map_err(|error| Error::Bug(error.to_string()))?;

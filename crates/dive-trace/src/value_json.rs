@@ -87,6 +87,42 @@ pub fn to_json(v: &Value, ctx: Ctx) -> Result<J, String> {
     })
 }
 
+/// The `i64` an integer in dive's JSON form holds: a bare integer token or
+/// a canonical `{"int": "..."}`. `None` for anything else, including an
+/// integer outside `i64`.
+///
+/// ```
+/// use dive_trace::value_json::int64;
+/// use serde_json::json;
+///
+/// assert_eq!(int64(&json!(-7)), Some(-7));
+/// assert_eq!(int64(&json!({"int": "1152921504606846976"})), Some(1 << 60));
+/// assert_eq!(int64(&json!({"int": "18446744073709551616"})), None);
+/// assert_eq!(int64(&json!({"int": "07"})), None);
+/// assert_eq!(int64(&json!(7.0)), None);
+/// ```
+#[must_use]
+pub fn int64(j: &J) -> Option<i64> {
+    match j {
+        J::Number(n) => n.as_i64(),
+        J::Object(m) if m.len() == 1 => match m.get("int") {
+            Some(J::String(s)) if canonical(s) => s.parse().ok(),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether `s` is a canonical decimal integer: an optional `-`, then digits
+/// without a leading zero, and not `-0`.
+fn canonical(s: &str) -> bool {
+    let digits = s.strip_prefix('-').unwrap_or(s);
+    !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && (digits == "0" || !digits.starts_with('0'))
+        && s != "-0"
+}
+
 /// Reads a value in dive's JSON form, interning names in `names`.
 ///
 /// # Errors
@@ -158,8 +194,8 @@ pub(crate) fn parse_int(s: &str, ctx: Ctx) -> Result<Value, String> {
         Some(d) => (true, d),
         None => (false, s),
     };
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(format!("`{s}` is not a decimal integer"));
+    if !canonical(s) {
+        return Err(format!("`{s}` is not a canonical decimal integer"));
     }
     let i = Int::from_literal(digits, ctx.int_mode).map_err(|e| e.message().to_owned())?;
     let i = if neg {
@@ -252,6 +288,8 @@ mod tests {
             r#"{"set": [1], "seq": []}"#,
             r#"{"bag": []}"#,
             r#"{"int": "12x"}"#,
+            r#"{"int": "007"}"#,
+            r#"{"int": "-0"}"#,
         ] {
             let j: J = serde_json::from_str(bad).unwrap_or(J::Null);
             assert!(from_json(&j, &names, ctx).is_err(), "{bad}");

@@ -226,7 +226,8 @@ ending. Tags, endings and loop indexing follow the
 
 An integer up to 2^53 in magnitude is a JSON number. A larger one is written
 `{"int": "9007199254740993"}`, because many JSON readers hold numbers as
-doubles and would round it. Readers take either form, and take a bare
+doubles and would round it. The digits are canonical (no leading zero, not
+`-0`). Readers take either form, and take a bare
 integer anywhere in the 64-bit range, as dive 0.2 wrote it.
 
 Validation of an error ending re-runs the real evaluation on fresh runtimes:

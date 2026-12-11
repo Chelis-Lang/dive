@@ -30,7 +30,7 @@ def main():
     for other in ["1.5", "3.0", "true", '"7"', '{"int": "7", "x": 1}']:
         assert read_integer(json.loads(other)) is None, other
     for malformed in ['{"int": 7}', '{"int": "+7"}', '{"int": "-"}', '{"int": "1e3"}', '{"int": "1_0"}',
-                      '{"int": "\\u0663"}']:
+                      '{"int": "\\u0663"}', '{"int": "07"}', '{"int": "-0"}', '{"int": "' + '0' * 4301 + '1"}']:
         try:
             read_integer(json.loads(malformed))
         except Unsupported as error:

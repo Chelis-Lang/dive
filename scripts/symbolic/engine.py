@@ -62,7 +62,9 @@ def read_integer(value):
     if isinstance(value, dict) and set(value) == {"int"}:
         text = value["int"]
         digits = text[1:] if isinstance(text, str) and text.startswith("-") else text
-        require(isinstance(digits, str) and digits.isascii() and digits.isdigit(), "malformed exact integer")
+        # Canonical digits only: no leading zero, and not -0.
+        require(isinstance(digits, str) and digits.isascii() and digits.isdigit()
+                and (digits == "0" or not digits.startswith("0")) and text != "-0", "malformed exact integer")
         # int() refuses more than 4300 digits; no profile admits such a value.
         require(len(digits) <= 4300, "integer outside the nominal TLC range")
         return int(text)
