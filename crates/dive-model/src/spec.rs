@@ -923,7 +923,11 @@ impl Binder<'_> {
                         }
                         return Ok(());
                     }
-                    Err(err) if err.class() == dive_eval::ErrorClass::Eval => {}
+                    // dive's enumeration cap here is not final either: the
+                    // formula is planned below, as for an evaluation error.
+                    Err(err)
+                        if err.class() == dive_eval::ErrorClass::Eval
+                            || err.is_enumeration_cap() => {}
                     Err(err) => {
                         self.propagate_interruption(&err)?;
                         return Err(BindError::unsupported(format!(

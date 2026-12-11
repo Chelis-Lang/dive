@@ -514,6 +514,15 @@ impl EvalError {
         self.0.class == ErrorClass::Eval
     }
 
+    /// Whether this is the refusal at dive's own enumeration cap (#1684): an
+    /// implementation limit, which a caller that re-evaluates later (as the
+    /// binder does for a failed start-up evaluation) may treat like an
+    /// evaluation error rather than as final.
+    #[must_use]
+    pub fn is_enumeration_cap(&self) -> bool {
+        self.0.class == ErrorClass::Unsupported && self.0.message.starts_with(ENUMERATION_CAP)
+    }
+
     /// Whether TLC raises this error as an `EvalException` rather than as a
     /// `TLCRuntimeException` (`Assert.fail`). Some of TLC's messages depend
     /// on it (`SpecProcessor.processConstantDefns`).
@@ -622,6 +631,19 @@ fn stash_with_counter(error: EvalError, counter: &std::sync::atomic::AtomicU32) 
     value_error
 }
 
+/// The refusal for dive's enumeration cap: `message`, the set and its size,
+/// on one line after the name of the limit.
+/// How every refusal at dive's enumeration cap begins.
+const ENUMERATION_CAP: &str = "a set larger than dive's enumeration limit of ";
+
+fn enumeration_cap(message: &str) -> String {
+    format!(
+        "{ENUMERATION_CAP}{} elements: {}",
+        dive_value::MAX_ENUMERATION,
+        message.split_whitespace().collect::<Vec<_>>().join(" ")
+    )
+}
+
 impl From<ValueError> for EvalError {
     fn from(error: ValueError) -> Self {
         let receiver = error.receiver_failure();
@@ -635,6 +657,11 @@ impl EvalError {
     fn from_value_error(error: &ValueError) -> Self {
         if error.kind() == ErrorKind::Unsupported {
             return Self::unsupported(error.message().to_owned());
+        }
+        // dive's enumeration cap is an implementation limit, never a TLA+
+        // verdict: it refuses by name wherever it is reached (#1684).
+        if error.is_enumeration_cap() {
+            return Self::unsupported(enumeration_cap(error.message()));
         }
         if let ErrorKind::Interrupted { receipt } | ErrorKind::DeferredError { receipt } =
             error.kind()
