@@ -29,7 +29,7 @@ EXTENDS Naturals
 VARIABLES p, n
 TypeOK == p \\in (0..2) \\X (0..2) /\\ n \\in 0..3
 Init == {init} /\\ n = 0
-Next == \\/ p[1] < 2 /\\ p' = <<p[1] + 1, p[2]>> /\\ n' = n
+Next == \\/ p[1] < 2 /\\ p' = <<(p[1] + 1) % 3, p[2]>> /\\ n' = n
         \\/ p[1] = 2 /\\ p' = <<0, (p[2] + 1) % 3>> /\\ n' = (n + 1) % 4
 Safe == p /= <<2, 2>>
 ====
