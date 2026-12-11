@@ -573,3 +573,52 @@ fn bound_checks_refuse_an_unvalidated_finding_and_respect_pre_cancel() -> Checke
     );
     Ok(())
 }
+
+/// A cfg with a negative integer (D-052): the default profile checks it and
+/// replays the violation; the TLC profile refuses it, as TLC rejects it.
+#[test]
+fn negative_cfg_integers_follow_the_profile() -> Checked {
+    let folder = scratch("negative")?;
+    let module = folder.0.join("Negative.tla");
+    let config = folder.0.join("Negative.cfg");
+    std::fs::write(
+        &module,
+        "---- MODULE Negative ----\nEXTENDS Integers\nCONSTANT N\nVARIABLE x\n\
+         Init == x = N\nNext == x' = x\nTypeOK == x \\in {-1, 0}\nInv == x # -1\n====\n",
+    )?;
+    std::fs::write(
+        &config,
+        "CONSTANT N = -1\nINIT Init\nNEXT Next\nINVARIANT TypeOK Inv\n",
+    )?;
+    let mut rows = Vec::new();
+    for compat_tlc in [false, true] {
+        let mut request = symbolic::CheckRequest::new(
+            module.clone(),
+            config.clone(),
+            symbolic::Strategy::symbolic_path(vec![2], None, symbolic::PathReceipt::default()),
+        );
+        request.type_invariant = Some("TypeOK".to_owned());
+        request.compat_tlc = compat_tlc;
+        symbolic::check(&request, &mut |row| rows.push(row.clone()))?;
+    }
+    let answers: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.get("verdict").and_then(Json::as_str).map(str::to_owned),
+                row.get("reason").and_then(Json::as_str).map(str::to_owned),
+            )
+        })
+        .collect();
+    assert_eq!(
+        answers,
+        [
+            (Some("invariant-violation".to_owned()), None),
+            (
+                Some("unsupported".to_owned()),
+                Some("Dive frontend: invalid configuration".to_owned())
+            ),
+        ]
+    );
+    Ok(())
+}
