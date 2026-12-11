@@ -484,7 +484,7 @@ pub fn simulate_file(req: &SimulateRequest) -> Result<SimulateReport, crate::Api
     let mut symmetry_warnings = Vec::new();
     if let Some(outcome) = dive_sim::preflight(model.model(), &options) {
         setup_failure = Some(outcome);
-    } else if let Err(outcome) = prepare_symmetry(&model, &mut symmetry_warnings) {
+    } else if let Err(outcome) = prepare_symmetry(&model, run_budget.budget.memory, &mut symmetry_warnings) {
         setup_failure = Some(outcome);
     } else {
         match crate::core_modes::Native::probe(
@@ -1027,7 +1027,11 @@ impl TraceVerdict {
 
 /// Prepares a `SYMMETRY` declaration exactly as `dive check` does at
 /// startup, for its errors and warnings; simulation then uses no reduction.
-fn prepare_symmetry(spec: &SpecModel, warnings: &mut Vec<(u32, String)>) -> Result<(), Outcome> {
+fn prepare_symmetry(
+    spec: &SpecModel,
+    memory: Option<u64>,
+    warnings: &mut Vec<(u32, String)>,
+) -> Result<(), Outcome> {
     let model = spec.model();
     if model.symmetry.is_none() {
         return Ok(());
@@ -1036,7 +1040,7 @@ fn prepare_symmetry(spec: &SpecModel, warnings: &mut Vec<(u32, String)>) -> Resu
         .prepare_symmetry(
             spec.config(),
             dive_model::symmetry::Mode::Checked,
-            dive_model::symmetry::Limits::default(),
+            crate::core_engine::symmetry_limits(memory),
         )
         .map_err(|error| match &error.kind {
             dive_model::ErrorKind::Tlc(_) | dive_model::ErrorKind::Eval { .. } => Outcome::Error {
