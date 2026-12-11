@@ -876,7 +876,8 @@ test's result, wall time and peak resident memory.
 ```sh
 export CARGO_TARGET_DIR=target
 cargo build --release --locked -p dive-cli --bin dive
-cargo build --release --locked -p dive-api --example symbolic_input --example symbolic_worker
+cargo build --release --locked -p dive-api --example symbolic_input --example symbolic_worker \
+    --example orbit_graph --example orbit_proof
 cargo build --release --locked -p dive-symbolic --example probe
 scripts/symbolic/run-differential.sh --impl both
 scripts/symbolic/run-differential.sh --impl both --tier all

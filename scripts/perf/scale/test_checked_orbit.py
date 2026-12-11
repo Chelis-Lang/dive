@@ -10,7 +10,7 @@ import unittest
 from checked_orbit import Refused, run_json
 
 SCRIPT = Path(__file__).with_name("checked_orbit.py")
-DIVE = os.environ.get("DIVE_ORBIT_BIN")
+DIVE = os.environ.get("DIVE_ORBIT_BIN") or str(Path(__file__).resolve().parents[3] / "target/release/dive")
 SOURCE = r"""---- MODULE Workers ----
 EXTENDS Naturals, FiniteSets
 CONSTANT Actors, Fixed
@@ -36,8 +36,12 @@ class ReportStatus(unittest.TestCase):
                     run_json(str(checker), ["check"], folder, 5)
 
 
-@unittest.skipUnless(DIVE, "set DIVE_ORBIT_BIN to the built dive CLI")
 class Orbit(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not os.access(DIVE, os.X_OK):
+            raise AssertionError(f"missing {DIVE}: build dive or set DIVE_ORBIT_BIN")
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

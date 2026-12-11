@@ -733,7 +733,7 @@ fn python_path(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
     use std::sync::{Arc, OnceLock, PoisonError};
     use std::time::{Duration, Instant};
 
@@ -1155,6 +1155,8 @@ mod tests {
     struct CancelOnCoreNext {
         flag: Arc<AtomicBool>,
         observed_at: Arc<OnceLock<Instant>>,
+        /// The largest `x` whose successors Core computed.
+        furthest: Arc<AtomicI64>,
     }
 
     impl dive_core::debug::Observer for CancelOnCoreNext {
@@ -1168,9 +1170,11 @@ mod tests {
             _: &dive_core::plan::Code,
             machine: &dive_core::Machine,
         ) -> Result<(), dive_core::Error> {
-            if machine.s0.first().and_then(|value| value.as_int()) == Some(1)
-                && self.observed_at.set(Instant::now()).is_ok()
-            {
+            let x = machine.s0.first().and_then(|value| value.as_int());
+            if let Some(x) = x {
+                self.furthest.fetch_max(x, Ordering::Relaxed);
+            }
+            if x == Some(1) && self.observed_at.set(Instant::now()).is_ok() {
                 self.flag.store(true, Ordering::Relaxed);
             }
             Ok(())
@@ -1196,10 +1200,12 @@ mod tests {
         let folder = Folder::new("core-cancel", module, &format!("{BASE}INVARIANT Small\n"))?;
         let flag = Arc::new(AtomicBool::new(false));
         let observed_at = Arc::new(OnceLock::new());
+        let furthest = Arc::new(AtomicI64::new(0));
         let gate = Arc::new(Gate {
             core_observer: Some(Arc::new(CancelOnCoreNext {
                 flag: Arc::clone(&flag),
                 observed_at: Arc::clone(&observed_at),
+                furthest: Arc::clone(&furthest),
             })),
             ..Gate::default()
         });
@@ -1221,15 +1227,24 @@ mod tests {
             ))
         );
         assert!(rows.is_empty(), "{rows:?}");
+        // The thread must exit, and because Core stopped, not because it
+        // finished: the uncancelled search computes the successors of every
+        // x up to 89998. The deadline only keeps a hung thread from hanging
+        // the test; it is far longer than scheduling delay under load.
         while Arc::strong_count(&gate) > 1 {
             assert!(
-                returned.elapsed() < Duration::from_millis(50),
+                returned.elapsed() < Duration::from_secs(20),
                 "the check's thread outlived the stop"
             );
             std::thread::sleep(Duration::from_millis(1));
         }
+        let furthest = furthest.load(Ordering::Relaxed);
+        assert!(
+            furthest < 89_998,
+            "Core expanded x = {furthest}: the search ran on after the stop"
+        );
         println!(
-            "finite-induction worker exited in {:?} after Core cancellation",
+            "finite-induction worker exited in {:?} after Core cancellation, at x = {furthest}",
             observed.elapsed()
         );
         assert!(!folder.path("trace.json").exists());

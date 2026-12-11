@@ -1,7 +1,7 @@
 //! Prints the probe stream of the Rust engine for one request.
 //!
 //! ```text
-//! probe [--dump-seq N --dump-dir DIR] REQUEST.json
+//! probe [--image-threads N] [--dump-seq N --dump-dir DIR] REQUEST.json
 //! ```
 //!
 //! A development tool for the differential ladder; it is not shipped. The
@@ -14,7 +14,9 @@
 //! the engine that is not ported ends the stream with `unported` at the
 //! stage in progress, then `end`. With `--dump-seq N --dump-dir DIR` every
 //! diagram of event `N` is also written to `DIR` as a node list, `0.json`,
-//! `1.json` and so on in the order the event names them.
+//! `1.json` and so on in the order the event names them. `--image-threads N`
+//! (1 to 8, default 1) runs each forward image on up to `N` threads; the
+//! stream must not change with it.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -107,6 +109,7 @@ fn session<W: Write>(
     revisions: &[Revision],
     options: &Value,
     shown: &Json,
+    image_threads: usize,
 ) -> Result<u8, String> {
     let property = name(options, "property");
     let mut settings = Options::default();
@@ -125,12 +128,7 @@ fn session<W: Write>(
     settings.single_partition = flag(options, "single_partition");
     settings.retain = revisions.len() > 1;
     settings.keep_refined_layers = revisions.len() > 1;
-    // Keep the request and its events identical to the oracle's.
-    settings.image_threads = std::env::var("DIVE_TEST_IMAGE_THREADS")
-        .ok()
-        .and_then(|text| text.parse().ok())
-        .filter(|count| (1..=8).contains(count))
-        .unwrap_or(1);
+    settings.image_threads = image_threads;
 
     let mut session = Session::new(Limits::default());
     for (index, revision) in revisions.iter().enumerate() {
@@ -257,12 +255,21 @@ fn run(arguments: &[String]) -> Result<(), String> {
     let mut request = None;
     let mut dump_seq = None;
     let mut dump_dir = None;
+    let mut image_threads = 1;
     let mut arguments = arguments.iter();
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--dump-seq" => {
                 let seq = arguments.next().and_then(|seq| seq.parse::<u64>().ok());
                 dump_seq = Some(seq.ok_or("--dump-seq takes an event number")?);
+            }
+            "--image-threads" => {
+                let count = arguments
+                    .next()
+                    .and_then(|count| count.parse::<usize>().ok());
+                image_threads = count
+                    .filter(|count| (1..=8).contains(count))
+                    .ok_or("--image-threads takes a count from 1 to 8")?;
             }
             "--dump-dir" => {
                 let folder = arguments.next().ok_or("--dump-dir takes a directory")?;
@@ -272,7 +279,8 @@ fn run(arguments: &[String]) -> Result<(), String> {
             path => request = Some(PathBuf::from(path)),
         }
     }
-    let request = request.ok_or("usage: probe [--dump-seq N --dump-dir DIR] REQUEST.json")?;
+    let request = request
+        .ok_or("usage: probe [--image-threads N] [--dump-seq N --dump-dir DIR] REQUEST.json")?;
     let folder = request.parent().unwrap_or_else(|| Path::new("."));
     let raw = std::fs::read(&request).map_err(|error| format!("{}: {error}", request.display()))?;
     let request: Value = serde_json::from_slice(&raw)
@@ -305,7 +313,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
     let exit = match kind {
         "path" => path(&mut stream, first, options, &shown)?,
         "induction" => induction(&mut stream, first, options, &shown)?,
-        _ => session(&mut stream, &revisions, options, &shown)?,
+        _ => session(&mut stream, &revisions, options, &shown, image_threads)?,
     };
     if let Some((_, folder)) = &dump {
         let failed = |error: std::io::Error| format!("{}: {error}", folder.display());

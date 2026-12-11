@@ -232,7 +232,8 @@ jobs:
       - name: Build the harness and both symbolic checkers
         run: |
           cargo build --release --locked -p dive-conformance -p dive-cli
-          cargo build --release --locked -p dive-api --example symbolic_input --example symbolic_worker
+          cargo build --release --locked -p dive-api --example symbolic_input --example symbolic_worker \
+            --example orbit_graph --example orbit_proof
           cargo build --release --locked -p dive-symbolic --example probe
       - name: Fetch and verify the examples corpus
         env:
@@ -257,6 +258,12 @@ jobs:
         run: |
           scripts/symbolic/run-differential.sh --tier all --impl native \
             --install "${CARGO_TARGET_DIR:-target}/release" --python "$(command -v python3.11)" --logs "$RUNNER_TEMP/symbolic-native"
+      - name: Frozen Rust probe digests at four image threads
+        run: |
+          "$RUNNER_TEMP/python-oracle/python/bin/python3.11" scripts/symbolic/differential/digest.py documents \
+            --out "$RUNNER_TEMP/probe-documents"
+          DIVE_PROBE_DOCUMENTS="$RUNNER_TEMP/probe-documents" DIVE_PROBE_WIDTHS=4 \
+            cargo test --release --locked -p dive-symbolic --test probes
       - name: Rust symbolic KVS growth controls
         run: |
           cargo test --release --locked -p dive-api --test symbolic_kvs \

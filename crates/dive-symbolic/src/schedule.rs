@@ -82,3 +82,144 @@ pub(crate) fn history_budget(cx: &Cx<'_>) -> Option<usize> {
         .map_or(HISTORY_NODES, |nodes| HISTORY_NODES.min((nodes / 2).max(1)));
     Some(cap)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    use num_bigint::BigUint;
+
+    use super::Forward;
+    use crate::Limits;
+    use crate::bdd::Manager;
+    use crate::bind;
+    use crate::count;
+    use crate::error::{Error, StopReason};
+    use crate::input::{InputFormat, NamedExpr, SymbolicInput};
+    use crate::model::Cx;
+    use crate::probe::Silent;
+
+    type Checked<T> = Result<T, Box<dyn std::error::Error>>;
+
+    /// Five actions over a counter and a set of marks: 512 reachable states,
+    /// the marks keeping the parity of the counter.
+    const SOURCE: &str = r"---- MODULE Scheduled ----
+EXTENDS Integers
+VARIABLES x, marks
+TypeInvariant == /\ x \in 0..31 /\ marks \subseteq 0..4
+Init == /\ x = 0 /\ marks = {}
+Next == \E i \in 0..4 :
+          /\ x' = (x + 1) % 32
+          /\ marks' = IF i \in marks THEN marks \ {i} ELSE marks \cup {i}
+====
+";
+
+    fn input() -> Checked<SymbolicInput> {
+        let analysis =
+            dive_sema::analyze_source("Scheduled.tla", SOURCE, &dive_sema::Options::default());
+        let ir = Arc::new(dive_ir::lower(&analysis).map_err(|error| format!("{error:?}"))?);
+        let body = |name: &str| {
+            ir.root_def(name)
+                .map(|id| ir.def(id).body)
+                .ok_or_else(|| format!("no {name}"))
+        };
+        Ok(SymbolicInput {
+            format: InputFormat::Safety,
+            ir: Arc::clone(&ir),
+            init: body("Init")?,
+            next: body("Next")?,
+            invariants: vec![NamedExpr {
+                name: "TypeInvariant".to_owned(),
+                expr: body("TypeInvariant")?,
+            }],
+            assumptions: Vec::new(),
+            check_deadlock: false,
+            constants: Vec::new(),
+            constraints: Vec::new(),
+            explicit_deadlock: false,
+            overrides: BTreeMap::new(),
+            specification: None,
+            step_properties: None,
+            symmetry: None,
+        })
+    }
+
+    /// The reachable states of `input` under `budget` through [`Forward`],
+    /// whether it fell back to raw actions, and the manager's peak nodes.
+    fn closure(
+        input: &SymbolicInput,
+        budget: Option<usize>,
+        threads: usize,
+    ) -> Result<(BigUint, bool, usize), Error> {
+        let limits = budget.map_or_else(Limits::default, |nodes| {
+            Limits::default().with_node_budget(nodes)
+        });
+        let mut manager = Manager::new(&limits)?;
+        let mut probe = Silent;
+        let request = bind::Request {
+            input,
+            type_invariant: Some("TypeInvariant"),
+            order_by_path: false,
+            single_partition: false,
+            learned: None,
+            direct_induction: false,
+        };
+        let mut bound = bind::step(&mut manager, &request, &limits, &mut probe)?;
+        let ir = Arc::clone(&input.ir);
+        let mut cx = Cx::new(
+            &ir,
+            &mut manager,
+            &mut bound.model,
+            &*bound.dialect,
+            &limits,
+            &mut probe,
+        );
+        cx.image_threads = threads;
+        let mut forward = Forward::default();
+        let mut reached = cx.model.initial.clone();
+        let mut frontier = reached.clone();
+        while !cx.manager.is_false(&frontier) {
+            let image = forward.image(&mut cx, &frontier)?;
+            let unseen = cx.manager.not(&reached)?;
+            frontier = cx.manager.and(&image, &unseen)?;
+            reached = cx.manager.or(&reached, &frontier)?;
+        }
+        let states = count::state_count(&mut cx, &reached)?;
+        Ok((states, forward.raw_only, cx.manager.stats().peak_nodes))
+    }
+
+    /// The raw retry after a clustered image runs out of nodes runs in the
+    /// same manager, so the caller's node budget still bounds it: every
+    /// budget either gives the unbounded closure with a peak within the
+    /// budget, or reports the node-budget stop.
+    #[test]
+    fn the_raw_retry_stays_within_the_node_budget() -> Checked<()> {
+        let input = input()?;
+        let (expected, _, _) = closure(&input, None, 1)?;
+        assert_eq!(expected, BigUint::from(512_u32));
+        let mut retried = 0;
+        let mut stopped = 0;
+        for threads in [1, 4] {
+            for budget in (25..=4_000).step_by(25) {
+                match closure(&input, Some(budget), threads) {
+                    Ok((states, raw_only, peak)) => {
+                        assert_eq!(states, expected, "budget {budget}, {threads} threads");
+                        if threads == 1 {
+                            assert!(peak <= budget, "peak {peak} over budget {budget}");
+                        }
+                        retried += usize::from(raw_only);
+                    }
+                    Err(Error::Stopped(StopReason::NodeBudget { budget: reported })) => {
+                        assert_eq!(reported, budget);
+                        stopped += 1;
+                    }
+                    Err(other) => return Err(format!("budget {budget}: {other:?}").into()),
+                }
+            }
+        }
+        assert!(stopped > 0, "no budget was small enough to stop");
+        assert!(retried > 0, "no budget exercised the raw retry");
+        Ok(())
+    }
+}

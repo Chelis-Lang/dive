@@ -8,9 +8,11 @@ import tempfile
 import unittest
 
 DRIVER = Path(__file__).with_name("checked_orbit.py")
-BINARY = os.environ.get("DIVE_ORBIT_BIN")
-GRAPH = os.environ.get("DIVE_ORBIT_GRAPH")
-EXPORTER = os.environ.get("DIVE_ORBIT_EXPORTER")
+RELEASE = Path(__file__).resolve().parents[3] / "target/release"
+BINARY = os.environ.get("DIVE_ORBIT_BIN") or str(RELEASE / "dive")
+GRAPH = os.environ.get("DIVE_ORBIT_GRAPH") or str(RELEASE / "examples/orbit_graph")
+# The finite verifier, orbit_proof, is the example beside the exporter.
+EXPORTER = os.environ.get("DIVE_ORBIT_EXPORTER") or str(RELEASE / "examples/symbolic_input")
 MODULE = r"""---- MODULE Carrier ----
 CONSTANT Actors, Fixed
 VARIABLE x
@@ -24,8 +26,16 @@ Step == [][x' \in Actors]_x
 CONFIG = "INIT Init\nNEXT Next\nCONSTANT Actors = {A,B,C} Fixed = X\nINVARIANT TypeOK Safe\nPROPERTY Step\nCHECK_DEADLOCK FALSE\n"
 
 
-@unittest.skipUnless(BINARY and GRAPH and EXPORTER, "set DIVE_ORBIT_BIN, DIVE_ORBIT_GRAPH and DIVE_ORBIT_EXPORTER")
 class CertifiedOrbit(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        proof = str(Path(EXPORTER).with_name("orbit_proof"))
+        for path in (BINARY, GRAPH, EXPORTER, proof):
+            if not os.access(path, os.X_OK):
+                raise AssertionError(f"missing {path}: build dive and the orbit_graph, symbolic_input and "
+                                     "orbit_proof examples, or set DIVE_ORBIT_BIN, DIVE_ORBIT_GRAPH and "
+                                     "DIVE_ORBIT_EXPORTER")
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
