@@ -22,6 +22,7 @@ use super::search::State;
 use super::value::{self, MAX_RECORDS, WValue};
 use crate::bdd::Bdd;
 use crate::error::{Error, require};
+use crate::input::Profile;
 use crate::ordered::OrderedMap;
 
 /// The values an expression takes, each with the states that give it.
@@ -79,16 +80,21 @@ pub fn two(args: &[ExprId]) -> Result<(ExprId, ExprId), Error> {
     }
 }
 
-/// The value of a numeral: Python's `int(digits)`.
+/// The value of a numeral: Python's `int(digits)`. The TLC profile takes
+/// only integers in TLC's range, -2^31 to 2^31 - 1.
 ///
 /// # Errors
 ///
-/// A refusal for text that is not a decimal numeral.
-pub fn number(digits: &str) -> Result<WValue, Error> {
-    digits
+/// A refusal for text that is not a decimal numeral, and in the TLC profile
+/// for a value outside TLC's range.
+pub fn number(digits: &str, profile: Profile) -> Result<WValue, Error> {
+    let value = digits
         .parse::<BigInt>()
-        .map(WValue::Int)
-        .map_err(|_| Error::refusal(format!("invalid numeral {digits}")))
+        .map_err(|_| Error::refusal(format!("invalid numeral {digits}")))?;
+    if profile == Profile::Tlc && i32::try_from(&value).is_err() {
+        return Err(Error::refusal("integer outside the nominal TLC range"));
+    }
+    Ok(WValue::Int(value))
 }
 
 /// Runs `body` one nesting level deeper.
@@ -244,7 +250,7 @@ pub fn value(model: &mut State, expr: ExprId, env: &Env) -> Result<Rc<Choices>, 
     let ir = Arc::clone(&model.ir);
     nested(model, |model| {
         Ok(match node(&ir, expr)? {
-            Expr::Num(digits) => single(model, number(digits)?),
+            Expr::Num(digits) => single(model, number(digits, model.doc.profile)?),
             Expr::Str(text) => single(model, WValue::from(&**text)),
             Expr::Local(local) => {
                 require(local.up == 0, "captured local")?;

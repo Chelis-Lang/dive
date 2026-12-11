@@ -788,6 +788,7 @@ fn same_relation(kept: &SymbolicInput, input: &SymbolicInput) -> bool {
         ir,
         next,
         overrides,
+        profile,
         specification,
         step_properties,
         symmetry,
@@ -801,6 +802,7 @@ fn same_relation(kept: &SymbolicInput, input: &SymbolicInput) -> bool {
         && *init == kept.init
         && *next == kept.next
         && *overrides == kept.overrides
+        && *profile == kept.profile
         && *specification == kept.specification
         && *step_properties == kept.step_properties
         && *symmetry == kept.symmetry

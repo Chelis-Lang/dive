@@ -8,7 +8,7 @@ import subprocess
 
 
 def fixed_variables(doc):
-    if doc.get("format") != "dive-symbolic-input-v2" or doc["symmetry"]:
+    if doc.get("format") != "dive-symbolic-input-v3" or doc["symmetry"]:
         raise ValueError("expected a bound safety model without symmetry")
     ir = doc["ir"]
     memo = {}

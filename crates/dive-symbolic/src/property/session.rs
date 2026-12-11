@@ -484,6 +484,7 @@ fn for_candidate(
                 .map(|name| Json::from(name.as_str()))
                 .collect(),
         ),
+        Json::from(cx.model.doc.profile.as_str()),
     ]);
     let mut effects = Vec::with_capacity(cx.model.effects.len());
     for (guard, update) in cx.model.effects.keys() {

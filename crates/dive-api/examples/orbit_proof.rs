@@ -1,4 +1,4 @@
-//! Check an exported `dive-orbit-proof-input-v1` document on stdin.
+//! Check an exported `dive-orbit-proof-input-v2` document on stdin.
 //!
 //! Pass `--layout NAME`, optionally `--memory-mib N`, and two to six
 //! carrier atoms. A zero memory budget leaves the read limit unset. This companion to `symbolic_input --orbit-proof` serves

@@ -222,6 +222,7 @@ fn polled(
         &folder.join("MCKVS.tla"),
         &folder.join(config),
         InputFormat::Safety,
+        symbolic::Profile::Default,
     )
     .map_err(|error| Error::Bug(error.message().to_owned()))?;
     let polls = Arc::new(AtomicUsize::new(0));

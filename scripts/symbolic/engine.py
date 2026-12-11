@@ -24,7 +24,7 @@ except ImportError:
     print(json.dumps(dict(verdict="unsupported", reason="install dd==0.6.0 with its CUDD extension")))
     sys.exit(2)
 from finite_relation import FiniteRelation
-from worker_process import Stopped, limit_memory, run_helper
+from worker_process import Stopped, limit_memory, replay_options, run_helper
 import induction
 
 
@@ -106,7 +106,7 @@ class SourceModel(FiniteRelation):
 
     def __init__(self, doc, type_invariant, manager=None, order_by_path=False, single_partition=False,
                  learned=None, table_order="inner", state_bit_limit=512):
-        require(doc["format"] == "dive-symbolic-input-v2", "incompatible bound IR exporter")
+        require(doc["format"] == "dive-symbolic-input-v3", "incompatible bound IR exporter")
         self.doc = doc
         self.ir = doc["ir"]
         self.b = cudd.BDD(memory_estimate=512 << 20) if manager is None else manager
@@ -1915,11 +1915,7 @@ def validate_finding(args, module, config, row, trace, save_trace):
             "/dev/stdin",
             "--config",
             config,
-            "--compat=tlc",
-            "--seed",
-            "0",
-            "--fp",
-            "0",
+            *replay_options(),
             "--output",
             "json",
         ],

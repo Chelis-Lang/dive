@@ -169,6 +169,7 @@ fn the_receipt_is_v2_bound_to_the_canonical_input() {
         &models().join("PathControls.tla"),
         &models().join("PathControls.cfg"),
         InputFormat::Safety,
+        symbolic::Profile::Default,
     )
     .expect("the exported model");
     let digest = path::input_digest(&input).expect("a digest");

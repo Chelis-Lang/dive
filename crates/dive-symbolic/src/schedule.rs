@@ -139,6 +139,7 @@ Next == \E i \in 0..4 :
             constraints: Vec::new(),
             explicit_deadlock: false,
             overrides: BTreeMap::new(),
+            profile: crate::input::Profile::Tlc,
             specification: None,
             step_properties: None,
             symmetry: None,

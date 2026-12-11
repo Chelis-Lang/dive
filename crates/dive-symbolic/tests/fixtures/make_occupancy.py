@@ -326,7 +326,7 @@ def simple(constants, invariants="Bounds", init="Init", step="Next", deadlock="C
 # refuses before the occupancy engine sees it.
 def patch_all(doc, keys):
     if "format" in keys:
-        doc["format"] = "dive-orbit-proof-input-v1"
+        doc["format"] = "dive-orbit-proof-input-v2"
     if "symmetry" in keys:
         doc["symmetry"] = {"atoms": ["a", "b"], "maps": [[1, 0]]}
     if "constraints" in keys:

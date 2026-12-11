@@ -2,7 +2,7 @@
 //!
 //! Exports each revision, steps one engine session in its property-proof
 //! mode over them, replays a counterexample with
-//! [`Replay::Default`](super::super::Replay), and publishes the trace and
+//! the request's profile ([`Replay::of`](super::super::Replay::of)), and publishes the trace and
 //! the predicate file. The session runs on the engine's stack, as
 //! [`symbolic`](super::symbolic)'s does.
 //!
@@ -59,7 +59,7 @@ fn session(request: &CheckRequest, rows: &mpsc::Sender<Row>) -> Result<Outcome, 
         let started = Instant::now();
         let module = printed(index, &revision.module);
         let config = printed(index, &revision.config);
-        let input = export(revision).map_err(|error| settle(&watch, error))?;
+        let input = export(request, revision).map_err(|error| settle(&watch, error))?;
         let mut options = options.clone();
         let step = (|| {
             watch.limits().check()?;
@@ -101,7 +101,7 @@ fn session(request: &CheckRequest, rows: &mpsc::Sender<Row>) -> Result<Outcome, 
     Ok(Outcome::Done(engine.finish()))
 }
 
-/// Replays `finding` in the default profile and records it in `row`; the
+/// Replays `finding` in the request's profile and records it in `row`; the
 /// trace goes to the request's trace file when it has one.
 fn validated(
     request: &CheckRequest,
@@ -110,7 +110,7 @@ fn validated(
     finding: &Finding,
 ) -> Result<(), Error> {
     let trace = finding.trace.to_json();
-    if validate::validate_trace(revision, &trace, Replay::Default).is_err() {
+    if validate::validate_trace(revision, &trace, Replay::of(request.profile())).is_err() {
         return Err(Error::refusal(UNVALIDATED));
     }
     match request.trace.as_deref() {

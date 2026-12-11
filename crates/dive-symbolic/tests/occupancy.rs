@@ -631,7 +631,7 @@ fn a_support_file_over_the_limit_is_a_stop() {
     let body = |name: &str| ir.def(ir.root_def(name).expect("a definition")).body;
     let doc = json!({
         "assumptions": [], "check_deadlock": false, "constants": [{"set": [{"model": "a"}]}],
-        "constraints": [], "explicit_deadlock": false, "format": "dive-symbolic-input-v2",
+        "constraints": [], "explicit_deadlock": false, "format": "dive-symbolic-input-v3",
         "init": body("Init"), "invariants": [["Bounds", body("Bounds")]], "next": body("Next"),
         "overrides": {}, "specification": null, "symmetry": null,
         "ir": serde_json::to_value(&*ir).expect("IR as JSON"),

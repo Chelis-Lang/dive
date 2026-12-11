@@ -5,9 +5,9 @@
 //! here and nowhere else.
 
 /// The bound safety question ([`InputFormat::Safety`](crate::InputFormat)).
-pub const INPUT: &str = "dive-symbolic-input-v2";
+pub const INPUT: &str = "dive-symbolic-input-v3";
 /// The orbit-proof question ([`InputFormat::OrbitProof`](crate::InputFormat)).
-pub const ORBIT_INPUT: &str = "dive-orbit-proof-input-v1";
+pub const ORBIT_INPUT: &str = "dive-orbit-proof-input-v2";
 /// Rows of the symbolic, compiled and auto strategies.
 pub const REPORT: &str = "dive-symbolic-report-v1";
 /// Rows of a property proof.

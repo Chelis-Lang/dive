@@ -16,14 +16,14 @@ class FiniteProof(PermutedModel):
     """Use the finite compiler only for value shapes and operations whose demand is certified."""
 
     def __init__(self, doc, layout, atoms):
-        require(doc["format"] == "dive-orbit-proof-input-v1" and doc["symmetry"] is None,
+        require(doc["format"] == "dive-orbit-proof-input-v2" and doc["symmetry"] is None,
                 "expected original bound finite safety roles without symmetry")
         require(not doc["constraints"] and not doc["overrides"], "constraints or redirected roles")
         self.initial_occurrences = Counter()
         self.unbound = {i for i, value in enumerate(doc["constants"])
                         if isinstance(value, dict) and "unbound" in value}
         declaration = {"atoms": atoms, "maps": list(itertools.permutations(range(len(atoms))))}
-        labeled = {**doc, "format": "dive-symbolic-input-v2", "symmetry": declaration}
+        labeled = {**doc, "format": "dive-symbolic-input-v3", "symmetry": declaration}
         super().__init__(labeled, layout, None, False, False, None)
         _, _, generators = finite_group(declaration)
         rename = {name: self.b.var(name + "_next") for name in self.variables}

@@ -570,7 +570,7 @@ pub fn infer_alphabets(model: &mut State) -> Result<OrderedMap<usize, Vec<WValue
                 continue;
             }
             let literal = match ir.expr(right) {
-                Expr::Num(digits) => eval::number(digits)?,
+                Expr::Num(digits) => eval::number(digits, model.doc.profile)?,
                 Expr::Str(text) => WValue::from(&**text),
                 _ => continue,
             };

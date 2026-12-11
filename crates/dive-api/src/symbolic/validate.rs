@@ -10,18 +10,20 @@
 //! `dive validate-trace` as a child; this replays in process with the
 //! options each call gave on its command line:
 //!
-//! | profile | command-line options | routes |
-//! | --- | --- | --- |
-//! | [`Replay::Tlc`] | `--compat=tlc --seed 0 --fp 0` | symbolic, compiled, occupancy, symbolic-path |
-//! | [`Replay::Default`] | none | property proof, finite induction |
-//! | [`Replay::DefaultSeeded`] | `--seed N --fp 0` | auto's Core counterexample |
+//! | replay | command-line options |
+//! | --- | --- |
+//! | [`Replay::Tlc`] | `--compat=tlc --seed 0 --fp 0` |
+//! | [`Replay::Default`] | none |
+//! | [`Replay::Seeded`] | the profile, `--seed N --fp F` |
 //!
-//! The Python routes without `--compat` inherit `DIVE_COMPAT` from the
-//! environment; these profiles do not read it (`normalize/K7.toml`).
+//! Each route replays in the profile of its request
+//! ([`Replay::of`]); finite induction refuses the TLC profile, and auto's
+//! Core counterexample replays with the profile, seed and fingerprint
+//! index Core reported. The cfg file is read in the replay's profile.
 
 use serde_json::Value;
 
-use dive_symbolic::Json;
+use dive_symbolic::{Json, Profile};
 
 use super::request::{Replay, Revision};
 use crate::trace::{SpecModel, TraceDoc, TraceOptions, Validation, report_json};
@@ -63,25 +65,18 @@ pub(super) fn replay_value(
     replay: Replay,
 ) -> Result<(), String> {
     let options = TraceOptions {
-        compat_tlc: replay == Replay::Tlc,
+        compat_tlc: replay.profile() == Profile::Tlc,
         run: match replay {
             Replay::Tlc => Some((0, 0)),
             Replay::Default => None,
-            Replay::DefaultSeeded { seed } => Some((i64::from_ne_bytes(seed.to_ne_bytes()), 0)),
+            Replay::Seeded { seed, fp, .. } => Some((i64::from_ne_bytes(seed.to_ne_bytes()), fp)),
         },
         ..TraceOptions::default()
     };
     let document = TraceDoc::from_json(trace)?;
-    // The symbolic routes read the cfg as the default profile does (D-052)
-    // whatever profile they replay in.
-    let model = SpecModel::load_reading(
-        &revision.module,
-        &revision.config,
-        &options,
-        dive_config::Options::dive(),
-        None,
-    )
-    .map_err(|error| error.to_string())?;
+    // The cfg is read in the replay's profile, as the route bound it.
+    let model = SpecModel::load(&revision.module, &revision.config, &options)
+        .map_err(|error| error.to_string())?;
     let report = model
         .try_validate(&document)
         .map_err(|error| error.to_string())?;

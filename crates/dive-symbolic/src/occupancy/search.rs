@@ -106,6 +106,7 @@ impl Seen {
 ///     invariants: vec![("TypeInvariant".to_owned(), body("TypeInvariant")?).into()],
 ///     next: body("Next")?,
 ///     overrides: Default::default(),
+///     profile: dive_symbolic::input::Profile::Tlc,
 ///     specification: None,
 ///     step_properties: None,
 ///     symmetry: None,

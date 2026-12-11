@@ -18,7 +18,7 @@
 //! # Example
 //!
 //! ```
-//! use dive_api::symbolic::{self, InputFormat, SymbolicInput};
+//! use dive_api::symbolic::{self, InputFormat, Profile, SymbolicInput};
 //!
 //! let analysis = dive_api::dive_sema::analyze_source(
 //!     "Flag.tla",
@@ -34,6 +34,7 @@
 //!     &analysis,
 //!     "INIT Init\nNEXT Next\nINVARIANT TypeOK\n",
 //!     InputFormat::Safety,
+//!     Profile::Default,
 //! )?;
 //! assert_eq!(input.invariants[0].name, "TypeOK");
 //! assert!(input.check_deadlock);
@@ -52,7 +53,9 @@ use dive_eval::ConstBinding;
 
 pub use dive_ir::{DefId, ExprId, Ir};
 use dive_symbolic::input::sorted_ir;
-pub use dive_symbolic::input::{Constant, InputFormat, NamedExpr, SymbolicInput, Symmetry};
+pub use dive_symbolic::input::{
+    Constant, InputFormat, NamedExpr, Profile, SymbolicInput, Symmetry,
+};
 pub use dive_symbolic::{Json, Row};
 
 mod budget;
@@ -97,20 +100,20 @@ pub fn capabilities() -> &'static [&'static str] {
 /// prints.
 ///
 /// ```
-/// use dive_api::symbolic::{self, ExportError, InputFormat};
+/// use dive_api::symbolic::{self, ExportError, InputFormat, Profile};
 ///
 /// let analysis = dive_api::dive_sema::analyze_source(
 ///     "Flag.tla",
 ///     "---- MODULE Flag ----\nVARIABLE on\nInit == on = FALSE\nNext == on' = ~on\n====\n",
 ///     &dive_api::dive_sema::Options::default(),
 /// );
-/// let refused = symbolic::export(&analysis, "INIT Init\nNEXT Next\nVIEW on\n", InputFormat::Safety);
+/// let refused = symbolic::export(&analysis, "INIT Init\nNEXT Next\nVIEW on\n", InputFormat::Safety, Profile::Default);
 /// let Err(ExportError::Unsupported { feature }) = refused else {
 ///     return Err("expected a named refusal".into());
 /// };
 /// assert_eq!(feature, "symbolic checking admits safety invariants and deadlock only");
 ///
-/// let rejected = symbolic::export(&analysis, "INIT Missing\nNEXT Next\n", InputFormat::Safety);
+/// let rejected = symbolic::export(&analysis, "INIT Missing\nNEXT Next\n", InputFormat::Safety, Profile::Default);
 /// assert!(matches!(rejected, Err(ExportError::Rejected { .. })));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -611,13 +614,22 @@ fn safety_only(ir: &Ir, m: &dive_model::Model, orbits: bool) -> Result<(), Expor
     Ok(())
 }
 
-fn bind(ir: &Arc<Ir>, config: &str, format: InputFormat) -> Result<SymbolicInput, ExportError> {
+fn bind(
+    ir: &Arc<Ir>,
+    config: &str,
+    format: InputFormat,
+    profile: Profile,
+) -> Result<SymbolicInput, ExportError> {
     let orbits = format == InputFormat::OrbitProof;
-    let cfg = dive_config::parse_with(config, dive_config::Options::dive())
+    let (reading, binding) = match profile {
+        Profile::Tlc => (dive_config::Options::tlc(), dive_model::BindOptions::tlc()),
+        Profile::Default => (dive_config::Options::dive(), dive_model::BindOptions::dive()),
+    };
+    let cfg = dive_config::parse_with(config, reading)
         .into_config()
         .ok_or_else(|| rejected("invalid configuration"))?;
     check_config(&cfg, orbits)?;
-    let m = dive_model::bind_reachable(ir.clone(), &cfg, &dive_model::BindOptions::tlc())
+    let m = dive_model::bind_reachable(ir.clone(), &cfg, &binding)
         .map_err(|e| rejected(format!("{e:?}")))?;
     let symmetry = m
         .prepare_symmetry(
@@ -702,6 +714,7 @@ fn bind(ir: &Arc<Ir>, config: &str, format: InputFormat) -> Result<SymbolicInput
         ir: exported,
         next,
         overrides,
+        profile,
         specification: cfg.specification.as_ref().map(|n| n.text.clone()),
         step_properties,
         symmetry,
@@ -721,7 +734,9 @@ fn lower(analysis: &dive_sema::Analysis) -> Result<Arc<Ir>, ExportError> {
 }
 
 /// Builds the document for an analysed specification and the text of its
-/// model configuration.
+/// model configuration, bound in `profile`: the cfg file is read and the
+/// constants are evaluated as a check in that profile does, and the
+/// document's counterexamples replay in it.
 ///
 /// # Errors
 ///
@@ -735,7 +750,7 @@ fn lower(analysis: &dive_sema::Analysis) -> Result<Arc<Ir>, ExportError> {
 /// that starts with a warning.
 ///
 /// ```
-/// use dive_api::symbolic::{self, Constant, InputFormat};
+/// use dive_api::symbolic::{self, Constant, InputFormat, Profile};
 ///
 /// let analysis = dive_api::dive_sema::analyze_source(
 ///     "Pick.tla",
@@ -751,6 +766,7 @@ fn lower(analysis: &dive_sema::Analysis) -> Result<Arc<Ir>, ExportError> {
 ///     &analysis,
 ///     "INIT Init\nNEXT Next\nCONSTANT Values = {a, b}\n",
 ///     InputFormat::Safety,
+///     Profile::Tlc,
 /// )?;
 /// assert_eq!(
 ///     input.constants,
@@ -762,8 +778,9 @@ pub fn export(
     analysis: &dive_sema::Analysis,
     config: &str,
     format: InputFormat,
+    profile: Profile,
 ) -> Result<SymbolicInput, ExportError> {
-    bind(&lower(analysis)?, config, format)
+    bind(&lower(analysis)?, config, format, profile)
 }
 
 /// Reads a module and a model configuration from disk and builds the
@@ -775,13 +792,14 @@ pub fn export(
 /// A file cannot be read, or [`export`] refuses the model.
 ///
 /// ```no_run
-/// use dive_api::symbolic::{self, InputFormat};
+/// use dive_api::symbolic::{self, InputFormat, Profile};
 /// use std::path::{Path, PathBuf};
 ///
 /// let input = symbolic::export_file(
 ///     Path::new("Spec.tla"),
 ///     Path::new("Spec.cfg"),
 ///     InputFormat::Safety,
+///     Profile::Tlc,
 /// )?;
 /// println!("{}", serde_json::to_string(&input)?);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -790,10 +808,11 @@ pub fn export_file(
     module: &Path,
     config: &Path,
     format: InputFormat,
+    profile: Profile,
 ) -> Result<SymbolicInput, ExportError> {
     let analysis = dive_sema::analyze_file(module, &dive_sema::Options::default())
         .map_err(|e| io(module, &e))?;
     let ir = lower(&analysis)?;
     let text = std::fs::read_to_string(config).map_err(|e| io(config, &e))?;
-    bind(&ir, &text, format)
+    bind(&ir, &text, format, profile)
 }

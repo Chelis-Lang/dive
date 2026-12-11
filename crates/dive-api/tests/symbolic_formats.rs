@@ -43,6 +43,7 @@ fn a_preview_occupancy_support_reads_and_verifies_as_python_did() {
         &models.join("Arm.tla"),
         &models.join("Arm.cfg"),
         InputFormat::Safety,
+        symbolic::Profile::Default,
     )
     .expect("an exported model");
     let model = source::admit(&input, "Bounds").expect("an occupancy model");

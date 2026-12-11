@@ -9,6 +9,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use dive_symbolic::Profile;
+
 /// One module and the configuration to check it with.
 ///
 /// ```
@@ -307,6 +309,26 @@ impl CheckRequest {
     pub fn validate(&self) -> Result<(), UsageError> {
         super::usage::request(self)
     }
+
+    /// The profile the request binds and replays in: TLC's under
+    /// [`compat_tlc`](Self::compat_tlc), the default one otherwise.
+    ///
+    /// ```
+    /// use dive_api::symbolic::{CheckRequest, Profile, Strategy};
+    ///
+    /// let mut request = CheckRequest::new("M.tla".into(), "M.cfg".into(), Strategy::Symbolic);
+    /// assert_eq!(request.profile(), Profile::Default);
+    /// request.compat_tlc = true;
+    /// assert_eq!(request.profile(), Profile::Tlc);
+    /// ```
+    #[must_use]
+    pub fn profile(&self) -> Profile {
+        if self.compat_tlc {
+            Profile::Tlc
+        } else {
+            Profile::Default
+        }
+    }
 }
 
 /// The options of an in-memory check ([`check_input`](super::check_input)).
@@ -349,6 +371,8 @@ pub struct ObligationRequest {
     pub obligation_cache: Option<PathBuf>,
     /// The local proof key.
     pub proof_key: ProofKey,
+    /// The profile the model is bound in.
+    pub profile: Profile,
     /// The resource budget.
     pub budget: Budget,
 }
@@ -364,6 +388,7 @@ impl ObligationRequest {
             property: None,
             obligation_cache: None,
             proof_key: ProofKey::default(),
+            profile: Profile::Default,
             budget: Budget::default(),
         }
     }
@@ -442,28 +467,59 @@ pub enum Outcome {
     },
 }
 
-/// The profile a counterexample is replayed in. Each route names its own.
+/// The profile a counterexample is replayed in. Each route replays in the
+/// profile of its request ([`Replay::of`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Replay {
-    /// The TLC profile, seed 0 and fingerprint 0: the symbolic engine,
-    /// compiled, occupancy and symbolic-path.
+    /// The TLC profile, seed 0 and fingerprint 0.
     Tlc,
-    /// The default profile: property proof and finite induction.
+    /// The default profile.
     Default,
-    /// The default profile with the seed Core reported: the counterexample
-    /// of `auto`'s Core run.
+    /// The profile, seed and fingerprint index Core reported: the
+    /// counterexample of `auto`'s Core run.
     #[non_exhaustive]
-    DefaultSeeded {
+    Seeded {
+        /// The profile.
+        profile: Profile,
         /// The seed.
         seed: u64,
+        /// The fingerprint polynomial index.
+        fp: usize,
     },
 }
 
 impl Replay {
-    /// The default profile with `seed`.
+    /// The replay of a route that runs in `profile`.
+    ///
+    /// ```
+    /// use dive_api::symbolic::{Profile, Replay};
+    ///
+    /// assert_eq!(Replay::of(Profile::Tlc), Replay::Tlc);
+    /// assert_eq!(Replay::of(Profile::Default), Replay::Default);
+    /// ```
     #[must_use]
-    pub fn default_seeded(seed: u64) -> Self {
-        Self::DefaultSeeded { seed }
+    pub const fn of(profile: Profile) -> Self {
+        match profile {
+            Profile::Tlc => Self::Tlc,
+            Profile::Default => Self::Default,
+        }
+    }
+
+    /// `profile` with the `seed` and fingerprint index `fp` a Core run
+    /// reported.
+    #[must_use]
+    pub const fn seeded(profile: Profile, seed: u64, fp: usize) -> Self {
+        Self::Seeded { profile, seed, fp }
+    }
+
+    /// The profile replayed in.
+    #[must_use]
+    pub const fn profile(self) -> Profile {
+        match self {
+            Self::Tlc => Profile::Tlc,
+            Self::Default => Profile::Default,
+            Self::Seeded { profile, .. } => profile,
+        }
     }
 }

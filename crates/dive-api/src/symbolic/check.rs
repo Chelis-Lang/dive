@@ -68,9 +68,6 @@ enum Finished {
 /// The strategy of `request`, run on the thread [`budget::supervise`]
 /// starts.
 fn dispatch(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Finished, Error> {
-    if request.compat_tlc {
-        tlc_reading(request)?;
-    }
     match (&request.strategy, &request.mode) {
         (Strategy::Auto { .. }, _) => strategy::auto::run(request, rows),
         (Strategy::Symbolic, Mode::PropertyProof { .. }) => strategy::property::run(request, rows),
@@ -85,31 +82,6 @@ fn dispatch(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Finish
     .map(Finished::Ordinary)
 }
 
-/// The strategies read cfg files as the default profile does (D-052). In
-/// the TLC profile a file TLC rejects, such as one with `N = -1`, is
-/// refused as invalid, and so is one that the two readings read
-/// differently; every other file reads the same under both, so the
-/// strategies' reading is TLC's.
-fn tlc_reading(request: &CheckRequest) -> Result<(), Error> {
-    for revision in &request.revisions {
-        // An unreadable file is the strategy's to report.
-        let Ok(bytes) = std::fs::read(&revision.config) else {
-            continue;
-        };
-        let (_, tlc) = dive_config::parse_bytes_with(&bytes, dive_config::Options::tlc());
-        let Some(read) = tlc.config() else {
-            return Err(Error::refusal("Dive frontend: invalid configuration"));
-        };
-        let (_, dive) = dive_config::parse_bytes_with(&bytes, dive_config::Options::dive());
-        if dive.config() != Some(read) {
-            return Err(Error::refusal(
-                "Dive frontend: the configuration reads differently under --compat=tlc",
-            ));
-        }
-    }
-    Ok(())
-}
-
 /// Checks an already-bound safety document in memory. This entry point can
 /// establish reachability counts and proofs. When the engine finds a
 /// counterexample candidate, use [`check`] with the original sources for
@@ -117,14 +89,14 @@ fn tlc_reading(request: &CheckRequest) -> Result<(), Error> {
 /// Constants and overrides use the same JSON depth limit as symbolic files.
 ///
 /// ```
-/// use dive_api::symbolic::{self, CheckOptions, InputFormat, Status};
+/// use dive_api::symbolic::{self, CheckOptions, InputFormat, Profile, Status};
 /// let analysis = dive_api::dive_sema::analyze_source(
 ///     "Flag.tla",
 ///     "---- MODULE Flag ----\nVARIABLE on\nTypeInvariant == on \\in {\"no\", \"yes\"}\n\
 ///      Init == on = \"no\"\nNext == on' = IF on = \"no\" THEN \"yes\" ELSE \"no\"\n====\n",
 ///     &dive_api::dive_sema::Options::default(),
 /// );
-/// let input = symbolic::export(&analysis, "INIT Init\nNEXT Next\nINVARIANT TypeInvariant\n", InputFormat::Safety)?;
+/// let input = symbolic::export(&analysis, "INIT Init\nNEXT Next\nINVARIANT TypeInvariant\n", InputFormat::Safety, Profile::Default)?;
 /// let (status, row) = symbolic::check_input(&input, &CheckOptions::default());
 /// assert_eq!(status, Status::Success);
 /// assert_eq!(row.get("distinct"), Some(&symbolic::Json::from(2_u64)));

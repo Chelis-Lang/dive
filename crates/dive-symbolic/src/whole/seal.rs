@@ -33,7 +33,7 @@ use crate::seal;
 ///
 /// ```
 /// use std::sync::Arc;
-/// use dive_symbolic::input::{InputFormat, NamedExpr, SymbolicInput};
+/// use dive_symbolic::input::{InputFormat, NamedExpr, Profile, SymbolicInput};
 /// use dive_symbolic::whole::seal::relation;
 ///
 /// let source = "---- MODULE M ----\nVARIABLE x\nInit == x = 0\nNext == x' = x\nInv == x = 0\n====\n";
@@ -44,8 +44,8 @@ use crate::seal;
 ///     assumptions: Vec::new(), check_deadlock: true, constants: Vec::new(),
 ///     constraints: Vec::new(), explicit_deadlock: false, format: InputFormat::Safety,
 ///     init: body("Init")?, invariants: Vec::new(), next: body("Next")?,
-///     overrides: Default::default(), specification: None, step_properties: None,
-///     symmetry: None, ir: Arc::clone(&ir),
+///     overrides: Default::default(), profile: Profile::Tlc, specification: None,
+///     step_properties: None, symmetry: None, ir: Arc::clone(&ir),
 /// };
 /// let bare = relation(&input)?;
 /// input.invariants.push(NamedExpr { name: "Inv".into(), expr: body("Inv")? });

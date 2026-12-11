@@ -1,8 +1,19 @@
 """Resource limits and result handling for native children of finite checking workers."""
 
 import errno
+import os
 import resource
 import subprocess
+
+
+def profile():
+    """The profile DIVE_COMPAT names: the default one when it is unset or `dive`, TLC's otherwise."""
+    return "dive" if os.environ.get("DIVE_COMPAT", "dive") == "dive" else "tlc"
+
+
+def replay_options():
+    """The validate-trace options of a counterexample replayed in the run's profile."""
+    return ["--compat=tlc", "--seed", "0", "--fp", "0"] if profile() == "tlc" else []
 
 
 class Stopped(RuntimeError):

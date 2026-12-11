@@ -2,7 +2,7 @@
 //!
 //! Exports the module, admits it as an anonymous status table, and either
 //! searches its population vectors or proves safety on its supports alone.
-//! A counterexample is replayed with [`Replay::Tlc`] before it is reported;
+//! A counterexample is replayed in the request's profile before it is reported;
 //! a candidate the validator rejects is an error, not a refusal. Every row
 //! the strategy makes carries the `dive-occupancy-report-v1` envelope, its
 //! refusals included; a deadline or an interrupt ends the check with the
@@ -96,7 +96,12 @@ fn first(request: &CheckRequest) -> Result<&Revision, Error> {
 /// status, without the envelope.
 fn check(request: &CheckRequest, watch: &budget::Watch) -> Result<(Row, Status), Error> {
     let revision = first(request)?;
-    let input = export_file(&revision.module, &revision.config, InputFormat::Safety)
+    let input = export_file(
+        &revision.module,
+        &revision.config,
+        InputFormat::Safety,
+        request.profile(),
+    )
         .map_err(|error: ExportError| Error::refusal(format!("{EXPORTER}{}", error.message())))?;
     separate_from_sources(request, &input)?;
     let type_name = request.type_invariant.as_deref().unwrap_or(TYPE_INVARIANT);
@@ -138,7 +143,7 @@ pub(super) fn search_bound(
             WITNESS_TOO_LARGE.to_owned(),
         )));
     }
-    if validate::validate_trace(revision, &trace, Replay::Tlc).is_err() {
+    if validate::validate_trace(revision, &trace, Replay::of(request.profile())).is_err() {
         return Err(Error::Bug(UNVALIDATED.to_owned()));
     }
     match &request.trace {

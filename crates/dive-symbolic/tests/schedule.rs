@@ -58,6 +58,7 @@ fn input(checked: bool) -> Checked<SymbolicInput> {
         invariants,
         next: body("Next")?,
         overrides: BTreeMap::new(),
+        profile: dive_symbolic::input::Profile::Tlc,
         specification: None,
         step_properties: None,
         symmetry: None,

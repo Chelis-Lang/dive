@@ -133,6 +133,10 @@ class PropertyModel(SourceModel):
 
     def complete_layout(self, found):
         self.counters = set(self.names) - found.keys()
+        # A counter's values are unbounded, where TLC's integers stop at 2^31 - 1.
+        counters = [name for name in self.names if name in self.counters]
+        require(not counters or self.doc["profile"] != "tlc",
+                f"unbounded integer counter {counters[0] if counters else ''} in the TLC profile")
         # Keep a singleton coordinate for trace decoding and completeness of each
         # assignment. Only the base, step and UNCHANGED rules below may assign it.
         for name in self.names:

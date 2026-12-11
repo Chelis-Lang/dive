@@ -175,14 +175,14 @@ pub type Effect = (Bdd, Vec<(String, Bdd)>);
 /// Everything a closure receipt is bound to: the predicate, the input
 /// encoding, the admission and the relation. The JSON parts are the ones the
 /// Python engine packs: `model.names`, the layout as `[path, bit names,
-/// choices]` rows, and `[constants, overrides, sorted counters]`.
+/// choices]` rows, and `[constants, overrides, sorted counters, profile]`.
 #[derive(Clone, Copy, Debug)]
 pub struct Closure<'a> {
     /// The variable names.
     pub names: &'a Json,
     /// The layout rows.
     pub layout: &'a Json,
-    /// The constants, the overrides and the counters.
+    /// The constants, the overrides, the counters and the profile.
     pub bindings: &'a Json,
     /// The property being proved.
     pub property: &'a str,

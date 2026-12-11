@@ -156,18 +156,6 @@ impl SpecModel {
         opts: &TraceOptions,
         host: Option<Arc<dyn dive_eval::Host>>,
     ) -> Result<Self, ApiError> {
-        Self::load_reading(spec, cfg, opts, cfg_options(opts), host)
-    }
-
-    /// [`SpecModel::load_hosted`] with the cfg read by `reading`, for a
-    /// route whose check read the cfg in another profile than it replays.
-    pub(crate) fn load_reading(
-        spec: &Path,
-        cfg: &Path,
-        opts: &TraceOptions,
-        reading: dive_config::Options,
-        host: Option<Arc<dyn dive_eval::Host>>,
-    ) -> Result<Self, ApiError> {
         let sema = sema_options(opts);
         let shown = spec.display().to_string();
         let analysis = dive_sema::analyze_file(spec, &sema).map_err(|error| ApiError::Io {
@@ -178,7 +166,7 @@ impl SpecModel {
             path: cfg.display().to_string(),
             error,
         })?;
-        let (_, parsed) = dive_config::parse_bytes_with(&text, reading);
+        let (_, parsed) = dive_config::parse_bytes_with(&text, cfg_options(opts));
         Self::bind_hosted(&shown, &analysis, parsed, opts, host)
     }
 

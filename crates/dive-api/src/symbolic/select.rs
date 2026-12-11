@@ -12,14 +12,14 @@ use super::request::{Budget, SelectError};
 /// model; an error says the question could not be answered.
 ///
 /// ```
-/// use dive_api::symbolic::{self, Budget, InputFormat};
+/// use dive_api::symbolic::{self, Budget, InputFormat, Profile};
 ///
 /// let analysis = dive_api::dive_sema::analyze_source(
 ///     "Flag.tla",
 ///     "---- MODULE Flag ----\nVARIABLE on\nInit == on = FALSE\nNext == on' = ~on\n====\n",
 ///     &dive_api::dive_sema::Options::default(),
 /// );
-/// let input = symbolic::export(&analysis, "INIT Init\nNEXT Next\n", InputFormat::Safety)?;
+/// let input = symbolic::export(&analysis, "INIT Init\nNEXT Next\n", InputFormat::Safety, Profile::Default)?;
 /// let choice = symbolic::select(&input, &Budget::default())?;
 /// assert!(matches!(choice, symbolic::Selection::Core { .. }));
 /// let mut cancelled = Budget::default();
