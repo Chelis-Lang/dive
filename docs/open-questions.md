@@ -214,3 +214,24 @@ Rust at 32 MiB. `test_fragment.py` (`--max-memory 1`) and `test_compiled.py`
   as 1 MiB, still stops.
 - **Alternative:** stop any check whose budget is below a fixed floor. That
   would reproduce an artifact of the Python process.
+
+## Liveness under a VIEW
+
+Two Examples models check temporal properties under a `VIEW` that makes an
+infinite state space finite: `FiniteMonotonic/MCDistributedReplicatedLog`
+drops the logs' common prefix, and `ewd998/EWD998ChanID` drops its vector
+clocks. Core refuses both by name. A verdict on the reduced graph is sound only
+if two things hold. The `VIEW` must preserve `Next`: every state has the same
+successor classes as its class's representative. And every property and
+fairness atom must agree on all states of a class. Neither can be checked
+when the concrete space is infinite. A counterexample cannot close on a
+concrete state either. TLC checks neither condition, and its answer depends on
+successor order (corpus `liveness-quotient-primary`). The scoping is on #428.
+
+- **Recommended:** keep the named refusal in both profiles.
+- **Alternative:** an opt-in `--view-liveness=assume-bisimulation`, where the
+  user asserts both conditions. dive checks the parts it can see on each
+  generated state, reports the verdict as conditional, and validates a
+  counterexample as a concrete prefix and one concrete pass of the cycle that
+  ends in a state equal to the cycle's start under the `VIEW`. This needs
+  labelled quotient-graph capture and a new trace-validation shape.
