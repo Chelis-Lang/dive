@@ -494,6 +494,12 @@ but the model defines no next-state action, the result is TLC's model error
 checking off. A defined action with no successors follows the deadlock
 setting.
 
+As in TLC, the invariants are checked on every successor that a `CONSTRAINT`
+or `ACTION_CONSTRAINT` excludes, and the search does not continue from it.
+When an invariant or constraint reads `TLCGet("level")` or a register, or
+prints, this includes a successor equal to a state already reached: it is
+checked again at its new level.
+
 ### Large domains
 
 `x \in lo..hi` in Init and `x' \in lo..hi` in Next stream ascending integers
