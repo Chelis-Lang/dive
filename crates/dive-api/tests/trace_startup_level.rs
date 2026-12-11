@@ -1,5 +1,9 @@
 //! Public API replay distinguishes Init level 0 from generated-state level 1.
-#![allow(clippy::expect_used, reason = "fixture construction and assertions")]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "fixture construction and assertions"
+)]
 use dive_api::trace::{Check, Ending, SpecModel, TraceDoc, TraceOptions, Validation};
 use serde_json::json;
 
@@ -390,5 +394,74 @@ fn a_level_dependent_next_error_needs_the_search_level() {
             later.try_validate(&word(&[0, 1, 2], span)).expect("validation").validation,
             Validation::Invalid(failure) if failure.state == 2
         ));
+    }
+}
+
+fn fixture(name: &str) -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/bfs-level")
+        .join(format!("{name}.tla"))
+}
+
+#[test]
+fn an_action_property_step_into_a_seen_state_validates() {
+    use dive_api::{CheckRequest, check_file};
+    for (name, word) in [("SeenProp", [0, 1, 0].as_slice()), ("SeenInitProp", &[0, 1])] {
+        let tla = fixture(name);
+        for compat_tlc in [false, true] {
+            let opts = TraceOptions {
+                compat_tlc,
+                ..TraceOptions::default()
+            };
+            let m = SpecModel::load(&tla, &tla.with_extension("cfg"), &opts).expect("model");
+            for lossy in [false, true] {
+                assert_eq!(
+                    m.validate(&doc(word, lossy, Ending::Property("Prop".into())))
+                        .validation,
+                    Validation::Valid,
+                    "{name}"
+                );
+            }
+            for workers in [1, 4] {
+                let report = check_file(&CheckRequest {
+                    file: tla.clone(),
+                    config: Some(tla.with_extension("cfg")),
+                    compat_tlc,
+                    seed: Some(0),
+                    fp: Some(0),
+                    workers: Some(workers),
+                    ..CheckRequest::default()
+                })
+                .expect("check")
+                .to_json();
+                let cx = TraceDoc::from_json(&report["counterexample"]["trace"])
+                    .unwrap_or_else(|e| panic!("{name}: {e}: {report}"));
+                assert_eq!(
+                    m.try_validate(&cx).expect("validation").validation,
+                    Validation::Valid,
+                    "{name} at {workers} workers"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_invariant_on_a_successor_the_level_constraint_excludes_validates() {
+    let tla = fixture("LevelBound");
+    for compat_tlc in [false, true] {
+        let opts = TraceOptions {
+            compat_tlc,
+            ..TraceOptions::default()
+        };
+        let m = SpecModel::load(&tla, &tla.with_extension("cfg"), &opts).expect("model");
+        for lossy in [false, true] {
+            // Pinned TLC's counterexample.
+            assert_eq!(
+                m.validate(&doc(&[0, 1, 0], lossy, Ending::Invariant("Inv".into())))
+                    .validation,
+                Validation::Valid
+            );
+        }
     }
 }

@@ -51,14 +51,27 @@ pub(crate) enum Levels {
     Unproven(String),
 }
 
+/// What the ending claims TLC did with the trace's last state, which decides
+/// the level it must have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Last {
+    /// TLC expanded it (a deadlock or a `Next` error), so it was first
+    /// discovered at its position's level.
+    Expanded,
+    /// TLC checked an invariant on it as a generated successor. TLC checks
+    /// only a state its fingerprint set did not hold: one first discovered
+    /// at its position's level, or one the constraints exclude there, which
+    /// TLC never records.
+    Checked,
+    /// TLC checked an action property on the step into it. That reads the
+    /// source's level, whether or not the state is new, so only the earlier
+    /// states need their levels.
+    Successor,
+}
+
 /// Regenerates TLC's breadth-first search through level `states.len()` and
-/// compares each state's discovery level with its position.
-///
-/// With `last_excluded`, the last state may instead be a successor that the
-/// constraints exclude, generated from a state at the level before it and
-/// not discovered earlier: TLC checks invariants and action properties on a
-/// successor before the constraints exclude it, so such a state ends an
-/// honest counterexample without ever being recorded.
+/// compares each state's discovery level with its position; `last` says
+/// what the last state needs ([`Last`]).
 ///
 /// # Errors
 /// An interruption, resource limit or internal evaluator error. Ordinary
@@ -67,9 +80,14 @@ pub(crate) fn prove(
     model: &Model,
     host: &TraceHost,
     states: &[State],
-    last_excluded: bool,
+    last: Last,
     control: Option<&dyn HostControl>,
 ) -> Result<Levels, EvalError> {
+    let (states, last_excluded) = match last {
+        Last::Expanded => (states, false),
+        Last::Checked => (states, true),
+        Last::Successor => (&states[..states.len().saturating_sub(1)], false),
+    };
     let (inits, next) = match actions(model) {
         Ok(Ok(actions)) => actions,
         Ok(Err(why)) => return Ok(Levels::Unproven(why.to_owned())),
@@ -109,7 +127,7 @@ pub(crate) fn prove(
         let k = level - 1;
         match search.seen.get(&states[k]) {
             Some(&found) if found == level => {}
-            None if k == last && last_excluded && search.excluded_last => {}
+            _ if k == last && last_excluded && search.excluded_last => {}
             found => {
                 return Ok(Levels::Mismatch {
                     state: k,

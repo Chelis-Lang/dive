@@ -32,6 +32,7 @@ use dive_ir::StdOp;
 use dive_model::{Model, Pred};
 use dive_value::{Ctx, Value};
 
+use crate::bfs_level::Last;
 use crate::format::Ending;
 use crate::trace::Trace;
 
@@ -733,7 +734,7 @@ impl<'a> Run<'a> {
                     // properties or later invariants are checked.
                     if path_level.as_ref().is_some_and(LevelWatch::read) {
                         drop(path_level);
-                        return self.bfs_levels(trace, last, true);
+                        return self.bfs_levels(trace, last, Last::Checked);
                     }
                     return Ok(None);
                 }
@@ -789,12 +790,15 @@ impl<'a> Run<'a> {
         }
         let path_read = path_level.as_ref().is_some_and(LevelWatch::read);
         drop(path_level);
-        // An invariant or action property also holds TLC to its check on a
-        // successor the constraints then exclude.
-        let excluded = matches!(goal, Goal::Invariant(_) | Goal::ImpliedAction(_));
+        let mode = match &goal {
+            Goal::Invariant(_) => Some(Last::Checked),
+            Goal::ImpliedAction(_) => Some(Last::Successor),
+            Goal::NextStateError => Some(Last::Expanded),
+            _ => None,
+        };
         if path_read
-            && (excluded || matches!(goal, Goal::NextStateError))
-            && let Some(why) = self.bfs_levels(trace, last, excluded)?
+            && let Some(mode) = mode
+            && let Some(why) = self.bfs_levels(trace, last, mode)?
         {
             return Ok(Some(why));
         }
@@ -850,7 +854,7 @@ impl<'a> Run<'a> {
                     match decided {
                         None if path_read || level.as_ref().is_some_and(LevelWatch::read) => {
                             drop(level);
-                            self.bfs_levels(trace, last, false)?
+                            self.bfs_levels(trace, last, Last::Expanded)?
                         }
                         decided => decided,
                     }
@@ -862,7 +866,7 @@ impl<'a> Run<'a> {
                     let read = path_read || level.as_ref().is_some_and(LevelWatch::read);
                     drop(level);
                     match successor {
-                        Ok(false) if read => self.bfs_levels(trace, last, false)?,
+                        Ok(false) if read => self.bfs_levels(trace, last, Last::Expanded)?,
                         Ok(false) => None,
                         Ok(true) => {
                             return Err(invalid(
@@ -1590,7 +1594,7 @@ impl<'a> Run<'a> {
         &mut self,
         trace: &Trace,
         last: usize,
-        last_excluded: bool,
+        mode: Last,
     ) -> Result<Option<String>, Stop> {
         self.poll(Some(last), Some(Check::Ending))?;
         self.host.set_witnesses(None);
@@ -1598,7 +1602,7 @@ impl<'a> Run<'a> {
             self.model,
             &self.host,
             &trace.states[..=last],
-            last_excluded,
+            mode,
             self.control.as_deref(),
         );
         self.host.set_replay_level(last + 1);
@@ -2702,7 +2706,7 @@ pub(crate) fn replay_next_controlled(
     drop(level);
     if read && validation == Validation::Valid {
         let proved = run
-            .bfs_levels(trace, source, false)
+            .bfs_levels(trace, source, Last::Expanded)
             .map(|why| why.map_or(Validation::Valid, Validation::Unsupported));
         validation = controlled_result(&mut run, proved)?;
     }
