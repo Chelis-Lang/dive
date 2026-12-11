@@ -13,7 +13,7 @@
 
 use std::sync::OnceLock;
 
-use dive_ir::{Arg, DefId, Effects, Expr, ExprId, OpRef, StdOp};
+use dive_ir::{Arg, DefId, DefScope, Effects, Expr, ExprId, OpRef, SlotKind, StdOp};
 use dive_value::Value;
 
 use crate::{ConstBinding, Evaluator};
@@ -163,9 +163,13 @@ impl Evaluator {
     /// (`Op <- D`, `C <- D`) reaches `D`'s body. When some redirect reaches
     /// an impure body, the IR's flags, which follow syntactic references
     /// only, are not trusted and the walk visits every reachable node. A read
-    /// of a bound variable is a value. Every source the walk does not resolve
-    /// (operator parameters, instance substitutions, `LET` and parameter
-    /// reads, an unknown node) counts as impure.
+    /// of a bound variable is a value. A read of a definition's own parameter
+    /// is a value when the walk reaches the definition only as the callee of
+    /// calls it visits, so that it also visits every argument the parameter
+    /// can be bound to. Every source the walk does not resolve (operator
+    /// parameters passed on, instance substitutions, `LET` reads, a parameter
+    /// of a definition passed as an operator argument or of an enclosing
+    /// frame, an unknown node) counts as impure.
     ///
     /// ```
     /// # fn example(ev: &dive_eval::Evaluator, e: dive_ir::ExprId) {
@@ -190,11 +194,21 @@ impl Evaluator {
             return false;
         }
         let mut seen_defs = vec![false; ir.defs().len()];
-        let mut seen = vec![false; ir.nodes().len()];
-        let mut work = vec![expr];
+        // Nodes seen with a known frame owner, and without one.
+        let mut seen = [vec![false; ir.nodes().len()], vec![false; ir.nodes().len()]];
+        // Definitions passed as an operator argument: a call the walk does
+        // not visit can bind their parameters.
+        let mut passed = vec![false; ir.defs().len()];
+        // Definitions whose own parameters the walk read as values.
+        let mut param_reads = Vec::new();
+        // The root's frame is unknown; a definition's body runs in its own.
+        let mut work: Work = vec![(expr, None)];
         // A definition the walk reaches: its body, and its redirect target.
-        let mut reach = |d: DefId, work: &mut Vec<ExprId>| -> bool {
+        let mut reach = |d: DefId, as_arg: bool, work: &mut Work| -> bool {
             for d in [d, self.redirected(d)] {
+                if as_arg && let Some(slot) = passed.get_mut(d.index()) {
+                    *slot = true;
+                }
                 if self.startup_fixed(d) {
                     continue;
                 }
@@ -217,12 +231,15 @@ impl Evaluator {
                     }
                     continue;
                 }
-                work.push(def.body);
+                // A zero-arity `LET` body runs in the frame around it, which
+                // the walk does not track.
+                let owner = (!matches!(def.scope, DefScope::LetValue { .. })).then_some(d);
+                work.push((def.body, owner));
             }
             false
         };
-        while let Some(e) = work.pop() {
-            match seen.get_mut(e.index()) {
+        while let Some((e, owner)) = work.pop() {
+            match seen[usize::from(owner.is_none())].get_mut(e.index()) {
                 Some(s) if !*s => *s = true,
                 Some(_) => continue,
                 None => return true,
@@ -232,35 +249,54 @@ impl Evaluator {
             }
             let node = ir.node(e);
             match &node.expr {
-                Expr::Def(d) if reach(*d, &mut work) => return true,
-                Expr::Const(c) if self.bound_def(*c).is_some_and(|d| reach(d, &mut work)) => {
+                Expr::Def(d) if reach(*d, false, &mut work) => return true,
+                Expr::Const(c)
+                    if self
+                        .bound_def(*c)
+                        .is_some_and(|d| reach(d, false, &mut work)) =>
+                {
                     return true;
                 }
                 // A bound variable or a recursive function's name reads a
                 // value its binder computed from expressions this walk
-                // visits; the IR gives exactly that read no effects. A
-                // parameter or `LET` read may run a thunk from elsewhere.
+                // visits; the IR gives exactly that read no effects.
                 Expr::Local(_) if node.effects == Effects::NONE => continue,
+                // A read of the frame owner's own parameter runs an argument
+                // of a call this walk visits, unless the owner is also passed
+                // as an operator argument; that is settled once the walk ends.
+                Expr::Local(r)
+                    if r.up == 0
+                        && let Some(d) = owner
+                        && ir
+                            .defs()
+                            .get(d.index())
+                            .and_then(|def| def.frame.get(r.slot.index()))
+                            .is_some_and(|slot| slot.kind == SlotKind::Param) =>
+                {
+                    param_reads.push(d);
+                    continue;
+                }
                 Expr::Local(_) | Expr::SubstRef { .. } | Expr::Subst { .. } => return true,
                 Expr::Apply { callee, args } => {
                     let key = args.first().and_then(|a| match a {
                         Arg::Expr { expr, .. } => Some(ir.expr(*expr)),
                         Arg::Op { .. } => None,
                     });
-                    let mut src = |op: &OpRef, key, work: &mut Vec<ExprId>| match op {
-                        OpRef::Const(c) => self.bound_def(*c).is_some_and(|d| reach(d, work)),
+                    let mut src = |op: &OpRef, key, as_arg, work: &mut Work| match op {
+                        OpRef::Const(c) => self.bound_def(*c).is_some_and(|d| reach(d, as_arg, work)),
                         // `Java <- D` replaces the Java method by `D`.
-                        OpRef::Std(op) if core.std_redirects.contains_key(op) => {
-                            core.std_redirects.get(op).is_none_or(|&d| reach(d, work))
-                        }
-                        op => opref_impure(op, key, work, &mut reach),
+                        OpRef::Std(op) if core.std_redirects.contains_key(op) => core
+                            .std_redirects
+                            .get(op)
+                            .is_none_or(|&d| reach(d, as_arg, work)),
+                        op => opref_impure(op, key, work, &mut |d, work| reach(d, as_arg, work)),
                     };
-                    if src(callee, key, &mut work) {
+                    if src(callee, key, false, &mut work) {
                         return true;
                     }
                     for a in args {
                         if let Arg::Op { op, .. } = a
-                            && src(op, None, &mut work)
+                            && src(op, None, true, &mut work)
                         {
                             return true;
                         }
@@ -268,26 +304,32 @@ impl Evaluator {
                 }
                 Expr::Let { defs, .. } => {
                     for d in defs {
-                        if reach(*d, &mut work) {
+                        if reach(*d, false, &mut work) {
                             return true;
                         }
                     }
                 }
                 _ => {}
             }
-            node.expr.for_each_child(|c| work.push(c));
+            node.expr.for_each_child(|c| work.push((c, owner)));
         }
-        false
+        param_reads
+            .iter()
+            .any(|d| passed.get(d.index()).is_none_or(|&p| p))
     }
 }
+
+/// The walk's work list: a node and the definition whose frame it runs in,
+/// when known.
+type Work = Vec<(ExprId, Option<DefId>)>;
 
 /// Whether an operator reference is itself an impure source; a definition
 /// is walked instead.
 fn opref_impure(
     op: &OpRef,
     key: Option<&Expr>,
-    work: &mut Vec<ExprId>,
-    reach: &mut impl FnMut(DefId, &mut Vec<ExprId>) -> bool,
+    work: &mut Work,
+    reach: &mut impl FnMut(DefId, &mut Work) -> bool,
 ) -> bool {
     match op {
         OpRef::Def(d) => reach(*d, work),

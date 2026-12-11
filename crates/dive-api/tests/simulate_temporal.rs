@@ -475,13 +475,14 @@ fn a_counterexample_through_drawn_members_refuses() -> Result {
 /// A configured `Init0 <- RInit` whose target draws makes the start-up
 /// effect walk distrust the IR's effect flags. A fairness action that only
 /// reads bound variables (`\E i \in S : x' = i`) is still pure, so its
-/// property is planned and sampled (the `SmokeEWD998` shape); a read of an
-/// operator parameter, which the walk cannot resolve, keeps the refusal.
+/// property is planned and sampled, and so is one that reads an operator's
+/// parameter bound to a pure argument (`\E i \in S : Step(i)`, the
+/// `SmokeEWD998` shape). An argument that draws keeps the refusal.
 #[test]
 fn a_drawing_redirect_admits_fairness_over_bound_variables() -> Result {
     let module = |name: &str, next: &str| {
         format!(
-            "---- MODULE {name} ----\nEXTENDS Naturals, Randomization\nVARIABLE x\n\
+            "---- MODULE {name} ----\nEXTENDS Naturals, Randomization, TLC\nVARIABLE x\n\
              Init0 == x = 0\nRInit == x \\in RandomSubset(1, {{0, 1}})\n{next}\n\
              Spec == Init0 /\\ [][Next]_x /\\ WF_x(Next)\nProp == []<>(x = 0 \\/ x = 1)\n====\n"
         )
@@ -489,8 +490,13 @@ fn a_drawing_redirect_admits_fairness_over_bound_variables() -> Result {
     let cases = [
         ("RedirBound", "Next == \\E i \\in {0, 1} : x' = i", true),
         (
+            "RedirCall",
+            "Step(n) == x' = n\nNext == \\E i \\in {0, 1} : Step(i)",
+            true,
+        ),
+        (
             "RedirParam",
-            "Step(n) == x' = n\nNext == Step(1 - x)",
+            "Step(n) == x' = n\nNext == Step(RandomElement({0, 1}))",
             false,
         ),
     ];
