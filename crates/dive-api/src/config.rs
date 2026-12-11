@@ -268,6 +268,14 @@ impl ConfigReport {
     }
 }
 
+/// How `profile` reads a cfg file.
+pub(crate) fn cfg_options(profile: dive_eval::Profile) -> dive_config::Options {
+    match profile {
+        dive_eval::Profile::Dive => dive_config::Options::dive(),
+        dive_eval::Profile::Tlc => dive_config::Options::tlc(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,10 +322,3 @@ mod tests {
     }
 }
 
-/// How `profile` reads a cfg file.
-pub(crate) fn cfg_options(profile: dive_eval::Profile) -> dive_config::Options {
-    match profile {
-        dive_eval::Profile::Dive => dive_config::Options::dive(),
-        dive_eval::Profile::Tlc => dive_config::Options::tlc(),
-    }
-}

@@ -26,7 +26,10 @@ fn elements(value: &ConfigValue) -> Option<Vec<ConfigValue>> {
 #[test]
 fn the_default_profile_reads_negative_integers() {
     let dive = Options::dive();
-    assert_eq!(first("CONSTANT N = -1\nINIT Init\n", dive), Ok(ConfigValue::Int(-1)));
+    assert_eq!(
+        first("CONSTANT N = -1\nINIT Init\n", dive),
+        Ok(ConfigValue::Int(-1))
+    );
     assert_eq!(
         first("CONSTANT N = -2147483648\n", dive),
         Ok(ConfigValue::Int(i32::MIN))
@@ -63,5 +66,8 @@ fn the_tlc_profile_rejects_them_as_tlc_does() {
         let error = first(source, tlc).err().map(|(_, tlc)| tlc);
         assert_eq!(error, Some(Some(5006)), "{source}");
     }
-    assert_eq!(dive_config::parse("CONSTANT N = -1\n"), parse_with("CONSTANT N = -1\n", tlc));
+    assert_eq!(
+        dive_config::parse("CONSTANT N = -1\n"),
+        parse_with("CONSTANT N = -1\n", tlc)
+    );
 }

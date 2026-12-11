@@ -729,7 +729,11 @@ impl<'a> Reader<'a> {
 
     /// `-` followed directly by `digits`: the TLA+ integer `-digits`
     /// ([`Options::negative_integers`]).
-    fn negative(&mut self, minus: &Tok<'_>, digits: &str) -> Result<Spanned<ConfigValue>, Diagnostic> {
+    fn negative(
+        &mut self,
+        minus: &Tok<'_>,
+        digits: &str,
+    ) -> Result<Spanned<ConfigValue>, Diagnostic> {
         let number = self.cur.next()?;
         let span = minus.range.cover(number.range);
         match format!("-{digits}").parse::<i32>() {
