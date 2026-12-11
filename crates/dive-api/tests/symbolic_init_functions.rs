@@ -186,7 +186,7 @@ fn agrees_on(dir: &Path, init: &str, source: &str) -> Checked {
 
 /// String codomains, as in the bosco and bcastFolklore Examples, chosen
 /// in one conjunction with a guard on both functions. A `BOOLEAN`
-/// codomain, as in nbacg_guer01, keeps the evaluator's refusal of
+/// codomain, as in `nbacg_guer01`, keeps the evaluator's refusal of
 /// `BOOLEAN`.
 #[test]
 fn string_codomains_agree_and_boolean_is_refused() -> Checked {
