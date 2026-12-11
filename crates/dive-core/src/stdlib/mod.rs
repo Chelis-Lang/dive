@@ -22,6 +22,7 @@ mod bags;
 mod community;
 mod graphs;
 mod higher;
+mod json;
 mod tlc;
 
 /// Whether the core implements `op` here.
@@ -32,6 +33,7 @@ pub fn implements(op: StdOp) -> bool {
         || tlc::implements(op)
         || community::implements(op)
         || graphs::implements(op)
+        || json::implements(op)
 }
 
 /// Whether a call of `op` has an effect TLC performs once per evaluation
@@ -57,8 +59,8 @@ pub fn random_op(op: StdOp) -> bool {
 
 /// Whether `op` compiles to a call that refuses when it is evaluated, before
 /// its arguments are: TLC's trace introspection (`TLCExt!Trace`,
-/// `TLCExt!CounterExample`) and the `Json` and `IOUtils` operators, which
-/// the core does not reproduce. A specification often guards them behind a
+/// `TLCExt!CounterExample`) and the `Json` and `IOUtils` operators other
+/// than `ToJson`, which the core does not reproduce. A specification often guards them behind a
 /// disjunct TLC evaluates only after a violation (to export the trace), so
 /// refusing at compile time would refuse runs that never reach them. The
 /// call never yields a value and performs no I/O, so it is neither an
@@ -70,7 +72,8 @@ pub(crate) fn deferred(op: StdOp) -> bool {
             && !(bags::implements(op)
                 || tlc::implements(op)
                 || community::implements(op)
-                || graphs::implements(op)))
+                || graphs::implements(op)
+                || json::implements(op)))
 }
 
 /// The refusal of an evaluated [`deferred`] call of `op`.
@@ -183,6 +186,9 @@ pub fn call(m: &mut Machine, op: StdOp, args: &[Handle]) -> Result<Handle, Error
     }
     if graphs::implements(op) {
         return graphs::call(m, op, args);
+    }
+    if json::implements(op) {
+        return json::call(m, op, args);
     }
     Err(Error::internal(format!(
         "{} is not a core library operator",
