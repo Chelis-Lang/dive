@@ -274,7 +274,8 @@ class Stream:
             escaped = getattr(self.path_model, "escapes", {})
             self.escapes = [[name, sorted(map(repr, keys))] for name, keys in escaped.items()]
         if not self.announce(kind) and kind in ("property", "path") and inferred is not None:
-            self.emit("retry", cause="layout-growth", at=self.stage, escapes=self.escapes)
+            at = "layer" if kind == "path" else self.stage
+            self.emit("retry", cause="layout-growth", at=at, escapes=self.escapes)
         self.stage = "constants"
 
     def refuse(self, verdict, reason, row=None):
