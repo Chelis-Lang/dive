@@ -1,5 +1,6 @@
-//! The state values of `dive check --output json` hold integers exactly:
-//! a number up to 2^53 in magnitude, `{"int": "<digits>"}` beyond.
+//! The state values of `dive check --output json` and of the simulate report
+//! hold integers exactly: a number up to 2^53 in magnitude,
+//! `{"int": "<digits>"}` beyond.
 
 use serde_json::json;
 
@@ -61,5 +62,50 @@ fn counterexample_values_past_2_53_are_tagged_and_exact() -> Checked {
         trace[2]["values"]["x"],
         json!({"int": "18446744073709551617"})
     );
+    Ok(())
+}
+
+#[test]
+fn simulate_report_trees_hold_values_past_2_64_exactly() -> Checked {
+    let folder = Directory(
+        std::env::temp_dir().join(format!("dive-exact-simulate-{}", std::process::id())),
+    );
+    let _ = std::fs::remove_dir_all(&folder.0);
+    std::fs::create_dir_all(&folder.0)?;
+    let module = folder.0.join("Wide.tla");
+    std::fs::write(
+        &module,
+        "---- MODULE Wide ----\nEXTENDS Integers\nVARIABLE x\n\
+         Init == x = 7\n\
+         Next == x' = IF x = 7 THEN 2^63 ELSE 2^64 + 1\n====\n",
+    )?;
+    std::fs::write(folder.0.join("Wide.cfg"), "INIT Init\nNEXT Next\n")?;
+    let mut request = dive_api::SimulateRequest::default();
+    request.file = module;
+    request.compat_tlc = false;
+    request.seed = Some(1);
+    request.depth = Some(3);
+    request.traces = 1;
+    let report = dive_api::simulate_file(&request)?;
+    let tree = report.to_json();
+    let trace = &tree["traces"][0];
+    assert_eq!(trace["validation"]["result"], "valid", "{tree}");
+    let wide = [
+        json!(7),
+        json!({"int": "9223372036854775808"}),
+        json!({"int": "18446744073709551617"}),
+    ];
+    for (index, expected) in wide.iter().enumerate() {
+        assert_eq!(&trace["tlc_states"][index]["x"], expected, "{tree}");
+        assert_eq!(
+            &trace["document"]["states"][index]["values"]["x"],
+            expected,
+            "{tree}"
+        );
+    }
+    // The tree and the streamed text are the same document.
+    let mut text = Vec::new();
+    report.write_json(&mut text, None)?;
+    assert_eq!(String::from_utf8(text)?, tree.to_string());
     Ok(())
 }

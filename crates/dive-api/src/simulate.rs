@@ -123,7 +123,10 @@ impl SimulateReport {
     /// Versioned JSON. `exhaustive` and `model_proved` are always false.
     ///
     /// This builds every trace document as a JSON tree; [`Self::write_json`]
-    /// writes the same text without building it.
+    /// writes the same text without building it. Every integer is exact: the
+    /// entries write one past 2^53 in magnitude as `{"int": "<digits>"}`
+    /// (ADR 0171), so parsing them back never rounds. `--trace-format json`
+    /// files, which keep TLC's bare numbers, never enter the report.
     #[must_use]
     pub fn to_json(&self) -> Value {
         let mut document = self.document.clone();
