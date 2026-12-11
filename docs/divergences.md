@@ -14,6 +14,7 @@ Ids are never reused. D-032 to D-035 were never assigned: the ADR 0162 design dr
 
 | Name (dive option) | TLC behaviour (the handcuff) | dive default | dive option | Kind | Status | Evidence / tests |
 |---|---|---|---|---|---|---|
+| One value per LET-bound draw (Core; D-050) | A `LET` that `Init` or an action binds around the expression using it is evaluated again at every use, so `LET s == RandomElement({1, 2}) IN x' = s + s` can assign 3 | One value per evaluation of the `LET`, its TLA+ meaning | `--compat=tlc` refuses by name a second use in one conjunct, a use under a quantifier and a use after a conjunct with several successors; a single earlier use runs with TLC's draws; a use in two conjuncts refuses in both profiles | changing | default on Core | `let-random-reuse` corpus; `a_reused_let_draw_is_one_value_by_default_and_refused_under_compat` in `crates/dive-api/tests/core_random.rs`; fixture `RndLetRedraw` |
 | Inductive-safety proofs (`--prove-inductive`, `--verify-predicate`, `--property-proof`, `--strategy finite-induction`, `--strategy symbolic-path --k-induction`; D-049) | No proof verdict: safety is established only by exhausting the reachable states, and the report carries their counts | Core BFS; no proof verdict | The symbolic strategies report `proof: "inductive-safety"` (path rows: `verdict: "inductive-safety"`, `model_proved: true`), exit 0 and no state counts, after proving initial inclusion, preservation and the requested safety obligations; an undischarged obligation is `inconclusive`, exit 2, never a violation; `DIVE_COMPAT=tlc` does not change it and finite induction refuses that profile | changing (opt-in) | implemented in the in-process symbolic strategies | Symbolic regression suite: the predicate cases of `check_source.py`, `check_property_proof.py`, `test_finite_certificate.py`, `test_bounded_path.py`; frozen probe digests in `crates/dive-symbolic/tests/fixtures/probes/` |
 | Temporal formulas TLC refuses at start-up (D-048) | TLC stops before computing a state on a temporal-level `<=>` (2213) and on an action in a temporal formula outside `[]<>A` and `<>[]A` (2214), such as `<><<A>>_v` | Check the formula with its TLA+ meaning | `--compat=tlc` reports TLC's error, code and exit 255 | changing | default on Core | `temporal-startup-shapes` corpus; `crates/dive-api/tests/temporal_startup_shapes.rs` |
 | Finite predecessor function equation (D-046) | TLC reports an unbounded CHOOSE on the published LuPastry+ routing table | Construct the unique solution over the finite integer domain in predecessor order | The TLC comparison profile reports the named unbounded CHOOSE refusal | changing | default on Core | ADR 0165 and `crates/dive-api/tests/core_prefix_function.rs` |
@@ -1425,6 +1426,25 @@ does not change it, because TLC has no counterpart; finite induction refuses
 that profile and runs in the default profile only.
 See [the user explanation](tlc-differences.md#d-049-inductive-safety-proofs)
 and the [symbolic checking guide](user/symbolic.md#prove-safety-by-induction).
+
+## D-050: One value per LET-bound draw
+
+TLC evaluates a `LET` that `Init` or an action binds around the expression
+using it at every use of the name. With `LET s == RandomElement({1, 2}) IN
+x' = s + s` it draws twice and can assign 3 (corpus `let-random-reuse`,
+#1479; fixture `RndLetRedraw` shows the same in `Init`). A `LET` inside the
+expression is drawn once. An operator argument keeps its value within one
+conjunct, but is drawn again under a bound variable and after a conjunct with
+several successors.
+
+Core's default profile evaluates the binding once per evaluation of the
+`LET`, as TLA+ defines it; a use in a second conjunct still refuses in both
+profiles. Under `--compat=tlc` Core also refuses by name the other places
+where TLC would evaluate it again: a second use in one conjunct, a use under
+a bound variable, and a use after a conjunct with several successors
+(`x' \in S`, a disjunction, `\E`, `[A]_v` or action composition). Operator
+arguments follow the same rules, except that a second use in one conjunct
+runs. A binding used once before any of these runs with TLC's draws. See [the user explanation](tlc-differences.md#d-050-one-value-per-let-bound-draw).
 
 <a id="d-030-canonical-bag-fold-order"></a>
 

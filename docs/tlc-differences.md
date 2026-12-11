@@ -147,7 +147,7 @@ The seed is not shown in the normal results, so a surprising run cannot easily b
   ```
 
   With `-seed 7` the trace is missing; with `-seed 0` it is printed. It depends on which initial state reaches the violation first.
-- **A `LET` does not fix a random value.** In `Init` and in actions, TLC draws a `LET`-bound `RandomElement` again in each conjunct that uses it, so the value printed is not the value assigned. With `Twice(y) == <<y, y>>`, this `Init`:
+- **A `LET` does not fix a random value.** In `Init` and in actions, TLC draws a `LET`-bound `RandomElement` again at every use, within one conjunct as well as across conjuncts, so the value printed is not the value assigned. With `Twice(y) == <<y, y>>`, this `Init`:
 
   ```tla
   Init == LET d == RandomElement(1..1000000) IN
@@ -156,7 +156,7 @@ The seed is not shown in the normal results, so a surprising run cannot easily b
           /\ PrintT(<<"init-x", x, d>>)
   ```
 
-  printed `<<"init", 749170, <<348310, 348310>>>>` and then `<<"init-x", 897278, 708178>>` (with `-seed 7`, after an `ASSUME` had drawn once). Within one constant-level expression, such as an `ASSUME`, the value is drawn once.
+  printed `<<"init", 749170, <<348310, 348310>>>>` and then `<<"init-x", 897278, 708178>>` (with `-seed 7`, after an `ASSUME` had drawn once). A `LET` inside one expression, such as an `ASSUME`, is drawn once. An operator argument such as `y` keeps its value within one conjunct, but TLC draws it again under a bound variable and after a conjunct with several successors.
 
 **What dive does.** dive also draws a fresh seed by default, and always reports it in both human and JSON output. `--seed S` reproduces the run exactly, at any worker count:
 - each random stream depends only on the seed, a key, and how many values have been drawn from it. The key is the expanded state's fingerprint for draws in `Next`, a fixed key for constants, `ASSUME`s and `Init`, and the trace number in simulation;
@@ -165,7 +165,7 @@ The seed is not shown in the normal results, so a surprising run cannot easily b
 
 The operators choose with TLC's algorithms (which element, which subset); only the source of randomness differs. A dive run that cannot be reproduced from its reported inputs is a bug.
 
-Under `--compat=tlc`, ordinary checking reproduces TLC's choices for a fixed `-seed` and `-fp`: Java's `java.util.Random`, TLC's per-state seeding and each operator's algorithm. Next-state draws follow TLC's variable order, and `LET` expressions are evaluated where TLC evaluates them. This covers the draws, not TLC's trace printing at every random stopping point. Randomness during checking runs inline, and the report gives the worker count used.
+Under `--compat=tlc`, ordinary checking reproduces TLC's choices for a fixed `-seed` and `-fp`: Java's `java.util.Random`, TLC's per-state seeding and each operator's algorithm. Next-state draws follow TLC's variable order. A `LET`-bound draw that TLC would evaluate more than once per binding refuses by name, and one it evaluates once runs ([D-050](#d-050-one-value-per-let-bound-draw)). This covers the draws, not TLC's trace printing at every random stopping point. Randomness during checking runs inline, and the report gives the worker count used.
 
 `RandomSubset` and `RandomSetOfSubsets` in `Init` and `Next` use the same streams as `RandomElement`. Under `--compat=tlc` the thirteen models of `conformance/corpus/random-subset` give TLC's verdicts, counts and depth at `-seed 0 -fp 0`. They draw from intervals, powersets, filtered and mapped sets, unions, and function, record and product sets, in one action, in two, and under `\E`. In the default profile the counts of the eight successful draw-dependent models differ, a registered difference. A counterexample lists what each step drew under `draws`, as a simulation trace does. `dive validate-trace` evaluates each operator's arguments itself and uses a recorded value only when the operator can return it, so a draw bound by `LET` or passed to another operator validates, and a changed state fails whatever the record says. Without a usable record it tries every result of a `RandomSubset` with at most 4,096 of them and otherwise answers `unsupported`. A deadlock also lists what `Next` drew on its last state, under `ending_draws`, one list per action, and `dive validate-trace` confirms it by generating that state's successors once with those results, each place that draws keeping one result on every branch and in every action; see [counterexample traces](user/traces.md). The deadlock stays `unsupported` when one place draws two different results on the last state, as under `\E`, in a recursive definition, or when two disjuncts of `Next` draw different results through one helper operator. A draw that reaches `Init` or `Next` only through a configuration substitution (`CONSTANT Pick <- Real`, or a replaced standard operator such as `Cardinality <- Rc`) is validated as one written in the module. When `Next` calls `RandomSubset` with a negative count or `RandomElement` on an empty set, TLC exits with 75 and dive with 255; the message is TLC's. A draw in an invariant, a constraint or an implied action refuses by name, as does a draw while a temporal property's graph is captured.
 
@@ -1677,6 +1677,33 @@ before any ASSUME is evaluated. The shapes next to these behave the same in
 both tools: `=>` and `~` of temporal formulas, `[][A]_v`, `[]<><<A>>_v` and
 `<>[][A]_v` are checked, and `<>A` or `[]A` of a bare action, `[]<<A>>_v`,
 `<>[A]_v` and `<<A>>_v ~> P` are rejected when the module is analysed.
+
+## D-050: One value per LET-bound draw
+
+```tla
+Init == x = 0
+Next == LET s == RandomElement({1, 2}) IN x' = s + s
+Inv == x # 3
+```
+
+In TLA+, `s` names one value, so `x'` is 2 or 4 and `Inv` holds. TLC
+evaluates a `LET` that `Init` or an action binds around the expression
+using it again at every use. Here it draws `s` twice and reaches `x = 3` on
+most seeds, reporting a violation of `Inv`.
+
+dive's default profile gives `s` one value per evaluation of the `LET`, so
+this model succeeds. A `LET` inside the expression, such as
+`x' = LET s == RandomElement({1, 2}) IN s + s`, is drawn once by both tools.
+Both profiles refuse a draw used in two conjuncts.
+
+`--compat=tlc` also refuses the other models where TLC would draw such a
+binding more than once: a second use in the same conjunct, as here, a use
+under a bound variable such as `x' = CHOOSE v \in S : v >= s`, and a use after a
+conjunct with several successors, such as `x' \in S /\ y' = s`. The refusal
+names the case. A binding used once, before any such conjunct, runs
+with TLC's draws. The same rules apply to `Print` and `PrintT`, and to an
+operator argument, except that TLC keeps an argument's value for a second use
+in the same conjunct, so that use runs.
 
 ## D-049: Inductive-safety proofs
 

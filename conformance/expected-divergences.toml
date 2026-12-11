@@ -670,3 +670,17 @@ fields = ["verdict", "error_class", "violated_property"]
 exit_code_pair = { expected = 255, actual = 10 }
 justification = "D-048: TLC refuses the temporal formula (2213 or 2214, exit 255) before it evaluates the ASSUME. Core accepts the formula, so the false ASSUME is the first error (TLC_ASSUMPTION_FALSE/10). Under --compat=tlc Core reports TLC's error."
 link = "docs/divergences.md#d-048-temporal-formulas-tlc-refuses-at-start-up"
+
+# D-050: the default profile reads a LET-bound draw once; --compat=tlc refuses the model.
+[[divergence]]
+id = "d050-let-draw-default"
+pattern = "specifications/LetRandomReuse/LetRandomReuse.cfg"
+profile = "dive"
+expected_verdict = "success"
+fields = [
+  "verdict", "error_class", "violated_property", "counts.distinct_states",
+  "counts.depth", "trace.length", "trace.ending",
+]
+exit_code_pair = { expected = 12, actual = 0 }
+justification = "D-050: s is one value per binding, so x is 2 or 4 and Inv holds. TLC draws s again at each use and reaches x = 3. Under --compat=tlc Core refuses the second use by name."
+link = "docs/divergences.md#d-050-one-value-per-let-bound-draw"

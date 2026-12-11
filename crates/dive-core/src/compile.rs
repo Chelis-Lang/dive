@@ -266,6 +266,15 @@ enum ArgHow {
     ByName,
 }
 
+/// Where a thunk was bound (`Compiler::effect_thunk_use`): the generator
+/// expression and the binder epoch at the binding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ThunkOrigin {
+    leaf: u32,
+    epoch: u32,
+    loops: u32,
+}
+
 #[derive(Clone, Debug)]
 enum Sb {
     Unset,
@@ -280,6 +289,7 @@ enum Sb {
         env: usize,
         thunk: Option<(u32, P)>,
         owner: usize,
+        origin: ThunkOrigin,
     },
     /// The function name inside a recursive function definition.
     RecSelf(DefId, u32, Mode),
@@ -830,7 +840,12 @@ fn compile_inner(
         step: false,
         subst_ids: 0,
         effect_thunks: HashMap::new(),
+        thunk_origins: HashMap::new(),
+        effect_uses: HashMap::new(),
         leaf: 0,
+        epoch: 0,
+        loops: 0,
+        twin: 0,
         opts,
         stats: CompileStats::default(),
         site_names: Vec::new(),
@@ -1061,8 +1076,22 @@ struct Compiler<'a> {
     /// The generator expression of the first use of each thunk whose body
     /// has an effect (`Compiler::effect_thunk_use`).
     effect_thunks: HashMap<u32, u32>,
+    /// Where each thunk, by frame and slot, was bound.
+    thunk_origins: HashMap<(u32, u32), ThunkOrigin>,
+    /// The counted uses of each thunk, by frame and slot, whose body has
+    /// an effect and which a generator bound (`Compiler::effect_thunk_use`).
+    effect_uses: HashMap<(u32, u32), u32>,
     /// The generator expression being compiled (`Compiler::g`).
     leaf: u32,
+    /// Bumped at each generator that can yield several successors to the
+    /// conjuncts after it (`Compiler::branch`).
+    epoch: u32,
+    /// The bound-variable scopes (`Compiler::binds`) being compiled.
+    loops: u32,
+    /// Nonzero while a conjunct or quantifier body that `Compiler::g` has
+    /// just compiled is compiled again as a predicate: its uses were
+    /// already counted.
+    twin: u32,
     opts: Opts,
     stats: CompileStats,
     site_names: Vec<String>,
@@ -1958,12 +1987,37 @@ impl Compiler<'_> {
 
     /// Records a use of the thunk `slot`. A `LET`-bound definition or an
     /// operator argument whose body has an effect is TLC's `LazyValue`.
-    /// Within one expression TLC forces it once, as the core does; across
-    /// the conjuncts of `Init` or an action it evaluates the body again
-    /// (fixture `RndLetRedraw`), where the core's thunk is forced once. So
-    /// a use in a second generator expression is refused.
-    fn effect_thunk_use(&mut self, slot: u32, body: P) -> Result<(), Error> {
-        if !self.info.get(body as usize).is_some_and(|i| i.effect) {
+    /// TLC forces one bound inside an expression once, as the core does.
+    /// One bound by `Init` or an action around the expression that uses it
+    /// is evaluated again at every use (fixture `RndLetRedraw`; corpus
+    /// `let-random-reuse`), while the core's thunk is forced once per
+    /// evaluation of its scope. So a use in a second generator expression
+    /// is refused in both profiles, and under TLC's evaluation
+    /// (`--compat=tlc`) so is a second use in the same generator
+    /// expression, and a use under a quantifier or after a generator that
+    /// can yield several successors to it. In the default profile the one
+    /// value per binding is the TLA+ meaning (D-050). TLC caches an
+    /// operator argument (`argument`) under the state it was evaluated in,
+    /// so an argument is refused under a bound variable or after a branch,
+    /// as a LET definition is, but only a LET definition counts its uses. `Info` does not follow a compiled function's body, so under
+    /// TLC's evaluation the source expression's effects (`source`), which
+    /// see through RECURSIVE operators, decide too.
+    fn effect_thunk_use(
+        &mut self,
+        slot: u32,
+        body: P,
+        argument: bool,
+        source: ExprId,
+    ) -> Result<(), Error> {
+        let effect = self.info.get(body as usize).is_some_and(|i| i.effect);
+        let tlc = self.m.heap.store().semantics().tlc_exploration;
+        let impure = tlc
+            && self
+                .ir
+                .node(source)
+                .effects
+                .intersects(dive_ir::Effects::IMPURE);
+        if !effect && !impure {
             return Ok(());
         }
         let leaf = self.leaf;
@@ -1972,7 +2026,57 @@ impl Compiler<'_> {
                 "a LET-bound definition or operator argument with an effect (Print, PrintT, RandomElement) used in more than one conjunct, which TLC evaluates again in each (M1 core)",
             ));
         }
+        if self.twin > 0 || !tlc {
+            return Ok(());
+        }
+        let key = (self.frame, slot);
+        let origin = self.thunk_origins.get(&key).copied();
+        if origin.is_some_and(|o| o.leaf == leaf) {
+            // Bound inside this expression: TLC's cached `LazyValue`.
+            return Ok(());
+        }
+        if origin.is_none_or(|o| o.epoch != self.epoch || o.loops != self.loops) {
+            return Err(Error::unsupported(
+                "a LET-bound definition or operator argument of Init or an action with an effect (Print, PrintT, RandomElement) used under a quantifier or after a conjunct with several successors, which TLC evaluates again each time (--compat=tlc)",
+            ));
+        }
+        if argument {
+            // TLC's argument `LazyValue` keeps its value for later uses
+            // under the state it was cached in.
+            return Ok(());
+        }
+        let uses = self.effect_uses.entry(key).or_insert(0);
+        *uses += 1;
+        if *uses > 1 {
+            return Err(Error::unsupported(
+                "a LET-bound definition or operator argument of Init or an action with an effect (Print, PrintT, RandomElement) used more than once in one conjunct, which TLC evaluates again at each use (--compat=tlc)",
+            ));
+        }
         Ok(())
+    }
+
+    /// Where a thunk bound now is bound (`Self::effect_thunk_use`).
+    fn origin(&self) -> ThunkOrigin {
+        ThunkOrigin {
+            leaf: self.leaf,
+            epoch: self.epoch,
+            loops: self.loops,
+        }
+    }
+
+    /// Marks that what is compiled next may be evaluated more than once per
+    /// evaluation of an enclosing scope (`Self::effect_thunk_use`).
+    fn branch(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+    }
+
+    /// Compiles again, as a predicate, an expression `Self::g` has just
+    /// compiled (`Self::effect_thunk_use`).
+    fn twin(&mut self, e: ExprId, env: usize) -> Result<P, Error> {
+        self.twin += 1;
+        let r = self.p(e, env, Mode::Plain);
+        self.twin -= 1;
+        r
     }
 
     /// Whether a node may build a value TLC keeps as an interval or a lazy
@@ -2607,6 +2711,7 @@ impl Compiler<'_> {
     /// action (its frame starts empty).
     fn bind_role_lets(&mut self, env: usize, def: DefId) {
         let owner = self.reset_stack.len().saturating_sub(1);
+        let origin = self.origin();
         for (i, info) in self.ir.def(def).frame.iter().enumerate() {
             let dive_ir::SlotKind::LetValue(d) = info.kind else {
                 continue;
@@ -2617,6 +2722,7 @@ impl Compiler<'_> {
                     env,
                     thunk: None,
                     owner,
+                    origin,
                 };
             }
         }
@@ -3199,7 +3305,7 @@ impl Compiler<'_> {
                 }
                 let (mut binds, saved) = self.binds(bounds, env, mode)?;
                 let b = self.p(*body, env, mode);
-                self.unbind(saved);
+                self.unbind_bounds(saved);
                 let b = b?;
                 let kind = match kind {
                     QuantKind::Exists => Quant::Exists,
@@ -3218,7 +3324,7 @@ impl Compiler<'_> {
             Expr::SetFilter { bound, pred } => {
                 let (mut binds, saved) = self.binds(std::slice::from_ref(bound), env, mode)?;
                 let b = self.p(*pred, env, mode);
-                self.unbind(saved);
+                self.unbind_bounds(saved);
                 let b = b?;
                 let bind = binds
                     .pop()
@@ -3233,7 +3339,7 @@ impl Compiler<'_> {
             Expr::SetMap { expr, bounds } => {
                 let (binds, saved) = self.binds(bounds, env, mode)?;
                 let b = self.p(*expr, env, mode);
-                self.unbind(saved);
+                self.unbind_bounds(saved);
                 let b = b?;
                 self.push(Node::Map {
                     binds: binds.into(),
@@ -3243,7 +3349,7 @@ impl Compiler<'_> {
             Expr::FcnCons { bounds, body } => {
                 let (binds, saved) = self.binds(bounds, env, mode)?;
                 let b = self.p(*body, env, mode);
-                self.unbind(saved);
+                self.unbind_bounds(saved);
                 let b = b?;
                 self.push_lazy(Node::FcnCons {
                     binds: binds.into(),
@@ -3515,7 +3621,16 @@ impl Compiler<'_> {
                 eligible: None,
             });
         }
+        // What is compiled until `unbind_bounds` may be evaluated once per
+        // binding (`Self::effect_thunk_use`).
+        self.loops += 1;
         Ok((binds, saved))
+    }
+
+    /// Restores what [`Self::binds`] bound.
+    fn unbind_bounds(&mut self, saved: Saved) {
+        self.unbind(saved);
+        self.loops = self.loops.saturating_sub(1);
     }
 
     fn prefix_function(
@@ -3549,7 +3664,7 @@ impl Compiler<'_> {
             .ok_or_else(|| Error::internal("prefix function slot outside its frame"))?;
         saved.push((env, slot, std::mem::replace(binding, Sb::Flat(function))));
         let body = self.p(equation.entry, env, mode);
-        self.unbind(saved);
+        self.unbind_bounds(saved);
         let body = body?;
         if [bind.domain, body].into_iter().any(|node| {
             let info = &self.info[node as usize];
@@ -3584,6 +3699,7 @@ impl Compiler<'_> {
     ) -> Result<(T, Vec<u32>), Error> {
         let owner = self.reset_stack.len();
         self.reset_stack.push(Vec::new());
+        let origin = self.origin();
         let mut saved = Vec::new();
         for &d in defs {
             if let DefScope::LetValue { parent, slot, .. } = self.ir.def(d).scope {
@@ -3600,6 +3716,7 @@ impl Compiler<'_> {
                         env: target,
                         thunk: None,
                         owner,
+                        origin,
                     };
                 }
             }
@@ -3650,7 +3767,7 @@ impl Compiler<'_> {
                     }
                 },
                 (ArgHow::Thunk(slot, body), Mode::Plain) => {
-                    self.effect_thunk_use(slot, body)?;
+                    self.effect_thunk_use(slot, body, true, expr)?;
                     self.push(Node::Lazy { slot, body })
                 }
                 (ArgHow::Thunk(..), Mode::Primed) | (ArgHow::ByName, _) => {
@@ -3663,6 +3780,7 @@ impl Compiler<'_> {
                 env: lenv,
                 thunk,
                 owner,
+                origin,
             } => {
                 let d = self.ir.def(def);
                 if mode == Mode::Primed || d.level >= Level::Action {
@@ -3673,6 +3791,7 @@ impl Compiler<'_> {
                 } else {
                     let body = self.p(d.body, lenv, Mode::Plain)?;
                     let slot = self.alloc();
+                    self.thunk_origins.insert((self.frame, slot), origin);
                     if let Some(Sb::LetVal { thunk, .. }) =
                         self.envs[fe].slots.get_mut(r.slot.index())
                     {
@@ -3686,7 +3805,7 @@ impl Compiler<'_> {
                 if self.is_trivial(body) {
                     return Ok(body);
                 }
-                self.effect_thunk_use(slot, body)?;
+                self.effect_thunk_use(slot, body, false, self.ir.def(def).body)?;
                 self.push(Node::Lazy { slot, body })
             }
             Sb::RecSelf(..) => Err(Error::unsupported(
@@ -3925,6 +4044,7 @@ impl Compiler<'_> {
                         self.stats.thunks += 1;
                         let slot = self.alloc();
                         reset.push(slot);
+                        self.thunk_origins.insert((self.frame, slot), self.origin());
                         ArgHow::Thunk(slot, cp)
                     } else {
                         ArgHow::ByName
@@ -4079,7 +4199,7 @@ impl Compiler<'_> {
                 }
             },
             (ArgHow::Thunk(slot, body), Mode::Plain) => {
-                self.effect_thunk_use(slot, body)?;
+                self.effect_thunk_use(slot, body, true, expr)?;
                 self.push(Node::Lazy { slot, body })
             }
             (ArgHow::Thunk(..), Mode::Primed) | (ArgHow::ByName, _) => {
@@ -4908,6 +5028,7 @@ impl Compiler<'_> {
                 self.stats.thunks += 1;
                 let slot = self.alloc();
                 reset.push(slot);
+                self.thunk_origins.insert((self.frame, slot), self.origin());
                 ArgHow::Thunk(slot, cp)
             } else {
                 ArgHow::ByName
@@ -5506,6 +5627,7 @@ impl Compiler<'_> {
         let expr = &self.ir.node(e).expr;
         match expr {
             Expr::Cdot(a, b) => {
+                self.branch();
                 let (first, then, _) = self.composition_parts(*a, *b, env)?;
                 Ok(self.composition_gen(first, then))
             }
@@ -5513,6 +5635,7 @@ impl Compiler<'_> {
                 op: BuiltinOp::Cdot,
                 args,
             } if args.len() == 2 => {
+                self.branch();
                 let (first, then, _) = self.composition_parts(args[0], args[1], env)?;
                 Ok(self.composition_gen(first, then))
             }
@@ -5521,7 +5644,7 @@ impl Compiler<'_> {
                     let mut out = Vec::with_capacity(items.len());
                     for &i in items {
                         let g = self.g(i, env)?;
-                        let p = self.p(i, env, Mode::Plain)?;
+                        let p = self.twin(i, env)?;
                         out.push((g, p));
                     }
                     Ok(self.gpush(GNode::Conj(out.into())))
@@ -5531,6 +5654,9 @@ impl Compiler<'_> {
                     for &i in items {
                         out.push(self.g(i, env)?);
                     }
+                    // TLC evaluates the conjuncts after a disjunction once
+                    // per disjunct.
+                    self.branch();
                     Ok(self.gpush(GNode::Disj(out.into())))
                 }
             },
@@ -5544,11 +5670,14 @@ impl Compiler<'_> {
                 let (binds, saved) = self.binds(bounds, env, Mode::Plain)?;
                 let r = (|| {
                     let bg = self.g(body, env)?;
-                    let bp = self.p(body, env, Mode::Plain)?;
+                    let bp = self.twin(body, env)?;
                     Ok((bg, bp))
                 })();
-                self.unbind(saved);
+                self.unbind_bounds(saved);
                 let (bg, bp) = r?;
+                // One successor per bound value: TLC evaluates the
+                // conjuncts after it once per value.
+                self.branch();
                 let mut binds: Box<[Bind]> = binds.into();
                 if exists {
                     self.eligible_subset(&mut binds, bp)?;
@@ -5630,7 +5759,12 @@ impl Compiler<'_> {
                     let set = self.unspec(set);
                     // TLC enumerates a lazy union without normalizing it,
                     // so its elements can repeat (§6).
-                    if let Some(raw) = self.raw_plan(args[1], env)? {
+                    // The raw plan compiles the set again: the same use.
+                    self.twin += 1;
+                    let raw = self.raw_plan(args[1], env);
+                    self.twin -= 1;
+                    self.branch();
+                    if let Some(raw) = raw? {
                         return Ok(self.gpush(GNode::AssignInRaw { var, set, raw }));
                     }
                     return Ok(self.gpush(GNode::AssignIn { var, set }));
@@ -5646,6 +5780,7 @@ impl Compiler<'_> {
                 if let Some(var) = self.target(args[0], env, false)? {
                     let base = self.p(args[1], env, Mode::Plain)?;
                     let set = self.push(Node::Powerset(base))?;
+                    self.branch();
                     return Ok(self.gpush(GNode::AssignIn { var, set }));
                 }
                 self.guard_expr(e, env)
@@ -5676,6 +5811,8 @@ impl Compiler<'_> {
                 let a = self.g(*action, env)?;
                 let mut items = Vec::new();
                 self.unchanged_items(*sub, env, &mut items)?;
+                // `[A]_v` is `A \/ UNCHANGED v`.
+                self.branch();
                 Ok(self.gpush(GNode::StepBox {
                     action: a,
                     vars: items.into(),
@@ -5715,7 +5852,7 @@ impl Compiler<'_> {
                     let b = self.g(body, lenv)?;
                     Ok((a, b))
                 })();
-                self.unbind(saved);
+                self.unbind_bounds(saved);
                 let (a, b) = r?;
                 Ok(self.gpush(GNode::FcnAction {
                     binds: binds.into(),

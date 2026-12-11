@@ -11,7 +11,9 @@
 //! What the core does not run is refused by name: a draw in `Init` after
 //! start-up drew (TLC's trace rebuild restarts that stream, D-002), a
 //! `LET`-bound draw used in more than one conjunct (TLC draws it again at
-//! each, fixture `RndLetRedraw`) and a printed draw TLC may hold in another
+//! each, fixture `RndLetRedraw`), under `--compat=tlc` such a draw used
+//! twice in one conjunct, under a quantifier or after a conjunct with
+//! several successors (#1479), and a printed draw TLC may hold in another
 //! form (fixture `RndNext`).
 #![allow(clippy::expect_used, clippy::panic, reason = "test fixtures")]
 #[path = "support/agreed.rs"]
@@ -30,7 +32,11 @@ const SEEDS: &[i64] = &[0, 7, -3, i64::MAX];
 /// The random fixtures the core refuses, with a word its refusal contains.
 const REFUSED: &[(&str, &str)] = &[
     ("RndBfs", "more than one conjunct"),
-    ("RndLetRedraw", "more than one conjunct"),
+    // Two uses in one `PrintT` of `Init`, and uses in three conjuncts.
+    (
+        "RndLetRedraw",
+        "an effect (Print, PrintT, RandomElement) used",
+    ),
     ("RndNext", "printing a set of consecutive integers"),
     ("RndStartup", "ASSUMEs drew"),
     ("RndTraceAssume", "ASSUMEs drew"),
@@ -658,7 +664,8 @@ fn a_draw_dependent_deadlock_needs_a_disabling_draw() {
 
 /// A recorded draw belongs to one place of the whole expansion. In `Shared`
 /// the `LET`-bound draw `s` is one draw used on both branches of `x'`, and
-/// either result gives a step, so `dive check` never deadlocks; no record
+/// either result gives a step, so `dive check` never deadlocks (under
+/// `--compat=tlc` it refuses, since TLC draws `s` again on each branch); no record
 /// validates a claimed deadlock, including one that would give `s` a
 /// different value on each branch. In `Split` each action draws on its own,
 /// and the honest record validates while a reordered, duplicated, merged or
@@ -686,7 +693,8 @@ fn a_recorded_draw_is_bound_to_one_place_of_the_expansion() {
     for compat in [false, true] {
         for &seed in SEEDS {
             let report = run(&shared, compat, seed, 1);
-            assert_ne!(report["verdict"], "deadlock", "Shared: {report:#}");
+            let expected = if compat { "unsupported" } else { "success" };
+            assert_eq!(report["verdict"], expected, "Shared: {report:#}");
         }
         // Every record of up to three of the values a call can return.
         let mut records = vec![Value::Null, json!([]), json!([[]])];
@@ -1520,6 +1528,201 @@ fn a_shared_draw_inside_a_definition_is_one_draw() {
                 assert!(
                     matches!(outcome, dive_api::trace::Validation::Unsupported(_)),
                     "{name} with {record}: {outcome:?}"
+                );
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// A draw bound by `Init` or an action around the conjunct that uses it is
+/// one value per binding in the default profile, its TLA+ meaning (D-050):
+/// `x' = s + s` reaches only 2 and 4, so `Inv` holds. TLC evaluates such a
+/// binding again at every use and can reach 3 (#1479). `--compat=tlc`
+/// refuses, by name, a second use in one conjunct, a use under a bound variable
+/// and a use after a conjunct with several successors. One use, and a
+/// binding inside the conjunct that TLC evaluates once, still run.
+#[test]
+fn a_reused_let_draw_is_one_value_by_default_and_refused_under_compat() {
+    let dir = std::env::temp_dir().join(format!("dive-core-random-reuse-{}", std::process::id()));
+    let module = |name: &str, init: &str, next: &str| {
+        let body = format!("Init == {init}\nNext ==\n  {next}\nInv == x # 3");
+        drawing_module(&dir, name, &body, "INVARIANT Inv\n")
+    };
+    let draw = "LET s == RandomElement({1, 2}) IN";
+    let twice = "used more than once in one conjunct";
+    let again = "used under a quantifier or after a conjunct with several successors";
+    let refused = [
+        (
+            "Twice",
+            "x = 0".to_owned(),
+            format!("{draw} x' = s + s"),
+            twice,
+        ),
+        (
+            "InitTwice",
+            format!("{draw} x = s + s"),
+            "x' = x".to_owned(),
+            twice,
+        ),
+        (
+            "Under",
+            "x = 0".to_owned(),
+            format!("{draw} x' = CHOOSE v \\in {{2, 4}} : v >= s"),
+            again,
+        ),
+        (
+            "After",
+            "x = 0".to_owned(),
+            format!("{draw} /\\ x' \\in {{2, 4}} /\\ s # 0"),
+            again,
+        ),
+    ];
+    for (name, init, next, word) in &refused {
+        let spec = module(name, init, next);
+        for &seed in SEEDS {
+            let report = run(&spec, true, seed, 1);
+            assert_eq!(report["verdict"], "unsupported", "{name}: {report:#}");
+            assert!(
+                report["message"].as_str().is_some_and(|m| m.contains(word)),
+                "{name}: {report:#}"
+            );
+            let report = run(&spec, false, seed, 1);
+            assert_ne!(report["verdict"], "unsupported", "{name}: {report:#}");
+        }
+    }
+    // The issue's model: one value per binding, so no state has x = 3.
+    let spec = module("Twice", "x = 0", &format!("{draw} x' = s + s"));
+    for &seed in SEEDS {
+        let report = run(&spec, false, seed, 1);
+        assert_eq!(report["verdict"], "success", "seed {seed}: {report:#}");
+    }
+    let runs = [
+        ("Once", format!("{draw} x' = 2 * s")),
+        ("Inside", format!("x' = {draw} s + s")),
+    ];
+    for (name, next) in &runs {
+        let spec = module(name, "x = 0", next);
+        for compat in [false, true] {
+            for &seed in SEEDS {
+                let report = run(&spec, compat, seed, 1);
+                assert_eq!(
+                    report["verdict"], "success",
+                    "{name} compat={compat}: {report:#}"
+                );
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+#[test]
+fn draws_reused_after_a_quantifier_or_through_recursion_refuse_under_compat() {
+    let dir = std::env::temp_dir().join(format!("dive-core-random-reach-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("private directory");
+    let write = |name: &str, body: &str| {
+        let spec = dir.join(format!("{name}.tla"));
+        let head = "EXTENDS Naturals, TLC\nVARIABLES x, y\n";
+        std::fs::write(
+            &spec,
+            format!("---- MODULE {name} ----\n{head}{body}\n====\n"),
+        )
+        .expect("module");
+        std::fs::write(
+            spec.with_extension("cfg"),
+            "INIT Init\nNEXT Next\nINVARIANT Inv\n",
+        )
+        .expect("config");
+        spec
+    };
+    let again = "used under a quantifier or after a conjunct with several successors";
+    let twice = "used more than once in one conjunct";
+    let refused = [
+        // TLC draws `s` again for each `i`, and finds x = 2 /\ y = 25.
+        (
+            "QuantInit",
+            "Init == LET s == RandomElement(1..100) IN\n  /\\ \\E i \\in {1, 2} : x = i\n  /\\ y = s\n\
+             Next == UNCHANGED <<x, y>>\nInv == ~(x = 2 /\\ y = 25)",
+            again,
+        ),
+        (
+            "QuantNext",
+            "Init == x = 0 /\\ y = 0\n\
+             Next == LET s == RandomElement(1..3) IN\n  /\\ \\E i \\in {1, 2} : x' = i\n  /\\ y' = s\n\
+             Inv == TRUE",
+            again,
+        ),
+        // An operator argument used under a bound variable: TLC draws it
+        // again for each `i` and finds the violation at seed 0 (C1).
+        (
+            "ArgQuantInit",
+            "Op(d) == \\E i \\in {1, 2} : x = i /\\ y = d\n\
+             Init == Op(RandomElement(1..1000000))\n\
+             Next == UNCHANGED <<x, y>>\nInv == ~(x = 2 /\\ y = 240537)",
+            again,
+        ),
+        // The same in an action, after a conjunct with several successors
+        // (B2).
+        (
+            "ArgQuantNext",
+            "Op(d) == /\\ \\E i \\in {1, 2} : x' = 1\n          /\\ y' = d\n\
+             Init == x = 0 /\\ y = 0\n\
+             Next == (x = 0 /\\ Op(RandomElement(1..1000000))) \\/ (x = 1 /\\ UNCHANGED <<x, y>>)\n\
+             Inv == TRUE",
+            again,
+        ),
+        // A RECURSIVE operator reaches the draw: TLC draws at each use.
+        (
+            "Recursive",
+            "RECURSIVE Draw(_)\nDraw(n) == IF n = 0 THEN RandomElement({1, 2}) ELSE Draw(n - 1)\n\
+             Init == x = 0 /\\ y = 0\nNext == LET s == Draw(1) IN x' = s + s /\\ y' = y\n\
+             Inv == x # 3",
+            twice,
+        ),
+    ];
+    for (name, body, word) in refused {
+        let spec = write(name, body);
+        for &seed in SEEDS {
+            let report = run(&spec, true, seed, 1);
+            assert_eq!(report["verdict"], "unsupported", "{name}: {report:#}");
+            assert!(
+                report["message"].as_str().is_some_and(|m| m.contains(word)),
+                "{name}: {report:#}"
+            );
+            let report = run(&spec, false, seed, 1);
+            assert_ne!(report["verdict"], "unsupported", "{name}: {report:#}");
+        }
+    }
+    // One use in a set the raw plan compiles again, an operator argument
+    // used twice in one conjunct, which TLC caches, and one under a
+    // quantifier `Next` splits into actions (TLC: 7 generated, 3 distinct):
+    // all run in either profile.
+    let runs = [
+        (
+            "UnionOnce",
+            "Init == x = 0 /\\ y = 0\n\
+             Next == LET s == RandomElement({1, 2}) IN x' \\in UNION {{1, 2}, {s}} /\\ y' = y\n\
+             Inv == x # 3",
+        ),
+        (
+            "ArgTwice",
+            "Op(a) == a + a\nInit == x = 0 /\\ y = 0\n\
+             Next == x' = Op(RandomElement({1, 2})) /\\ y' = y\nInv == x # 3",
+        ),
+        (
+            "ArgSplitNext",
+            "Op(d) == \\E i \\in {1, 2} : x' = i /\\ y' = d\n\
+             Init == x = 0 /\\ y = 0\nNext == Op(RandomElement(1..3))\nInv == TRUE",
+        ),
+    ];
+    for (name, body) in runs {
+        let spec = write(name, body);
+        for compat in [false, true] {
+            for &seed in SEEDS {
+                let report = run(&spec, compat, seed, 1);
+                assert_eq!(
+                    report["verdict"], "success",
+                    "{name} compat={compat}: {report:#}"
                 );
             }
         }
