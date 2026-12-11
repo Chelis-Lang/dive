@@ -975,3 +975,15 @@ The [frozen correction record](../conformance/reports/core/2026-11-04-set-diagno
 binds the runtime source, artifacts, focused checks and both-engine/profile panels.
 This bounded addition changes no historical qualification totals or earlier
 rejection records.
+
+## Action disjunction order
+
+`action-disjunct-order` pins where TLC splits an action-level `\/` into
+branches. With `q = <<>>`, `Next == q' = q /\ n' = n /\ (q = <<>> \/ Head(q) = 1)`
+succeeds: once every variable is assigned, TLC evaluates the trailing
+disjunction as an expression and stops at the true first disjunct. The same
+disjunction before the assignments is explored disjunct by disjunct, and the
+second applies `Head` to the empty sequence (2184, exit 255). Core gives both
+results in both profiles. The harness reports the second as `unsupported`
+only because it does not yet compare the TLC error class of a next-state
+evaluation error.
