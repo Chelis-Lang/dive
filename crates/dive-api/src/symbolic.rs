@@ -456,6 +456,24 @@ fn value_overrides(
     Ok(overrides)
 }
 
+/// Fairness in the behavior specification constrains infinite behaviors
+/// only; Core and TLC check invariants and deadlock on the reachable states
+/// without it. Any other temporal premise keeps the refusal.
+fn safety_only(ir: &Ir, m: &dive_model::Model, orbits: bool) -> Result<(), ExportError> {
+    let mut seen = std::collections::HashMap::new();
+    if !m
+        .temporals
+        .iter()
+        .all(|t| fairness(ir, t.pred.expr, 0, &mut seen))
+        || (!orbits && !m.implied_actions.is_empty())
+        || !m.implied_inits.is_empty()
+        || !m.implied_temporals.is_empty()
+    {
+        return Err(unsupported("temporal or implied obligations"));
+    }
+    Ok(())
+}
+
 fn bind(ir: &Arc<Ir>, config: &str, format: InputFormat) -> Result<SymbolicInput, ExportError> {
     let orbits = format == InputFormat::OrbitProof;
     let cfg = dive_config::parse(config)
@@ -488,20 +506,7 @@ fn bind(ir: &Arc<Ir>, config: &str, format: InputFormat) -> Result<SymbolicInput
             m.output
         )));
     }
-    // Fairness in the behavior specification constrains infinite behaviors
-    // only; Core and TLC check invariants and deadlock on the reachable
-    // states without it. Any other temporal premise keeps the refusal.
-    let mut seen = std::collections::HashMap::new();
-    if !m
-        .temporals
-        .iter()
-        .all(|t| fairness(ir, t.pred.expr, 0, &mut seen))
-        || (!orbits && !m.implied_actions.is_empty())
-        || !m.implied_inits.is_empty()
-        || !m.implied_temporals.is_empty()
-    {
-        return Err(unsupported("temporal or implied obligations"));
-    }
+    safety_only(ir, &m, orbits)?;
     if m.init.len() != 1 || m.stateful_checking().is_some() {
         return Err(unsupported(
             "unsupported initial-role multiplicity or stateful operator",
