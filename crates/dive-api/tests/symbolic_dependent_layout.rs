@@ -144,8 +144,8 @@ fn dependent_bounds_agree_with_core() -> Checked {
         ("through a definition", "n \\in 0..2 /\\ Rest"),
     ] {
         let source = module(type_ok, NEXT).replace(
-            "Small == m < 2",
-            "Small == m < 2\nRest == m \\in 0..n /\\ f \\in [P -> 0..(n + m)]",
+            "TypeOK ==",
+            "Rest == m \\in 0..n /\\ f \\in [P -> 0..(n + m)]\nTypeOK ==",
         );
         write(&dir.0, &source, CONFIG)?;
         agrees(&dir.0, label)?;
