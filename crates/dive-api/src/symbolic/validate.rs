@@ -72,8 +72,16 @@ pub(super) fn replay_value(
         ..TraceOptions::default()
     };
     let document = TraceDoc::from_json(trace)?;
-    let model = SpecModel::load(&revision.module, &revision.config, &options)
-        .map_err(|error| error.to_string())?;
+    // The symbolic routes read the cfg as the default profile does (D-052)
+    // whatever profile they replay in.
+    let model = SpecModel::load_reading(
+        &revision.module,
+        &revision.config,
+        &options,
+        dive_config::Options::dive(),
+        None,
+    )
+    .map_err(|error| error.to_string())?;
     let report = model
         .try_validate(&document)
         .map_err(|error| error.to_string())?;

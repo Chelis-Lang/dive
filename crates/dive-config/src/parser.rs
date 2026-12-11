@@ -7,6 +7,7 @@
 //! Keywords, punctuation and `TRUE`/`FALSE` are recognised by their exact
 //! text (TLC compares token images), so `←` is not `<-`.
 
+use crate::Options;
 use crate::diagnostics::{Code, Diagnostic, TlcError};
 use crate::model::{ConstantEntry, ModelConfig, Name};
 use crate::value::{ConfigValue, Spanned};
@@ -79,6 +80,18 @@ impl<'a> Cursor<'a> {
             tokens,
             pos: 0,
         }
+    }
+
+    /// The next token if it is a plain decimal number that starts where
+    /// `after` ends, without consuming it.
+    fn adjacent_digits(&self, after: TextRange) -> Option<&'a str> {
+        let t = self.tokens.get(self.pos)?;
+        let text = self.src.get(std::ops::Range::<usize>::from(t.range))?;
+        (t.error.is_none()
+            && t.kind == SyntaxKind::NUMBER
+            && t.range.start() == after.end()
+            && text.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(text)
     }
 
     fn eof_offset(&self) -> TextSize {
@@ -260,6 +273,7 @@ fn name_of(t: &Tok<'_>) -> Name {
 
 struct Reader<'a> {
     cur: Cursor<'a>,
+    options: Options,
     cfg: ModelConfig,
     seen_model_values: BTreeSet<String>,
     warnings: Vec<Diagnostic>,
@@ -609,6 +623,9 @@ impl<'a> Reader<'a> {
             ConstantEntry::Substitution { .. } => None,
         });
         match (previous_value, tt.text) {
+            (Some("-"), _) if self.options.negative_integers => d.with_help(
+                "write a negative integer with no space after `-`, as in `N = -1`; a lone `-` is a model value",
+            ),
             (Some("-"), _) => d.with_help(
                 "cfg values cannot be negative: TLC read `-` as a model value; define the value in the spec and substitute it with `<-`",
             ),
@@ -660,6 +677,12 @@ impl<'a> Reader<'a> {
 
     /// A value that is not a set (TLC's `parseValue` without the `{` case).
     fn scalar(&mut self, tok: &Tok<'_>) -> Result<Spanned<ConfigValue>, Diagnostic> {
+        if self.options.negative_integers
+            && tok.text == "-"
+            && let Some(digits) = self.cur.adjacent_digits(tok.range)
+        {
+            return self.negative(tok, digits);
+        }
         let value = if tok.kind == SyntaxKind::NUMBER {
             // TLC: Integer.parseInt(image). Only plain decimal digits in
             // 32-bit range parse; anything else throws.
@@ -702,6 +725,26 @@ impl<'a> Reader<'a> {
             value,
             span: tok.range,
         })
+    }
+
+    /// `-` followed directly by `digits`: the TLA+ integer `-digits`
+    /// ([`Options::negative_integers`]).
+    fn negative(&mut self, minus: &Tok<'_>, digits: &str) -> Result<Spanned<ConfigValue>, Diagnostic> {
+        let number = self.cur.next()?;
+        let span = minus.range.cover(number.range);
+        match format!("-{digits}").parse::<i32>() {
+            Ok(v) => Ok(Spanned {
+                value: ConfigValue::Int(v),
+                span,
+            }),
+            Err(_) => Err(Diagnostic::error(
+                Code::BadInteger,
+                span,
+                format!("cfg integers are 32-bit; `-{digits}` is below -2147483648"),
+                None,
+            )
+            .with_help("define larger values in the spec and substitute them with `<-`")),
+        }
     }
 
     /// TLC's `parseValue`, starting at `first`. Iterative, so deep nesting
@@ -768,9 +811,10 @@ impl<'a> Reader<'a> {
 
 /// Reads a whole cfg text. Returns the configuration, or the first error,
 /// plus warnings found before it.
-pub(crate) fn read(src: &str) -> (Option<ModelConfig>, Vec<Diagnostic>) {
+pub(crate) fn read(src: &str, options: Options) -> (Option<ModelConfig>, Vec<Diagnostic>) {
     let mut r = Reader {
         cur: Cursor::new(src),
+        options,
         cfg: ModelConfig::default(),
         seen_model_values: BTreeSet::new(),
         warnings: Vec::new(),

@@ -156,6 +156,18 @@ impl SpecModel {
         opts: &TraceOptions,
         host: Option<Arc<dyn dive_eval::Host>>,
     ) -> Result<Self, ApiError> {
+        Self::load_reading(spec, cfg, opts, cfg_options(opts), host)
+    }
+
+    /// [`SpecModel::load_hosted`] with the cfg read by `reading`, for a
+    /// route whose check read the cfg in another profile than it replays.
+    pub(crate) fn load_reading(
+        spec: &Path,
+        cfg: &Path,
+        opts: &TraceOptions,
+        reading: dive_config::Options,
+        host: Option<Arc<dyn dive_eval::Host>>,
+    ) -> Result<Self, ApiError> {
         let sema = sema_options(opts);
         let shown = spec.display().to_string();
         let analysis = dive_sema::analyze_file(spec, &sema).map_err(|error| ApiError::Io {
@@ -166,7 +178,7 @@ impl SpecModel {
             path: cfg.display().to_string(),
             error,
         })?;
-        let (_, parsed) = dive_config::parse_bytes(&text);
+        let (_, parsed) = dive_config::parse_bytes_with(&text, reading);
         Self::bind_hosted(&shown, &analysis, parsed, opts, host)
     }
 
@@ -182,7 +194,12 @@ impl SpecModel {
         opts: &TraceOptions,
     ) -> Result<Self, ApiError> {
         let analysis = dive_sema::analyze_source(file, source, &sema_options(opts));
-        Self::bind(file, &analysis, dive_config::parse(cfg), opts)
+        Self::bind(
+            file,
+            &analysis,
+            dive_config::parse_with(cfg, cfg_options(opts)),
+            opts,
+        )
     }
 
     fn bind(
@@ -659,6 +676,15 @@ impl SpecModel {
         trace
             .to_doc(&self.model)
             .map_err(|message| ApiError::Rejected { message })
+    }
+}
+
+/// How the checked run's profile reads the cfg file.
+fn cfg_options(opts: &TraceOptions) -> dive_config::Options {
+    if opts.compat_tlc {
+        dive_config::Options::tlc()
+    } else {
+        dive_config::Options::dive()
     }
 }
 
