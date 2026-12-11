@@ -347,6 +347,10 @@ other supported functions become objects. The default profile uses canonical
 object and set order
 ([canonical CHOOSE and order](../tlc-differences.md#d-006-choose-does-not-depend-on-unrelated-text-in-the-module)). JSON strings can affect a specification's
 predicates, so this order difference is observable.
+A function whose domain holds two elements that print the same key, such as
+the model value `M` and the string `"M"`, refuses by name in both profiles:
+TLC keeps one entry for the key, and which value it keeps depends on domain
+order. JSON trace output does not write such a value either.
 
 With `--compat=tlc` or `--choose-order=tlc`, objects with two or more keys refuse
 because normalized functions do not retain TLC's construction/normalization
