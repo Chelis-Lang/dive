@@ -494,3 +494,12 @@ fn symbolic_strategies_agree_with_core_on_big_integers() -> Checked<()> {
 fn symbolic_strategies_agree_with_core_on_many_big_integer_models() -> Checked<()> {
     sweep(FAST..FAST + 600, "wide")
 }
+
+#[test]
+#[ignore = "temporary"]
+fn print_models() {
+    for seed in std::env::var("BIGINT_SEEDS").unwrap_or_default().split(',').filter_map(|s| s.parse().ok()) {
+        let model = generate(seed);
+        eprintln!("== {}\n{}{}", model.name, model.module, model.config);
+    }
+}
