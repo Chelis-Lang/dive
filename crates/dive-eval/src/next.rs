@@ -342,6 +342,22 @@ impl Evaluator {
     /// # Errors
     /// As [`Evaluator::actions`].
     pub fn actions_in(&self, scope: &Scope, split: &Split, first_id: usize) -> Result<Vec<Action>> {
+        self.actions_in_bounded(scope, split, first_id, usize::MAX)
+    }
+
+    /// Expands a scoped action tree with a budget for materialized actions.
+    /// A speculative action that is later discarded still uses one unit.
+    ///
+    /// # Errors
+    /// As [`Evaluator::actions_in`], or a resource limit if expansion would
+    /// exceed `limit` actions. No partial expansion is returned.
+    pub fn actions_in_bounded(
+        &self,
+        scope: &Scope,
+        split: &Split,
+        first_id: usize,
+        limit: usize,
+    ) -> Result<Vec<Action>> {
         self.validate_scope(scope)?;
         self.admit_split(split)?;
         let env = scope.env.clone();
@@ -351,6 +367,7 @@ impl Evaluator {
             out: Vec::new(),
             stack: Vec::new(),
             first_id,
+            remaining: limit,
         };
         // Leaves, `\E`s and constants carry their own names.
         let r = on_stack(move || x.expand(&split.root, &env).map(|()| x.out));
@@ -1983,10 +2000,21 @@ struct Expander<'a> {
     /// parameters' values.
     stack: Vec<(DefId, Vec<(String, Value)>)>,
     first_id: usize,
+    remaining: usize,
 }
 
 impl Expander<'_> {
-    fn push(&mut self, expr: ExprId, env: &Env, name: ActionName) {
+    fn push(
+        &mut self,
+        expr: ExprId,
+        env: &Env,
+        name: ActionName,
+    ) -> std::result::Result<(), Split1> {
+        self.remaining = self.remaining.checked_sub(1).ok_or_else(|| {
+            Split1::Fatal(EvalError::resource_limit(
+                "next-state action expansion limit",
+            ))
+        })?;
         let params = match name {
             ActionName::Def(d) => self
                 .stack
@@ -2013,6 +2041,7 @@ impl Expander<'_> {
             params,
             id,
         });
+        Ok(())
     }
 
     fn expand(&mut self, t: &ActionTree, env: &Env) -> std::result::Result<(), Split1> {
@@ -2023,10 +2052,7 @@ impl Expander<'_> {
             control: control::CLEAR,
         };
         match t {
-            ActionTree::Leaf { expr, name } => {
-                self.push(*expr, env, *name);
-                Ok(())
-            }
+            ActionTree::Leaf { expr, name } => self.push(*expr, env, *name),
             ActionTree::Throws { expr } => Err(Split1::Throw(EvalError::general(format!(
                 "TLC cannot split the next-state relation at {}",
                 core.loc(*expr)
@@ -2074,7 +2100,7 @@ impl Expander<'_> {
                     (Ok(()), None) => {
                         if calls == 0 {
                             // `Enum.isDone()`: an empty enumeration is one action.
-                            self.push(*expr, env, *n);
+                            self.push(*expr, env, *n)?;
                         }
                         return Ok(());
                     }
@@ -2082,8 +2108,7 @@ impl Expander<'_> {
                 match outcome {
                     Split1::Throw(_) => {
                         self.out.truncate(cnt);
-                        self.push(*expr, env, *n);
-                        Ok(())
+                        self.push(*expr, env, *n)
                     }
                     fatal @ Split1::Fatal(_) => Err(fatal),
                 }
@@ -2141,8 +2166,7 @@ impl Expander<'_> {
         let core = self.core;
         let name = ActionName::Def(def);
         if !constant_args {
-            self.push(expr, env, name);
-            return Ok(());
+            return self.push(expr, env, name);
         }
         let Some(body) = self.split.defs.get(&def) else {
             return Err(Split1::Fatal(EvalError::bug(
@@ -2198,8 +2222,7 @@ impl Expander<'_> {
             Err(Split1::Throw(_)) => {
                 // `catch (Throwable e) { /*SKIP*/ }`: the actions the body
                 // added stay, and the application is one more action.
-                self.push(expr, env, name);
-                Ok(())
+                self.push(expr, env, name)
             }
             Err(fatal) => Err(fatal),
         }

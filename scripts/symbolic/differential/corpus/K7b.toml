@@ -26,3 +26,31 @@ NEXT Next
 INVARIANT TypeInvariant
 VIEW x
 """
+
+[[entry]]
+id = "frontend-action-expansion"
+kind = "source"
+revisions = [["Choices.tla", "Choices.cfg"]]
+[entry.files."Choices.tla"]
+text = '''
+---- MODULE Choices ----
+EXTENDS Naturals
+VARIABLE x
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+SafeStep == UNCHANGED x
+Next == \/ x' = 1
+        \/ \E a \in SUBSET (2..16) :
+              \E b \in SUBSET (2..16) : x' = 0
+====
+'''
+[entry.files."Choices.cfg"]
+text = '''INIT Init
+NEXT SafeStep
+INVARIANT TypeInvariant
+'''
+[entry.files."Wide.cfg"]
+text = '''INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''

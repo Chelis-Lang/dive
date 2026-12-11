@@ -320,3 +320,36 @@ fn finite_checks_refuse_a_wrong_predicate() -> Result {
     );
     Ok(())
 }
+
+#[test]
+fn oversized_export_action_expansion_has_a_named_refusal() -> Result {
+    let source = r"---- MODULE Choices ----
+EXTENDS Naturals
+VARIABLE x
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+Next == \/ x' = 1
+        \/ \E a \in SUBSET (2..16) :
+              \E b \in SUBSET (2..16) : x' = 0
+====";
+    let analysis = dive_api::dive_sema::analyze_source(
+        "Choices.tla",
+        source,
+        &dive_api::dive_sema::Options::default(),
+    );
+    let result = export(
+        &analysis,
+        "INIT Init NEXT Next INVARIANT TypeInvariant",
+        InputFormat::Safety,
+    );
+    let Some(reason) = result.err() else {
+        return Err("the exporter accepted an oversized action expansion".into());
+    };
+    assert!(
+        reason
+            .message()
+            .contains("next-state action expansion limit"),
+        "{reason}"
+    );
+    Ok(())
+}

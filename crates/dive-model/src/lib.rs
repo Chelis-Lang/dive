@@ -370,6 +370,7 @@ pub fn bind(ir: Arc<Ir>, cfg: &ModelConfig, opts: &BindOptions) -> Result<Model,
 /// definitions unreachable from configured behavior, assumptions and all
 /// other startup evaluations. Used definitions keep their ordinary values.
 /// This supports consumers that export configured behavior from bound IR.
+/// The exporter has a concrete action expansion limit of 65,536 actions.
 ///
 /// # Examples
 /// ```
@@ -667,7 +668,14 @@ fn run(
     let (init_actions, actions) = if predicates_only {
         (Vec::new(), Vec::new())
     } else {
-        (b.init_actions()?, b.expand_actions()?)
+        // An exporter needs the bound roles and original IR. Bound the
+        // temporary concrete action list it obtains during model binding.
+        let limit = if defer == Some(defer::Mode::UnusedOnly) {
+            65_536
+        } else {
+            usize::MAX
+        };
+        (b.init_actions()?, b.expand_actions(limit)?)
     };
     b.drain_prints();
     let ir = b.t.ir.clone();
