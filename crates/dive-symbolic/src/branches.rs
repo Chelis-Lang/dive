@@ -24,6 +24,7 @@
 //! | `\E` | each binding's body, every witness of which must assign |
 //! | `UNCHANGED` | one, assigning the current values |
 //! | `x \in S` in `Init` | one per member of `S` |
+//! | `x' \in S` in an action, `x'` not yet assigned | one per member of `S` |
 //! | `x' = e` (`x = e` in `Init`) | one, assigning `e` |
 //! | a guard (`TRUE`, `~`, a constant, `=`, `/=`, `\in`, `\notin`, `\subseteq`, a state-level `\A` over one of those) | one, guarded by it |
 //!
@@ -235,6 +236,14 @@ pub fn base(cx: &mut Cx<'_>, call: &Call<'_>, emit: &mut EmitBranch<'_>) -> Resu
                     let active = cx.manager.and(guard, &included)?;
                     emit(cx, active, &extended(assigned, var, value))
                 });
+            }
+        }
+        Expr::Builtin {
+            op: BuiltinOp::In,
+            args,
+        } => {
+            if primed_choice(cx, call, args, emit)? {
+                return Ok(());
             }
         }
         Expr::Builtin {
@@ -472,6 +481,67 @@ pub fn initial_choices(
     require(
         members.enumeration != Enumeration::Unproved,
         "Init membership may enumerate duplicate witnesses in a lazy set",
+    )?;
+    ops::comparable([members.items.keys()])?;
+    for (key, included) in members.items.iter() {
+        let value = dialect::atom(cx, key)?;
+        emit(cx, included.clone(), value)?;
+    }
+    Ok(())
+}
+
+/// `x' \in S` in an action with `x'` not yet assigned: one witness per
+/// value [`next_choices`] offers. `false` when `args` is not that shape.
+/// Kept out of [`base`] so its frame, which a long conjunction stacks once
+/// per item, does not grow.
+#[inline(never)]
+fn primed_choice(
+    cx: &mut Cx<'_>,
+    call: &Call<'_>,
+    args: &[ExprId],
+    emit: &mut EmitBranch<'_>,
+) -> Result<bool, Error> {
+    let [left, right] = args else {
+        return Ok(false);
+    };
+    let Some((var, true)) = variable(cx, *left)? else {
+        return Ok(false);
+    };
+    if call.assigned.contains_key(&var) {
+        return Ok(false);
+    }
+    let domain = dialect::member_domain(cx, *right, call.env, call.assigned)?;
+    next_choices(cx, &domain, &mut |cx, included, value| {
+        let active = cx.manager.and(&call.guard, &included)?;
+        // A member of a state-dependent set under a false guard is no
+        // successor: TLC never reaches it, and its value may lie outside
+        // the layout.
+        if cx.manager.is_false(&active) {
+            return Ok(());
+        }
+        emit(cx, active, &extended(call.assigned, var, value))
+    })?;
+    Ok(true)
+}
+
+/// The values `x' \in domain` offers in an action: one witness per member,
+/// as TLC's `getNextStates` enumerates the set with the loop its
+/// `getInitStates` uses for `x \in S`, so the rules of [`initial_choices`]
+/// apply. Not a dialect hook: a dialect's `Init` enumeration is not assumed
+/// to hold for actions.
+///
+/// # Errors
+///
+/// The refusals `Next choice over a non-atomic set` and `Next membership may
+/// enumerate duplicate witnesses in a lazy set`, a refusal of members of
+/// kinds TLC cannot compare, or `emit`'s error.
+fn next_choices(cx: &mut Cx<'_>, domain: &Value, emit: &mut EmitChoice<'_>) -> Result<(), Error> {
+    let Value::Members(members) = domain else {
+        return Err(Error::refusal("Next choice over a non-atomic set"));
+    };
+    require(
+        members.enumeration != Enumeration::Unproved,
+        "Next membership may enumerate duplicate witnesses in a lazy set",
     )?;
     ops::comparable([members.items.keys()])?;
     for (key, included) in members.items.iter() {
