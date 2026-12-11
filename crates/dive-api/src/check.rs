@@ -532,6 +532,31 @@ pub(crate) fn check_file_in(
     core_switches: Option<&str>,
     initial_states: InitialStates,
 ) -> Result<CheckReport, crate::ApiError> {
+    // Core's successor generation nests on the stack up to its depth limit
+    // (#1654), so the check runs on a thread with the stack it needs rather
+    // than the caller's.
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new()
+            .stack_size(dive_core::WORKER_STACK)
+            .spawn_scoped(scope, || {
+                check_file_on_stack(req, checkpoint, config_first, core_switches, initial_states)
+            })
+            .map_err(|error| crate::ApiError::Unsupported {
+                feature: format!("a check thread with a large stack: {error}"),
+            })?;
+        thread
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+fn check_file_on_stack(
+    req: &CheckRequest,
+    checkpoint: Option<&dive_runtime::checkpoint::Request>,
+    config_first: bool,
+    core_switches: Option<&str>,
+    initial_states: InitialStates,
+) -> Result<CheckReport, crate::ApiError> {
     if req.debugger.is_some() {
         let feature = if req.store_compact_bytes.is_some() {
             Some("compiled debugger with Store reclamation is not implemented")
