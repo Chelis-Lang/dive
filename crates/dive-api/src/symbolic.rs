@@ -411,31 +411,13 @@ fn check_config(cfg: &dive_config::ModelConfig, orbits: bool) -> Result<(), Expo
     Ok(())
 }
 
-/// The model bound again in dive's default profile, for a `C <- D` whose
-/// value must not depend on the profile's value order.
-type Rebind<'a> = &'a dyn Fn() -> Result<dive_model::Model, ExportError>;
-
-/// `ir` bound to `cfg` in dive's default profile.
-fn rebind_default(
-    ir: &Arc<Ir>,
-    cfg: &dive_config::ModelConfig,
-) -> Result<dive_model::Model, ExportError> {
-    dive_model::bind_reachable(ir.clone(), cfg, &dive_model::BindOptions::dive()).map_err(|e| {
-        unsupported(format!(
-            "constant substitution: binding in the default profile failed: {e:?}"
-        ))
-    })
-}
-
 fn constants(
     m: &dive_model::Model,
     orbits: bool,
-    rebind: Rebind<'_>,
 ) -> Result<Vec<Constant>, ExportError> {
     // A constant of an instantiated module that every instance renames is
     // no longer read; it is written with the value of its target.
     let renamed = m.ir.renamed_constants();
-    let mut canonical = None;
     let mut constants = Vec::new();
     for &decl in m.ir.consts() {
         let c = m.ir.decl(decl);
@@ -451,11 +433,7 @@ fn constants(
                     .map_err(unsupported)?,
             ),
             Some(ConstBinding::Def(target)) => {
-                if canonical.is_none() {
-                    canonical = Some(rebind()?);
-                }
-                let canonical = canonical.as_ref().ok_or_else(|| internal("rebinding"))?;
-                Constant::Value(substituted(m, canonical, &c.name, target)?)
+                Constant::Value(substituted(m, &c.name, target)?)
             }
             None if orbits => Constant::Unbound {
                 unbound: c.name.clone(),
@@ -483,14 +461,11 @@ fn constants(
 /// as are a `D` the configuration also assigns a value, an evaluation
 /// error and output.
 ///
-/// `m` is bound in TLC's profile, as the symbolic routes replay. A `D` such
-/// as `CHOOSE s \in {"b", "a"} : TRUE` has another value in dive's default
-/// value order, where `dive check` evaluates it, so `D` is also evaluated in
-/// `canonical`, the model bound in the default profile, and refused unless
-/// both values are equal.
+/// `m` is bound in the document's profile, so `D` takes the value Core gives
+/// it in that profile: TLC's value order and 32-bit integer range under
+/// `--compat=tlc`, dive's canonical order and range otherwise.
 fn substituted(
     m: &dive_model::Model,
-    canonical: &dive_model::Model,
     name: &str,
     target: DefId,
 ) -> Result<serde_json::Value, ExportError> {
@@ -554,26 +529,7 @@ fn substituted(
     if !m.evaluator.take_output().is_empty() || m.evaluator.external_input_refusal().is_some() {
         return Err(refuse("evaluation produced output or read external input"));
     }
-    let json =
-        dive_trace::value_json::to_json(&value, m.evaluator.options().ctx).map_err(unsupported)?;
-    let other = &canonical.evaluator;
-    let default = other
-        .eval_def(other.redirected(target), &dive_eval::St::constant())
-        .map_err(|e| refuse(&format!("evaluation error in the default profile: {e}")))?;
-    if !other.take_output().is_empty() || other.external_input_refusal().is_some() {
-        return Err(refuse("evaluation produced output or read external input"));
-    }
-    let read = dive_trace::value_json::from_json(&json, &canonical.names, other.options().ctx)
-        .map_err(unsupported)?;
-    let same = other
-        .equal_values(&default, &read)
-        .map_err(|e| refuse(&format!("comparison error: {e}")))?;
-    if !same {
-        return Err(refuse(
-            "its value depends on the profile's value order (CHOOSE or enumeration order)",
-        ));
-    }
-    Ok(json)
+    dive_trace::value_json::to_json(&value, m.evaluator.options().ctx).map_err(unsupported)
 }
 
 fn value_overrides(
@@ -703,7 +659,7 @@ fn bind(
             .collect(),
         maps: r.maps().iter().map(|map| map.images().to_vec()).collect(),
     });
-    let constants = constants(&m, orbits, &|| rebind_default(ir, &cfg))?;
+    let constants = constants(&m, orbits)?;
     let overrides = value_overrides(&m)?;
     let step_properties = if orbits {
         Some(named(&m, &exported, &m.implied_actions)?)

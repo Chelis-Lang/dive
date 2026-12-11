@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use dive_api::symbolic::{
-    self, CheckRequest, Constant, ExportError, InputFormat, Outcome, PathReceipt, ProofKey, Replay,
+    self, CheckRequest, Constant, ExportError, InputFormat, Outcome, PathReceipt, Profile, ProofKey, Replay,
     Revision, Row, Status, Strategy,
 };
 use dive_symbolic::Json;
@@ -108,6 +108,7 @@ fn substituted_constants_export_the_value_core_gives_them() -> Checked {
         &folder.0.join("Bound.tla"),
         &folder.0.join("Bound.cfg"),
         InputFormat::Safety,
+        Profile::Default,
     )?;
     assert_eq!(
         input.constants,
@@ -188,6 +189,7 @@ fn unfixed_or_scoped_substitutions_are_refused_by_name() -> Checked {
             &folder.0.join("Bound.tla"),
             &folder.0.join(config),
             InputFormat::Safety,
+            Profile::Default,
         )
         .map(|_| ())
     };
@@ -210,6 +212,7 @@ fn unfixed_or_scoped_substitutions_are_refused_by_name() -> Checked {
         &folder.0.join("Drawn.tla"),
         &folder.0.join("Drawn.cfg"),
         InputFormat::Safety,
+        Profile::Default,
     );
     assert!(
         matches!(
@@ -230,10 +233,10 @@ fn unfixed_or_scoped_substitutions_are_refused_by_name() -> Checked {
     Ok(())
 }
 
-/// Targets whose value depends on the value order: `Flip` picks `"a"` in
-/// dive's default order and `"b"` in TLC's; `ChS` picks the first or the
-/// last of three strings, so its violation depth differs too. `One`
-/// chooses from a single string and has one value in every order.
+/// Targets whose value depends on the value order: `Flip` and `ChS` choose
+/// one string in dive's default order and possibly another in TLC's, so
+/// the violation depth can differ between the profiles. `One` chooses from
+/// a single string and has one value in every order.
 const CHOICE: &str = "---- MODULE Choice ----
 CONSTANT C
 VARIABLE x
@@ -247,22 +250,34 @@ Inv == x # C
 ====
 ";
 
-/// Core's report on `Choice.tla` under `config`, in the default profile.
-fn core_choice(
+/// Core's report on `module` under `config` at one worker, in `profile`.
+fn core_in(
     folder: &Path,
+    module: &str,
     config: &str,
+    profile: Profile,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     let request = dive_api::CheckRequest {
-        file: folder.join("Choice.tla"),
+        file: folder.join(module),
         config: Some(folder.join(config)),
         workers: Some(1),
+        compat_tlc: profile == Profile::Tlc,
         ..dive_api::CheckRequest::default()
     };
     Ok(dive_api::check_file(&request)?.to_json())
 }
 
+/// The symbolic route on `module` under `config`, in `profile`.
+fn symbolic_in(folder: &Path, module: &str, config: &str, profile: Profile) -> CheckRequest {
+    let mut request = CheckRequest::new(folder.join(module), folder.join(config), Strategy::Symbolic);
+    request.proof_key = ProofKey::None;
+    request.type_invariant = Some("TypeOK".to_owned());
+    request.compat_tlc = profile == Profile::Tlc;
+    request
+}
+
 #[test]
-fn order_dependent_targets_are_refused_and_fixed_ones_agree_with_core() -> Checked {
+fn substitutions_bind_in_the_profile_of_the_route_as_core_does() -> Checked {
     let folder = folder("choice", &[])?;
     std::fs::write(folder.0.join("Choice.tla"), CHOICE)?;
     for target in ["Flip", "ChS", "One"] {
@@ -273,53 +288,95 @@ fn order_dependent_targets_are_refused_and_fixed_ones_agree_with_core() -> Check
             ),
         )?;
     }
-    for (target, depth) in [("Flip", 1), ("ChS", 1)] {
-        let core = core_choice(&folder.0, &format!("{target}.cfg"))?;
-        assert_eq!(core["verdict"], "invariant-violation", "{target}: {core}");
-        assert_eq!(core["statistics"]["depth"], depth, "{target}: {core}");
-        let refused = symbolic::export_file(
-            &folder.0.join("Choice.tla"),
-            &folder.0.join(format!("{target}.cfg")),
-            InputFormat::Safety,
-        )
-        .map(|_| ());
-        assert_eq!(
-            refused,
-            Err(ExportError::Unsupported {
-                feature: format!(
-                    "unsupported constant substitution C <- {target}: its value depends on \
-                     the profile's value order (CHOOSE or enumeration order)"
-                )
-            })
-        );
+    for profile in [Profile::Tlc, Profile::Default] {
+        for target in ["Flip", "ChS", "One"] {
+            let config = format!("{target}.cfg");
+            let core = core_in(&folder.0, "Choice.tla", &config, profile)?;
+            assert_eq!(
+                core["verdict"], "invariant-violation",
+                "{profile:?} {target}: {core}"
+            );
+            let request = symbolic_in(&folder.0, "Choice.tla", &config, profile);
+            let (status, row) = run(&request)?;
+            assert_eq!(status, Status::Violation, "{profile:?} {target}: {row:?}");
+            assert_eq!(field(&row, "trace_validated")?, &Json::from(true));
+            let depth = core["statistics"]["depth"].as_u64().ok_or("depth")?;
+            assert_eq!(
+                field(&row, "depth")?,
+                &Json::from(depth),
+                "{profile:?} {target}: {core}"
+            );
+            let trace = field(&row, "trace")?.clone();
+            let revision = Revision::new(folder.0.join("Choice.tla"), folder.0.join(&config));
+            assert_eq!(
+                symbolic::validate_trace(&revision, &trace, Replay::of(profile)),
+                Ok(())
+            );
+        }
     }
+    // `One` is "c" in every order: the walk reaches it at depth 3.
+    let core = core_in(&folder.0, "Choice.tla", "One.cfg", Profile::Default)?;
+    assert_eq!(core["statistics"]["depth"], 3, "{core}");
+    Ok(())
+}
 
-    // `One` is "c": the walk reaches it at depth 3 in Core and here, and the
-    // trace replays in the route's profile and in the default one.
-    let core = core_choice(&folder.0, "One.cfg")?;
-    assert_eq!(core["verdict"], "invariant-violation", "{core}");
-    let mut request = CheckRequest::new(
-        folder.0.join("Choice.tla"),
-        folder.0.join("One.cfg"),
-        Strategy::Symbolic,
+/// `D`'s product leaves TLC's 32-bit range, though its value does not.
+const WRAP: &str = "---- MODULE Wrap ----
+EXTENDS Integers
+CONSTANT C
+VARIABLE x
+D == (2147483647 * 2) \\div 2
+TypeOK == x \\in 0..1
+Init == x = 0
+Next == x' = 1 - x
+Inv == x < C
+====
+";
+
+#[test]
+fn substitutions_overflow_in_the_tlc_profile_as_core_does() -> Checked {
+    let folder = folder("wrap", &[])?;
+    std::fs::write(folder.0.join("Wrap.tla"), WRAP)?;
+    std::fs::write(
+        folder.0.join("Wrap.cfg"),
+        "CONSTANT C <- D\nINIT Init\nNEXT Next\nINVARIANT TypeOK\nINVARIANT Inv\n",
+    )?;
+    let module = folder.0.join("Wrap.tla");
+    let config = folder.0.join("Wrap.cfg");
+
+    // The TLC profile: Core stops on the overflow, and the symbolic route
+    // refuses the binding by name.
+    let core = core_in(&folder.0, "Wrap.tla", "Wrap.cfg", Profile::Tlc)?;
+    assert!(
+        core["verdict"] != "success" && core["verdict"] != "unsupported",
+        "{core}"
     );
-    request.proof_key = ProofKey::None;
-    request.type_invariant = Some("TypeOK".to_owned());
+    let refused = symbolic::export_file(&module, &config, InputFormat::Safety, Profile::Tlc);
+    assert!(
+        matches!(
+            &refused,
+            Err(ExportError::Unsupported { feature })
+                if feature.starts_with("unsupported constant substitution C <- D: evaluation error")
+        ),
+        "{refused:?}"
+    );
+    let request = symbolic_in(&folder.0, "Wrap.tla", "Wrap.cfg", Profile::Tlc);
+    assert!(run(&request).is_err(), "the TLC profile accepted the overflow");
+
+    // The default profile: `C` is 2147483647, and the route agrees with Core.
+    let input = symbolic::export_file(&module, &config, InputFormat::Safety, Profile::Default)?;
+    assert_eq!(
+        input.constants,
+        [Constant::Value(serde_json::json!(2_147_483_647))]
+    );
+    let core = core_in(&folder.0, "Wrap.tla", "Wrap.cfg", Profile::Default)?;
+    assert_eq!(core["verdict"], "success", "{core}");
+    let request = symbolic_in(&folder.0, "Wrap.tla", "Wrap.cfg", Profile::Default);
     let (status, row) = run(&request)?;
-    assert_eq!(status, Status::Violation, "{row:?}");
-    assert_eq!(field(&row, "trace_validated")?, &Json::from(true));
-    let depth = core["statistics"]["depth"].as_u64().ok_or("depth")?;
-    assert_eq!(depth, 3, "{core}");
-    assert_eq!(field(&row, "depth")?, &Json::from(depth));
-    let trace = field(&row, "trace")?.clone();
-    let revision = Revision::new(folder.0.join("Choice.tla"), folder.0.join("One.cfg"));
+    assert_eq!(status, Status::Success, "{row:?}");
     assert_eq!(
-        symbolic::validate_trace(&revision, &trace, Replay::Tlc),
-        Ok(())
-    );
-    assert_eq!(
-        symbolic::validate_trace(&revision, &trace, Replay::Default),
-        Ok(())
+        field(&row, "distinct")?,
+        &Json::from(core["statistics"]["distinct"].as_u64().ok_or("distinct")?)
     );
     Ok(())
 }
