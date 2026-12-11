@@ -453,8 +453,14 @@ These end with `verdict: "unsupported"`, exit 2, and a reason naming the
 feature:
 
 - temporal properties, fairness, `VIEW`, action constraints, stateful
-  operators, configuration substitutions and expressions outside the
-  supported fragment;
+  operators and expressions outside the supported fragment;
+- configuration substitutions other than `CONSTANT C <- D` for a pure,
+  constant-level, zero-arity definition `D` of a module that is not
+  instantiated. `C` gets the value `dive check` gives it. A `D` whose value
+  depends on the value order, such as `CHOOSE s \in {"b", "a"} : TRUE`, is
+  refused.
+  Module-scoped bindings (`C <- [M] D`), constant operators and
+  `Op <- Other` for a definition are refused;
 - a state value outside the declared layout, an unbounded set in Init, and an
   Init choice whose duplicates TLC's enumeration would count differently;
 - a configuration the selected strategy does not admit, such as constraints
