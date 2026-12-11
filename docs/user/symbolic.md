@@ -77,7 +77,8 @@ Supported state values are integers, strings, model values, records over
 them, subsets and functions with a fixed finite domain. Init may choose from
 finite sets, use bounded `\E` and have several branches; each enabled branch
 must assign every variable. `Next` may use bounded choices, disjunction,
-`UNCHANGED`, `IF`, `EXCEPT` through known indices and the usual Boolean,
+`UNCHANGED`, `IF`, `EXCEPT` through known indices and record fields, with
+any number of clauses and the usual Boolean,
 set and arithmetic operators. A primed variable must be assigned before it is
 read.
 

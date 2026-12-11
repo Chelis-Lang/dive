@@ -800,6 +800,35 @@ class SourceModel(FiniteRelation):
                     result[k] = result.get(k, self.b.false) | guard
         return truth if op in compares else result
 
+    def except_field(self, records, k, replace):
+        # A record field in an EXCEPT path: @ is the field as r.f reads it,
+        # and each new value joins each record under both conditions.
+        fields, live = Atom(), []
+        for record, guard in records.items():
+            if self.padding(record):
+                continue
+            require(isinstance(record, tuple) and record[0] == "record", "EXCEPT through a nonfunction")
+            entries = dict(record[1])
+            name = k[1] if isinstance(k, tuple) and k[0] == "string" else None
+            require(name in entries, "EXCEPT index outside finite function domain")
+            member = entries[name]
+            fields[member] = fields.get(member, self.b.false) | guard
+            live.append((record[1], name, guard))
+        values = replace(fields)
+        if isinstance(values, cudd.Function):
+            values = self.boolean_atom(values)
+        require(isinstance(values, Atom), "record fields must have finite scalar values")
+        require(len(live) * len(values) <= 16384, "record domain exceeds 16384 alternatives")
+        out = Atom()
+        for entries, name, guard in live:
+            for value, condition in values.items():
+                both = guard & condition
+                if both == self.b.false:
+                    continue
+                key = ("record", tuple((f, value if f == name else m) for f, m in entries))
+                out[key] = out.get(key, self.b.false) | both
+        return out
+
     def eval(self, i, env, assigned):
         tag, x = self.node(i)
 
@@ -937,20 +966,22 @@ class SourceModel(FiniteRelation):
         if tag == "ExceptAt":
             return env["@"]
         if tag == "Except":
+            # Each clause applies to the result of the clauses before it.
             base = sub(x["base"])
-            require(len(x["updates"]) == 1, "multiple EXCEPT clauses")
-            update = x["updates"][0]
-            path = [self.key(sub(e)) for e in update["path"]]
+            for update in x["updates"]:
+                path = [self.key(sub(e)) for e in update["path"]]
 
-            def replace(value, depth):
-                if depth == len(path):
-                    return self.eval(update["value"], {**env, "@": value}, assigned)
-                require(isinstance(value, Function), "EXCEPT through a nonfunction")
-                k = path[depth]
-                require(k in value, "EXCEPT index outside finite function domain")
-                return Function({**value, k: replace(value[k], depth + 1)})
+                def replace(value, depth, update=update, path=path):
+                    if depth == len(path):
+                        return self.eval(update["value"], {**env, "@": value}, assigned)
+                    k = path[depth]
+                    if isinstance(value, Atom):
+                        return self.except_field(value, k, lambda field: replace(field, depth + 1))
+                    require(isinstance(value, Function), "EXCEPT through a nonfunction")
+                    require(k in value, "EXCEPT index outside finite function domain")
+                    return Function({**value, k: replace(value[k], depth + 1)})
 
-            base = replace(base, 0)
+                base = replace(base, 0)
             return base
         if tag == "Junction":
             values = (self.boolean(sub(e)) for e in x["items"])
