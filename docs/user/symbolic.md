@@ -92,6 +92,8 @@ variables. The type invariant is still checked on every state, so a state
 it excludes is reported as its violation. A bound that reads a variable
 bounded later, or one not bounded by a constant set of scalars, is refused
 by name.
+Intervals whose ends depend on the state, such as `0..n`, may appear in
+invariants, Init and actions.
 
 Supported state values are integers, strings, model values, records over
 them, subsets and functions with a fixed finite domain. Init may choose from

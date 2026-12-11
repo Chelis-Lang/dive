@@ -829,6 +829,7 @@ class SourceModel(FiniteRelation):
         require(isinstance(a, Atom) and isinstance(b, Atom), "integer operands for " + op)
         result = Atom()
         truth = self.b.false
+        spread = None
         for left, lg in a.items():
             for right, rg in b.items():
                 guard = lg & rg
@@ -844,15 +845,28 @@ class SourceModel(FiniteRelation):
                 if op == "NaturalsMod":
                     require(y > 0, "modulus must be a positive integer")
                 if op == "NaturalsDotDot":
-                    require(guard == self.b.true and y - x < 16384, "nonconstant or oversized integer interval")
-                    return Members(((self.integer(n), self.b.true) for n in range(x, y + 1)),
-                                   enumeration=Enumeration.REDUCIBLE)
+                    require(y - x < 16384, "nonconstant or oversized integer interval")
+                    if guard == self.b.true:
+                        return Members(((self.integer(n), self.b.true) for n in range(x, y + 1)),
+                                       enumeration=Enumeration.REDUCIBLE)
+                    # Ends that vary with the state (#1638): each integer belongs
+                    # under the pairs whose interval holds it.
+                    if spread is None:
+                        spread = {}
+                    for n in range(x, y + 1):
+                        spread[n] = spread.get(n, self.b.false) | guard
+                    require(len(spread) <= 16384, "nonconstant or oversized integer interval")
+                    continue
                 if op in compares:
                     if compares[op](x, y):
                         truth |= guard
                 else:
                     k = self.integer(arithmetic[op](x, y))
                     result[k] = result.get(k, self.b.false) | guard
+        if spread is not None:
+            # An interval holds each integer once, whatever its ends are.
+            return Members(((self.integer(n), spread[n]) for n in sorted(spread)),
+                           enumeration=Enumeration.UNIQUE)
         return truth if op in compares else result
 
     def eval(self, i, env, assigned):
