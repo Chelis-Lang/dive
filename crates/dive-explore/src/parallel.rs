@@ -344,9 +344,13 @@ impl WorkerSink<'_, '_> {
             Ok(b) => b,
             Err((site, error)) => return Err(self.check_err(m, site, error)?),
         };
-        // Under symmetry or a VIEW a state outside the model is checked
-        // without a lookup, as TLC checks it (see `Explorer::probe`).
-        let unkeyed = !inside && (plan.symmetry.is_some() || plan.view.is_some());
+        // Under symmetry, a VIEW or effects a state outside the model is
+        // checked without a lookup, as TLC checks it (see `Explorer::probe`).
+        let unkeyed = !inside
+            && (plan.symmetry.is_some()
+                || plan.view.is_some()
+                || plan.effects.any
+                || plan.effects.level);
         let mut identity = Vec::new();
         let key = if unkeyed {
             0
