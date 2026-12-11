@@ -74,7 +74,7 @@ pub use obligations::source_obligations;
 pub use obligations::{NamedInduction, named_induction};
 pub use request::{
     Ablation, Budget, CheckOptions, CheckRequest, Mode, ObligationRequest, Outcome, PathReceipt,
-    ProofKey, Replay, Revision, Status, Strategy, Unsupported, UsageError,
+    ProofKey, Replay, Revision, SelectError, Status, Strategy, UsageError,
 };
 pub use select::{Selection, select};
 pub use usage::{Flags, StrategyKind, int_like, parse_int, usage};
