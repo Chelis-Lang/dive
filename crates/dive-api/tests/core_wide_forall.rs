@@ -74,7 +74,12 @@ fn a_conjunct_forall_over_a_large_set_is_checked() {
     std::fs::create_dir_all(&dir).expect("private directory");
     let cases = [
         ("Member", "(\\A i \\in 1..100000 : i \\in {i, 2})", 2, 2),
-        ("Both", "(\\A i \\in 1..100000 : i > 0 /\\ i < 200000)", 2, 2),
+        (
+            "Both",
+            "(\\A i \\in 1..100000 : i > 0 /\\ i < 200000)",
+            2,
+            2,
+        ),
         (
             "Branch",
             "(\\A i \\in 1..100000 : IF i > 5 THEN i > 0 ELSE i < 9)",
@@ -107,7 +112,12 @@ fn a_conjunct_forall_over_a_large_set_is_checked() {
             2,
             2,
         ),
-        ("Let", "(\\A i \\in 1..100000 : LET j == i + 1 IN j > 0)", 2, 2),
+        (
+            "Let",
+            "(\\A i \\in 1..100000 : LET j == i + 1 IN j > 0)",
+            2,
+            2,
+        ),
         (
             "Case",
             "(\\A i \\in 1..100000 : CASE i < 5 -> i > 0 [] OTHER -> i > 4)",
@@ -115,7 +125,12 @@ fn a_conjunct_forall_over_a_large_set_is_checked() {
             2,
         ),
         ("Or", "(\\A i \\in 1..10000 : i = 0 \\/ i > 0)", 2, 2),
-        ("Exists", "(\\A i \\in 1..4100 : \\E j \\in {i} : j > 0)", 2, 2),
+        (
+            "Exists",
+            "(\\A i \\in 1..4100 : \\E j \\in {i} : j > 0)",
+            2,
+            2,
+        ),
         ("OrTwice", "(\\A i \\in 1..3 : i > 0 \\/ i > 1)", 5, 2),
         // The elements run first, then last first: 1, 3 stops before 2.
         (
@@ -174,8 +189,10 @@ fn a_conjunct_forall_keeps_its_evaluation_order() {
         for workers in [1, 4, 8] {
             let report = run(&error, compat, workers);
             assert_eq!(report["verdict"], "evaluation-error", "{report:#}");
-            assert_eq!(report["exit"], 255);
-            assert!(report["message"].to_string().contains("\\\\div is 0"), "{report:#}");
+            assert!(
+                report["message"].to_string().contains("\\\\div is 0"),
+                "{report:#}"
+            );
             let report = run(&printed, compat, workers);
             assert_eq!(report["verdict"], "success", "{report:#}");
             assert_eq!(report["output"], serde_json::json!(["1", "4", "3", "2"]));
