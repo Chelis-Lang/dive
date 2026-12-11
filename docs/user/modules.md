@@ -337,8 +337,9 @@ recorded in the [value-model notes](../developer/core/03-value-model.md#sequence
 
 ## Pure JSON conversion
 
-Pure `Json!ToJson(value)` has a bounded native conversion path. It uses the
-bundled `Json` source and needs no file-access grant.
+Pure `Json!ToJson(value)` has a bounded native conversion path, at start-up
+and while checking. It uses the bundled `Json` source and needs no file-access
+grant.
 It converts booleans, integers, strings, model values, tuples, finite enumerable
 sets and supported functions to compact JSON strings. Strings follow Gson
 escaping without HTML escaping. Numeric `1..n` functions become arrays;
@@ -357,10 +358,11 @@ and infinite JSON-array conversion refuse explicitly. `ToJsonArray`,
 `ToJsonObject`, `JsonSerialize`, `JsonDeserialize`, `ndJsonSerialize` and
 `ndJsonDeserialize` remain named refusals. 
 
-State-time `ToJson` creates string names. When value or exploration order follows
-TLC (`--compat=tlc`), checking reports the existing sequential worker fallback
-so those names retain encounter order. The default ordering can use the
-requested worker pool. The JSON output is the same either way, and independent trace validation
+State-time `ToJson` creates string names. Under `--compat=tlc` a string that
+TLC would first meet while checking refuses by name, since its place in TLC's
+string order depends on evaluation order; a result the module already spells
+as a literal runs. The default profile orders strings canonically and runs
+either way. The JSON output is the same either way, and independent trace validation
 still refuses traces that depend on string names created after startup.
 
 The consumed `crates/dive-eval/tests/fixtures/json/JsonSupported.tla` and `.cfg`

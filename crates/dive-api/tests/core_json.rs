@@ -22,8 +22,11 @@ fn check(name: &str, inv: &str, compat_tlc: bool) -> (Value, u8) {
         ),
     )
     .unwrap();
-    std::fs::write(root.join(format!("{name}.cfg")), "INIT Init\nNEXT Next\nINVARIANT Inv\n")
-        .unwrap();
+    std::fs::write(
+        root.join(format!("{name}.cfg")),
+        "INIT Init\nNEXT Next\nINVARIANT Inv\n",
+    )
+    .unwrap();
     let report = check_file(&CheckRequest {
         config: Some(root.join(format!("{name}.cfg"))),
         file,
