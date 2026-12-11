@@ -153,6 +153,7 @@ fn a_layout_that_keeps_growing_is_refused_by_name() -> Checked {
 /// A two-house riddle in the shape of the Einstein puzzle: `Init` chooses
 /// among permutations, nothing moves, and the claim is the negated answer.
 const RIDDLE: &str = r#"---- MODULE Model ----
+EXTENDS Naturals
 VARIABLES colors, pets
 Perm(S) == {p \in [1..2 -> S] : p[1] # p[2]}
 Init ==
