@@ -692,6 +692,7 @@ fn run_workers(
     if !temporal && let [machine] = machines {
         let result = std::thread::scope(|scope| {
             std::thread::Builder::new()
+                .stack_size(dive_core::WORKER_STACK)
                 .spawn_scoped(scope, || work(machine))
                 .map(|handle| handle.join().ok())
         });
@@ -703,6 +704,7 @@ fn run_workers(
     if matches!(team, WorkerTeam::Unstarted) {
         *team = match rayon_core::ThreadPoolBuilder::new()
             .num_threads(machines.len())
+            .stack_size(dive_core::WORKER_STACK)
             .build()
         {
             Ok(pool) => {

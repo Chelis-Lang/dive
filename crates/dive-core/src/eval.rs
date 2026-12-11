@@ -120,6 +120,8 @@ pub struct Machine {
     /// the frame's length names a slot that has left the frame.
     transient_slots: Vec<usize>,
     depth: usize,
+    /// Nested generator rules on the stack ([`crate::generate`]).
+    pub(crate) gen_depth: u32,
     /// Loop iterations left before evaluation gives up. Unbounded at run
     /// time; the compiler bounds it while folding constants, and an
     /// isolated optional analysis machine bounds its own speculative work.
@@ -288,6 +290,7 @@ impl Machine {
             scratch: Vec::new(),
             transient_slots: Vec::new(),
             depth: 0,
+            gen_depth: 0,
             fuel: u64::MAX,
             refuse_unrecorded_warnings: false,
             proven_s0: Vec::new(),

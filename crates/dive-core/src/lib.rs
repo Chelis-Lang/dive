@@ -80,6 +80,7 @@ pub mod unbounded;
 
 pub use compile::{Handoff, Role, compile};
 pub use eval::Machine;
+pub use generate::WORKER_STACK;
 pub use generate::Sink;
 pub use handle::Handle;
 pub use heap::Heap;

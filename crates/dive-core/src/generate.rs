@@ -19,6 +19,17 @@ mod framed_choices;
 
 const NONE: u32 = u32::MAX;
 
+/// The stack a thread running successor generation reserves: room for
+/// [`MAX_GEN_DEPTH`] nested rules in an unoptimized build, with evaluation
+/// on top. It is address space; pages are used only as the stack grows.
+pub const WORKER_STACK: usize = 256 << 20;
+
+/// Nested generator rules a successor computation may stack. A rule whose
+/// continuation runs more than once, such as a disjunction or `\E` in the
+/// body of a conjunct `\A`, nests once per element; beyond this the
+/// generator refuses by name instead of exhausting the worker's stack.
+const MAX_GEN_DEPTH: u32 = 4096;
+
 /// A pending item of the continuation list.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Item {
@@ -483,6 +494,25 @@ impl Machine {
     }
 
     fn gen_node(&mut self, code: &Code, g: G, acts: u32, sink: &mut dyn Sink) -> Result<(), Error> {
+        if self.gen_depth >= MAX_GEN_DEPTH {
+            return Err(Error::unsupported(
+                "Core successor-generation depth limit (4096 nested rules), as from a \\/ or \\E \
+                 in the body of a conjunct \\A over a large set",
+            ));
+        }
+        self.gen_depth += 1;
+        let r = self.gen_node_observed(code, g, acts, sink);
+        self.gen_depth -= 1;
+        r
+    }
+
+    fn gen_node_observed(
+        &mut self,
+        code: &Code,
+        g: G,
+        acts: u32,
+        sink: &mut dyn Sink,
+    ) -> Result<(), Error> {
         let Some(observer) = &self.debugger else {
             return self.gen_node_inner(code, g, acts, sink);
         };
