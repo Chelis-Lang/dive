@@ -36,10 +36,25 @@ a branch of Next can remain untaken. Replay checks the same successor search
 on the last state. If it reaches output or cannot decide the search, the
 deadlock claim is `unsupported`.
 
-A deadlock at an initial state evaluates `TLCGet("level")` at level 1. For a
-later deadlock, the trace records the path length. When `Next` reads the
-state's level, validation returns `unsupported` unless it knows the BFS
-discovery level.
+Replay evaluates `TLCGet("level")` at each state's position: level 1 for an
+initial state, level `n` for state `n`. TLC's level is the level at which
+breadth-first search first reached the state, and a path given as data can be
+longer than that. So when a check past the first state reads the level, for a
+deadlock, invariant, action-property, invariant-error or `Next`-error ending,
+the validator runs its own breadth-first search through the trace's length,
+with the `CONSTRAINT`s and `ACTION_CONSTRAINT`s, and checks that every state
+it expanded was first reached at its position. Those are all states but the
+last; the last too for a deadlock or `Next` error, which TLC finds while
+expanding it. An action property reads the level of the step's source, so its
+last state may have been reached before. An invariant is checked only on a
+state TLC has not recorded, so its last state must be first reached at its
+position or excluded there by the constraints. A state reached at another
+level makes the trace `invalid`.
+The claim is `unsupported`, naming the reason, when the search exceeds 100,000
+states, fails, or cannot be repeated from the states alone: under `VIEW` or
+`SYMMETRY`, with a `<-` substitution, or when `Init`, `Next` or a constraint
+prints, draws or uses registers. `Init` may read registers that `ASSUME`s set
+at start-up.
 
 When Next draws (`RandomElement`, `RandomSubset`), a `dive check` deadlock
 lists what Next drew on the last state under `ending_draws`: one list per

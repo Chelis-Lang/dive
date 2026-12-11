@@ -328,6 +328,13 @@ path = "conformance/corpus/next-error-temporal"
 license = "MIT"
 layout = "examples-manifest"
 
+# Deadlocks whose Next reads TLCGet("level") at a later BFS level (#1470).
+[[corpus]]
+id = "bfs-level-deadlock"
+path = "conformance/corpus/bfs-level-deadlock"
+license = "MIT"
+layout = "examples-manifest"
+
 # Source-qualified literal/map/union set histories and state handoff (#623).
 [[corpus]]
 id = "construction-set-history"

@@ -32,6 +32,7 @@ use dive_ir::StdOp;
 use dive_model::{Model, Pred};
 use dive_value::{Ctx, Value};
 
+use crate::bfs_level::Last;
 use crate::format::Ending;
 use crate::trace::Trace;
 
@@ -229,8 +230,8 @@ pub const RUNTIME_NAMES_UNSUPPORTED: &str = "runtime string encounter order: dec
 /// draws, when the trace's recorded draws do not establish it.
 pub const DRAWN_DEADLOCK_UNSUPPORTED: &str = "deadlock: the next-state relation draws on the last state, and the trace's recorded draws (`ending_draws`) do not show that it has no successor; every other check passed";
 
-const DEADLOCK_LEVEL: &str =
-    "TLCGet(\"level\") in a deadlock claim without a proven BFS discovery level";
+const PATH_LEVEL: &str =
+    "TLCGet(\"level\") in a counterexample without a proven BFS discovery level";
 
 /// The reason given when a check draws a random value.
 pub const RANDOM_UNSUPPORTED: &str = "a random draw: the value depends on the checking run's stream position, which only the successor generator determines, so the independent validator cannot check it";
@@ -341,7 +342,8 @@ impl<'a> Run<'a> {
         let inner = model.evaluator.host();
         let host = Arc::new(TraceHost {
             level: AtomicI64::new(0),
-            unproven_bfs_level: AtomicBool::new(false),
+            level_watch: AtomicBool::new(false),
+            level_read: AtomicBool::new(false),
             inner: inner.clone(),
             drew: Mutex::new(None),
             any: AtomicBool::new(false),
@@ -583,9 +585,29 @@ impl<'a> Run<'a> {
         );
         let behavior =
             matches!(goal, Goal::Behavior) && matches!(self.finite_scope, FiniteScope::Behavior);
+        // A BFS counterexample's state k is at level k + 1 only if the path
+        // is as short as the search's. A check that reads the level past
+        // the first state needs that proved (`bfs_levels`).
+        let path_level = (self.finite_scope == FiniteScope::Behavior
+            && matches!(
+                goal,
+                Goal::Invariant(_)
+                    | Goal::InvariantError(..)
+                    | Goal::ImpliedAction(_)
+                    | Goal::Deadlock
+                    | Goal::NextStateError
+            ))
+        .then(|| LevelWatch::new(Arc::clone(&self.host)));
         for k in 0..=last {
             if k.is_multiple_of(1024) {
                 self.poll(Some(k), None)?;
+            }
+            if k == 1
+                && let Some(watch) = &path_level
+            {
+                // Init and the first state are at levels 0 and 1 whatever
+                // the path.
+                watch.reset();
             }
             if let Some(choices) = &self.host.choices {
                 choices.prefer(&trace.states[k]);
@@ -710,6 +732,10 @@ impl<'a> Run<'a> {
                     self.invariant_error(*i, ec, &here, k)?;
                     // An invariant evaluation error decides before implied
                     // properties or later invariants are checked.
+                    if path_level.as_ref().is_some_and(LevelWatch::read) {
+                        drop(path_level);
+                        return self.bfs_levels(trace, last, Last::Checked);
+                    }
                     return Ok(None);
                 }
                 _ => {
@@ -762,6 +788,20 @@ impl<'a> Run<'a> {
             self.periodic_end(trace)?;
             return Ok(None);
         }
+        let path_read = path_level.as_ref().is_some_and(LevelWatch::read);
+        drop(path_level);
+        let mode = match &goal {
+            Goal::Invariant(_) => Some(Last::Checked),
+            Goal::ImpliedAction(_) => Some(Last::Successor),
+            Goal::NextStateError => Some(Last::Expanded),
+            _ => None,
+        };
+        if path_read
+            && let Some(mode) = mode
+            && let Some(why) = self.bfs_levels(trace, last, mode)?
+        {
+            return Ok(Some(why));
+        }
         if let Ending::Lasso { back_to } = trace.ending {
             if m.view.is_some() && !trace.concrete_closure {
                 // TLC closes the loop on the VIEW's value, not the state's:
@@ -796,25 +836,37 @@ impl<'a> Run<'a> {
             Goal::Deadlock | Goal::Terminal => {
                 let bfs_deadlock =
                     self.finite_scope == FiniteScope::Behavior && matches!(goal, Goal::Deadlock);
-                if bfs_deadlock && last == 0 {
-                    self.host.set_replay_level(1);
+                if bfs_deadlock {
+                    // The last state is the source: its level, as for a
+                    // step out of it.
+                    self.host.set_replay_level(last + 1);
                 }
                 // A path can be longer than the shortest path to its last
-                // state. Keep that distinction in both successor searches.
-                let _level = (bfs_deadlock && last > 0)
-                    .then(|| UnprovenBfsLevel::new(Arc::clone(&self.host)));
+                // state. When the successor search reads the level, the
+                // position is proved to be the BFS discovery level below.
+                let level =
+                    (bfs_deadlock && last > 0).then(|| LevelWatch::new(Arc::clone(&self.host)));
                 let drawn = match &m.next {
                     Some(next) => self.drawn_ending(next, &trace.states[last], last, what)?,
                     None => DrawnEnding::Declined,
                 };
                 if let DrawnEnding::Decided(decided) = drawn {
-                    decided
+                    match decided {
+                        None if path_read || level.as_ref().is_some_and(LevelWatch::read) => {
+                            drop(level);
+                            self.bfs_levels(trace, last, Last::Expanded)?
+                        }
+                        decided => decided,
+                    }
                 } else if let Some(next) = &m.next {
                     self.seal(true);
                     let successor =
                         crate::enabled::deadlock_successor(m, next, &trace.states[last]);
                     self.seal(false);
+                    let read = path_read || level.as_ref().is_some_and(LevelWatch::read);
+                    drop(level);
                     match successor {
+                        Ok(false) if read => self.bfs_levels(trace, last, Last::Expanded)?,
                         Ok(false) => None,
                         Ok(true) => {
                             return Err(invalid(
@@ -1534,6 +1586,47 @@ impl<'a> Run<'a> {
         Ok(DrawnEnding::Decided(None))
     }
 
+    /// A check past the first state, or the deadlock query, read
+    /// `TLCGet("level")` at a state's position. The claim stands only if
+    /// every state of the trace is discovered by TLC's breadth-first search
+    /// at its position's level ([`crate::bfs_level`]); `None` when it is.
+    fn bfs_levels(
+        &mut self,
+        trace: &Trace,
+        last: usize,
+        mode: Last,
+    ) -> Result<Option<String>, Stop> {
+        self.poll(Some(last), Some(Check::Ending))?;
+        self.host.set_witnesses(None);
+        let proof = crate::bfs_level::prove(
+            self.model,
+            &self.host,
+            &trace.states[..=last],
+            mode,
+            self.control.as_deref(),
+        );
+        self.host.set_replay_level(last + 1);
+        match proof {
+            Ok(crate::bfs_level::Levels::Proven) => Ok(None),
+            Ok(crate::bfs_level::Levels::Mismatch { state, level }) => Err(invalid(
+                state,
+                Check::Ending,
+                match level {
+                    Some(level) => format!(
+                        "breadth-first search discovers this state at level {level}, not at its position's level {}, so the trace reads the wrong TLCGet(\"level\")",
+                        state + 1
+                    ),
+                    None => format!(
+                        "breadth-first search does not discover this state by level {}, its position's level, so the trace reads the wrong TLCGet(\"level\")",
+                        state + 1
+                    ),
+                },
+            )),
+            Ok(crate::bfs_level::Levels::Unproven(why)) => Ok(Some(format!("{PATH_LEVEL}: {why}"))),
+            Err(error) => Err(self.evaluation_refusal(&error, Some(last), Check::Ending)),
+        }
+    }
+
     /// A simulation deadlock. TLC's simulator keeps only the successors that
     /// satisfy every `CONSTRAINT` and then every `ACTION_CONSTRAINT`, stopping
     /// at the first false one (`SimulationWorker.addElement`, `isInModel` and
@@ -1808,7 +1901,10 @@ impl Drop for Run<'_> {
 pub(crate) struct TraceHost {
     inputs: Option<Arc<dive_eval::inputs::InputReplay>>,
     level: AtomicI64,
-    unproven_bfs_level: AtomicBool,
+    /// Whether [`Self::level_read`] records level reads.
+    level_watch: AtomicBool,
+    /// A watched evaluation read `TLCGet("level")`.
+    level_read: AtomicBool,
     inner: Option<Arc<dyn Host>>,
     /// The first operator that drew.
     drew: Mutex<Option<StdOp>>,
@@ -1836,19 +1932,29 @@ pub(crate) struct TraceHost {
     witnesses: Mutex<Option<Arc<[Value]>>>,
 }
 
-/// Keeps a later BFS deadlock query from treating its path length as a level.
-struct UnprovenBfsLevel(Arc<TraceHost>);
+/// Records whether the evaluations made while it lives read
+/// `TLCGet("level")`.
+struct LevelWatch(Arc<TraceHost>);
 
-impl UnprovenBfsLevel {
+impl LevelWatch {
     fn new(host: Arc<TraceHost>) -> Self {
-        host.unproven_bfs_level.store(true, Ordering::Relaxed);
+        host.level_read.store(false, Ordering::Relaxed);
+        host.level_watch.store(true, Ordering::Relaxed);
         Self(host)
+    }
+
+    fn read(&self) -> bool {
+        self.0.level_read.load(Ordering::Relaxed)
+    }
+
+    fn reset(&self) {
+        self.0.level_read.store(false, Ordering::Relaxed);
     }
 }
 
-impl Drop for UnprovenBfsLevel {
+impl Drop for LevelWatch {
     fn drop(&mut self) {
-        self.0.unproven_bfs_level.store(false, Ordering::Relaxed);
+        self.0.level_watch.store(false, Ordering::Relaxed);
     }
 }
 
@@ -1881,7 +1987,8 @@ impl TraceHost {
         Arc::new(Self {
             inputs,
             level: AtomicI64::new(0),
-            unproven_bfs_level: AtomicBool::new(false),
+            level_watch: AtomicBool::new(false),
+            level_read: AtomicBool::new(false),
             inner: None,
             drew: Mutex::new(None),
             any: AtomicBool::new(false),
@@ -2109,9 +2216,8 @@ impl Host for TraceHost {
     }
 
     fn level(&self) -> Option<i64> {
-        if self.unproven_bfs_level.load(Ordering::Relaxed) {
-            let _ = self.refuse_effect(DEADLOCK_LEVEL.to_owned());
-            return None;
+        if self.level_watch.load(Ordering::Relaxed) {
+            self.level_read.store(true, Ordering::Relaxed);
         }
         Some(self.level.load(Ordering::Relaxed))
     }
@@ -2517,6 +2623,14 @@ pub(crate) fn replay_next_controlled(
         i64::try_from(last.saturating_add(1)).unwrap_or(i64::MAX),
         Ordering::Relaxed,
     );
+    // The erroring expansion's source; a candidate error's last row is the
+    // generated candidate, never a discovered state.
+    let source = if matches!(trace.ending, Ending::CandidateStateError { .. }) {
+        last.saturating_sub(1)
+    } else {
+        last
+    };
+    let level = (source > 0).then(|| LevelWatch::new(Arc::clone(&run.host)));
     let replay = match &trace.ending {
         Ending::ViewSourceError { ec, endpoint } => crate::ordered_prefix::view(
             model,
@@ -2588,6 +2702,14 @@ pub(crate) fn replay_next_controlled(
             progress: progress(&run, Some(last)),
         },
     })?;
+    let read = level.as_ref().is_some_and(LevelWatch::read);
+    drop(level);
+    if read && validation == Validation::Valid {
+        let proved = run
+            .bfs_levels(trace, source, Last::Expanded)
+            .map(|why| why.map_or(Validation::Valid, Validation::Unsupported));
+        validation = controlled_result(&mut run, proved)?;
+    }
     if let Some(feature) = run.refusal() {
         validation = Validation::Unsupported(feature);
     }
