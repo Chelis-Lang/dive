@@ -226,12 +226,46 @@ class SourceModel(FiniteRelation):
         found = [s["Def"] for n, s in context if n == name and isinstance(s, dict) and "Def" in s]
         matching = [self.ir["defs"][d] for d in found[:1] if self.ir["defs"][d]["scope"] == "TopLevel"]
         require(len(matching) == 1, "ambiguous specification definition")
-        tag, value = self.node(matching[0]["body"])
-        require(
-            tag == "Junction" and value["kind"] == "And" and len(value["items"]) == 2,
-            "expected Init and a stuttering Next action",
-        )
-        tag, always = self.node(value["items"][1])
+        # Fairness constrains infinite behaviors only: the states reachable in
+        # any number of steps, and so every invariant answer, are those of
+        # Init /\ [][Next]_v. Trailing fairness conjuncts are set aside.
+        decided = {}  # definitions already decided, walked once
+
+        def fairness(i, depth=0):
+            tag, x = self.node(i)
+            if depth > 64:
+                return False
+            if tag in ("Wf", "Sf"):
+                return True
+            if (tag == "Quant" and x["kind"] == "Forall") or tag == "Label":
+                return fairness(x["body"], depth + 1)
+            if tag == "Junction" and x["kind"] == "And":
+                return all(fairness(item, depth + 1) for item in x["items"])
+            callee = x if tag == "Def" else x["callee"].get("Def") if tag == "Apply" and isinstance(x["callee"], dict) else None
+            if callee is None:
+                return False
+            if callee not in decided:
+                d = self.ir["defs"][callee]
+                decided[callee] = not d["std"] and fairness(d["body"], depth + 1)
+            return decided[callee]
+
+        def always_conjunct(i, depth=0):
+            tag, x = self.node(i)
+            if tag != "Junction" or x["kind"] != "And":
+                return None
+            items = x["items"]
+            while len(items) > 2 and fairness(items[-1]):
+                items = items[:-1]
+            if len(items) != 2:
+                return None
+            if depth < 64 and fairness(items[1]):
+                found = always_conjunct(items[0], depth + 1)
+                return items[1] if found is None else found
+            return items[1]
+
+        always = always_conjunct(matching[0]["body"])
+        require(always is not None, "expected Init and a stuttering Next action")
+        tag, always = self.node(always)
         require(tag == "Always", "expected always-action specification")
         tag, box = self.node(always)
         require(tag == "StepBox" and box["action"] == self.doc["next"], "unsupported stuttering action")

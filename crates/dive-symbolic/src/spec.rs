@@ -1,15 +1,17 @@
 //! The `SPECIFICATION` shape check.
 //!
 //! A configuration that names a specification is admitted only when the
-//! formula is `Init /\ [][Next]_v` with `v` covering every state variable:
-//! the implicit stutter then preserves every state invariant.
+//! formula is `Init /\ [][Next]_v` with `v` covering every state variable,
+//! conjoined with any number of `WF`/`SF` conditions: the implicit stutter
+//! then preserves every state invariant, and fairness does not change the
+//! reachable states.
 //!
 //! Ported from `scripts/symbolic/engine.py` (`check_specification`), with
 //! its refusals in its order.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
-use dive_ir::{DefScope, Expr, ExprId, JunctionKind};
+use dive_ir::{DefScope, Expr, ExprId, JunctionKind, OpRef, QuantKind};
 
 use crate::error::{Error, require};
 use crate::eval;
@@ -21,7 +23,8 @@ use crate::model::{Assigned, Cx, Env};
 /// # Errors
 ///
 /// A refusal unless `name` is a top-level definition of the root module, its
-/// body is `Init /\ [][A]_v` with `A` the document's `Next`, and `v` is a
+/// body is `Init /\ [][A]_v`, possibly conjoined with fairness conditions,
+/// with `A` the document's `Next`, and `v` is a
 /// tuple of unprimed state variables, nested through definitions without
 /// arguments, that names every state variable.
 pub fn check_specification(cx: &mut Cx<'_>, name: &str) -> Result<(), Error> {
@@ -35,18 +38,10 @@ pub fn check_specification(cx: &mut Cx<'_>, name: &str) -> Result<(), Error> {
     else {
         return Err(Error::refusal("ambiguous specification definition"));
     };
-    let always = match &eval::node(ir, definition.body)?.expr {
-        Expr::Junction {
-            kind: JunctionKind::And,
-            items,
-            ..
-        } => match **items {
-            [_, always] => Some(always),
-            _ => None,
-        },
-        _ => None,
-    };
-    let Some(always) = always else {
+    // Fairness constrains infinite behaviors only: the states reachable in
+    // any number of steps, and so every invariant answer, are those of
+    // `Init /\ [][Next]_v`. Trailing fairness conjuncts are set aside.
+    let Some(always) = always_conjunct(ir, definition.body, 0) else {
         return Err(Error::refusal("expected Init and a stuttering Next action"));
     };
     let Expr::Always(step) = &eval::node(ir, always)?.expr else {
@@ -63,6 +58,81 @@ pub fn check_specification(cx: &mut Cx<'_>, name: &str) -> Result<(), Error> {
         found.len() == width && found.iter().all(|&var| var < width),
         "stuttering subscript omits variables",
     )
+}
+
+/// The second conjunct of `Init /\ [][Next]_v`, once the fairness
+/// conditions after it are set aside: those of a bulleted list, or of
+/// nested binary conjunctions such as `Init /\ [][Next]_v /\ WF_v(Next)`.
+fn always_conjunct(ir: &dive_ir::Ir, expr: ExprId, depth: usize) -> Option<ExprId> {
+    let Expr::Junction {
+        kind: JunctionKind::And,
+        items,
+        ..
+    } = ir.expr(expr)
+    else {
+        return None;
+    };
+    let mut items: &[ExprId] = items;
+    while let [rest @ .., last] = items
+        && rest.len() >= 2
+        && fairness(ir, *last, 0, &mut HashMap::new())
+    {
+        items = rest;
+    }
+    match *items {
+        [first, second] if depth < 64 && fairness(ir, second, 0, &mut HashMap::new()) => {
+            always_conjunct(ir, first, depth + 1).or(Some(second))
+        }
+        [_, second] => Some(second),
+        _ => None,
+    }
+}
+
+/// Whether `expr` is a fairness condition: `WF_v(A)` or `SF_v(A)`, under
+/// conjunctions, universal quantifiers, labels and top-level definitions.
+///
+/// `seen` holds the definitions already decided, so a definition shared by
+/// several conjuncts is walked once.
+fn fairness(
+    ir: &dive_ir::Ir,
+    expr: ExprId,
+    depth: usize,
+    seen: &mut HashMap<dive_ir::DefId, bool>,
+) -> bool {
+    if depth > 64 {
+        return false;
+    }
+    let mut body = |def: dive_ir::DefId| {
+        if let Some(&known) = seen.get(&def) {
+            return known;
+        }
+        let definition = ir.def(def);
+        let fair = definition.std.is_none() && fairness(ir, definition.body, depth + 1, seen);
+        seen.insert(def, fair);
+        fair
+    };
+    match ir.expr(expr) {
+        Expr::Wf { .. } | Expr::Sf { .. } => true,
+        Expr::Quant {
+            kind: QuantKind::Forall,
+            body: inner,
+            ..
+        }
+        | Expr::Label { body: inner, .. } => fairness(ir, *inner, depth + 1, seen),
+        Expr::Junction {
+            kind: JunctionKind::And,
+            items,
+            ..
+        } => items
+            .iter()
+            .all(|&item| fairness(ir, item, depth + 1, seen)),
+        Expr::Def(def)
+        | Expr::Apply {
+            callee: OpRef::Def(def),
+            ..
+        } => body(*def),
+        _ => false,
+    }
 }
 
 /// Adds the state variables the subscript `expr` names to `found`.
