@@ -57,21 +57,22 @@ pub fn uses_random_after_startup(model: &Model) -> bool {
     )
 }
 
-/// The expressions the model evaluates after start-up, or `None` when a
-/// role's scope carries effects the walk cannot follow.
+/// The expressions the model evaluates after start-up: each role's
+/// expression and every lazy argument its scope binds, followed into the
+/// argument's own scope. `None` when a scope carries effects, an instance
+/// substitution or a binding the walk cannot read as an expression, so that
+/// the caller counts every definition instead.
 fn role_roots(model: &Model) -> Option<Vec<dive_ir::ExprId>> {
+    use dive_eval::SlotView;
+    use dive_ir::{LocalRef, Slot};
     let ev = &model.evaluator;
-    let mut roots = Vec::new();
-    let mut add = |expr: dive_ir::ExprId, scope: &dive_eval::Scope| {
-        roots.push(expr);
-        !ev.scope_has_effects(scope)
-    };
-    let mut pure = true;
+    let ir = &model.ir;
+    let mut scoped: Vec<(dive_ir::ExprId, dive_eval::Scope)> = Vec::new();
     for init in &model.init {
-        pure &= add(init.pred.expr, &init.pred.scope);
+        scoped.push((init.pred.expr, init.pred.scope.clone()));
     }
     if let Some(next) = &model.next {
-        pure &= add(next.expr, &next.scope);
+        scoped.push((next.expr, next.scope.clone()));
     }
     for named in model
         .invariants
@@ -87,13 +88,41 @@ fn role_roots(model: &Model) -> Option<Vec<dive_ir::ExprId>> {
         .chain(model.alias.as_ref().and_then(|a| a.as_ref().ok()))
         .chain(model.postconditions.as_ref().into_iter().flatten())
     {
-        pure &= add(named.pred.expr, &named.pred.scope);
+        scoped.push((named.pred.expr, named.pred.scope.clone()));
     }
     for action in model.init_actions.iter().chain(&model.actions) {
-        pure &= add(action.expr(), &action.scope());
+        scoped.push((action.expr(), action.scope()));
     }
-    pure.then_some(roots)
+    let widest = ir.defs().iter().map(|d| d.frame.len()).max().unwrap_or(0);
+    let mut budget = ROLE_SCOPE_BUDGET;
+    let mut roots = Vec::new();
+    while let Some((expr, scope)) = scoped.pop() {
+        budget = budget.checked_sub(1)?;
+        if ev.scope_has_effects(&scope) || scope.has_substitutions() {
+            return None;
+        }
+        roots.push(expr);
+        let depth = ir.defs().get(scope.def().index())?.depth;
+        for up in 0..=depth.saturating_add(1) {
+            for slot in 0..widest {
+                let slot = Slot(u32::try_from(slot).ok()?);
+                match ev.scope_slot(&scope, LocalRef { up, slot }) {
+                    SlotView::Unset
+                    | SlotView::Value(_)
+                    | SlotView::AnalysisBound
+                    | SlotView::AnalysisConstant => {}
+                    SlotView::Lazy(expr, scope) => scoped.push((expr, scope)),
+                    _ => return None,
+                }
+            }
+        }
+    }
+    Some(roots)
 }
+
+/// How many role and lazy-argument expressions [`role_roots`] follows before
+/// it gives up and counts every definition.
+const ROLE_SCOPE_BUDGET: usize = 4096;
 
 /// Whether the specification can reach a random operator, treating each
 /// definition `fixed` accepts as a value that
