@@ -129,7 +129,7 @@ fn solve(
         row.insert("receipt_rechecked", true);
     }
     if let Some(trace) = &answer.trace {
-        let trace = trace.to_json();
+        let trace = validate::candidate(revision, trace.to_json());
         if let Err(report) =
             validate::validate_trace(revision, &trace, Replay::of(request.profile()))
         {

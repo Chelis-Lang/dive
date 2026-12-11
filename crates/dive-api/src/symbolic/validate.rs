@@ -87,6 +87,33 @@ pub(super) fn replay_value(
     }
 }
 
+/// The counterexample candidate a route validates: `trace` itself.
+///
+/// Every route passes its candidate through here just before replaying it,
+/// so a unit test can forge one the validator must reject and prove that the
+/// route refuses it (`tests::each_route_refuses_a_candidate_the_validator_rejects`).
+#[cfg(not(test))]
+pub(super) fn candidate(_revision: &Revision, trace: Json) -> Json {
+    trace
+}
+
+/// The module stem whose candidates are forged under test.
+#[cfg(test)]
+pub(super) const FORGED: &str = "ForgedCandidate";
+
+/// Under test, the candidate of a module named [`FORGED`] loses its last
+/// state, so its ending no longer holds and the validator rejects it.
+#[cfg(test)]
+pub(super) fn candidate(revision: &Revision, mut trace: Json) -> Json {
+    if revision.module.file_stem() == Some(FORGED.as_ref())
+        && let Json::Object(members) = &mut trace
+        && let Some(Json::Array(states)) = members.get_mut(&"states".to_owned())
+    {
+        states.pop();
+    }
+    trace
+}
+
 /// The last [`QUOTED`] characters of `text`, as Python's `text[-1500:]`.
 pub(super) fn tail(text: &str) -> &str {
     let skip = text.chars().count().saturating_sub(QUOTED);
@@ -155,8 +182,80 @@ pub(super) fn from_value(value: &Value) -> Json {
 
 #[cfg(test)]
 mod tests {
-    use super::{QUOTED, from_value, tail, to_value};
-    use dive_symbolic::Json;
+    #![allow(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "test code: a failed expectation is a test failure"
+    )]
+
+    use super::{FAILED, FORGED, QUOTED, from_value, tail, to_value};
+    use dive_symbolic::{Json, Row, Status};
+
+    use super::super::check;
+    use super::super::request::{CheckRequest, Outcome, PathReceipt, Strategy};
+
+    const MODEL: &str = r"EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == \/ x = 0 /\ x' = 1
+        \/ x = 1 /\ x' = 2
+        \/ x = 2 /\ x' = 3
+TypeOK == x \in 0..3
+Safe == x # 2
+====
+";
+    const CFG: &str = "INIT Init\nNEXT Next\nINVARIANTS TypeOK Safe\nCHECK_DEADLOCK FALSE\n";
+
+    /// The status and row of `strategy` on `MODEL` saved as module `name`.
+    fn route(name: &str, strategy: Strategy) -> (Status, Row) {
+        let folder = std::env::temp_dir().join(format!(
+            "dive-forged-{name}-{}-{}",
+            strategy.name(),
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).expect("a test directory");
+        let module = folder.join(format!("{name}.tla"));
+        let config = folder.join(format!("{name}.cfg"));
+        std::fs::write(&module, format!("---- MODULE {name} ----\n{MODEL}")).expect("the module");
+        std::fs::write(&config, CFG).expect("the configuration");
+        let mut request = CheckRequest::new(module, config, strategy);
+        request.type_invariant = Some("TypeOK".to_owned());
+        let mut printed = Vec::new();
+        let outcome = check(&request, &mut |row| printed.push(row.clone()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let Ok(Outcome::Done(status)) = outcome else {
+            panic!("no row: {outcome:?}");
+        };
+        assert_eq!(printed.len(), 1, "{printed:?}");
+        (status, printed.remove(0))
+    }
+
+    #[test]
+    fn each_route_refuses_a_candidate_the_validator_rejects() {
+        let strategies = || {
+            [
+                Strategy::Symbolic,
+                Strategy::auto(1),
+                Strategy::symbolic_path(vec![3], None, PathReceipt::default()),
+            ]
+        };
+        for strategy in strategies() {
+            let (status, row) = route("Honest", strategy);
+            assert_eq!(status, Status::Violation, "{row:?}");
+            assert_eq!(
+                row.get("trace_validated"),
+                Some(&Json::Bool(true)),
+                "{row:?}"
+            );
+        }
+        for strategy in strategies() {
+            let (status, row) = route(FORGED, strategy);
+            assert_eq!(status, Status::Unsupported, "{row:?}");
+            let reason = row.get("reason").and_then(Json::as_str).unwrap_or_default();
+            assert!(reason.starts_with(FAILED), "{row:?}");
+        }
+    }
 
     #[test]
     fn the_quoted_tail_counts_characters() {
