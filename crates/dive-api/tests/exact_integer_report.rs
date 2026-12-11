@@ -15,10 +15,8 @@ impl Drop for Directory {
 
 #[test]
 fn counterexample_values_past_2_53_are_tagged_and_exact() -> Checked {
-    let folder = Directory(std::env::temp_dir().join(format!(
-        "dive-exact-report-{}",
-        std::process::id()
-    )));
+    let folder =
+        Directory(std::env::temp_dir().join(format!("dive-exact-report-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&folder.0);
     std::fs::create_dir_all(&folder.0)?;
     let module = folder.0.join("Wide.tla");
@@ -42,7 +40,8 @@ fn counterexample_values_past_2_53_are_tagged_and_exact() -> Checked {
     let states = report["counterexample"]["states"]
         .as_array()
         .ok_or("no counterexample states")?;
-    let values: Vec<&serde_json::Value> = states.iter().map(|state| &state["values"]["x"]).collect();
+    let values: Vec<&serde_json::Value> =
+        states.iter().map(|state| &state["values"]["x"]).collect();
     assert_eq!(
         values,
         [
@@ -54,7 +53,13 @@ fn counterexample_values_past_2_53_are_tagged_and_exact() -> Checked {
     );
     // The transported trace document uses the same form.
     let trace = &report["counterexample"]["trace"]["states"];
-    assert_eq!(trace[1]["values"]["x"], json!({"int": "9223372036854775808"}));
-    assert_eq!(trace[2]["values"]["x"], json!({"int": "18446744073709551617"}));
+    assert_eq!(
+        trace[1]["values"]["x"],
+        json!({"int": "9223372036854775808"})
+    );
+    assert_eq!(
+        trace[2]["values"]["x"],
+        json!({"int": "18446744073709551617"})
+    );
     Ok(())
 }

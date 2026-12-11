@@ -18,10 +18,8 @@ impl Drop for Directory {
 
 #[test]
 fn a_draw_past_2_53_validates() -> Result {
-    let folder = Directory(std::env::temp_dir().join(format!(
-        "dive-simulate-wide-{}",
-        std::process::id()
-    )));
+    let folder =
+        Directory(std::env::temp_dir().join(format!("dive-simulate-wide-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&folder.0);
     std::fs::create_dir_all(&folder.0)?;
     std::fs::write(
@@ -33,8 +31,7 @@ fn a_draw_past_2_53_validates() -> Result {
     std::fs::write(folder.0.join("B.cfg"), "INIT Init\nNEXT Next\n")?;
     let output = Command::new(env!("CARGO_BIN_EXE_dive"))
         .args([
-            "simulate", "B.tla", "--traces", "1", "--depth", "2", "--seed", "7", "--output",
-            "json",
+            "simulate", "B.tla", "--traces", "1", "--depth", "2", "--seed", "7", "--output", "json",
         ])
         .current_dir(&folder.0)
         .env("DIVE_COMPAT", "dive")
