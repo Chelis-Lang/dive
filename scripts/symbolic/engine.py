@@ -1631,12 +1631,17 @@ def finite_group(declaration):
 
 
 def rename_value(value, mapping):
-    # Raw strings denote model values. TLA+ strings, integers and Booleans
-    # have type tags and stay fixed. Record field names are TLA+ strings.
+    # Raw strings denote model values. TLA+ strings, integers, Booleans and
+    # padding have type tags and stay fixed. Record field names are TLA+
+    # strings. A subset would need its canonical order again; only the
+    # property proofs, which drop the symmetry, build one.
     if isinstance(value, str):
         return mapping.get(value, value)
     if value[0] == "record":
         return ("record", tuple((field, rename_value(item, mapping)) for field, item in value[1]))
+    if value[0] == "tuple":
+        return ("tuple", tuple(rename_value(item, mapping) for item in value[1]))
+    require(value[0] in ("string", "int", "boolean", "padding"), "symmetry on set-valued scalars")
     return value
 
 
