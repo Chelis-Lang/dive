@@ -853,7 +853,8 @@ A few TLC error codes need care:
   (`--max-memory`, by default half of physical memory) holds at 128 bytes per
   map entry: `Permutations` of ten values (3,628,800 maps) needs about 4.6 GB
   and runs. A larger `Permutations(S)` reports `SYMMETRY generator work limit`
-  before any map is built; twelve values do so at once.
+  before any map is built; twelve values do so at once. Several
+  `Permutations` calls in one declaration share the budget.
 - The finite temporal 2116/exit 12 runtime case refuses; TLC statuses do not
   change that.
 
