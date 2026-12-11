@@ -16,11 +16,6 @@ def replay_options():
     return ["--compat=tlc", "--seed", "0", "--fp", "0"] if profile() == "tlc" else []
 
 
-def profiled(row):
-    """`row` naming its profile, as every report row does."""
-    return {**row, "profile": profile()}
-
-
 class Stopped(RuntimeError):
     """A subprocess stopped before it produced a semantic result."""
 

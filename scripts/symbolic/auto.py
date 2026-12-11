@@ -17,7 +17,7 @@ from finite_values import FiniteValueModel, whole_record_layout
 import occupancy
 from occupancy_source import PopulationSource, Unsupported as PopulationUnsupported
 from packed_codegen import Rust
-from worker_process import Stopped, limit_memory, profiled, run_helper
+from worker_process import Stopped, limit_memory, run_helper
 
 
 class UseCore(Exception):
@@ -133,7 +133,7 @@ def main():
         row, status = dict(verdict="error", reason=f"{type(error).__name__}: {error}"), 3
     finally:
         gc.collect()
-    print(json.dumps(profiled(row)), flush=True)
+    print(json.dumps(row), flush=True)
     return status
 
 

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 from induction import MAX_BYTES, read, write_atomic
 from obligation_receipt import implementation, local_key, pack
-from worker_process import Stopped, limit_memory, profiled, run_helper
+from worker_process import Stopped, limit_memory, run_helper
 
 
 FORMAT = "dive-finite-induction-certificate-v1"
@@ -47,7 +47,7 @@ class Job:
         return hmac.digest(self.key, pack([FORMAT, implementation(self.args.exporter), worker_id, body]), "sha256").hex()
 
     def report(self, **fields):
-        print(json.dumps(profiled(dict(self.row, **fields, seconds=round(monotonic() - self.started, 6)))), flush=True)
+        print(json.dumps(dict(self.row, **fields, seconds=round(monotonic() - self.started, 6))), flush=True)
 
     def proved(self, manifest, reused):
         actions = [row["name"] for row in manifest["actions"]]
