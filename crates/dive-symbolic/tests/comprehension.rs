@@ -172,7 +172,7 @@ Named == LET s == {1, 2} IN {v \in s : v /= 2} = {1}
 }
 
 #[test]
-fn a_let_operator_or_recursive_let_is_refused() -> Outcome<()> {
+fn a_let_operator_is_called_and_a_recursive_let_is_refused() -> Outcome<()> {
     let defs = r"
 Operator == LET f(y) == y IN f(1) = 1
 Recursive == LET RECURSIVE r(_)
@@ -183,10 +183,7 @@ First == LET a == {{1}}
          IN TRUE
 ";
     with_defs(defs, |cx| {
-        assert_eq!(
-            refusal(value(cx, "Operator"))?,
-            "non-value or recursive LET"
-        );
+        assert!(truth(cx, "Operator")?);
         assert_eq!(
             refusal(value(cx, "Recursive"))?,
             "non-value or recursive LET"
@@ -224,6 +221,48 @@ Holds == {v \in {1, 2, 3} : v = 2 \/ v = 3} = {3, 2}
         );
         assert!(members(cx, "Empty")?.items.is_empty());
         assert!(truth(cx, "Holds")?);
+        Ok(())
+    })
+}
+
+#[test]
+fn functions_on_an_interval_are_read_as_tuples() -> Outcome<()> {
+    let defs = r#"
+Space == {p \in [1..2 -> {"a", "b"}] : p[1] /= p[2]}
+Image == {[i \in 1..2 |-> p[3 - i]] : p \in Space}
+Same == Space = Image
+Empty == {p \in [1..2 -> {}] : TRUE}
+Unit == {p \in [{} -> {"a"}] : TRUE} = {<<>>}
+Holes == {p \in [{1, 3} -> {"a"}] : TRUE}
+Nested == {[i \in 1..1 |-> {i}] : p \in {1}}
+"#;
+    with_defs(defs, |cx| {
+        let pair = |a: &str, b: &str| Key::Tuple(vec![string(a), string(b)]);
+        let space = members(cx, "Space")?;
+        assert_eq!(
+            listing(cx, &space),
+            [
+                (pair("a", "a"), false),
+                (pair("a", "b"), true),
+                (pair("b", "a"), true),
+                (pair("b", "b"), false),
+            ]
+        );
+        // `[S -> T]` names each function once.
+        assert_eq!(space.enumeration, Enumeration::Unique);
+        let image = members(cx, "Image")?;
+        assert_eq!(
+            listing(cx, &image),
+            [(pair("b", "a"), true), (pair("a", "b"), true)]
+        );
+        assert!(truth(cx, "Same")?);
+        assert!(members(cx, "Empty")?.items.is_empty());
+        assert!(truth(cx, "Unit")?);
+        assert_eq!(
+            refusal(value(cx, "Holes"))?,
+            "filter over a non-atomic set"
+        );
+        assert_eq!(refusal(value(cx, "Nested"))?, "set map of compound values");
         Ok(())
     })
 }
@@ -332,7 +371,7 @@ fn a_map_over_state_joins_the_conditions() -> Outcome<()> {
 #[test]
 fn every_comprehension_refusal_has_its_python_text() -> Outcome<()> {
     let defs = r"
-NonAtomic == {f \in [{1} -> {2}] : TRUE}
+NonAtomic == {f \in [{2} -> {2}] : TRUE}
 TupleFilter == {<<a, b>> \in {1, 2} : TRUE}
 Compound == {{v} : v \in {1}}
 Boolean == {v = 1 : v \in {1}}

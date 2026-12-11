@@ -607,6 +607,8 @@ impl Dialect for Property {
         // lexical arguments or pending primed assignments are in scope.
         if !cx.model.reading_init
             && env.locals.is_empty()
+            && env.operators.is_empty()
+            && env.parent.is_none()
             && env.at.is_none()
             && assigned.is_empty()
             && self.closed_state_predicates.contains(&expr)

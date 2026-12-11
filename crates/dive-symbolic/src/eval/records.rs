@@ -8,6 +8,8 @@
 //! come in its order: the symmetry check, then duplicate fields, then every
 //! field or component value in order, then the kinds, then the size.
 
+use std::rc::Rc;
+
 use dive_ir::{ExprId, Field};
 
 use crate::bdd::Bdd;
@@ -17,7 +19,7 @@ use crate::model::{Assigned, Cx, Env};
 use crate::ops;
 use crate::ordered::OrderedMap;
 use crate::pyrepr::Key;
-use crate::value::{Atom, Enumeration, Members, Value};
+use crate::value::{Atom, Enumeration, Function, FunctionSpace, Members, Value};
 
 /// The most alternatives a record or record set may have.
 pub const RECORD_LIMIT: u128 = 16_384;
@@ -251,6 +253,99 @@ pub fn component(cx: &mut Cx<'_>, tuples: &Atom, index: &Key) -> Result<Value, E
         result.insert(chosen.clone(), joined);
     }
     Ok(Atom(result).into())
+}
+
+/// The length `n` of a domain that is exactly `1..n` under every state, or
+/// `None`.
+fn indices<'k>(keys: impl Iterator<Item = (&'k Key, bool)>) -> Option<usize> {
+    let mut seen = Vec::new();
+    for (key, always) in keys {
+        let Key::Int(index) = key else {
+            return None;
+        };
+        if !always {
+            return None;
+        }
+        seen.push(usize::try_from(*index).ok()?);
+    }
+    seen.sort_unstable();
+    seen.iter()
+        .enumerate()
+        .all(|(position, &index)| index == position + 1)
+        .then_some(seen.len())
+}
+
+/// A function on `1..n` as the tuple of its values, which is the same TLA+
+/// value: `None` unless the domain is `1..n` and every value is a scalar or
+/// Boolean. The tuple has one alternative per combination of the values'
+/// alternatives.
+///
+/// # Errors
+///
+/// [`Error::NeedsValuePermutation`] under a configured symmetry; a refusal
+/// of more than [`RECORD_LIMIT`] alternatives.
+pub fn as_sequence(cx: &mut Cx<'_>, function: &Function) -> Result<Option<Atom>, Error> {
+    let domain = function.0.keys().map(|key| (key, true));
+    let Some(length) = indices(domain) else {
+        return Ok(None);
+    };
+    let mut values = Vec::with_capacity(length);
+    for position in 1..=length {
+        let index = Key::Int(i64::try_from(position).map_err(|_| {
+            Error::Bug("a sequence longer than the integer range".to_owned())
+        })?);
+        let value = match function.0.get(&index) {
+            Some(Value::Atom(atom)) => Rc::clone(atom),
+            Some(Value::Bool(function)) => match ops::boolean_atom(cx, function)? {
+                Value::Atom(atom) => atom,
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        values.push(value);
+    }
+    require_index_permutation(
+        cx.model.doc.symmetry.is_none(),
+        "symmetry on tuple-valued finite domains",
+    )?;
+    let factors: Vec<_> = values.iter().map(|atom| &atom.0).collect();
+    let items = product(cx, &factors, TUPLE_SIZE, Key::Tuple)?;
+    Ok(Some(Atom(items)))
+}
+
+/// `[1..n -> S]` as the set of tuples of members of `S`, which are the same
+/// TLA+ values: `None` unless the domain is `1..n` under every state and the
+/// codomain is a finite set. Its enumeration is unique unless the
+/// codomain's is unproved.
+///
+/// # Errors
+///
+/// [`Error::NeedsValuePermutation`] under a configured symmetry; a refusal
+/// of more than [`RECORD_LIMIT`] tuples.
+pub fn function_tuples(cx: &mut Cx<'_>, space: &FunctionSpace) -> Result<Option<Members>, Error> {
+    let (Value::Members(domain), Value::Members(codomain)) = (&space.domain, &space.codomain)
+    else {
+        return Ok(None);
+    };
+    let keys = domain
+        .items
+        .iter()
+        .map(|(key, when)| (key, cx.manager.is_true(when)));
+    let Some(length) = indices(keys) else {
+        return Ok(None);
+    };
+    require_index_permutation(
+        cx.model.doc.symmetry.is_none(),
+        "symmetry on tuple-valued finite domains",
+    )?;
+    let factors = vec![&codomain.items; length];
+    let items = product(cx, &factors, TUPLE_SIZE, Key::Tuple)?;
+    let enumeration = if codomain.enumeration == Enumeration::Unproved {
+        Enumeration::Unproved
+    } else {
+        Enumeration::Unique
+    };
+    Ok(Some(Members::new(items, enumeration)))
 }
 
 /// The size refusals of records and tuples.
