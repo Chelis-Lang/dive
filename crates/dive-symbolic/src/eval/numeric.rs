@@ -227,13 +227,13 @@ pub fn numeric(cx: &mut Cx<'_>, op: StdOp, args: &[Value]) -> Result<Value, Erro
                     // Ends that vary with the state (#1638): each integer
                     // belongs under the pairs whose interval holds it.
                     let members = spread.get_or_insert_with(BTreeMap::new);
-                    let mut n = x;
-                    while n <= y {
+                    let mut member = x;
+                    while member <= y {
                         let before = members
-                            .remove(&n)
+                            .remove(&member)
                             .unwrap_or_else(|| cx.manager.constant(false));
-                        members.insert(n, cx.manager.or(&before, &guard)?);
-                        n += 1;
+                        members.insert(member, cx.manager.or(&before, &guard)?);
+                        member += 1;
                     }
                     require(
                         members.len() <= INTERVAL_LIMIT_MEMBERS,
