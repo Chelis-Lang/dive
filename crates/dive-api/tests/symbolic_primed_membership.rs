@@ -4,7 +4,8 @@
 //! of `S`, as TLC's `getNextStates` enumerates it, so the counts, depths and
 //! replayed counterexamples agree with Core's on the same files and with the
 //! `\E p \in S : x' = p` form. The Python engine refuses the shape; the
-//! difference is declared in `normalize/K4.toml` (`primed-membership`).
+//! difference is declared in dive-symbolic's `tests/fixtures/declared/K4.toml`
+//! (`primed-membership`).
 
 use std::path::{Path, PathBuf};
 
@@ -121,7 +122,7 @@ const ACTIONS: &[(&str, &str)] = &[
 
 #[test]
 fn primed_membership_binds_like_the_existential_form() -> Checked {
-    let declared = include_str!("../../../scripts/symbolic/differential/normalize/K4.toml");
+    let declared = include_str!("../../dive-symbolic/tests/fixtures/declared/K4.toml");
     assert!(declared.contains("id = \"primed-membership\""));
     let dir = folder("success")?;
     for &(membership, existential) in ACTIONS {

@@ -788,7 +788,7 @@ fn declared(id: &str) -> Outcome<()> {
     if DECLARED.contains(&format!("id = \"{id}\"")) {
         Ok(())
     } else {
-        Err(format!("normalize/K2.toml does not declare {id}"))
+        Err(format!("fixtures/declared/K2.toml does not declare {id}"))
     }
 }
 

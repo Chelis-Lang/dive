@@ -694,7 +694,7 @@ const DECLARED: &str = include_str!("fixtures/declared/E3.toml");
 fn an_unreadable_layout_type_leaves_the_quantifier_to_the_general_evaluation() -> Outcome<()> {
     assert!(
         DECLARED.contains("id = \"pair-exclusion-shape\""),
-        "normalize/E3.toml does not declare pair-exclusion-shape"
+        "fixtures/declared/E3.toml does not declare pair-exclusion-shape"
     );
     let doc = document(lower(PAIR_TRUTH)?)?;
     let two = ids(2);

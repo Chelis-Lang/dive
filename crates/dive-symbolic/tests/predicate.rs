@@ -197,7 +197,7 @@ fn python_node_limits_hold_on_encoding() {
 
 /// The refusals Python words on purpose; any other Python exception is an
 /// accident of its runtime, and the Rust engine names it
-/// (normalize/E5a.toml).
+/// (E5a in docs/developer/symbolic-port-differences.md).
 const DELIBERATE: &[&str] = &[
     FILE_LIMIT,
     NODE_LIMIT,
@@ -293,7 +293,7 @@ const ACCIDENTAL: &[(&str, &str)] = &[
 ];
 
 /// Python refuses these by its recursion limit; Rust reads them
-/// (normalize/E5a.toml, deep-read).
+/// (E5a deep-read in docs/developer/symbolic-port-differences.md).
 const DEEPER: &[&str] = &["deeper-than-python"];
 
 #[test]

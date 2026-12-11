@@ -16,8 +16,9 @@
 //! | [`Replay::Default`] | none | property proof, finite induction |
 //! | [`Replay::DefaultSeeded`] | `--seed N --fp 0` | auto's Core counterexample |
 //!
-//! The Python routes without `--compat` inherit `DIVE_COMPAT` from the
-//! environment; these profiles do not read it (`normalize/K7.toml`).
+//! The Python routes without `--compat` inherited `DIVE_COMPAT` from the
+//! environment; these profiles do not read it (K7 in
+//! `docs/developer/symbolic-port-differences.md`).
 
 use serde_json::Value;
 
