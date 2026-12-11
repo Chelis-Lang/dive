@@ -66,7 +66,7 @@ pub(super) fn ordinary(
 }
 
 /// Whether `args` ask Core for a JSON report.
-fn json_output(args: &[String]) -> bool {
+pub(super) fn json_output(args: &[String]) -> bool {
     let mut json = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {

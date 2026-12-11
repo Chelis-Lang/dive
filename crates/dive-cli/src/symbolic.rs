@@ -210,6 +210,32 @@ fn parse(args: &[String]) -> Result<CheckRequest, String> {
     Ok(request)
 }
 
+/// Core's report of the first revision whose module SANY rejects, as
+/// `dive check` prints it: the diagnostics, exit 150. The strategies refuse
+/// such a module without its diagnostics. `auto` reaches Core on its own.
+/// `None` when every module is accepted or cannot be read, which the
+/// strategy reports.
+fn rejected(
+    request: &CheckRequest,
+    args: &[String],
+    out: &mut impl std::io::Write,
+    err: &mut impl std::io::Write,
+) -> Option<ExitCode> {
+    let revision = request.revisions.iter().find(|revision| {
+        dive_api::analyze_file(&revision.module, &dive_api::AnalyzeOptions::default())
+            .is_ok_and(|report| !report.accepted())
+    })?;
+    let mut core = vec![
+        revision.module.to_string_lossy().into_owned(),
+        "--config".to_owned(),
+        revision.config.to_string_lossy().into_owned(),
+    ];
+    if auto::json_output(args) {
+        core.extend(["--output".to_owned(), "json".to_owned()]);
+    }
+    Some(super::check_command(&core, out, err))
+}
+
 /// Whether the request runs in the TLC profile, from `DIVE_COMPAT`. Finite
 /// induction, as `finite_certificate.py`, takes every value but `dive` for
 /// another profile and refuses it; the other strategies take only `tlc`.
@@ -267,6 +293,11 @@ pub(super) fn run(
     };
     if let Err(reason) = super::engine_from_env() {
         return super::simulation_usage_error(err, &reason);
+    }
+    if core.is_none()
+        && let Some(status) = rejected(&request, args, out, err)
+    {
+        return status;
     }
     let mut request = request;
     let signals = signals::Watch::install();
