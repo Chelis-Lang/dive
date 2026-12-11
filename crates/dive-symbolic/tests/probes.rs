@@ -12,16 +12,15 @@
 //! - `digest_files_are_well_formed` and `digests_match_the_python_vectors`
 //!   need no inputs: the second recomputes `fixtures/probes/vectors.json`, so
 //!   the digest here cannot drift from `digest.py`'s.
-//! - `frozen_digests_hold` runs the `probe` example on every frozen entry and
-//!   names the first group whose digest differs. It needs the exported
-//!   documents, which `digest.py documents` writes without running an engine:
+//! - `frozen_digests_hold` runs the `probe` example on every frozen entry at
+//!   one and at four image threads (`--image-threads`), and names the first
+//!   group whose digest differs. It needs the exported documents, which
+//!   `digest.py documents` writes without running an engine:
 //!
 //! ```sh
 //! scripts/symbolic/differential/digest.py documents --out target/probe-documents
 //! cargo build -p dive-symbolic --example probe
-//! for width in 1 4; do
-//!   DIVE_TEST_IMAGE_THREADS=$width DIVE_PROBE_DOCUMENTS=$PWD/target/probe-documents cargo test -p dive-symbolic --test probes
-//! done
+//! DIVE_PROBE_DOCUMENTS=$PWD/target/probe-documents cargo test -p dive-symbolic --test probes
 //! ```
 //!
 //! Without `DIVE_PROBE_DOCUMENTS` it says so and checks nothing. The probe is
@@ -727,63 +726,67 @@ fn frozen_digests_hold() {
             );
             let path = folder.join(format!("digest-request-{slice}.json"));
             std::fs::write(&path, request(record, &folder)).expect("the request is written");
-            let output = Command::new(&probe)
-                .arg(&path)
-                .current_dir(&folder)
-                .output()
-                .expect("the probe runs");
-            checked += 1;
-            // The probe exits 0 also when the engine refuses; anything else
-            // means the stream cannot be trusted.
-            if !output.status.success() {
-                let errors = String::from_utf8_lossy(&output.stderr);
-                let tail: String = errors
-                    .chars()
-                    .rev()
-                    .take(2000)
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .rev()
-                    .collect();
-                failures.push(format!(
-                    "{slice}.json: {name}: the probe exited with {}: {}",
-                    output.status,
-                    tail.trim()
-                ));
-                continue;
-            }
-            let Ok(stream) = String::from_utf8(output.stdout) else {
-                failures.push(format!("{slice}.json: {name}: the stream is not UTF-8"));
-                continue;
-            };
-            if let Some(difference) = first_difference(record, &drops, &stream) {
-                let changed: Vec<String> = record["documents"]
-                    .as_array()
-                    .expect("documents")
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(number, frozen)| {
-                        let bytes =
-                            std::fs::read(folder.join(format!("revision-{number}.json"))).ok()?;
-                        let now =
-                            Sha256::digest(&bytes)
-                                .iter()
-                                .fold(String::new(), |mut text, byte| {
-                                    let _ = write!(text, "{byte:02x}");
-                                    text
-                                });
-                        (frozen.as_str() != Some(now.as_str()))
-                            .then(|| format!("revision {number}'s document changed since freezing"))
-                    })
-                    .collect();
-                failures.push(format!(
-                    "{slice}.json: {name}: {difference}{}",
-                    if changed.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" ({})", changed.join("; "))
-                    }
-                ));
+            for width in [1, 4] {
+                let output = Command::new(&probe)
+                    .arg("--image-threads")
+                    .arg(width.to_string())
+                    .arg(&path)
+                    .current_dir(&folder)
+                    .output()
+                    .expect("the probe runs");
+                checked += 1;
+                // The probe exits 0 also when the engine refuses; anything else
+                // means the stream cannot be trusted.
+                if !output.status.success() {
+                    let errors = String::from_utf8_lossy(&output.stderr);
+                    let tail: String = errors
+                        .chars()
+                        .rev()
+                        .take(2000)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .collect();
+                    failures.push(format!(
+                        "{slice}.json: {name} at {width} image threads: the probe exited with {}: {}",
+                        output.status,
+                        tail.trim()
+                    ));
+                    continue;
+                }
+                let Ok(stream) = String::from_utf8(output.stdout) else {
+                    failures.push(format!("{slice}.json: {name} at {width} image threads: the stream is not UTF-8"));
+                    continue;
+                };
+                if let Some(difference) = first_difference(record, &drops, &stream) {
+                    let changed: Vec<String> = record["documents"]
+                        .as_array()
+                        .expect("documents")
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(number, frozen)| {
+                            let bytes =
+                                std::fs::read(folder.join(format!("revision-{number}.json"))).ok()?;
+                            let now =
+                                Sha256::digest(&bytes)
+                                    .iter()
+                                    .fold(String::new(), |mut text, byte| {
+                                        let _ = write!(text, "{byte:02x}");
+                                        text
+                                    });
+                            (frozen.as_str() != Some(now.as_str()))
+                                .then(|| format!("revision {number}'s document changed since freezing"))
+                        })
+                        .collect();
+                    failures.push(format!(
+                        "{slice}.json: {name} at {width} image threads: {difference}{}",
+                        if changed.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" ({})", changed.join("; "))
+                        }
+                    ));
+                }
             }
         }
     }

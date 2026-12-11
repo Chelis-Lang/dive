@@ -232,7 +232,8 @@ jobs:
       - name: Build the harness and both symbolic checkers
         run: |
           cargo build --release --locked -p dive-conformance -p dive-cli
-          cargo build --release --locked -p dive-api --example symbolic_input --example symbolic_worker
+          cargo build --release --locked -p dive-api --example symbolic_input --example symbolic_worker \
+            --example orbit_graph --example orbit_proof
           cargo build --release --locked -p dive-symbolic --example probe
       - name: Fetch and verify the examples corpus
         env:

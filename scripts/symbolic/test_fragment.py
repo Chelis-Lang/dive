@@ -2,6 +2,9 @@
 
 from itertools import product
 import json
+from pathlib import Path
+
+KVS = Path(__file__).resolve().parents[2] / "crates/dive-api/tests/fixtures/symbolic-kvs"
 
 
 def check_fragment(folder, run, explicit, compare):
@@ -73,6 +76,7 @@ Outside == x \notin Colors
     (result,) = run(module, config, "--verify-predicate", candidate, code=2)
     assert result["verdict"] == "unsupported" and "edge" in result["reason"]
 
+    check_budget_stops(folder, run)
     (bounded,) = run(module, config, "--max-memory", "2048")
     compare(bounded, explicit(module, config))
     for cfg, reason in [
@@ -89,6 +93,28 @@ Outside == x \notin Colors
     check_nested_tables(folder, run, explicit, compare)
     check_direct_proof_width(folder, run)
     check_pair_exclusion(folder, run, explicit, compare)
+
+
+def check_budget_stops(folder, run):
+    """A spent time or memory budget stops the check and never yields a proof.
+
+    Paint finishes before either budget is first polled, so this uses the
+    Medium key-value store, whose diagrams outgrow one MiB.
+    """
+    budget = folder / "budget"
+    budget.mkdir()
+    for name in ("MCKVS.tla", "KeyValueStore.tla"):
+        (budget / name).write_bytes((KVS / name).read_bytes())
+    module = budget / "MCKVS.tla"
+    config = budget / "MCKVS.cfg"
+    config.write_text(
+        "CONSTANTS\n    Key = {k1,k2,k3}\n    Val = {v1,v2,v3}\n    TxId = {t1,t2}\n    NoVal = NoVal\n"
+        "SYMMETRY TxIdSymmetric\nSPECIFICATION Spec\nINVARIANTS TypeInvariant TxLifecycle\n"
+    )
+    for option, value in (("--time-limit", "0.000001"), ("--max-memory", "1")):
+        (stopped,) = run(module, config, option, value, code=4)
+        assert stopped["verdict"] == "stopped", (option, stopped)
+        assert "proof" not in stopped and "distinct" not in stopped, (option, stopped)
 
 
 def check_action_guards(module, config, run, explicit, compare):

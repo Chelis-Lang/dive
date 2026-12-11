@@ -13,7 +13,8 @@
 #                          native runs the Rust CLI and direct Rust worker regressions
 #                          with a fresh Python 3.11 environment
 #   --dive PATH            dive executable (default target/release/dive)
-#   --exporter PATH        symbolic_input (default target/release/examples/symbolic_input)
+#   --exporter PATH        symbolic_input (default target/release/examples/symbolic_input);
+#                          the orbit tests use the orbit_graph and orbit_proof beside it
 #   --probe PATH           the Rust probe (default target/release/examples/probe)
 #   --rust-checker 'CMD ARGS'
 #                          the Rust checker `checker_rows` compares with check.py
@@ -98,6 +99,8 @@ tests=(
     'test_named_induction|fast|python|"$py" "$here/test_named_induction.py" --exporter "$exporter"'
     'test_property_relations|fast|cli|"$py" "$here/test_property_relations.py" "$installed" --client-server "$recomp/client_server_ae/2-4-2/client_server_ae.tla" --lockserver "$recomp/lockserver/2-2/lockserver.tla"'
     'test_verified_obligations|fast|python|"$py" "$here/test_verified_obligations.py"'
+    'test_checked_orbit|fast|cli|DIVE_ORBIT_BIN="$installed" "$py" "$repo/scripts/perf/scale/test_checked_orbit.py"'
+    'test_certified_orbit|fast|cli|DIVE_ORBIT_BIN="$installed" DIVE_ORBIT_GRAPH="$orbit_graph" DIVE_ORBIT_EXPORTER="$exporter" "$py" "$repo/scripts/perf/scale/test_certified_orbit.py"'
     'test_whole_value_predicate|fast|cli|"$py" "$here/test_whole_value_predicate.py" "$installed" --native'
     'test_installed|fast|cli|"$here/test-installed.sh" "$installed"'
     'probe_selftest|fast|python|"$py" "$here/differential/compare.py" selftest --exporter "$exporter" --examples "$examples" --recomp "$recomp" ${self_base:+--base "$self_base"}'
@@ -146,6 +149,14 @@ fi
 [[ -x $exporter ]] || fail "missing $exporter (cargo build --release --locked -p dive-api --example symbolic_input)"
 [[ " ${chosen[*]} " != *'|port|'* || -x $probe ]] ||
     fail "missing $probe (cargo build --release --locked -p dive-symbolic --example probe)"
+# The orbit certificates' graph auditor and finite verifier sit beside the exporter.
+orbit_graph=$(dirname "$exporter")/orbit_graph
+if [[ " ${chosen[*]} " == *'test_certified_orbit|'* ]]; then
+    for helper in "$orbit_graph" "$(dirname "$exporter")/orbit_proof"; do
+        [[ -x $helper ]] ||
+            fail "missing $helper (cargo build --release --locked -p dive-api --example orbit_graph --example orbit_proof)"
+    done
+fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
