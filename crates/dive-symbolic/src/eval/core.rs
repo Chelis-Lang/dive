@@ -566,12 +566,13 @@ pub fn fcn_apply(
         .ok_or_else(|| Error::refusal("index outside finite function domain"))
 }
 
-/// Whether every live alternative of `atom` is a tuple, and one is.
+/// Whether every live alternative of `atom` is a tuple, and one is. Spare
+/// bit patterns are no value a state can hold, so they are left out.
 fn tuples(cx: &Cx<'_>, atom: &Atom) -> bool {
     let mut live = atom
         .0
         .iter()
-        .filter(|(_, when)| !cx.manager.is_false(when))
+        .filter(|(key, when)| !key.is_padding() && !cx.manager.is_false(when))
         .peekable();
     live.peek().is_some() && live.all(|(key, _)| matches!(key, Key::Tuple(_)))
 }
@@ -587,7 +588,7 @@ fn component(cx: &mut Cx<'_>, atom: &Atom, index: &Key) -> Result<Value, Error> 
     };
     let mut result: OrderedMap<Key, Bdd> = OrderedMap::new();
     for (item, when) in atom.0.iter() {
-        if cx.manager.is_false(when) {
+        if item.is_padding() || cx.manager.is_false(when) {
             continue;
         }
         let Key::Tuple(items) = item else {
