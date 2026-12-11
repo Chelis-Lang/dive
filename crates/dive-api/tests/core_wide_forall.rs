@@ -238,8 +238,8 @@ fn a_branching_forall_body_refuses_by_name_past_the_stack_budget() {
 
 /// A long `\/` chain under simulation and a temporal check, which ran on
 /// 256 MiB threads with no generation budget before #1654: at 300,000
-/// elements they give main's results, simulation exit 0 and a liveness
-/// violation (exit 13), on the 1 GiB worker stack. Slow in an unoptimized
+/// elements they give main's results, a validated `Live` violation from
+/// both, on the 1 GiB worker stack. Slow in an unoptimized
 /// build; run with `cargo nextest run --release --run-ignored only`.
 #[test]
 #[ignore = "slow: a 300,000-element nested generation"]
@@ -267,9 +267,15 @@ fn a_long_branching_forall_runs_under_simulation_and_temporal_checking() {
         request.traces = 3;
         request.depth = Some(5);
         let simulated = dive_api::simulate_file(&request).expect("simulation runs");
-        assert_eq!(simulated.exit_code(), 0, "{}", simulated.to_json());
-        let report = run(&spec, compat, 1);
-        assert_eq!(report["exit"], 13, "{report:#}");
+        let simulated = simulated.to_json();
+        assert_eq!(simulated["result"], "violation", "{simulated}");
+        assert_eq!(simulated["observed_violation"]["name"], "Live");
+        assert_eq!(simulated["violation_validated"], true);
+        for workers in [1, 4] {
+            let report = run(&spec, compat, workers);
+            assert_eq!(report["property"], "Live", "{report:#}");
+            assert_eq!(report["exit"], 13, "{report:#}");
+        }
     }
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
