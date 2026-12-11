@@ -229,6 +229,8 @@ class SourceModel(FiniteRelation):
         # Fairness constrains infinite behaviors only: the states reachable in
         # any number of steps, and so every invariant answer, are those of
         # Init /\ [][Next]_v. Trailing fairness conjuncts are set aside.
+        decided = {}  # definitions already decided, walked once
+
         def fairness(i, depth=0):
             tag, x = self.node(i)
             if depth > 64:
@@ -242,8 +244,10 @@ class SourceModel(FiniteRelation):
             callee = x if tag == "Def" else x["callee"].get("Def") if tag == "Apply" and isinstance(x["callee"], dict) else None
             if callee is None:
                 return False
-            d = self.ir["defs"][callee]
-            return not d["std"] and fairness(d["body"], depth + 1)
+            if callee not in decided:
+                d = self.ir["defs"][callee]
+                decided[callee] = not d["std"] and fairness(d["body"], depth + 1)
+            return decided[callee]
 
         def always_conjunct(i, depth=0):
             tag, x = self.node(i)

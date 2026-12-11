@@ -295,14 +295,27 @@ fn reaches_substitution(ir: &Ir, root: ExprId) -> bool {
 /// Whether `e` is a fairness condition: `WF_v(A)` or `SF_v(A)`, under
 /// conjunctions, universal quantifiers, labels, instance substitutions and
 /// definitions.
-fn fairness(ir: &Ir, e: ExprId, depth: usize) -> bool {
+///
+/// `seen` holds the definitions already decided, so a definition shared by
+/// several conjuncts is walked once.
+fn fairness(
+    ir: &Ir,
+    e: ExprId,
+    depth: usize,
+    seen: &mut std::collections::HashMap<DefId, bool>,
+) -> bool {
     use dive_ir::{Expr, JunctionKind, OpRef, QuantKind};
     if depth > 64 {
         return false;
     }
-    let def_body = |d: DefId| {
+    let mut def_body = |d: DefId| {
+        if let Some(&known) = seen.get(&d) {
+            return known;
+        }
         let def = ir.def(d);
-        def.std.is_none() && fairness(ir, def.body, depth + 1)
+        let fair = def.std.is_none() && fairness(ir, def.body, depth + 1, seen);
+        seen.insert(d, fair);
+        fair
     };
     match ir.expr(e) {
         Expr::Wf { .. } | Expr::Sf { .. } => true,
@@ -312,12 +325,14 @@ fn fairness(ir: &Ir, e: ExprId, depth: usize) -> bool {
             ..
         }
         | Expr::Label { body, .. }
-        | Expr::Subst { body, .. } => fairness(ir, *body, depth + 1),
+        | Expr::Subst { body, .. } => fairness(ir, *body, depth + 1, seen),
         Expr::Junction {
             kind: JunctionKind::And,
             items,
             ..
-        } => items.iter().all(|&item| fairness(ir, item, depth + 1)),
+        } => items
+            .iter()
+            .all(|&item| fairness(ir, item, depth + 1, seen)),
         Expr::Def(d)
         | Expr::Apply {
             callee: OpRef::Def(d),
@@ -613,7 +628,11 @@ fn bind(ir: &Arc<Ir>, config: &str, format: InputFormat) -> Result<SymbolicInput
     // Fairness in the behavior specification constrains infinite behaviors
     // only; Core and TLC check invariants and deadlock on the reachable
     // states without it. Any other temporal premise keeps the refusal.
-    if !m.temporals.iter().all(|t| fairness(ir, t.pred.expr, 0))
+    let mut seen = std::collections::HashMap::new();
+    if !m
+        .temporals
+        .iter()
+        .all(|t| fairness(ir, t.pred.expr, 0, &mut seen))
         || (!orbits && !m.implied_actions.is_empty())
         || !m.implied_inits.is_empty()
         || !m.implied_temporals.is_empty()
