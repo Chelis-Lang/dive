@@ -198,7 +198,7 @@ fn parse(args: &[String]) -> Result<CheckRequest, String> {
     };
     let environment =
         std::env::var_os("DIVE_COMPAT").map(|value| value.to_string_lossy().into_owned());
-    request.compat_tlc = compat_tlc(&request.strategy, compat.as_deref(), environment.as_deref())?;
+    request.compat_tlc = compat_tlc(compat.as_deref(), environment.as_deref())?;
     request.type_invariant = type_invariant;
     request.refine_domains = flags.refine_domains;
     request.write_predicate = write_predicate;
@@ -237,17 +237,9 @@ fn rejected(
 }
 
 /// Whether the request runs in the TLC profile, from `--compat` (`flag`)
-/// or `DIVE_COMPAT` (`environment`) by [`dive_api::compat_tlc`]. Without
-/// the flag, finite induction, as `finite_certificate.py`, takes every value
-/// of `DIVE_COMPAT` but `dive` for another profile and refuses it.
-fn compat_tlc(
-    strategy: &Strategy,
-    flag: Option<&str>,
-    environment: Option<&str>,
-) -> Result<bool, String> {
-    if matches!(strategy, Strategy::FiniteInduction) && flag.is_none() {
-        return Ok(environment.is_some_and(|profile| profile != "dive"));
-    }
+/// or `DIVE_COMPAT` (`environment`) by [`dive_api::compat_tlc`], for every
+/// strategy. Finite induction refuses the TLC profile when it runs.
+fn compat_tlc(flag: Option<&str>, environment: Option<&str>) -> Result<bool, String> {
     dive_api::compat_tlc(flag, environment).map_err(|unknown| unknown.to_string())
 }
 
@@ -329,30 +321,13 @@ pub(super) fn run(
 
 #[cfg(test)]
 mod tests {
-    use dive_api::symbolic::Strategy;
-
     use super::compat_tlc;
 
     #[test]
-    fn finite_induction_takes_every_profile_but_dive_for_another() {
-        let finite = Strategy::FiniteInduction;
-        assert_eq!(compat_tlc(&finite, None, None), Ok(false));
-        assert_eq!(compat_tlc(&finite, None, Some("dive")), Ok(false));
-        for profile in ["tlc", "TLC", "foo", ""] {
-            assert_eq!(
-                compat_tlc(&finite, None, Some(profile)),
-                Ok(true),
-                "{profile}"
-            );
-        }
-        assert_eq!(compat_tlc(&finite, Some("dive"), Some("tlc")), Ok(false));
-    }
-
-    #[test]
     fn the_strategies_take_the_shared_profile_rule() {
-        let symbolic = Strategy::Symbolic;
         for (flag, environment, tlc) in [
             (None, None, false),
+            (None, Some(""), false),
             (None, Some("tlc"), true),
             (None, Some("dive"), false),
             (Some("tlc"), None, true),
@@ -361,13 +336,13 @@ mod tests {
             (Some("tlc"), Some("TLC"), true),
         ] {
             assert_eq!(
-                compat_tlc(&symbolic, flag, environment),
+                compat_tlc(flag, environment),
                 Ok(tlc),
                 "{flag:?} {environment:?}"
             );
         }
-        for (flag, environment) in [(None, Some("TLC")), (Some("none"), None)] {
-            assert!(compat_tlc(&symbolic, flag, environment).is_err());
+        for (flag, environment) in [(None, Some("TLC")), (None, Some("foo")), (Some("none"), None)] {
+            assert!(compat_tlc(flag, environment).is_err());
         }
     }
 }
