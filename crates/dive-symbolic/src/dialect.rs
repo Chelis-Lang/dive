@@ -315,6 +315,14 @@ pub trait Dialect {
         Ok(false)
     }
 
+    /// Whether the base `Init` builder may build an exact predicate in
+    /// place of enumerating the witnesses. Only a dialect that hooks none
+    /// of `initial_choices`, `record_initial` and the encoding of `Init`
+    /// says yes.
+    fn initial_predicate(&self) -> bool {
+        false
+    }
+
     /// Builds the initial states from `Init`. `true` when handled.
     ///
     /// # Errors
@@ -399,6 +407,10 @@ pub struct Base;
 impl Dialect for Base {
     fn kind(&self) -> &'static str {
         "source"
+    }
+
+    fn initial_predicate(&self) -> bool {
+        true
     }
 
     fn as_any(&self) -> &dyn Any {
