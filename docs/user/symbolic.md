@@ -416,6 +416,7 @@ See [how symbolic results differ from TLC](../tlc-differences.md#d-049-inductive
 | 2 | Unsupported model, inconclusive proof, or an invalid combination of options |
 | 3 | Internal error; no verdict |
 | 4 | A time or memory budget ran out, or the check was interrupted |
+| 150 | SANY rejected the module; the report is Core's, with its diagnostics |
 
 A refused, inconclusive or stopped check proves nothing about the model.
 These codes differ from Core's: a stopped Core check exits 5.
