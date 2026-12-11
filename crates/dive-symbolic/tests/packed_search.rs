@@ -152,6 +152,7 @@ fn document(model: &Value) -> Outcome<SymbolicInput> {
         invariants: named("invariants")?,
         next: body(&ir, model["next"].as_str().ok_or("no next")?)?,
         overrides: BTreeMap::new(),
+        profile: dive_symbolic::input::Profile::Tlc,
         specification: None,
         step_properties: None,
         symmetry,

@@ -8,7 +8,7 @@ mod worker;
 
 use std::path::{Path, PathBuf};
 
-use dive_api::symbolic::{self, Json, Replay, Revision};
+use dive_api::symbolic::{self, Json, Profile, Replay, Revision};
 
 type Checked = Result<(), Box<dyn std::error::Error>>;
 
@@ -486,22 +486,27 @@ fn each_route_replays_core_counterexamples_in_its_profile() -> Checked {
     let drawn = model(&folder.0, "Drawn", DRAWN)?;
     let wide = model(&folder.0, "Wide", WIDE)?;
 
-    // The engine, compiled, occupancy and symbolic-path routes: the TLC
-    // profile, seed 0, fingerprint 0.
+    // A route of a `--compat=tlc` request: the TLC profile, seed 0,
+    // fingerprint 0.
     let tlc = core_trace(&drawn, true, 0)?;
-    assert_eq!(symbolic::validate_trace(&drawn, &tlc, Replay::Tlc), Ok(()));
-
-    // Auto's Core counterexample: the default profile and Core's seed.
-    let seeded = core_trace(&drawn, false, 7)?;
     assert_eq!(
-        symbolic::validate_trace(&drawn, &seeded, Replay::default_seeded(7)),
+        symbolic::validate_trace(&drawn, &tlc, Replay::of(Profile::Tlc)),
         Ok(())
     );
 
-    // Property proof and finite induction: the default profile, no seed.
+    // Auto's Core counterexample: Core's profile and seed, in either profile.
+    for profile in [Profile::Tlc, Profile::Default] {
+        let seeded = core_trace(&drawn, profile == Profile::Tlc, 7)?;
+        assert_eq!(
+            symbolic::validate_trace(&drawn, &seeded, Replay::seeded(profile, 7, 0)),
+            Ok(())
+        );
+    }
+
+    // A route of a default-profile request: the default profile, no seed.
     let unbounded = core_trace(&wide, false, 0)?;
     assert_eq!(
-        symbolic::validate_trace(&wide, &unbounded, Replay::Default),
+        symbolic::validate_trace(&wide, &unbounded, Replay::of(Profile::Default)),
         Ok(())
     );
 
@@ -526,6 +531,7 @@ fn bound_checks_refuse_an_unvalidated_finding_and_respect_pre_cancel() -> Checke
         &analysis,
         "INIT Init\nNEXT Next\nINVARIANT TypeInvariant\nINVARIANT Safe\n",
         symbolic::InputFormat::Safety,
+        symbolic::Profile::Default,
     )?;
     let mut options = symbolic::CheckOptions::default();
     let (status, row) = symbolic::check_input(&input, &options);

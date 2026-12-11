@@ -105,7 +105,7 @@ def verify(document, layout, candidate, property_name, manager, *, cache=None, e
     discharge(admitted & ~target, "safety implication")
     discharge(admitted & model.invalid_sources, "complete finite destination layout")
     proof = VerifiedObligations(cache, ['bdd-v1', lineage, config_digest, layout, candidate, property_name,
-                                       document['constants'], document['overrides'],
+                                       document['constants'], document['overrides'], document['profile'],
                                        [(path, [bit.var for bit in bits], options)
                                         for path, (bits, options) in model.layout.items()]],
                                 [exporter, cudd.__file__, Path(__file__), *[

@@ -6,10 +6,6 @@ preview. See the rules for declaring a difference in a probe or report row.
 
 Regenerate this document with `python3 scripts/symbolic/differential/declared.py`.
 
-## [D052](../../scripts/symbolic/differential/normalize/D052.toml)
-
-- `negative-cfg-replay` (probe). Python behaviour — a violation of a model whose cfg gives a negative integer, such as NULL = -1, is refused: validate_finding runs dive validate-trace --compat=tlc, which reads the cfg as TLC does and rejects it. Rust behaviour — the default profile reads -1 as the integer, and validation reads the cfg the same way, so the violation is reported with its replayed word; with DIVE_COMPAT=tlc the check refuses the cfg as an invalid configuration before binding.
-
 ## [E3](../../scripts/symbolic/differential/normalize/E3.toml)
 
 - `pair-exclusion-shape` (probe). Python behaviour — refusal, verdict unsupported: engine.py pair_exclusion reads self.types[name] and self.types[name].domain.keys(); a state variable the layout types lack raises KeyError and a function-space domain without keys raises AttributeError, before the quantifier is evaluated. Rust behaviour — the shortcut does not apply (pair_exclusion returns None) and the general quantifier decides, so the value is the one the quantifier denotes, or the general evaluation's own refusal.
@@ -54,7 +50,7 @@ Regenerate this document with `python3 scripts/symbolic/differential/declared.py
 - `time-limit-underscores`. --time-limit reads a plain float; `1_0` is refused where Python's float() reads 10.
 - `capped-json-read`. files.rs reports a file that is not JSON with its own byte position, where Python quotes json.JSONDecodeError; it reads nesting up to 1000 levels and refuses deeper documents by name.
 - `validation-tail`. a rejected candidate quotes the validator's JSON report (its last 1500 characters on the engine route), as `dive validate-trace` prints it; when the model cannot be loaded or replayed, the reason is dive-api's message, where Python quotes the validator's empty stdout.
-- `validation-profile-environment`. Python's property-proof and finite- induction replays omit --compat and so inherit DIVE_COMPAT; the Rust profiles (Replay::Default, Replay::DefaultSeeded) never read it.
+- `validation-profile-environment`. Python reads the profile of each replay from DIVE_COMPAT when it runs dive validate-trace, the Rust checker from its request; both take the profile the worker example reads from DIVE_COMPAT. Auto's Core counterexample replays in the profile Core reports on the Rust engine and in DIVE_COMPAT's on Python.
 - `core-search-load-error`. a Core-assisted search that cannot load the model is refused with dive-api's message; Python fails to parse an empty report.
 - `usage-messages`. `dive check --strategy ...` on the Rust engine words a combination of strategy selectors and --property-proof as "--property-proof cannot be combined with another strategy" (Python's launcher passes both to argparse). The worker example keeps argparse's messages, prefixed `symbolic_worker: error:` instead of the usage line.
 - `auto-core-format`. on the Rust engine, `dive check --strategy auto` prints Core's own JSON report (with counterexample.validation) when it falls back to Core; the Python worker re-dumps it with Python's separators.

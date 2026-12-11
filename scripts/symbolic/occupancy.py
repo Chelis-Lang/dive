@@ -11,7 +11,7 @@ import time
 from induction import write_atomic
 import occupancy_predicate
 from occupancy_source import PopulationSource, Unsupported
-from worker_process import Stopped, limit_memory, run_helper
+from worker_process import Stopped, limit_memory, replay_options, run_helper
 
 
 class Budget(Exception):
@@ -139,7 +139,7 @@ def check_model(args, model):
                 raise Budget("concrete witness exceeds 16 MiB")
             path.write_text(raw)
             replay = run_helper([args.dive, "validate-trace", args.module, "--config", args.config,
-                                     "--trace", path, "--compat=tlc", "--seed", "0", "--fp", "0",
+                                     "--trace", path, *replay_options(),
                                      "--output", "json"], "Dive trace validator", args.max_memory)
             if replay.returncode or json.loads(replay.stdout).get("result") != "valid":
                 raise RuntimeError("independent concrete trace validation failed")

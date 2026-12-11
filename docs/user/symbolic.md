@@ -59,6 +59,17 @@ The row reports `verdict: "success"` with 8 distinct states, 21 generated
 states including the initial state, and depth 4: the same counts as
 `dive check Receipts.tla --workers 1 --store exact --compat=tlc`.
 
+A symbolic check runs in the profile of the invocation: the default profile,
+or TLC's under `DIVE_COMPAT=tlc`. The profile decides how the cfg file is
+read and how constants are evaluated, and every counterexample is replayed
+in it. Under `DIVE_COMPAT=tlc`, numerals of the whole-values model outside
+TLC's 32-bit integers are refused by name. So is every projected integer
+counter of `--property-proof`, including one that never grows past 32 bits,
+such as `n' = n + 1` taken once; run such a proof in the default profile
+([compat gaps](../tlc-differences.md#compat-gaps)).
+`DIVE_COMPAT` must be exactly `tlc` or `dive`; an empty one is unset, and any
+other value is a usage error.
+
 The configuration defaults to the module name with a `.cfg` extension;
 `--config FILE` names another. Each strategy prints one JSON object per line,
 one line per check, and exits with the [codes below](#exit-codes). Use
@@ -461,9 +472,10 @@ feature:
   operators and expressions outside the supported fragment;
 - configuration substitutions other than `CONSTANT C <- D` for a pure,
   constant-level, zero-arity definition `D` of a module that is not
-  instantiated. `C` gets the value `dive check` gives it. A `D` whose value
-  depends on the value order, such as `CHOOSE s \in {"b", "a"} : TRUE`, is
-  refused.
+  instantiated. `C` gets the value `dive check` gives it in the same
+  profile, so a `CHOOSE` takes that profile's value order. A
+  `D` with an intermediate result beyond 32 bits is refused under
+  `DIVE_COMPAT=tlc`, where `dive check` reports TLC's overflow.
   Module-scoped bindings (`C <- [M] D`), constant operators and
   `Op <- Other` for a definition are refused;
 - a state value outside the declared layout, an unbounded set in Init, and an

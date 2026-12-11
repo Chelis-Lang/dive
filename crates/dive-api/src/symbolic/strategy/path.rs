@@ -2,7 +2,7 @@
 //!
 //! Exports the revision, solves the path bounds over one relation
 //! ([`dive_symbolic::path`]), replays a counterexample with
-//! [`Replay::Tlc`], and verifies and writes the path receipt
+//! the request's profile, and verifies and writes the path receipt
 //! ([`dive_symbolic::formats::PATH_RECEIPT`]). The row is `bounded_path.py`'s: the
 //! solver's result, `receipt_rechecked` or the validated trace, then the
 //! query and the size and timings of the relation. It has no `format`,
@@ -71,7 +71,7 @@ fn check(
         .first()
         .ok_or_else(|| Error::Bug("a check without a revision".to_owned()))?;
     let sources = digests(revision).map_err(stop)?;
-    let input = export(revision).map_err(stop)?;
+    let input = export(request, revision).map_err(stop)?;
     let again = digests(revision).map_err(stop)?;
     if again != sources {
         return Err(stop(Error::refusal(CHANGED)));
@@ -130,7 +130,9 @@ fn solve(
     }
     if let Some(trace) = &answer.trace {
         let trace = trace.to_json();
-        if let Err(report) = validate::validate_trace(revision, &trace, Replay::Tlc) {
+        if let Err(report) =
+            validate::validate_trace(revision, &trace, Replay::of(request.profile()))
+        {
             return Err(Error::refusal(format!(
                 "{}{}",
                 validate::FAILED,
@@ -196,9 +198,14 @@ fn digests(revision: &Revision) -> Result<Vec<String>, Error> {
 }
 
 /// The document of `revision`, or the exporter's refusal.
-fn export(revision: &Revision) -> Result<SymbolicInput, Error> {
-    export_file(&revision.module, &revision.config, InputFormat::Safety)
-        .map_err(|error: ExportError| Error::refusal(format!("{FRONTEND}{}", error.message())))
+fn export(request: &CheckRequest, revision: &Revision) -> Result<SymbolicInput, Error> {
+    export_file(
+        &revision.module,
+        &revision.config,
+        InputFormat::Safety,
+        request.profile(),
+    )
+    .map_err(|error: ExportError| Error::refusal(format!("{FRONTEND}{}", error.message())))
 }
 
 /// `str(OSError)` for an error on `path`: `[Errno 2] No such file or

@@ -24,20 +24,52 @@ pub use dive_ir::{DefId, ExprId, Ir};
 ///
 /// assert_eq!(
 ///     serde_json::to_string(&InputFormat::Safety)?,
-///     "\"dive-symbolic-input-v2\""
+///     "\"dive-symbolic-input-v3\""
 /// );
 /// # Ok::<(), serde_json::Error>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum InputFormat {
     /// Invariants and deadlock of a fully bound model.
-    #[serde(rename = "dive-symbolic-input-v2")]
+    #[serde(rename = "dive-symbolic-input-v3")]
     Safety,
     /// The orbit-proof question: constants may stay unbound and the
     /// configured `[][A]_v` properties are exported as
     /// [`SymbolicInput::step_properties`].
-    #[serde(rename = "dive-orbit-proof-input-v1")]
+    #[serde(rename = "dive-orbit-proof-input-v2")]
     OrbitProof,
+}
+
+/// The semantic profile of a check: TLC's (`--compat=tlc`) or dive's
+/// default. The JSON form is `"tlc"` or `"dive"`, the spelling of Core's
+/// `options.profile`.
+///
+/// ```
+/// use dive_symbolic::input::Profile;
+///
+/// assert_eq!(serde_json::to_string(&Profile::Tlc)?, "\"tlc\"");
+/// assert_eq!(serde_json::to_string(&Profile::Default)?, "\"dive\"");
+/// # Ok::<(), serde_json::Error>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Profile {
+    /// TLC's profile.
+    #[serde(rename = "tlc")]
+    Tlc,
+    /// dive's default profile.
+    #[serde(rename = "dive")]
+    Default,
+}
+
+impl Profile {
+    /// The JSON spelling, `"tlc"` or `"dive"`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Tlc => "tlc",
+            Self::Default => "dive",
+        }
+    }
 }
 
 /// A configured name and the expression it denotes, written `[name, expr]`.
@@ -144,6 +176,7 @@ pub struct Symmetry {
 ///     invariants: Vec::new(),
 ///     next: body("Next").ok_or("Next")?,
 ///     overrides: Default::default(),
+///     profile: dive_symbolic::input::Profile::Tlc,
 ///     specification: None,
 ///     step_properties: None,
 ///     symmetry: None,
@@ -181,6 +214,9 @@ pub struct SymbolicInput {
     /// form. JSON keys are the decimal definition ids.
     #[serde(with = "overrides")]
     pub overrides: BTreeMap<DefId, serde_json::Value>,
+    /// The profile the model was bound in, and the one its counterexamples
+    /// replay in. Required: a document without it is refused.
+    pub profile: Profile,
     /// The `SPECIFICATION` name, when the configuration uses one.
     pub specification: Option<String>,
     /// The configured `[][A]_v` properties as step predicates

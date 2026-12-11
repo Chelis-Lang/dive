@@ -14,7 +14,7 @@
 
 use dive_api::symbolic::finite::{FiniteCover, FiniteQuestion};
 use dive_api::symbolic::{
-    Constant, DefId, ExportError, InputFormat, Ir, SymbolicInput, export, export_file,
+    Constant, DefId, ExportError, InputFormat, Ir, Profile, SymbolicInput, export, export_file,
 };
 use std::path::{Path, PathBuf};
 
@@ -61,18 +61,36 @@ fn ir_json(ir: &Ir) -> Result<String> {
 }
 
 fn safety(dir: &str, module: &str, config: &str, format: InputFormat) -> Result<SymbolicInput> {
+    bound(dir, module, config, format, Profile::Tlc)
+}
+
+fn bound(
+    dir: &str,
+    module: &str,
+    config: &str,
+    format: InputFormat,
+    profile: Profile,
+) -> Result<SymbolicInput> {
     let dir = Path::new(dir);
     Ok(export_file(
         &dir.join(format!("{module}.tla")),
         &dir.join(format!("{config}.cfg")),
         format,
+        profile,
     )?)
 }
 
-/// Every stored file, built by the typed API.
-fn documents() -> Result<Vec<Stored>> {
-    let mut stored = Vec::new();
-    for (name, dir, module, config, format) in [
+/// The exported fixture documents: name, directory, module, cfg and format.
+type Case = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    InputFormat,
+);
+
+fn cases() -> [Case; 8] {
+    [
         ("Toggle", FIXTURES, "Toggle", "Toggle", InputFormat::Safety),
         (
             "Toggle.orbit",
@@ -111,7 +129,13 @@ fn documents() -> Result<Vec<Stored>> {
             "ReplayTiny",
             InputFormat::OrbitProof,
         ),
-    ] {
+    ]
+}
+
+/// Every stored file, built by the typed API.
+fn documents() -> Result<Vec<Stored>> {
+    let mut stored = Vec::new();
+    for (name, dir, module, config, format) in cases() {
         let input = safety(dir, module, config, format)?;
         stored.push(document(name, &input, Some(&input.ir))?);
         if name == module && module != "Swap" && module != "ReplayTiny" {
@@ -185,6 +209,46 @@ fn serde_json_objects_are_sorted() {
     assert_eq!(object.to_string(), r#"{"a":0,"b":0}"#);
 }
 
+/// The default profile binds every fixture as the TLC profile does, the
+/// orbit-proof documents with their `SYMMETRY` and step properties
+/// included; only the document's `profile` differs.
+#[test]
+fn both_profiles_bind_the_fixtures_alike() -> Result {
+    for (name, dir, module, config, format) in cases() {
+        let tlc = bound(dir, module, config, format, Profile::Tlc)?;
+        let mut default = bound(dir, module, config, format, Profile::Default)?;
+        assert_eq!(
+            (tlc.profile, default.profile),
+            (Profile::Tlc, Profile::Default)
+        );
+        default.profile = Profile::Tlc;
+        assert_eq!(default, tlc, "{name}");
+    }
+    let swap = bound(
+        FIXTURES,
+        "Swap",
+        "Swap",
+        InputFormat::OrbitProof,
+        Profile::Default,
+    )?;
+    assert!(swap.symmetry.is_some() && swap.step_properties.is_some());
+    Ok(())
+}
+
+/// A document without its profile is refused.
+#[test]
+fn a_document_without_a_profile_is_refused() -> Result {
+    let input = safety(FIXTURES, "Toggle", "Toggle", InputFormat::Safety)?;
+    let mut value = serde_json::to_value(&input)?;
+    let removed = value
+        .as_object_mut()
+        .and_then(|members| members.remove("profile"));
+    assert_eq!(removed, Some(serde_json::json!("tlc")));
+    let read = serde_json::from_value::<SymbolicInput>(value);
+    assert!(read.is_err_and(|error| error.to_string().contains("profile")));
+    Ok(())
+}
+
 #[test]
 fn symmetry_and_overrides_are_exported() -> Result {
     let input = safety(FIXTURES, "Swap", "Swap", InputFormat::Safety)?;
@@ -207,7 +271,7 @@ fn source_text_exports_like_the_file() -> Result {
     );
     let config = std::fs::read_to_string(fixture("Toggle.cfg"))?;
     assert_eq!(
-        export(&analysis, &config, InputFormat::Safety)?,
+        export(&analysis, &config, InputFormat::Safety, Profile::Tlc)?,
         safety(FIXTURES, "Toggle", "Toggle", InputFormat::Safety)?
     );
     Ok(())
@@ -231,7 +295,7 @@ fn override_keys_are_written_in_string_order() -> Result {
 #[test]
 fn errors_are_classified_and_keep_the_exporter_messages() -> Result {
     let export = |module: &str, config: &str, format| {
-        export_file(&fixture(module), &fixture(config), format).map(|_| ())
+        export_file(&fixture(module), &fixture(config), format, Profile::Tlc).map(|_| ())
     };
     let refused = export("Toggle.tla", "ToggleOrbit.cfg", InputFormat::Safety);
     assert_eq!(
@@ -268,7 +332,8 @@ fn errors_are_classified_and_keep_the_exporter_messages() -> Result {
         &dive_api::dive_sema::Options::default(),
     );
     for config in ["INIT Init\nNEXT\n", "INIT Absent\nNEXT Next\n"] {
-        let rejected = dive_api::symbolic::export(&analysis, config, InputFormat::Safety);
+        let rejected =
+            dive_api::symbolic::export(&analysis, config, InputFormat::Safety, Profile::Tlc);
         assert!(
             matches!(rejected, Err(ExportError::Rejected { .. })),
             "{rejected:?}"
@@ -341,6 +406,7 @@ Next == \/ x' = 1
         &analysis,
         "INIT Init NEXT Next INVARIANT TypeInvariant",
         InputFormat::Safety,
+        Profile::Tlc,
     );
     let Some(reason) = result.err() else {
         return Err("the exporter accepted an oversized action expansion".into());

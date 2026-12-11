@@ -60,6 +60,7 @@ fn prove(source: &str) -> Test<Result<Value, Error>> {
         invariants: vec![named("TypeOK")?, named("Safe")?],
         next: role("Next")?,
         overrides: BTreeMap::new(),
+        profile: dive_symbolic::input::Profile::Tlc,
         specification: None,
         step_properties: Some(vec![step]),
         symmetry: None,

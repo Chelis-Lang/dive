@@ -1473,8 +1473,8 @@ named `1`, which no module can declare, while the default profile rejects
 it at the second `=`.
 
 `--compat=tlc` reads the file exactly as TLC does and reports its 5006 error.
-The symbolic strategies read cfg files in the default profile; with
-`DIVE_COMPAT=tlc` they first read each file both ways and refuse it as an
-invalid configuration when TLC rejects it or the readings differ. Tests: `crates/dive-config/tests/negative.rs` and
+The symbolic strategies read cfg files in the profile of the check, so
+under `DIVE_COMPAT=tlc` they refuse a file TLC rejects as an invalid
+configuration. Tests: `crates/dive-config/tests/negative.rs` and
 `negative_cfg_integers_follow_the_profile` in `crates/dive-cli/tests/cli.rs`.
 See [the user explanation](tlc-differences.md#d-052-negative-integers-in-cfg-files).

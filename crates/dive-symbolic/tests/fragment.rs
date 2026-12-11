@@ -564,6 +564,7 @@ fn replay_tiny() -> Result<SymbolicInput, String> {
         }],
         next: body("Next")?,
         overrides: BTreeMap::new(),
+        profile: dive_symbolic::input::Profile::Tlc,
         specification: None,
         step_properties: None,
         symmetry: Some(Symmetry {

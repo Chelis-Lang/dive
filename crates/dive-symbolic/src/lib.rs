@@ -59,7 +59,7 @@ pub mod whole;
 pub mod witness;
 
 pub use error::{Error, StopReason};
-pub use input::{Constant, InputFormat, NamedExpr, SymbolicInput, Symmetry};
+pub use input::{Constant, InputFormat, NamedExpr, Profile, SymbolicInput, Symmetry};
 pub use limits::{CancelHook, Config, Limits};
 pub use ordered::OrderedMap;
 pub use probe::Probe;

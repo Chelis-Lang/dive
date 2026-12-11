@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use dive_api::symbolic::export_file;
+use dive_api::symbolic::{Profile, environment_profile, export_file};
 use dive_symbolic::bdd::Manager;
 use dive_symbolic::bind::{self, Request};
 use dive_symbolic::limits::on_engine_stack;
@@ -28,6 +28,7 @@ struct Args {
     order_by_path: bool,
     single_partition: bool,
     skip_engine_check: bool,
+    profile: Profile,
 }
 
 impl Args {
@@ -41,6 +42,7 @@ impl Args {
             order_by_path: false,
             single_partition: false,
             skip_engine_check: false,
+            profile: environment_profile()?,
         };
         while let Some(word) = words.next() {
             match word.to_str() {
@@ -88,8 +90,13 @@ fn peak_rss_kib() -> Option<u64> {
 }
 
 fn capture(args: &Args, started: Instant) -> Result<Json, Error> {
-    let input = export_file(&args.module, &args.config, InputFormat::Safety)
-        .map_err(|error| Error::refusal(format!("Dive frontend: {error}")))?;
+    let input = export_file(
+        &args.module,
+        &args.config,
+        InputFormat::Safety,
+        args.profile,
+    )
+    .map_err(|error| Error::refusal(format!("Dive frontend: {error}")))?;
     let request = Request {
         input: &input,
         type_invariant: Some(&args.layout),

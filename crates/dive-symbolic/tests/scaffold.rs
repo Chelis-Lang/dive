@@ -36,6 +36,7 @@ fn flag() -> Result<SymbolicInput, String> {
         invariants: vec![("TypeInvariant".to_owned(), body("TypeInvariant")?).into()],
         next: body("Next")?,
         overrides: std::collections::BTreeMap::new(),
+        profile: dive_symbolic::input::Profile::Tlc,
         specification: None,
         step_properties: None,
         symmetry: None,

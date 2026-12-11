@@ -31,8 +31,8 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::Duration;
 
 use dive_api::symbolic::{
-    self, CheckRequest, Flags, Json, Mode, Outcome, PathReceipt, Replay, Revision, Row, Strategy,
-    StrategyKind,
+    self, CheckRequest, Flags, Json, Mode, Outcome, PathReceipt, Profile, Replay, Revision, Row,
+    Strategy, StrategyKind,
 };
 
 fn main() -> ExitCode {
@@ -493,7 +493,17 @@ fn core(
             let Some(revision) = request.revisions.first() else {
                 return fail("error", "missing TLA+ module".to_owned(), 3, out);
             };
-            let replay = Replay::default_seeded(u64::from_ne_bytes(seed.to_ne_bytes()));
+            let profile = row
+                .get("options")
+                .and_then(|options| options.get("profile"))
+                .and_then(Json::as_str);
+            let profile = if profile == Some("tlc") {
+                Profile::Tlc
+            } else {
+                Profile::Default
+            };
+            // auto.py replays with `--fp 0`.
+            let replay = Replay::seeded(profile, u64::from_ne_bytes(seed.to_ne_bytes()), 0);
             if symbolic::validate_trace(revision, trace, replay).is_err() {
                 let tail: String = {
                     let skip = stdout.chars().count().saturating_sub(500);

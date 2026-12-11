@@ -818,6 +818,7 @@ fn certify(
                 Json::from(question.property),
                 member("constants"),
                 member("overrides"),
+                member("profile"),
                 layout_rows(cx)?,
             ]);
             ObligationCache::open(cache.key, &namespace, cache.file)?

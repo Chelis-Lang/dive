@@ -4,7 +4,7 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
-use dive_api::symbolic::{Replay, Revision, Row};
+use dive_api::symbolic::{Profile, Replay, Revision, Row};
 
 // Only a single explicit selector may be removed. Leave duplicates for the
 // regular strategy parser to reject, even when the first selector is auto.
@@ -149,6 +149,11 @@ pub(super) fn use_core(
     let seed = report["options"]["seed"]
         .as_i64()
         .map(|seed| u64::from_ne_bytes(seed.to_ne_bytes()));
+    let profile = if report["options"]["profile"] == "tlc" {
+        Profile::Tlc
+    } else {
+        Profile::Default
+    };
     let counterexample = &mut report["counterexample"];
     if let Some(trace) = counterexample
         .get("trace")
@@ -158,7 +163,7 @@ pub(super) fn use_core(
         let replayed = dive_api::symbolic::validate_trace(
             revision,
             &trace,
-            Replay::default_seeded(seed.unwrap_or(0)),
+            Replay::seeded(profile, seed.unwrap_or(0), 0),
         );
         if let Err(reason) = replayed {
             let mut row = Row::new();

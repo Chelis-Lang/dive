@@ -95,7 +95,7 @@ relative to the request file.
 ```
 
 `document` is the exporter's output for that module and configuration
-(`dive-symbolic-input-v2`), read as bytes. More than one revision is one
+(`dive-symbolic-input-v3`), read as bytes. More than one revision is one
 session: the first is checked and the rest are rechecks in the same manager,
 as `--recheck` does.
 

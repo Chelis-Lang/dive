@@ -3,7 +3,6 @@
 from hashlib import file_digest, sha256
 import hmac
 import json
-import os
 from pathlib import Path
 import sys
 from time import monotonic
@@ -11,6 +10,7 @@ from types import SimpleNamespace
 
 from induction import MAX_BYTES, read, write_atomic
 from obligation_receipt import implementation, local_key, pack
+from worker_process import profile
 from worker_process import Stopped, limit_memory, run_helper
 
 
@@ -152,7 +152,7 @@ class Job:
 def main(args):
     limit_memory(args.max_memory)
     job = Job(args)
-    if os.environ.get("DIVE_COMPAT", "dive") != "dive":
+    if profile() != "dive":
         job.report(verdict="unsupported", reason="finite induction supports the Dive compatibility profile")
         return 2
     try:
