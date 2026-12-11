@@ -351,6 +351,37 @@ fn subset_draws_outside_init_and_next_refuse_by_name() {
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
 
+/// A random helper that no role reaches is never evaluated, so a temporal
+/// property's graph is captured; a helper the property reaches still refuses
+/// (#1666).
+#[test]
+fn an_unused_random_helper_does_not_refuse_graph_capture() {
+    let dir = std::env::temp_dir().join(format!("dive-core-random-unused-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("private directory");
+    let head = "EXTENDS Naturals, Randomization\nVARIABLE x\nInit == x = 0\n\
+                RInit == x \\in RandomSubset(1, {0, 1})\nNext == \\E i \\in {0, 1} : x' = i\n\
+                Spec == Init /\\ [][Next]_x /\\ WF_x(Next)\n";
+    for (name, body, refused) in [
+        ("RsUnused", "Prop == []<>(x = 0)\n", false),
+        ("RsInProperty", "Prop == []<>(x \\in RandomSubset(1, {0, 1}))\n", true),
+    ] {
+        let spec = dir.join(format!("{name}.tla"));
+        std::fs::write(&spec, format!("---- MODULE {name} ----\n{head}{body}====\n")).expect("module");
+        std::fs::write(spec.with_extension("cfg"), "SPECIFICATION Spec\nPROPERTY Prop\n")
+            .expect("config");
+        for compat in [false, true] {
+            let report = run(&spec, compat, 0, 1);
+            if refused {
+                assert_eq!(report["verdict"], "unsupported", "{name}: {report:#}");
+            } else {
+                assert_eq!(report["verdict"], "success", "{name} {compat}: {report:#}");
+                assert_eq!(report["statistics"]["distinct"], 2, "{report:#}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
 /// The independent validation of `document` against `spec`.
 fn validation(spec: &Path, compat_tlc: bool, document: &Value) -> dive_api::trace::Validation {
     let model = dive_api::trace::SpecModel::load(

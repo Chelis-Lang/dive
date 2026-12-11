@@ -24,14 +24,16 @@ fn random_op(op: dive_ir::StdOp) -> bool {
 }
 
 /// Whether a bound model can draw a random value after start-up: whether a
-/// definition outside the embedded standard modules, or a node that belongs to
-/// no definition, can reach a random operator through the definitions it
-/// references. A standard module that merely defines a random helper, such as
-/// `Randomization`'s `TestRandomSetOfSubsets`, does not make a specification
-/// that never calls it random. Any reference counts, used or not, so an unused
-/// random helper in a user module still does. A native definition itself is
-/// not a reference: `INSTANCE` of a module that extends `TLC` copies
-/// `RandomElement` into the instantiating module without calling it.
+/// definition the model's roles reach (`Init`, the next-state relation and
+/// its actions, invariants, constraints, properties, `VIEW`, `ALIAS` and
+/// postconditions), or a node that belongs to no definition, can reach a
+/// random operator through the definitions it references. A definition no
+/// role reaches, such as an unused random helper, is never evaluated after
+/// start-up. When a role's scope carries effects, which the walk cannot
+/// follow, every definition outside the embedded standard modules counts,
+/// used or not. A native definition itself is not a reference: `INSTANCE` of
+/// a module that extends `TLC` copies `RandomElement` into the instantiating
+/// module without calling it.
 ///
 /// A definition whose value the binder fixed at
 /// start-up (a precomputed constant-level definition, or a configured
@@ -45,6 +47,7 @@ pub fn uses_random_after_startup(model: &Model) -> bool {
     let ev = &model.evaluator;
     uses_random_except(
         &model.ir,
+        role_roots(model),
         |d| ev.startup_fixed(d),
         |d| Some(ev.redirected(d)).filter(|&t| t != d),
         |c| match ev.constant_binding(c) {
@@ -54,12 +57,53 @@ pub fn uses_random_after_startup(model: &Model) -> bool {
     )
 }
 
+/// The expressions the model evaluates after start-up, or `None` when a
+/// role's scope carries effects the walk cannot follow.
+fn role_roots(model: &Model) -> Option<Vec<dive_ir::ExprId>> {
+    let ev = &model.evaluator;
+    let mut roots = Vec::new();
+    let mut add = |expr: dive_ir::ExprId, scope: &dive_eval::Scope| {
+        roots.push(expr);
+        !ev.scope_has_effects(scope)
+    };
+    let mut pure = true;
+    for init in &model.init {
+        pure &= add(init.pred.expr, &init.pred.scope);
+    }
+    if let Some(next) = &model.next {
+        pure &= add(next.expr, &next.scope);
+    }
+    for named in model
+        .invariants
+        .iter()
+        .chain(&model.implied_inits)
+        .chain(&model.implied_actions)
+        .chain(&model.temporals)
+        .chain(&model.implied_temporals)
+        .chain(&model.configured_properties)
+        .chain(&model.constraints)
+        .chain(&model.action_constraints)
+        .chain(model.view.iter())
+        .chain(model.alias.as_ref().and_then(|a| a.as_ref().ok()))
+        .chain(model.postconditions.as_ref().into_iter().flatten())
+    {
+        pure &= add(named.pred.expr, &named.pred.scope);
+    }
+    for action in model.init_actions.iter().chain(&model.actions) {
+        pure &= add(action.expr(), &action.scope());
+    }
+    pure.then_some(roots)
+}
+
 /// Whether the specification can reach a random operator, treating each
 /// definition `fixed` accepts as a value that
 /// is never evaluated again, each definition as referencing its `redirect`
-/// target, and each constant as referencing its bound definition.
+/// target, and each constant as referencing its bound definition. With
+/// `roots`, only the definitions they reach count; without, every definition
+/// outside the embedded standard modules does.
 fn uses_random_except(
     ir: &dive_ir::Ir,
+    roots: Option<Vec<dive_ir::ExprId>>,
     fixed: impl Fn(dive_ir::DefId) -> bool,
     redirect: impl Fn(dive_ir::DefId) -> Option<dive_ir::DefId>,
     constant: impl Fn(dive_ir::ConstId) -> Option<dive_ir::DefId>,
@@ -136,14 +180,85 @@ fn uses_random_except(
         }
     }
     let reaches = |out: &[usize]| out.iter().any(|&d| random.get(d).copied().unwrap_or(true));
+    let counted: Vec<bool> = match roots {
+        Some(roots) => {
+            let Some(reached) = reached_definitions(ir, roots, &owned, &refs) else {
+                return true;
+            };
+            reached
+        }
+        None => defs
+            .iter()
+            .map(|def| !ir.module(def.module).standard)
+            .collect(),
+    };
     let user = defs
         .iter()
         .zip(direct.iter().zip(&refs))
-        .any(|(def, (direct, out))| !ir.module(def.module).standard && (*direct || reaches(out)));
+        .zip(&counted)
+        .any(|((_, (direct, out)), counted)| *counted && (*direct || reaches(out)));
     user || ir.nodes().iter().zip(&owned).any(|(node, owned)| {
         let mut out = Vec::new();
         !owned && (referenced(&node.expr, &mut out) || reaches(&out))
     })
+}
+
+/// The definitions reachable from `roots` and from every node that belongs
+/// to no definition, following the references `refs` records for each
+/// definition's body (with its redirect) and the `LET` definitions of each
+/// visited node. `None` for a malformed reference.
+fn reached_definitions(
+    ir: &dive_ir::Ir,
+    roots: Vec<dive_ir::ExprId>,
+    owned: &[bool],
+    refs: &[Vec<usize>],
+) -> Option<Vec<bool>> {
+    use dive_ir::{Expr, OpRef};
+    let defs = ir.defs();
+    let mut reached = vec![false; defs.len()];
+    let mut seen = vec![false; ir.nodes().len()];
+    let mut exprs = roots;
+    exprs.extend(
+        owned
+            .iter()
+            .enumerate()
+            .filter(|(_, owned)| !**owned)
+            .filter_map(|(i, _)| u32::try_from(i).ok().map(dive_ir::ExprId)),
+    );
+    let mut pending: Vec<usize> = Vec::new();
+    loop {
+        while let Some(e) = exprs.pop() {
+            let slot = seen.get_mut(e.index())?;
+            if *slot {
+                continue;
+            }
+            *slot = true;
+            let node = ir.nodes().get(e.index())?;
+            match &node.expr {
+                Expr::Def(d) => pending.push(d.index()),
+                Expr::Let { defs: local, .. } => pending.extend(local.iter().map(|d| d.index())),
+                _ => {}
+            }
+            for r in node.expr.op_refs() {
+                if let OpRef::Def(d) = r {
+                    pending.push(d.index());
+                }
+            }
+            exprs.extend(node.expr.children());
+        }
+        let Some(d) = pending.pop() else {
+            break;
+        };
+        let def = defs.get(d)?;
+        if std::mem::replace(reached.get_mut(d)?, true) {
+            continue;
+        }
+        // A definition's references (constants' bound definitions and its
+        // redirect included) and its body.
+        pending.extend(refs.get(d)?.iter().copied());
+        exprs.push(def.body);
+    }
+    Some(reached)
 }
 
 /// Whether a configured constant binding or redirect of the bound model
