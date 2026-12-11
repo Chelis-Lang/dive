@@ -68,7 +68,8 @@ counter of `--property-proof`, including one that never grows past 32 bits,
 such as `n' = n + 1` taken once; run such a proof in the default profile
 ([compat gaps](../tlc-differences.md#compat-gaps)).
 `DIVE_COMPAT` must be exactly `tlc` or `dive`; an empty one is unset, and any
-other value is a usage error.
+other value is a usage error. Every row names its profile as
+`"profile": "dive"` or `"profile": "tlc"`.
 
 The configuration defaults to the module name with a `.cfg` extension;
 `--config FILE` names another. Each strategy prints one JSON object per line,
