@@ -267,10 +267,7 @@ fn enter(
         DefScope::LetValue { .. } => false,
     };
     require(
-        scoped
-            && definition.source.is_none()
-            && !definition.recursive
-            && definition.std.is_none(),
+        scoped && definition.source.is_none() && !definition.recursive && definition.std.is_none(),
         &format!(
             "local, instantiated, recursive or standard operator: {}",
             definition.name
@@ -555,7 +552,8 @@ pub fn fcn_apply(
         Value::Function(function) => function,
         Value::Atom(atom) if tuples(cx, &atom) => {
             let argument = eval::eval(cx, arg, env, assigned)?;
-            return component(cx, &atom, &ops::key(cx, &argument)?);
+            let index = ops::key(cx, &argument)?;
+            return component(cx, &atom, &index);
         }
         _ => return Err(Error::refusal("function application")),
     };

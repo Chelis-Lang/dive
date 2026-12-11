@@ -15,8 +15,8 @@ use crate::dialect::{self, Binder};
 use crate::error::Error;
 use crate::eval::{self, core::BINDING_LIMIT};
 use crate::model::{Assigned, Cx, Env};
-use crate::ordered::OrderedMap;
 use crate::ops;
+use crate::ordered::OrderedMap;
 use crate::pyrepr::Key;
 use crate::value::{Enumeration, Function, FunctionSpace, Members, Value};
 
@@ -184,7 +184,8 @@ fn tuples(cx: &mut Cx<'_>, space: &FunctionSpace) -> Result<Option<Members>, Err
     let count = u32::try_from(length)
         .ok()
         .and_then(|length| range.len().checked_pow(length));
-    let Some(count) = count.filter(|&count| u128::try_from(count).is_ok_and(|c| c <= BINDING_LIMIT))
+    let Some(count) =
+        count.filter(|&count| u128::try_from(count).is_ok_and(|c| c <= BINDING_LIMIT))
     else {
         return Err(Error::refusal(format!(
             "filter over a function space of {}^{length} functions exceeds 100000",

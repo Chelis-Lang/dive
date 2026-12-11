@@ -277,7 +277,10 @@ fn einstein_is_solved_and_its_controls_agree_with_core() -> Checked {
     let state = solution(&folder)?;
     let found = state.to_string();
     for (var, values) in [
-        ("nationality", r#"["norwegian","dane","brit","german","swede"]"#),
+        (
+            "nationality",
+            r#"["norwegian","dane","brit","german","swede"]"#,
+        ),
         ("colors", r#"["yellow","blue","red","green","white"]"#),
         ("drinks", r#"["water","tea","mylk","coffee","beer"]"#),
         ("cigars", r#"["dh","blend","pm","prince","bm"]"#),
