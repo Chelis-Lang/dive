@@ -20,17 +20,19 @@ use crate::model::{Assigned, Cx, Env};
 ///
 /// # Errors
 ///
-/// A refusal unless exactly one top-level definition is named `name`, its
+/// A refusal unless `name` is a top-level definition of the root module, its
 /// body is `Init /\ [][A]_v` with `A` the document's `Next`, and `v` is a
 /// tuple of unprimed state variables, nested through definitions without
 /// arguments, that names every state variable.
 pub fn check_specification(cx: &mut Cx<'_>, name: &str) -> Result<(), Error> {
     let ir = cx.ir;
-    let mut matching = ir
-        .defs()
-        .iter()
-        .filter(|def| def.name == name && matches!(def.scope, DefScope::TopLevel));
-    let (Some(definition), None) = (matching.next(), matching.next()) else {
+    // TLC resolves the name in the root module's context, which also holds
+    // the definitions an unnamed `INSTANCE` imports under their own names.
+    let Some(definition) = ir
+        .root_def(name)
+        .map(|id| ir.def(id))
+        .filter(|def| matches!(def.scope, DefScope::TopLevel))
+    else {
         return Err(Error::refusal("ambiguous specification definition"));
     };
     let always = match &eval::node(ir, definition.body)?.expr {
