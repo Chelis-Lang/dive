@@ -16,8 +16,8 @@ use std::path::Path;
 use std::time::Instant;
 
 use dive_symbolic::bdd::Manager;
-use dive_symbolic::limits::on_engine_stack;
 use dive_symbolic::init_predicate::InitEncoding;
+use dive_symbolic::limits::on_engine_stack;
 use dive_symbolic::path::{self as engine, Query};
 use dive_symbolic::predicate;
 use dive_symbolic::probe::{self, Silent};

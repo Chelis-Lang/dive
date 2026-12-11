@@ -40,10 +40,12 @@ pub enum InitEncoding {
 }
 
 /// Effects under which a set's value is not a plain constant.
-const UNSETTLED: Effects = Effects::IMPURE
-    .union(Effects::LIVE_TLCGET)
-    .union(Effects::USES_ENABLED)
-    .union(Effects::TEMPORAL);
+fn unsettled() -> Effects {
+    Effects::IMPURE
+        .union(Effects::LIVE_TLCGET)
+        .union(Effects::USES_ENABLED)
+        .union(Effects::TEMPORAL)
+}
 
 /// Builds the initial states as a predicate when `init` has the shape
 /// described in the [module documentation](self). `Ok(false)` leaves them
@@ -153,15 +155,11 @@ fn flatten(
             let [left, right] = **args else {
                 return Ok(false);
             };
-            let Expr::Var {
-                var,
-                primed: false,
-            } = eval::node(ir, left)?.expr
-            else {
+            let Expr::Var { var, primed: false } = eval::node(ir, left)?.expr else {
                 return Ok(false);
             };
             let node = eval::node(ir, right)?;
-            if node.level != Level::Constant || node.effects.intersects(UNSETTLED) {
+            if node.level != Level::Constant || node.effects.intersects(unsettled()) {
                 return Ok(false);
             }
             out.push((var, right, single));

@@ -153,6 +153,9 @@ fn an_init_outside_the_product_shape_is_still_expanded() -> Checked {
     let cfg = "INVARIANT Small\nSPECIFICATION Spec\n";
     let (status, row) = folder.check(&module, cfg, 2)?;
     assert_eq!(status, Status::Unsupported, "{row:?}");
-    assert_eq!(text(&row, "reason"), "Init exceeds 100000 expanded witnesses");
+    assert_eq!(
+        text(&row, "reason"),
+        "Init exceeds 100000 expanded witnesses"
+    );
     Ok(())
 }
