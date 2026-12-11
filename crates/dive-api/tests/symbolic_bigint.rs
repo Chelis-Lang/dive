@@ -20,7 +20,8 @@
 //! The values sit at and around 2^31, 2^53, 2^63 and beyond, positive and
 //! negative (`0 - k`), with `+ - * % \div` that overflow partway through a
 //! run, intervals with big ends, `Cardinality`, and configured constants
-//! given as numerals or as `C <- D` substitutions. The fast test runs a
+//! given as numerals or as `C <- D` substitutions, plus fixed models at
+//! the edges of 64 bits and an interval beyond ±2^60. The fast test runs a
 //! fixed handful of seeds; `cargo test -- --ignored` sweeps many more.
 
 use std::fmt::Write as _;
@@ -211,6 +212,61 @@ fn generate(seed: u64) -> Model {
         name,
         shape,
     }
+}
+
+/// Values between 2^61 and 2^63, and just past 64 bits, each kept as a
+/// constant state: the edges of a 64-bit symbolic engine.
+const WIDE: &[&str] = &[
+    "4611686018427387904",
+    "4611686018427387905",
+    "9223372036854775807",
+    "(0 - 9223372036854775807) - 1",
+    "3037000499 * 3037000499",
+    "(0 - 9223372036854775807) % 1000",
+    "9223372036854775807 + 1",
+    "3037000500 * 3037000500",
+];
+
+/// The fixed models: each wide value with an invariant that holds and one
+/// that fails, and an interval whose ends are outside ±2^60.
+fn fixed() -> Vec<Model> {
+    let mut models = Vec::new();
+    let mut push = |shape: &'static str, body: String| {
+        let name = format!("Wide{}", models.len());
+        models.push(Model {
+            module: format!("---- MODULE {name} ----\nEXTENDS Integers\n{body}====\n"),
+            config: "INIT Init\nNEXT Next\nINVARIANT TypeInvariant\nINVARIANT Inv\n".to_owned(),
+            name,
+            shape,
+        });
+    };
+    for value in WIDE {
+        for relation in ["=", "/="] {
+            push(
+                "wide",
+                format!(
+                    "VARIABLE x\n\
+                     TypeInvariant == x \\in {{{value}}}\n\
+                     Init == x = {value}\n\
+                     Next == x' = x\n\
+                     Inv == x {relation} {value}\n"
+                ),
+            );
+        }
+    }
+    for hit in ["1152921504606846977", "1152921504606846978"] {
+        push(
+            "wide interval",
+            format!(
+                "VARIABLE x\n\
+                 TypeInvariant == x \\in 1152921504606846976..1152921504606846977\n\
+                 Init == x \\in 1152921504606846976..1152921504606846977\n\
+                 Next == x' = x\n\
+                 Inv == x /= {hit}\n"
+            ),
+        );
+    }
+    models
 }
 
 /// One engine's answer, reduced to what the profiles compare.
@@ -472,6 +528,11 @@ fn sweep(seeds: std::ops::Range<u64>, label: &str) -> Checked<()> {
     std::fs::create_dir_all(&folder)?;
     let folder = Directory(folder);
     let mut tally = Tally::default();
+    if label == "fast" {
+        for model in fixed() {
+            compare(&model, &folder.0, &mut tally)?;
+        }
+    }
     for seed in seeds {
         compare(&generate(seed), &folder.0, &mut tally)?;
     }
