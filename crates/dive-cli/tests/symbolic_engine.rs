@@ -169,12 +169,14 @@ fn symbolic_answers_in_process() -> Checked {
 #[test]
 fn every_strategy_reports_a_rejected_module_as_core_does() -> Checked {
     let folder = kvs("rejected", Some(("Add(t, k, v) ==", "Add(t, k, v) == ==")))?;
-    let (code, core, _) = dive(&folder.0, &["MCKVS.tla", "--output", "json"])?;
-    assert_eq!(code, 150, "{core}");
-    let report: serde_json::Value = serde_json::from_str(&core)?;
+    let (code, plain, _) = dive(&folder.0, &["MCKVS.tla", "--output", "json"])?;
+    assert_eq!(code, 150, "{plain}");
+    let report: serde_json::Value = serde_json::from_str(&plain)?;
     assert!(
-        report["diagnostics"].as_array().is_some_and(|d| !d.is_empty()),
-        "{core}"
+        report["diagnostics"]
+            .as_array()
+            .is_some_and(|d| !d.is_empty()),
+        "{plain}"
     );
     for strategy in [
         &["--strategy", "symbolic"][..],
@@ -187,7 +189,7 @@ fn every_strategy_reports_a_rejected_module_as_core_does() -> Checked {
         let json = [&["MCKVS.tla"][..], strategy, &["--output", "json"]].concat();
         let (code, rows, _) = dive(&folder.0, &json)?;
         assert_eq!(code, 150, "{strategy:?}: {rows}");
-        assert_eq!(without_seed(&rows), without_seed(&core), "{strategy:?}");
+        assert_eq!(without_seed(&rows), without_seed(&plain), "{strategy:?}");
         let (code, human, stderr) = dive(&folder.0, &[&["MCKVS.tla"][..], strategy].concat())?;
         let human = human + &stderr;
         assert_eq!(code, 150, "{strategy:?}: {human}");
