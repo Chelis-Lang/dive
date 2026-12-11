@@ -6,7 +6,8 @@
 //! `--compat=tlc`. The rules:
 //!
 //! - an `error` row or an internal error is a finding in either engine;
-//! - a refusal must name its reason;
+//! - a refusal must name its reason, and must not be the engine's own
+//!   replay rejecting what it computed;
 //! - a verdict must be Core's in the same profile: the verdict, the
 //!   distinct and generated counts of a success, and the violated name and
 //!   depth of a counterexample;
@@ -134,7 +135,13 @@ fn generate(seed: u64) -> Model {
                      \x20       /\\ n' = IF n < 3 THEN n + 1 ELSE n\n\
                      {}\n",
                     values.join(", "),
-                    invariant(&mut random, "x"),
+                    // Half the time the invariant pins the last value, so a
+                    // wrong step is a wrong counterexample, not just a count.
+                    if random.below(2) == 0 {
+                        format!("Inv == n = 3 => x /= {}", values[3])
+                    } else {
+                        invariant(&mut random, "x")
+                    },
                 ),
                 String::new(),
             )
@@ -398,6 +405,10 @@ fn compare(model: &Model, folder: &Path, tally: &mut Tally) -> Checked<()> {
                 (Answer::NoVerdict { reason, kind }, _) => {
                     if reason.is_empty() {
                         finding(format!("{label} {kind} without a reason"));
+                    }
+                    // The engine's own replay rejected what it computed.
+                    if reason.contains("trace validation failed") {
+                        finding(format!("{label} {kind}: {reason}"));
                     }
                     tally.refused += 1;
                     let short: String = reason.chars().take(160).collect();
