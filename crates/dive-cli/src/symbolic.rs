@@ -233,6 +233,10 @@ fn rejected(
     if auto::json_output(args) {
         core.extend(["--output".to_owned(), "json".to_owned()]);
     }
+    core.push(format!(
+        "--compat={}",
+        if request.compat_tlc { "tlc" } else { "dive" }
+    ));
     Some(super::check_command(&core, out, err))
 }
 
@@ -341,7 +345,11 @@ mod tests {
                 "{flag:?} {environment:?}"
             );
         }
-        for (flag, environment) in [(None, Some("TLC")), (None, Some("foo")), (Some("none"), None)] {
+        for (flag, environment) in [
+            (None, Some("TLC")),
+            (None, Some("foo")),
+            (Some("none"), None),
+        ] {
             assert!(compat_tlc(flag, environment).is_err());
         }
     }

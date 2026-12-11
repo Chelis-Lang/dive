@@ -124,13 +124,21 @@ fn finite_induction_takes_the_same_rule() -> Checked {
     let finite = ["--strategy", "finite-induction"];
     for (environment, flags) in [(Some("tlc"), &[][..]), (None, &["--compat=tlc"][..])] {
         let run = model.check(environment, &[&finite[..], flags].concat())?;
-        assert_eq!(run.status.code(), Some(2), "{environment:?} {flags:?}: {run:?}");
+        assert_eq!(
+            run.status.code(),
+            Some(2),
+            "{environment:?} {flags:?}: {run:?}"
+        );
         let stderr = String::from_utf8_lossy(&run.stderr);
         assert!(!stderr.contains("expects `tlc` or `dive`"), "{run:?}");
     }
     for (environment, flags) in UNKNOWN {
         let run = model.check(environment, &[&finite[..], flags].concat())?;
-        assert_eq!(run.status.code(), Some(2), "{environment:?} {flags:?}: {run:?}");
+        assert_eq!(
+            run.status.code(),
+            Some(2),
+            "{environment:?} {flags:?}: {run:?}"
+        );
         let stderr = String::from_utf8_lossy(&run.stderr);
         assert!(stderr.contains("expects `tlc` or `dive`"), "{stderr}");
     }
