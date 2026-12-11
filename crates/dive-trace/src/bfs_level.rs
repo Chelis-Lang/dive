@@ -138,6 +138,22 @@ pub(crate) fn prove(
         if level == states.len() {
             break;
         }
+        if level == last {
+            // Every state at `last` or below is known, so the last state is
+            // first reached at `last + 1` exactly when its own step admits
+            // it there (another source's admission is at the same level, and
+            // a state constraint reads only the state and level). The trace
+            // replay checks that the step is a `Next` step. Expanding the
+            // rest of this frontier would cost its whole width again.
+            let (source, state) = (&states[last - 1], &states[last]);
+            poll()?;
+            if let Admit::Unproven(why) =
+                search.admit(state.clone(), Some(source), level + 1, true, true)?
+            {
+                return Ok(Levels::Unproven(why));
+            }
+            continue;
+        }
         let mut reached = Vec::new();
         for source in &frontier {
             poll()?;
@@ -150,11 +166,7 @@ pub(crate) fn prove(
                 Err(why) => return Ok(Levels::Unproven(why)),
             };
             for successor in successors {
-                let at_last = level == last && successor == states[last];
-                // Only the trace's own last step can exclude its last state
-                // by an action constraint; another source's step does not.
-                let last_step = at_last && *source == states[last - 1];
-                match search.admit(successor, Some(source), level + 1, at_last, last_step)? {
+                match search.admit(successor, Some(source), level + 1, false, false)? {
                     Admit::New(state) => reached.push(state),
                     Admit::Seen | Admit::Excluded => {}
                     Admit::Unproven(why) => return Ok(Levels::Unproven(why)),

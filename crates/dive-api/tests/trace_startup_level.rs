@@ -496,3 +496,23 @@ fn only_the_traces_own_step_excludes_its_last_state_by_action_constraint() {
         }
     }
 }
+
+#[test]
+fn the_last_level_proof_expands_no_other_frontier_state() {
+    // Expanding 2, the other state at level 2, fails; TLC never does it.
+    let tla = fixture("LastFrontier");
+    for compat_tlc in [false, true] {
+        let opts = TraceOptions {
+            compat_tlc,
+            ..TraceOptions::default()
+        };
+        let m = SpecModel::load(&tla, &tla.with_extension("cfg"), &opts).expect("model");
+        for lossy in [false, true] {
+            assert_eq!(
+                m.validate(&doc(&[0, 1, 3], lossy, Ending::Invariant("Inv".into())))
+                    .validation,
+                Validation::Valid
+            );
+        }
+    }
+}
