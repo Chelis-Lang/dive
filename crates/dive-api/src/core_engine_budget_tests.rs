@@ -14,7 +14,7 @@ use dive_runtime::CheckOptions;
 /// control, so that recording the deciding state consults it once.
 fn spec() -> String {
     let vars: Vec<String> = (1..64).map(|i| format!("v{i}")).collect();
-    let init: String = vars.iter().map(|v| format!(" /\\ {v} = 0")).collect();
+    let init = vars.iter().fold(String::new(), |init, v| init + " /\\ " + v + " = 0");
     format!(
         "---- MODULE B ----\nEXTENDS Naturals\nVARIABLES x, {}\nInit == x = 0{init}\nNext == x' = x + 1 /\\ UNCHANGED <<{}>>\nInv == x < 3\n====\n",
         vars.join(", "),
