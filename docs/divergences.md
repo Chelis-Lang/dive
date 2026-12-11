@@ -1465,11 +1465,16 @@ file with 5006 (`CFG_EXPECTED_SYMBOL`) and exit 151. `-1` is a well-defined
 TLA+ integer and the meaning of the entry is not in doubt, so the default
 profile reads `-` directly followed by decimal digits as that integer, in a
 value or a set element, within the 32-bit range TLC's reader allows. A `-`
-followed by a space or by anything but digits is still the model value `-`,
-so every file TLC accepts and can check reads the same way.
+followed by a space or by anything but digits is still the model value `-`.
+The readings differ only where `-` is directly followed by digits. TLC
+rejects such a file, except where the digits then begin another entry, as
+in `N = -1 = 2`: TLC accepts it with `N` the model value `-` and a constant
+named `1`, which no module can declare, while the default profile rejects
+it at the second `=`.
 
 `--compat=tlc` reads the file exactly as TLC does and reports its 5006 error.
-The symbolic strategies and their trace validation read cfg files in the
-default profile. Tests: `crates/dive-config/tests/negative.rs` and
+The symbolic strategies read cfg files in the default profile; with
+`DIVE_COMPAT=tlc` they first read each file both ways and refuse it as an
+invalid configuration when TLC rejects it or the readings differ. Tests: `crates/dive-config/tests/negative.rs` and
 `negative_cfg_integers_follow_the_profile` in `crates/dive-cli/tests/cli.rs`.
 See [the user explanation](tlc-differences.md#d-052-negative-integers-in-cfg-files).

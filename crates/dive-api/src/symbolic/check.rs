@@ -68,6 +68,9 @@ enum Finished {
 /// The strategy of `request`, run on the thread [`budget::supervise`]
 /// starts.
 fn dispatch(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Finished, Error> {
+    if request.compat_tlc {
+        tlc_reading(request)?;
+    }
     match (&request.strategy, &request.mode) {
         (Strategy::Auto { .. }, _) => strategy::auto::run(request, rows),
         (Strategy::Symbolic, Mode::PropertyProof { .. }) => strategy::property::run(request, rows),
@@ -80,6 +83,31 @@ fn dispatch(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Finish
         (Strategy::SymbolicPath { .. }, _) => strategy::path::run(request, rows),
     }
     .map(Finished::Ordinary)
+}
+
+/// The strategies read cfg files as the default profile does (D-052). In
+/// the TLC profile a file TLC rejects, such as one with `N = -1`, is
+/// refused as invalid, and so is one that the two readings read
+/// differently; every other file reads the same under both, so the
+/// strategies' reading is TLC's.
+fn tlc_reading(request: &CheckRequest) -> Result<(), Error> {
+    for revision in &request.revisions {
+        // An unreadable file is the strategy's to report.
+        let Ok(bytes) = std::fs::read(&revision.config) else {
+            continue;
+        };
+        let (_, tlc) = dive_config::parse_bytes_with(&bytes, dive_config::Options::tlc());
+        let Some(read) = tlc.config() else {
+            return Err(Error::refusal("Dive frontend: invalid configuration"));
+        };
+        let (_, dive) = dive_config::parse_bytes_with(&bytes, dive_config::Options::dive());
+        if dive.config() != Some(read) {
+            return Err(Error::refusal(
+                "Dive frontend: the configuration reads differently under --compat=tlc",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Checks an already-bound safety document in memory. This entry point can

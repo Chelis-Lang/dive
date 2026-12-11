@@ -1,0 +1,9 @@
+# D-052: negative cfg integers. Declared, not shown by a corpus entry; the
+# Rust behaviour is graded by crates/dive-cli/tests/cli.rs and
+# crates/dive-config/tests/negative.rs.
+
+[[probe]]
+id = "negative-cfg-replay"
+stage = "result"
+python = "a violation of a model whose cfg gives a negative integer, such as NULL = -1, is refused: validate_finding runs dive validate-trace --compat=tlc, which reads the cfg as TLC does and rejects it"
+rust = "the default profile reads -1 as the integer, and validation reads the cfg the same way, so the violation is reported with its replayed word; with DIVE_COMPAT=tlc the check refuses the cfg as an invalid configuration before binding"
