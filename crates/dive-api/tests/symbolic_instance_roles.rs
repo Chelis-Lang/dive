@@ -44,10 +44,11 @@ impl Folder {
 
     /// Replays the written word against the wrapper, independently of the
     /// check.
-    fn replay(&self) -> Checked {
-        let word: Json = serde_json::from_str(&std::fs::read_to_string(self.file("word.json"))?)?;
+    fn replay(&self, row: &Row) -> Checked {
+        assert!(std::fs::read_to_string(self.file("word.json"))?.contains("dive-trace"));
+        let word = row.get("trace").ok_or("no word in the row")?;
         let revision = Revision::new(self.file("Wrap.tla"), self.file("Wrap.cfg"));
-        symbolic::validate_trace(&revision, &word, Replay::Tlc).map_err(|e| format!("{e:?}"))?;
+        symbolic::validate_trace(&revision, word, Replay::Tlc).map_err(|e| format!("{e:?}"))?;
         Ok(())
     }
 }
@@ -100,7 +101,7 @@ fn unnamed_renaming_instances_check_their_roles() -> Checked {
         assert_eq!(depth(&row), Some(3), "{row:?}");
         assert_eq!(ending(&row), "Safe");
         assert_eq!(row.get("trace_validated"), Some(&Json::Bool(true)));
-        folder.replay()?;
+        folder.replay(&row)?;
     }
     // With N = 3 the counter never reaches 3, so the length-five bound holds.
     let (status, row) = folder.check(wrap, "CONSTANT N = 3\nINIT Init\nNEXT Next\nINVARIANT TypeOK Safe\n")?;
@@ -111,7 +112,7 @@ fn unnamed_renaming_instances_check_their_roles() -> Checked {
     let (status, row) = folder.check(&explicit, "CONSTANT N = 5\nINIT Init\nNEXT Next\nINVARIANT TypeOK Safe\n")?;
     assert_eq!(status, Status::Violation, "{row:?}");
     assert_eq!(depth(&row), Some(3));
-    folder.replay()?;
+    folder.replay(&row)?;
     Ok(())
 }
 
@@ -123,7 +124,7 @@ fn a_named_renaming_instance_is_read_through() -> Checked {
     let (status, row) = folder.check(wrap, "CONSTANT N = 5\nINIT Init\nNEXT Next\nINVARIANT TypeOK Safe\n")?;
     assert_eq!(status, Status::Violation, "{row:?}");
     assert_eq!(depth(&row), Some(3));
-    folder.replay()?;
+    folder.replay(&row)?;
     Ok(())
 }
 
