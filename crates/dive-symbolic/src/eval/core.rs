@@ -322,7 +322,11 @@ fn enter(
         }
     }
     if parent.is_some() || !operators.is_empty() {
-        frame.context = Some(Rc::new(Context { operators, parent }));
+        frame.context = Some(Rc::new(Context {
+            operators,
+            parent,
+            at: None,
+        }));
     }
     Ok((definition.body, frame))
 }
@@ -414,7 +418,7 @@ pub fn bindings(
             keys.push(key.clone());
             guards.push(when.clone());
         }
-        let mut scope = env.clone();
+        let scope = env.with_at(value);
         for (slot, key) in slots.iter().zip(&keys) {
             let value = ops::bound_value(cx, key)?;
             scope.locals.insert(*slot, value);
@@ -609,8 +613,8 @@ pub fn set_enum(
 /// A refusal outside an update.
 pub fn except_at(cx: &mut Cx<'_>, env: &Env) -> Result<Value, Error> {
     let _ = cx;
-    env.at
-        .clone()
+    env.at()
+        .cloned()
         .ok_or_else(|| Error::refusal("@ outside an EXCEPT update"))
 }
 
@@ -625,8 +629,7 @@ fn replace(
     assigned: &Assigned,
 ) -> Result<Value, Error> {
     let Some((key, rest)) = path.split_first() else {
-        let mut scope = env.clone();
-        scope.at = Some(value);
+        let scope = env.with_at(value);
         return eval::eval(cx, update, &scope, assigned);
     };
     let Value::Function(function) = value else {

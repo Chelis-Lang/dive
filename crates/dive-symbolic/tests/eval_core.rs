@@ -770,9 +770,9 @@ Read == C
             refusal(eval::eval(cx, at, &Env::default(), &Assigned::new()))?,
             "@ outside an EXCEPT update"
         );
-        let mut env = Env::default();
+        let env = Env::default();
         let one = atom(cx, &[Key::Int(1)]);
-        env.at = Some(one.clone());
+        let env = env.with_at(one.clone());
         assert!(
             eval::eval(cx, at, &env, &Assigned::new())
                 .map_err(text)?
