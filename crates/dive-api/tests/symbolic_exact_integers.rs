@@ -96,7 +96,7 @@ fn a_witness_beyond_2_53_is_tagged_and_validates() -> Checked {
          Next == /\\ \\/ x = 0 /\\ x' = 9007199254740993\n\
          \x20          \\/ x = 9007199254740993 /\\ x' = 18446744073709551616\n\
          \x20          \\/ x = 18446744073709551616 /\\ x' = 9007199254740992\n\
-         \x20       /\\ UNCHANGED r\n\
+         \x20       /\\ UNCHANGED <<r>>\n\
          Bad == x # 18446744073709551616\n====\n",
     )?;
     std::fs::write(
