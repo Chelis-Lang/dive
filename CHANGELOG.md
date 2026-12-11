@@ -21,6 +21,7 @@ are in git history.
 
 ### Fixed
 
+- Ctrl-C, `SIGTERM` or `SIGHUP` now stops a Core `dive check` with a `stopped` report (resource `cancelled`, exit 5), as a spent `--time-limit` does; it ended the process with no report. A second signal ends it at once. `--strategy auto` falling back to Core reports the same way. See [checking](docs/user/checking.md).
 - Every `dive check --strategy` reports a module that SANY rejects as `dive check` does: Core's report with the diagnostics, exit 150. The finite strategies refused it as `unsupported` with exit 2, and a syntax error came with an empty diagnostic list. See [exit codes](docs/user/symbolic.md#exit-codes).
 - The Rust `CheckRequest` accepts a cooperative cancellation flag. Core checks it during search and counterexample reconstruction, and the symbolic strategies pass their own stop signal to the Core searches used to find witnesses. A check stopped during reconstruction reports progress and no counterexample. See [checking](docs/user/checking.md).
 - Rust compiled checks publish `--trace` only after accepting a validated finding. A stopped check preserves the trace destination. See the [compiled strategy guide](docs/developer/symbolic-preview.md#compile-a-finite-safety-check).

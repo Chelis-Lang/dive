@@ -1,0 +1,70 @@
+//! Ctrl-C, SIGTERM and SIGHUP stop a Core `dive check` with a `stopped`
+//! report and exit 5, as a spent `--time-limit` does (#1620).
+#![cfg(target_os = "linux")]
+
+use std::io::Read as _;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// A state space no test finishes.
+const ENDLESS: &str = "---- MODULE Endless ----\nEXTENDS Naturals\nVARIABLE x\nInit == x = 0\nNext == x' = x + 1\n====\n";
+
+/// Whether process `pid` catches `signal`, from its `SigCgt` mask.
+fn catches(pid: u32, signal: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()
+        .and_then(|status| {
+            let mask = status.lines().find_map(|l| l.strip_prefix("SigCgt:"))?;
+            u64::from_str_radix(mask.trim(), 16).ok()
+        })
+        .is_some_and(|mask| mask & (1 << (signal - 1)) != 0)
+}
+
+#[test]
+fn a_signal_stops_core_with_a_report() -> Result<(), Box<dyn std::error::Error>> {
+    let folder = std::env::temp_dir().join(format!("dive-core-signals-{}", std::process::id()));
+    std::fs::create_dir_all(&folder)?;
+    std::fs::write(folder.join("Endless.tla"), ENDLESS)?;
+    std::fs::write(folder.join("Endless.cfg"), "INIT Init\nNEXT Next\n")?;
+    for (signal, output) in [
+        (signal_hook::consts::SIGINT, "json"),
+        (signal_hook::consts::SIGTERM, "json"),
+        (signal_hook::consts::SIGHUP, "human"),
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_dive"))
+            .current_dir(&folder)
+            .env_clear()
+            .env("PATH", "/nonexistent")
+            .args(["check", "Endless.tla", "--workers", "2", "--output", output])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let started = Instant::now();
+        while !catches(child.id(), signal) {
+            if started.elapsed() > Duration::from_secs(60) {
+                let _ = child.kill();
+                return Err("the check never installed its handler".into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let sent = Command::new("kill")
+            .args([format!("-{signal}"), child.id().to_string()])
+            .status()?;
+        assert!(sent.success(), "{signal}");
+        let mut report = String::new();
+        if let Some(mut stdout) = child.stdout.take() {
+            stdout.read_to_string(&mut report)?;
+        }
+        let status = child.wait()?;
+        assert_eq!(status.code(), Some(5), "{signal}: {status}: {report}");
+        if output == "json" {
+            let report: serde_json::Value = serde_json::from_str(&report)?;
+            assert_eq!(report["verdict"], "stopped", "{report}");
+            assert_eq!(report["stopped"]["resource"], "cancelled", "{report}");
+        } else {
+            assert!(report.contains("cancelled"), "{report}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&folder);
+    Ok(())
+}

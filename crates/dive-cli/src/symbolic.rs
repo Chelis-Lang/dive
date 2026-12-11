@@ -1,7 +1,6 @@
 //! Run an explicitly requested finite safety strategy in process.
 
 mod auto;
-mod signals;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -300,10 +299,8 @@ pub(super) fn run(
         return status;
     }
     let mut request = request;
-    let signals = signals::Watch::install();
-    request.budget.cancel = Some(signals.flag());
+    request.budget.cancel = Some(super::signals::flag());
     let checked = symbolic::check(&request, &mut |row| print(out, row));
-    drop(signals);
     match checked {
         Err(error) => super::simulation_usage_error(err, error.message()),
         Ok(Outcome::Done(status)) => ExitCode::from(status.exit_code()),
