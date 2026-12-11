@@ -3,7 +3,7 @@
 //! with a stack overflow on `1..20000`; TLC stops with a `StackOverflowError`
 //! on these shapes. A body that only tests now runs in a loop, with Core's
 //! counts and a validated counterexample in both profiles, and a body whose
-//! continuation runs more than once refuses by name at depth.
+//! continuation runs more than once refuses by name past a stack budget.
 #![allow(clippy::expect_used, clippy::panic, reason = "test fixtures")]
 
 use std::path::{Path, PathBuf};
@@ -56,48 +56,80 @@ fn validation(spec: &Path, compat_tlc: bool, trace: &Value) -> dive_api::trace::
     model.validate(&trace).validation
 }
 
+fn deadlock(report: &Value, name: &str, generated: u64, distinct: u64) {
+    assert_eq!(report["verdict"], "deadlock", "{name}: {report:#}");
+    assert_eq!(report["exit"], 11, "{name}");
+    assert_eq!(report["statistics"]["generated"], generated, "{name}");
+    assert_eq!(report["statistics"]["distinct"], distinct, "{name}");
+    assert_eq!(report["statistics"]["depth"], distinct, "{name}");
+}
+
+/// Each holds, so `x' = 1` is the one successor and `x = 1` deadlocks; the
+/// expected counts are main's at one worker where main finishes. The rows
+/// from `Implies` on loop over a test-only `=>`, `LET`, `CASE`, `\/` or `\E`
+/// body; main checks the last four at these sizes and refused none.
 #[test]
 fn a_conjunct_forall_over_a_large_set_is_checked() {
     let dir = std::env::temp_dir().join(format!("dive-wide-forall-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("private directory");
-    // Each holds, so `x' = 1` is the one successor and `x = 1` deadlocks,
-    // except `Half`, which fails and leaves `x = 0` without a successor.
     let cases = [
-        ("Member", "(\\A i \\in 1..100000 : i \\in {i, 2})", 2),
-        ("Both", "(\\A i \\in 1..100000 : i > 0 /\\ i < 200000)", 2),
+        ("Member", "(\\A i \\in 1..100000 : i \\in {i, 2})", 2, 2),
+        ("Both", "(\\A i \\in 1..100000 : i > 0 /\\ i < 200000)", 2, 2),
         (
             "Branch",
             "(\\A i \\in 1..100000 : IF i > 5 THEN i > 0 ELSE i < 9)",
+            2,
             2,
         ),
         (
             "Nested",
             "(\\A i \\in 1..300 : \\A j \\in 1..300 : i + j > 0)",
             2,
+            2,
         ),
-        ("Functions", "(\\A f \\in [1..3 -> 1..40] : f[1] > 0)", 2),
+        ("Functions", "(\\A f \\in [1..3 -> 1..40] : f[1] > 0)", 2, 2),
         (
             "Two",
             "(\\A i \\in 1..100000 : i > 0) /\\ (\\A i \\in 1..50000 : i < 60000)",
+            2,
             2,
         ),
         (
             "Drawn",
             "(\\A i \\in 1..100000 : RandomElement({1, 2}) \\in {1, 2})",
             2,
+            2,
         ),
-        ("Half", "(\\A i \\in 1..100000 : i < 50000)", 1),
+        ("Half", "(\\A i \\in 1..100000 : i < 50000)", 1, 1),
+        (
+            "Implies",
+            "(\\A i \\in 1..100000 : i > 0 => i < 100000000)",
+            2,
+            2,
+        ),
+        ("Let", "(\\A i \\in 1..100000 : LET j == i + 1 IN j > 0)", 2, 2),
+        (
+            "Case",
+            "(\\A i \\in 1..100000 : CASE i < 5 -> i > 0 [] OTHER -> i > 4)",
+            2,
+            2,
+        ),
+        ("Or", "(\\A i \\in 1..10000 : i = 0 \\/ i > 0)", 2, 2),
+        ("Exists", "(\\A i \\in 1..4100 : \\E j \\in {i} : j > 0)", 2, 2),
+        ("OrTwice", "(\\A i \\in 1..3 : i > 0 \\/ i > 1)", 5, 2),
+        // The elements run first, then last first: 1, 3 stops before 2.
+        (
+            "Skip",
+            "(\\A i \\in 1..3 : IF i = 2 THEN 1 \\div 0 = 0 ELSE i # 3)",
+            1,
+            1,
+        ),
     ];
-    for (name, conjunct, states) in cases {
+    for (name, conjunct, generated, distinct) in cases {
         let spec = module(&dir, name, conjunct);
         for compat in [false, true] {
-            for workers in [1, 4] {
-                let report = run(&spec, compat, workers);
-                assert_eq!(report["verdict"], "deadlock", "{name}: {report:#}");
-                assert_eq!(report["exit"], 11, "{name}");
-                assert_eq!(report["statistics"]["generated"], states, "{name}");
-                assert_eq!(report["statistics"]["distinct"], states, "{name}");
-                assert_eq!(report["statistics"]["depth"], states, "{name}");
+            for workers in [1, 4, 8] {
+                deadlock(&run(&spec, compat, workers), name, generated, distinct);
             }
             if name != "Drawn" {
                 let report = run(&spec, compat, 1);
@@ -112,25 +144,75 @@ fn a_conjunct_forall_over_a_large_set_is_checked() {
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
 
-/// A disjunction in the body runs the rest of `Next` once per true
-/// disjunct, so each element nests. A small set is checked; a large one
-/// refuses by name instead of exhausting the stack.
+/// The elements are evaluated in the order main and TLC use: the first,
+/// then the others from the last, so an error, a draw or a print in the
+/// body is the one main gives.
 #[test]
-fn a_branching_forall_body_refuses_by_name_at_depth() {
+fn a_conjunct_forall_keeps_its_evaluation_order() {
+    let dir = std::env::temp_dir().join(format!("dive-wide-forall-order-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("private directory");
+    let error = module(
+        &dir,
+        "Error",
+        "(\\A i \\in 1..3 : IF i = 3 THEN 1 \\div 0 = 0 ELSE i # 2)",
+    );
+    let drawn = module(&dir, "Draws", "(\\A i \\in 1..6 : RandomElement(1..6) # i)");
+    let printed = dir.join("Printed.tla");
+    std::fs::write(
+        &printed,
+        "---- MODULE Printed ----\nEXTENDS Naturals, TLC\nVARIABLE x\nInit == x = 0\n\
+         Next == (x = 0 /\\ (\\A i \\in 1..4 : PrintT(i)) /\\ x' = 1) \\/ (x = 1 /\\ UNCHANGED x)\n====\n",
+    )
+    .expect("module");
+    std::fs::write(printed.with_extension("cfg"), "INIT Init\nNEXT Next\n").expect("config");
+    // Main's distinct counts for seeds 0 to 9, by profile.
+    let draws = [
+        (false, [1, 2, 1, 1, 2, 1, 2, 2, 1, 1]),
+        (true, [1, 2, 2, 1, 1, 1, 2, 1, 2, 1]),
+    ];
+    for (compat, distinct) in draws {
+        for workers in [1, 4, 8] {
+            let report = run(&error, compat, workers);
+            assert_eq!(report["verdict"], "evaluation-error", "{report:#}");
+            assert_eq!(report["exit"], 255);
+            assert!(report["message"].to_string().contains("\\\\div is 0"), "{report:#}");
+            let report = run(&printed, compat, workers);
+            assert_eq!(report["verdict"], "success", "{report:#}");
+            assert_eq!(report["output"], serde_json::json!(["1", "4", "3", "2"]));
+        }
+        for (seed, &expected) in distinct.iter().enumerate() {
+            let report = check_file(&CheckRequest {
+                config: Some(drawn.with_extension("cfg")),
+                file: drawn.clone(),
+                workers: Some(1),
+                seed: Some(i64::try_from(seed).expect("seed")),
+                fp: Some(0),
+                compat_tlc: compat,
+                ..CheckRequest::default()
+            })
+            .expect("check runs")
+            .to_json();
+            assert_eq!(report["statistics"]["distinct"], expected, "seed {seed}");
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// A `\/` in the body runs the rest of `Next` once per true disjunct, so
+/// each element nests a rule. Past the generator's stack budget Core refuses
+/// by name instead of exhausting the stack.
+#[test]
+fn a_branching_forall_body_refuses_by_name_past_the_stack_budget() {
     let dir = std::env::temp_dir().join(format!("dive-wide-forall-or-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("private directory");
-    let small = module(&dir, "OrSmall", "(\\A i \\in 1..1000 : i = 0 \\/ i > 0)");
-    let large = module(&dir, "OrLarge", "(\\A i \\in 1..100000 : i = 0 \\/ i > 0)");
+    let large = module(&dir, "OrLarge", "(\\A i \\in 1..2000000 : i = 0 \\/ i > 0)");
     for compat in [false, true] {
-        let report = run(&small, compat, 1);
-        assert_eq!(report["verdict"], "deadlock", "{report:#}");
-        assert_eq!(report["statistics"]["distinct"], 2);
         let report = run(&large, compat, 1);
         assert_eq!(report["verdict"], "unsupported", "{report:#}");
         assert!(
             report
                 .to_string()
-                .contains("successor-generation depth limit"),
+                .contains("successor-generation stack budget"),
             "{report:#}"
         );
     }

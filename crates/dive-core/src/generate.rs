@@ -19,16 +19,18 @@ mod framed_choices;
 
 const NONE: u32 = u32::MAX;
 
-/// The stack a thread running successor generation reserves: room for
-/// the generator's 4,096 nested rules in an unoptimized build, with evaluation
-/// on top. It is address space; pages are used only as the stack grows.
+/// The stack a thread running successor generation reserves. It is address
+/// space; pages are used only as the stack grows.
 pub const WORKER_STACK: usize = 256 << 20;
 
-/// Nested generator rules a successor computation may stack. A rule whose
-/// continuation runs more than once, such as a disjunction or `\E` in the
-/// body of a conjunct `\A`, nests once per element; beyond this the
-/// generator refuses by name instead of exhausting the worker's stack.
-const MAX_GEN_DEPTH: u32 = 4096;
+/// The stack successor generation may use below its outermost rule, in
+/// bytes. A rule whose continuation runs more than once, such as `\/`, `\E`
+/// or `x' \in S`, nests the rest of the action inside it, so a long chain of
+/// them, as in the body of a conjunct `\A` over a large set, grows the stack
+/// with each element. Past this budget the generator refuses by name instead
+/// of exhausting the stack; the rest of [`WORKER_STACK`] is left for the
+/// evaluation the deepest rule runs and for the frames below generation.
+const GEN_STACK_BUDGET: usize = WORKER_STACK / 4 * 3;
 
 /// A pending item of the continuation list.
 #[derive(Clone, Copy, Debug)]
@@ -557,11 +559,16 @@ impl Machine {
     }
 
     fn gen_node(&mut self, code: &Code, g: G, acts: u32, sink: &mut dyn Sink) -> Result<(), Error> {
-        if self.gen_depth >= MAX_GEN_DEPTH {
-            return Err(Error::unsupported(
-                "Core successor-generation depth limit (4096 nested rules), as from a \\/ or \\E \
-                 in the body of a conjunct \\A over a large set",
-            ));
+        let here = std::ptr::addr_of!(acts).addr();
+        if self.gen_depth == 0 {
+            self.gen_base = here;
+        } else if self.gen_base.abs_diff(here) > GEN_STACK_BUDGET {
+            return Err(Error::unsupported(format!(
+                "Core successor-generation stack budget ({} MiB): {} generator rules nest, \
+                 each continuing into the rest of the action",
+                GEN_STACK_BUDGET >> 20,
+                self.gen_depth
+            )));
         }
         self.gen_depth += 1;
         let r = self.gen_node_observed(code, g, acts, sink);
