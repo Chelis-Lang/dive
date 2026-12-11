@@ -734,6 +734,26 @@ class SourceModel(FiniteRelation):
     def padding(key):
         return isinstance(key, tuple) and key[0] == "padding"
 
+    def domain(self, value):
+        """DOMAIN of a function, record or tuple: a function's indices, or each
+        field name or index 1..Len under the alternatives that have it."""
+        if isinstance(value, Function):
+            return Members(((k, self.b.true) for k in value), enumeration=Enumeration.UNIQUE)
+        require(isinstance(value, Atom), "DOMAIN of a value that is not a function")
+        result = Members()
+        for key, guard in value.items():
+            if self.padding(key) or guard == self.b.false:
+                continue
+            if isinstance(key, tuple) and key[0] == "record":
+                indices = [("string", name) for name, _ in key[1]]
+            elif isinstance(key, tuple) and key[0] == "tuple":
+                indices = [self.integer(i) for i in range(1, len(key[1]) + 1)]
+            else:
+                raise Unsupported("DOMAIN of a value that is not a function")
+            for index in indices:
+                result[index] = result.get(index, self.b.false) | guard
+        return result
+
     @staticmethod
     def integer(value):
         require(-(2**31) <= value < 2**31, "integer outside the nominal TLC range")
@@ -973,6 +993,8 @@ class SourceModel(FiniteRelation):
             a = sub(x["args"][0])
             if op == "PowerSet":
                 return PowerSet(a)
+            if op == "Domain":
+                return self.domain(a)
             require(len(x["args"]) == 2, "unsupported builtin " + op)
             b = sub(x["args"][1])
             if op in ("Eq", "Neq"):
