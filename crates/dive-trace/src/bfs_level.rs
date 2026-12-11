@@ -191,12 +191,9 @@ fn actions(model: &Model) -> Result<Result<(Vec<Action>, Action), &'static str>,
     // Init may read the registers the start-up `ASSUME`s wrote, which
     // replay serves with start-up authority, as it does for the first state.
     let startup_reads = model.init.iter().all(|init| {
-        !model
-            .ir
-            .node(init.pred.expr)
-            .effects
-            .intersects(dive_ir::Effects::LIVE_TLCGET)
-            && !model.evaluator.scope_has_effects(&init.pred.scope)
+        // Registers are live keys too. Replay serves them from start-up,
+        // and refuses a live counter, which ends the search unproven.
+        !model.evaluator.scope_has_effects(&init.pred.scope)
             && only_reads(&model.ir, init.pred.expr)
     });
     if model.init.iter().any(|init| effects(&init.pred)) && !startup_reads
