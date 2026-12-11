@@ -168,7 +168,8 @@ fn a_longer_path_cannot_claim_a_later_level_deadlock() {
         let m = SpecModel::load(&tla, &tla.with_extension("cfg"), &opts).expect("model");
         for lossy in [false, true] {
             assert_eq!(
-                m.validate(&doc(&[1, 3, 4], lossy, Ending::Deadlock)).validation,
+                m.validate(&doc(&[1, 3, 4], lossy, Ending::Deadlock))
+                    .validation,
                 Validation::Valid
             );
             // Every step holds at its position's level and Next is disabled
