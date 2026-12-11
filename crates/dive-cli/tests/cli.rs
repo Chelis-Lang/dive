@@ -401,6 +401,12 @@ fn negative_cfg_integers_follow_the_profile() {
     assert_eq!(tlc.status.code(), Some(151), "{tlc:?}");
     let text = String::from_utf8_lossy(&tlc.stdout);
     assert!(text.contains("DIVE-C0013"), "{text}");
+    // The report names TLC's class of the rejection, as for a rejected spec.
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    assert_eq!(v["tlc"]["code"], 5006, "{v}");
+    assert_eq!(v["tlc"]["name"], "CFG_EXPECTED_SYMBOL", "{v}");
+    assert_eq!(v["tlc"]["exit_status"], 151, "{v}");
+    assert_eq!(v["tlc"]["verified"], true, "{v}");
 }
 
 #[test]
