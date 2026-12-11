@@ -63,6 +63,50 @@ pub struct Env {
     pub locals: OrderedMap<Slot, Value>,
     /// The value `@` stands for inside an `EXCEPT` update.
     pub at: Option<Value>,
+    /// The enclosing frame, for a `LET` operator's or `LAMBDA`'s body: what
+    /// a local `up` frames out reads.
+    pub parent: Option<Rc<Env>>,
+    /// The `LET` operators with parameters this frame defines, each with
+    /// the frame it closes over.
+    pub closures: OrderedMap<DefId, Rc<Env>>,
+    /// The operators bound to operator parameters of this frame.
+    pub ops: OrderedMap<Slot, Closure>,
+}
+
+/// An operator passed as an argument: a definition and, for a `LET`
+/// operator or a `LAMBDA`, the frame its body reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Closure {
+    /// The definition.
+    pub def: DefId,
+    /// The frame it closes over; `None` for a top-level operator.
+    pub env: Option<Rc<Env>>,
+}
+
+impl Env {
+    /// The frame `up` frames out of this one.
+    #[must_use]
+    pub fn frame(&self, up: u32) -> Option<&Env> {
+        let mut frame = self;
+        for _ in 0..up {
+            frame = frame.parent.as_deref()?;
+        }
+        Some(frame)
+    }
+
+    /// The frame `def` closes over, if this frame or an enclosing one
+    /// defines it.
+    #[must_use]
+    pub fn closure(&self, def: DefId) -> Option<&Rc<Env>> {
+        let mut frame = Some(self);
+        while let Some(current) = frame {
+            if let Some(found) = current.closures.get(&def) {
+                return Some(found);
+            }
+            frame = current.parent.as_deref();
+        }
+        None
+    }
 }
 
 /// The bits and alphabet of one layout field.

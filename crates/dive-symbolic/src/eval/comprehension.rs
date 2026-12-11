@@ -5,6 +5,7 @@
 //! engine's text and come in its order. A binding whose guard is false is
 //! skipped: its predicate or element is never evaluated.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use dive_ir::{Bound, DefId, DefScope, ExprId};
@@ -12,20 +13,22 @@ use dive_ir::{Bound, DefId, DefScope, ExprId};
 use crate::bdd::Bdd;
 use crate::dialect::{self, Binder};
 use crate::error::Error;
-use crate::eval;
+use crate::eval::{self, core::BINDING_LIMIT};
 use crate::model::{Assigned, Cx, Env};
 use crate::ordered::OrderedMap;
+use crate::ops;
 use crate::pyrepr::Key;
-use crate::value::{Enumeration, Members, Value};
+use crate::value::{Enumeration, Function, FunctionSpace, Members, Value};
 
 /// The environment extended by the values of `LET` definitions, each
 /// evaluated in order in the environment the ones before it extended. The
-/// witness walk uses it too.
+/// witness walk uses it too. An operator with parameters is recorded with
+/// the frame it closes over ([`Env::closures`]).
 ///
 /// # Errors
 ///
-/// A refusal of a definition with parameters or declared `RECURSIVE`, and
-/// the definitions' refusals.
+/// A refusal of a definition declared `RECURSIVE` or of another kind of
+/// definition, and the definitions' refusals.
 pub fn let_scope(
     cx: &mut Cx<'_>,
     defs: &[DefId],
@@ -46,6 +49,13 @@ pub fn let_scope(
                 if definition.params.is_empty() && !definition.recursive =>
             {
                 slot
+            }
+            // An operator with parameters closes over the frame so far: the
+            // values and operators defined before it.
+            DefScope::Local { .. } if !definition.params.is_empty() && !definition.recursive => {
+                let captured = Rc::new(local.clone());
+                local.closures.insert(*def, captured);
+                continue;
             }
             _ => return Err(Error::refusal("non-value or recursive LET")),
         };
@@ -83,12 +93,15 @@ fn single(keys: &[Key]) -> Result<&Key, Error> {
 
 /// `{x \in S : p}` (`SetFilter`). Each member of `S` keeps its position and
 /// belongs when it belongs to `S` and `p` holds of it; the result's
-/// enumeration is the domain's.
+/// enumeration is the domain's. A domain `[1..n -> R]` is the set of its
+/// functions as tuples ([`tuples`]).
 ///
 /// # Errors
 ///
 /// A refusal of an unbounded filter, of a domain that is not a set of
-/// scalars, and the binder's, the domain's and the predicate's refusals.
+/// scalars or such a function space, of a function space of more than
+/// 100000 functions, and the binder's, the domain's and the predicate's
+/// refusals.
 pub fn set_filter(
     cx: &mut Cx<'_>,
     bound: &Bound,
@@ -99,7 +112,13 @@ pub fn set_filter(
     let Some(domain) = bound.domain else {
         return Err(Error::refusal("unbounded set filter"));
     };
-    let domain = dialect::member_domain(cx, domain, env, assigned)?;
+    let mut domain = dialect::member_domain(cx, domain, env, assigned)?;
+    if let Value::FunctionSpace(space) = &domain {
+        let Some(functions) = tuples(cx, space)? else {
+            return Err(Error::refusal("filter over a non-atomic set"));
+        };
+        domain = functions.into();
+    }
     let Value::Members(members) = &domain else {
         return Err(Error::refusal("filter over a non-atomic set"));
     };
@@ -131,7 +150,97 @@ pub fn set_filter(
     Ok(Value::Members(Rc::new(Members::new(items, enumeration))))
 }
 
-/// `{e : x \in S}` (`SetMap`). The image collects each alternative of `e`
+/// The functions of `[1..n -> R]` as tuples, each once, for a constant
+/// domain that is exactly `1..n` and a constant set of scalars `R`: a
+/// function on `1..n` is the tuple of its values. `None` for any other
+/// space.
+///
+/// # Errors
+///
+/// A refusal of more than 100000 functions, naming their number.
+fn tuples(cx: &mut Cx<'_>, space: &FunctionSpace) -> Result<Option<Members>, Error> {
+    let (Ok(domain), Ok(range)) = (
+        dialect::static_set(cx, &space.domain),
+        dialect::static_set(cx, &space.codomain),
+    ) else {
+        return Ok(None);
+    };
+    let length = domain.len();
+    let indices: BTreeSet<i64> = domain
+        .iter()
+        .filter_map(|key| match key {
+            Key::Int(index) => Some(*index),
+            _ => None,
+        })
+        .collect();
+    if indices.len() != length
+        || !indices
+            .iter()
+            .zip(1_i64..)
+            .all(|(index, expected)| *index == expected)
+    {
+        return Ok(None);
+    }
+    let count = u32::try_from(length)
+        .ok()
+        .and_then(|length| range.len().checked_pow(length));
+    let Some(count) = count.filter(|&count| u128::try_from(count).is_ok_and(|c| c <= BINDING_LIMIT))
+    else {
+        return Err(Error::refusal(format!(
+            "filter over a function space of {}^{length} functions exceeds 100000",
+            range.len()
+        )));
+    };
+    let truth = cx.manager.constant(true);
+    let mut items = OrderedMap::new();
+    if count > 0 {
+        let mut positions = vec![0_usize; length];
+        loop {
+            let tuple = positions.iter().map(|&at| range[at].clone()).collect();
+            items.insert(Key::Tuple(tuple), truth.clone());
+            // The last position varies fastest.
+            let mut carried = true;
+            for position in positions.iter_mut().rev() {
+                *position += 1;
+                if *position < range.len() {
+                    carried = false;
+                    break;
+                }
+                *position = 0;
+            }
+            if carried {
+                break;
+            }
+        }
+    }
+    Ok(Some(Members::new(items, Enumeration::Unique)))
+}
+
+/// The tuple a function on `1..n` with ground scalar values is, as a
+/// scalar. `None` for any other function.
+fn tuple(cx: &mut Cx<'_>, function: &Function) -> Result<Option<Value>, Error> {
+    let mut values = Vec::with_capacity(function.0.len());
+    for (expected, (index, value)) in (1_i64..).zip(function.0.iter()) {
+        if *index != Key::Int(expected) {
+            return Ok(None);
+        }
+        let scalar = match value {
+            Value::Bool(truth) if cx.manager.is_true(truth) => Key::Bool(true),
+            Value::Bool(truth) if cx.manager.is_false(truth) => Key::Bool(false),
+            Value::Atom(_) => match ops::key(cx, value) {
+                Ok(key) => key,
+                Err(Error::Refusal(_)) => return Ok(None),
+                Err(other) => return Err(other),
+            },
+            _ => return Ok(None),
+        };
+        values.push(scalar);
+    }
+    ops::atom(cx, &Key::Tuple(values)).map(Some)
+}
+
+/// `{e : x \in S}` (`SetMap`). A function on `1..n` with ground values is
+/// its tuple. The image collects each alternative of `e`
 /// in the order first produced, under the disjunction of the bindings that
 /// produce it. A mapped set is an explicit enumeration, so it is
 /// [`Enumeration::Reducible`].
@@ -162,7 +271,12 @@ pub fn set_map(
             if cx.manager.is_false(&active) {
                 return Ok(());
             }
-            let value = eval::eval(cx, element, scope, assigned)?;
+            let mut value = eval::eval(cx, element, scope, assigned)?;
+            if let Value::Function(function) = &value
+                && let Some(scalar) = tuple(cx, function)?
+            {
+                value = scalar;
+            }
             let Value::Atom(atom) = value else {
                 return Err(Error::refusal("set map of compound values"));
             };

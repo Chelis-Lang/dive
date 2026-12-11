@@ -39,7 +39,7 @@ use crate::eval;
 use crate::model::{Assigned, Cx, Env};
 use crate::ops;
 use crate::pyrepr::Key;
-use crate::value::{Atom, Enumeration, Members, Value};
+use crate::value::{Atom, Enumeration, Function, Members, Value};
 
 /// The widest interval `x..y` evaluates: `y - x` must stay below this.
 pub const INTERVAL_LIMIT: i128 = 16_384;
@@ -121,6 +121,56 @@ fn ground_int(cx: &Cx<'_>, value: &Value) -> Option<i64> {
     }
 }
 
+/// `SubSeq(s, m, n)` of a function on `1..k` or a ground tuple, with
+/// ground bounds: `<<>>` when `m > n`, otherwise the values at `m..n`
+/// renumbered from 1, which TLC requires to lie in `1..k`.
+///
+/// # Errors
+///
+/// A refusal of another sequence, of bounds that are not ground integers,
+/// and of bounds outside the sequence, where TLC fails.
+fn sub_seq(cx: &mut Cx<'_>, sequence: &Value, first: &Value, last: &Value) -> Result<Value, Error> {
+    let items: Vec<Value> = match sequence {
+        Value::Function(function) => {
+            for (expected, index) in (1_i64..).zip(function.0.keys()) {
+                require(*index == Key::Int(expected), "SubSeq of a non-sequence")?;
+            }
+            function.0.values().cloned().collect()
+        }
+        Value::Atom(_) => match ops::key(cx, sequence) {
+            Ok(Key::Tuple(items)) => {
+                let mut values = Vec::with_capacity(items.len());
+                for item in &items {
+                    values.push(ops::atom(cx, item)?);
+                }
+                values
+            }
+            _ => return Err(Error::refusal("SubSeq of a non-sequence")),
+        },
+        _ => return Err(Error::refusal("SubSeq of a non-sequence")),
+    };
+    let (Some(first), Some(last)) = (ground_int(cx, first), ground_int(cx, last)) else {
+        return Err(Error::refusal("SubSeq of symbolic bounds"));
+    };
+    let mut result = Function::default();
+    if first > last {
+        return Ok(result.into());
+    }
+    let length = i64::try_from(items.len()).unwrap_or(i64::MAX);
+    require(first >= 1 && last <= length, "SubSeq outside the sequence")?;
+    for (index, position) in (first..=last).enumerate() {
+        let value = usize::try_from(position - 1)
+            .ok()
+            .and_then(|position| items.get(position))
+            .cloned()
+            .ok_or_else(|| Error::Bug("a SubSeq position outside its checked range".to_owned()))?;
+        let index = i64::try_from(index + 1)
+            .map_err(|_| Error::Bug("a SubSeq index beyond 2^63".to_owned()))?;
+        result.0.insert(Key::Int(index), value);
+    }
+    Ok(result.into())
+}
+
 fn arity(op: StdOp) -> Error {
     Error::refusal(format!("standard operator arity: {}", python_name(op)))
 }
@@ -176,6 +226,12 @@ pub fn numeric(cx: &mut Cx<'_>, op: StdOp, args: &[Value]) -> Result<Value, Erro
             return Err(arity(op));
         };
         return cardinality(cx, members);
+    }
+    if op == StdOp::SequencesSubSeq {
+        let [sequence, first, last] = args else {
+            return Err(arity(op));
+        };
+        return sub_seq(cx, sequence, first, last);
     }
     let name = python_name(op);
     let Some(kind) = binary(op) else {

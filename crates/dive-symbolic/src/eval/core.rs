@@ -45,11 +45,11 @@ use crate::bdd::Bdd;
 use crate::dialect::{self, Binder, EmitBinding};
 use crate::error::{Error, require};
 use crate::eval;
-use crate::model::{Assigned, Cx, Env};
+use crate::model::{Assigned, Closure, Cx, Env};
 use crate::ops;
 use crate::ordered::OrderedMap;
 use crate::pyrepr::Key;
-use crate::value::{Enumeration, Function, Members, Value};
+use crate::value::{Atom, Enumeration, Function, Members, Value};
 
 /// The most bindings one binder may enumerate.
 pub const BINDING_LIMIT: u128 = 100_000;
@@ -136,8 +136,11 @@ pub fn var(cx: &mut Cx<'_>, var: VarId, primed: bool, assigned: &Assigned) -> Re
 /// does not bind.
 pub fn local(cx: &mut Cx<'_>, local: LocalRef, env: &Env) -> Result<Value, Error> {
     let _ = cx;
-    require(local.up == 0, "captured local")?;
-    env.locals
+    let frame = env
+        .frame(local.up)
+        .ok_or_else(|| Error::refusal("captured local"))?;
+    frame
+        .locals
         .get(&local.slot)
         .cloned()
         .ok_or_else(|| Error::refusal("unbound local"))
@@ -173,12 +176,13 @@ pub fn def(cx: &mut Cx<'_>, def: DefId, env: &Env, assigned: &Assigned) -> Resul
     eval::eval(cx, body, &frame, assigned)
 }
 
-/// An application of a user operator (`Apply`).
+/// An application of a user operator (`Apply`): a definition, or the
+/// operator an operator parameter of an enclosing frame is bound to.
 ///
 /// # Errors
 ///
-/// A refusal of an operator parameter, constant operator or other dynamic
-/// callee; the refusals of [`call`] and of the body.
+/// A refusal of a constant operator or other dynamic callee; the refusals
+/// of [`call`] and of the body.
 pub fn apply(
     cx: &mut Cx<'_>,
     callee: &OpRef,
@@ -186,29 +190,60 @@ pub fn apply(
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Value, Error> {
-    let OpRef::Def(def) = callee else {
-        return Err(Error::refusal(
-            "unsupported operator argument or dynamic callee",
-        ));
+    let (body, frame) = match callee {
+        OpRef::Def(def) => call(cx, *def, args, env, assigned)?,
+        OpRef::Param(param) => {
+            let Some(closure) = env
+                .frame(param.up)
+                .and_then(|frame| frame.ops.get(&param.slot))
+                .cloned()
+            else {
+                return Err(Error::refusal(
+                    "unsupported operator argument or dynamic callee",
+                ));
+            };
+            enter(cx, closure.def, closure.env, args, env, assigned)?
+        }
+        _ => {
+            return Err(Error::refusal(
+                "unsupported operator argument or dynamic callee",
+            ));
+        }
     };
-    let (body, frame) = call(cx, *def, args, env, assigned)?;
     eval::eval(cx, body, &frame, assigned)
 }
 
 /// The body of a user operator and the environment of its arguments:
 /// the Python engine's `call`. The arguments are evaluated left to right in
 /// the caller's environment; the frame binds slot `i` to argument `i` and
-/// nothing else.
+/// nothing else. A `LET` operator's frame encloses the frame it was defined
+/// in; an operator argument binds the operator, with the frame it closes
+/// over.
 ///
 /// # Errors
 ///
-/// A refusal of a definition the configuration replaces by a value, of a
-/// local, instantiated, recursive or standard operator, of a wrong number of
-/// arguments, of an operator passed as an argument, and the arguments'
-/// refusals.
+/// A refusal of a definition the configuration replaces by a value, of an
+/// instantiated, recursive or standard operator, of a `LET` operator not
+/// defined in an enclosing frame, of a wrong number of arguments, of an
+/// operator argument other than a definition or an operator parameter, and
+/// the arguments' refusals.
 pub fn call(
     cx: &mut Cx<'_>,
     def: DefId,
+    args: &[Arg],
+    env: &Env,
+    assigned: &Assigned,
+) -> Result<(ExprId, Env), Error> {
+    let parent = env.closure(def).cloned();
+    enter(cx, def, parent, args, env, assigned)
+}
+
+/// [`call`] with the enclosing frame of the body given: `None` for a
+/// top-level operator.
+fn enter(
+    cx: &mut Cx<'_>,
+    def: DefId,
+    parent: Option<Rc<Env>>,
     args: &[Arg],
     env: &Env,
     assigned: &Assigned,
@@ -224,8 +259,15 @@ pub fn call(
             def.0
         )));
     };
+    let scoped = match definition.scope {
+        DefScope::TopLevel => parent.is_none(),
+        DefScope::Local { .. } | DefScope::Inline { .. } => {
+            parent.is_some() && !definition.params.is_empty()
+        }
+        DefScope::LetValue { .. } => false,
+    };
     require(
-        matches!(definition.scope, DefScope::TopLevel)
+        scoped
             && definition.source.is_none()
             && !definition.recursive
             && definition.std.is_none(),
@@ -235,17 +277,53 @@ pub fn call(
         ),
     )?;
     require(args.len() == definition.params.len(), "operator arity")?;
-    let mut frame = Env::default();
+    let mut frame = Env {
+        parent,
+        ..Env::default()
+    };
     for (index, arg) in args.iter().enumerate() {
-        let Arg::Expr { expr, .. } = arg else {
-            return Err(Error::refusal("operator argument"));
-        };
-        let value = eval::eval(cx, *expr, env, assigned)?;
         let slot = u32::try_from(index)
             .map_err(|_| Error::Bug("an operator with more than 2^32 arguments".to_owned()))?;
-        frame.locals.insert(Slot(slot), value);
+        match arg {
+            Arg::Expr { expr, .. } => {
+                let value = eval::eval(cx, *expr, env, assigned)?;
+                frame.locals.insert(Slot(slot), value);
+            }
+            Arg::Op { op, .. } => {
+                let closure = closure(cx, op, env)?;
+                frame.ops.insert(Slot(slot), closure);
+            }
+        }
     }
     Ok((definition.body, frame))
+}
+
+/// The operator `op` names as an argument, with the frame it closes over:
+/// a top-level operator, a `LET` operator an enclosing frame defines, a
+/// `LAMBDA` (closing over the frame of its use), or the operator an
+/// operator parameter is bound to.
+fn closure(cx: &Cx<'_>, op: &OpRef, env: &Env) -> Result<Closure, Error> {
+    let refused = || Error::refusal("operator argument");
+    match op {
+        OpRef::Def(def) => {
+            let definition = cx.ir.defs().get(def.index()).ok_or_else(|| {
+                Error::Bug(format!("definition {} is outside the specification", def.0))
+            })?;
+            let env = match definition.scope {
+                DefScope::TopLevel => None,
+                DefScope::Local { .. } => Some(Rc::clone(env.closure(*def).ok_or_else(refused)?)),
+                DefScope::Inline { .. } => Some(Rc::new(env.clone())),
+                DefScope::LetValue { .. } => return Err(refused()),
+            };
+            Ok(Closure { def: *def, env })
+        }
+        OpRef::Param(param) => env
+            .frame(param.up)
+            .and_then(|frame| frame.ops.get(&param.slot))
+            .cloned()
+            .ok_or_else(refused),
+        _ => Err(refused()),
+    }
 }
 
 /// The next combination of `positions` below `sizes`, the last position
@@ -457,7 +535,9 @@ pub fn quant(
 }
 
 /// `f[x]` (`FcnApply`). The function is evaluated and checked before the
-/// argument.
+/// argument. A scalar whose alternatives are all tuples is a function on
+/// `1..n` too: its value at a ground index is each alternative's component,
+/// under that alternative's condition.
 ///
 /// # Errors
 ///
@@ -471,8 +551,13 @@ pub fn fcn_apply(
     assigned: &Assigned,
 ) -> Result<Value, Error> {
     let function = eval::eval(cx, fcn, env, assigned)?;
-    let Value::Function(function) = function else {
-        return Err(Error::refusal("function application"));
+    let function = match function {
+        Value::Function(function) => function,
+        Value::Atom(atom) if tuples(cx, &atom) => {
+            let argument = eval::eval(cx, arg, env, assigned)?;
+            return component(cx, &atom, &ops::key(cx, &argument)?);
+        }
+        _ => return Err(Error::refusal("function application")),
     };
     let argument = eval::eval(cx, arg, env, assigned)?;
     let key = ops::key(cx, &argument)?;
@@ -481,6 +566,45 @@ pub fn fcn_apply(
         .get(&key)
         .cloned()
         .ok_or_else(|| Error::refusal("index outside finite function domain"))
+}
+
+/// Whether every live alternative of `atom` is a tuple, and one is.
+fn tuples(cx: &Cx<'_>, atom: &Atom) -> bool {
+    let mut live = atom
+        .0
+        .iter()
+        .filter(|(_, when)| !cx.manager.is_false(when))
+        .peekable();
+    live.peek().is_some() && live.all(|(key, _)| matches!(key, Key::Tuple(_)))
+}
+
+/// The component at `index` of each live tuple of `atom`, under its
+/// condition.
+fn component(cx: &mut Cx<'_>, atom: &Atom, index: &Key) -> Result<Value, Error> {
+    let position = match index {
+        Key::Int(index) => usize::try_from(*index)
+            .ok()
+            .and_then(|index| index.checked_sub(1)),
+        _ => None,
+    };
+    let mut result: OrderedMap<Key, Bdd> = OrderedMap::new();
+    for (item, when) in atom.0.iter() {
+        if cx.manager.is_false(when) {
+            continue;
+        }
+        let Key::Tuple(items) = item else {
+            return Err(Error::refusal("function application"));
+        };
+        let Some(member) = position.and_then(|position| items.get(position)) else {
+            return Err(Error::refusal("index outside finite function domain"));
+        };
+        let joined = match result.get(member) {
+            Some(before) => cx.manager.or(before, when)?,
+            None => when.clone(),
+        };
+        result.insert(member.clone(), joined);
+    }
+    Ok(Atom(result).into())
 }
 
 /// `{a, b}` (`SetEnum`). A Boolean member becomes a Boolean-valued scalar;
