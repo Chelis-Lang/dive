@@ -406,7 +406,10 @@ fn fixture(name: &str) -> std::path::PathBuf {
 #[test]
 fn an_action_property_step_into_a_seen_state_validates() {
     use dive_api::{CheckRequest, check_file};
-    for (name, word) in [("SeenProp", [0, 1, 0].as_slice()), ("SeenInitProp", &[0, 1])] {
+    for (name, word) in [
+        ("SeenProp", [0, 1, 0].as_slice()),
+        ("SeenInitProp", &[0, 1]),
+    ] {
         let tla = fixture(name);
         for compat_tlc in [false, true] {
             let opts = TraceOptions {
