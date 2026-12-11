@@ -248,5 +248,5 @@ jobs:
           "$RUNNER_TEMP/dive-symbolic/bin/python" scripts/symbolic/differential/declared.py --check
           "$RUNNER_TEMP/dive-symbolic/bin/python" scripts/symbolic/differential/digest.py documents \
             --out "$RUNNER_TEMP/probe-documents"
-          DIVE_PROBE_DOCUMENTS="$RUNNER_TEMP/probe-documents" \
+          DIVE_PROBE_DOCUMENTS="$RUNNER_TEMP/probe-documents" DIVE_PROBE_WIDTHS=1 \
             cargo test --release --locked -p dive-symbolic --test probes

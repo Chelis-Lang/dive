@@ -358,7 +358,11 @@ conditions. It prepares the Python oracle with
 `scripts/symbolic/package-worker.sh` and caches its CPython and CUDD build.
 `scripts/symbolic/run-differential.sh --tier all --impl both` runs the direct
 Python checks, the row and probe comparisons, and the installed Rust CLI
-from `target/release`. The same job runs the 17 CLI and worker regression drivers
+from `target/release`; its slow tier includes the declared-orbit and
+certified-orbit controls, which use the `orbit_graph` and `orbit_proof`
+examples. The job also checks the frozen Rust probe digests at four image
+threads (`DIVE_PROBE_WIDTHS=4`); the pull-request gate checks them at one.
+The same job runs the 19 CLI and worker regression drivers
 against Rust using a fresh Python 3.11 virtual environment. That run checks
 that `dd` is absent and uses `dive check` for the CLI drivers and the
 `symbolic_worker` example for the direct worker drivers. To repeat it with

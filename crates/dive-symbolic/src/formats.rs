@@ -103,7 +103,7 @@ pub const EPOCH_EXCLUDES: &str = "crates/dive-symbolic/src/formats.rs";
 /// `seal::digest` of the `[path, text]` pairs in path order.
 /// `crates/dive-symbolic/tests/formats.rs` recomputes it and prints the new
 /// value when a covered file changes.
-pub const EPOCH_SOURCES: &str = "ecacab1023a920d77ac6e77fd24bea3afc00662859f41ec956cb496fd2b8e2cd";
+pub const EPOCH_SOURCES: &str = "3f28667b88f85f8506c4ee8bb8ff7324e25ff13b63a282a559955bc5c5074fc7";
 
 /// The capabilities callers may probe for: the names the Python worker's
 /// installation listed under `libexec/dive-symbolic/capabilities/`.

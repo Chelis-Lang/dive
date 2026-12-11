@@ -23,6 +23,9 @@
 //! DIVE_PROBE_DOCUMENTS=$PWD/target/probe-documents cargo test -p dive-symbolic --test probes
 //! ```
 //!
+//! `DIVE_PROBE_WIDTHS` (default `1,4`) lists the image-thread counts to run;
+//! the pull-request gate runs `1` and the nightly suite `4`.
+//!
 //! Without `DIVE_PROBE_DOCUMENTS` it says so and checks nothing. The probe is
 //! `DIVE_PROBE`, or the `probe` example of this test's own profile
 //! (`cargo test -p dive-symbolic` builds it with the other targets).
@@ -707,6 +710,18 @@ fn frozen_digests_hold() {
     };
     let documents = PathBuf::from(documents);
     let probe = probe_command();
+    let widths: Vec<usize> = std::env::var("DIVE_PROBE_WIDTHS")
+        .unwrap_or_else(|_| "1,4".to_owned())
+        .split(',')
+        .map(|width| {
+            width
+                .trim()
+                .parse()
+                .ok()
+                .filter(|width| (1..=8).contains(width))
+                .expect("DIVE_PROBE_WIDTHS lists image-thread counts from 1 to 8")
+        })
+        .collect();
     assert!(
         probe.is_file(),
         "no probe at {} (cargo build -p dive-symbolic --example probe, or set DIVE_PROBE)",
@@ -726,7 +741,7 @@ fn frozen_digests_hold() {
             );
             let path = folder.join(format!("digest-request-{slice}.json"));
             std::fs::write(&path, request(record, &folder)).expect("the request is written");
-            for width in [1, 4] {
+            for &width in &widths {
                 let output = Command::new(&probe)
                     .arg("--image-threads")
                     .arg(width.to_string())
