@@ -53,13 +53,6 @@ const NO_THREAD: &str = "the system did not start an engine thread";
 pub(super) struct Watch {
     limits: Limits,
     timed_out: Arc<AtomicBool>,
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "read by `bitset`, which the compiled driver (P3) calls"
-        )
-    )]
     max_memory: Option<u64>,
 }
 
@@ -96,13 +89,6 @@ impl Watch {
     ///
     /// The stop `compiled state bitset exceeds available memory`, the
     /// compiled worker's exit 4 under its address-space limit.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "the compiled driver (P3) calls it before its search"
-        )
-    )]
     pub(super) fn bitset(&self, bytes: u64) -> Result<(), Error> {
         match self.max_memory {
             Some(budget) if bytes > budget / 2 => Err(Error::Stopped(StopReason::Budget(

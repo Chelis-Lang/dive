@@ -170,17 +170,20 @@ fn check(
     );
     let program = lower::lower(&mut cx)?;
 
-    search_bound(request, revision, workers, &mut cx, &program)
+    search_bound(request, revision, workers, watch, &mut cx, &program)
 }
 
-/// Searches an already lowered program with its bound source for witness replay.
+/// Searches an already lowered program with its bound source for witness
+/// replay, once its membership bitset fits the memory budget.
 pub(super) fn search_bound(
     request: &CheckRequest,
     revision: &Revision,
     workers: u8,
+    watch: &Watch,
     cx: &mut Cx<'_>,
     program: &Program,
 ) -> Result<(Row, Status, Option<files::StagedWrite>), Error> {
+    watch.bitset(search::bitset_bytes(program))?;
     let searched = Instant::now();
     let found = search::search(program, workers, cx.limits)?;
     let search_seconds = searched.elapsed().as_secs_f64();
@@ -378,7 +381,7 @@ mod tests {
 
     use super::super::super::request::{CheckRequest, Outcome, Replay, Revision, Status, Strategy};
     use super::super::super::{budget, check, core_search, validate};
-    use super::{NOT_VALIDATED, OTHER_LAYER, finding, same_layer};
+    use super::{NOT_VALIDATED, OTHER_LAYER, finding, on_engine_stack, same_layer, search};
 
     type Checked = Result<(), Box<dyn std::error::Error>>;
 
@@ -860,6 +863,46 @@ Mixed == \/ /\ \A id \in IDs : got[id] = {}
         assert_eq!(status, Status::Unsupported);
         let reason = row["reason"].as_str().unwrap_or_default();
         assert!(reason.contains("proved index symmetry"), "{reason}");
+        Ok(())
+    }
+
+    /// `--max-memory` gives the packed bitset half of the budget, as
+    /// `docs/user/symbolic.md` says, before the search allocates it.
+    #[test]
+    fn the_bitset_gets_half_of_the_memory_budget() -> Checked {
+        let ids = (1..=22).map(|i| format!("i{i}")).collect::<Vec<_>>();
+        let model = Model::new("bitset-share", "Receipts", RECEIPTS)?;
+        model.configure(&format!(
+            "CONSTANT IDs = {{{}}}\nINIT Init\nNEXT Still\nINVARIANT TypeInvariant\n",
+            ids.join(", ")
+        ))?;
+        std::fs::write(
+            &model.revision.module,
+            RECEIPTS.replace("====", "Still == UNCHANGED got\n===="),
+        )?;
+        let (status, row) = model.check(1)?;
+        assert_eq!(status, Status::Success, "{row}");
+        let bits = row["membership_bits"].as_u64().ok_or("membership_bits")?;
+        assert_eq!(bits, 1 << 22, "{row}");
+        let bytes = bits.div_ceil(64) * 8;
+        let request = model.request(1);
+        for (max_memory, fits) in [(2 * bytes - 1, false), (2 * bytes, true)] {
+            let mut budgeted = request.clone();
+            budgeted.budget.max_memory = Some(max_memory);
+            let watch = budget::limits(&budgeted.budget)?;
+            let checked = on_engine_stack(|| super::check(&budgeted, &model.revision, 1, &watch))
+                .and_then(|checked| checked);
+            match checked {
+                Ok((row, status, _)) => {
+                    assert!(fits, "{max_memory}: {row:?}");
+                    assert_eq!(status, Status::Success);
+                }
+                Err(error) => {
+                    assert!(!fits, "{max_memory}: {error}");
+                    assert_eq!(error.to_string(), search::BITSET_EXHAUSTED);
+                }
+            }
+        }
         Ok(())
     }
 
