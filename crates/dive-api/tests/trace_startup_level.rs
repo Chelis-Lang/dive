@@ -468,3 +468,31 @@ fn an_invariant_on_a_successor_the_level_constraint_excludes_validates() {
         }
     }
 }
+
+#[test]
+fn only_the_traces_own_step_excludes_its_last_state_by_action_constraint() {
+    let tla = fixture("ActCon");
+    for compat_tlc in [false, true] {
+        let opts = TraceOptions {
+            compat_tlc,
+            ..TraceOptions::default()
+        };
+        let m = SpecModel::load(&tla, &tla.with_extension("cfg"), &opts).expect("model");
+        for lossy in [false, true] {
+            // Pinned TLC's counterexample: the step from 2 leaves the model.
+            assert_eq!(
+                m.validate(&doc(&[0, 2, 0], lossy, Ending::Invariant("Inv".into())))
+                    .validation,
+                Validation::Valid
+            );
+            // From 1, 0 is reached inside the model and already seen.
+            let forged = m
+                .validate(&doc(&[0, 1, 0], lossy, Ending::Invariant("Inv".into())))
+                .validation;
+            assert!(
+                matches!(&forged, Validation::Invalid(f) if f.state == 2),
+                "{forged:?}"
+            );
+        }
+    }
+}

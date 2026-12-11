@@ -116,7 +116,7 @@ pub(crate) fn prove(
     let mut frontier = Vec::new();
     for state in generated {
         let at_last = last == 0 && state == states[0];
-        match search.admit(state, None, 1, at_last)? {
+        match search.admit(state, None, 1, at_last, false)? {
             Admit::New(state) => frontier.push(state),
             Admit::Seen | Admit::Excluded => {}
             Admit::Unproven(why) => return Ok(Levels::Unproven(why)),
@@ -151,7 +151,10 @@ pub(crate) fn prove(
             };
             for successor in successors {
                 let at_last = level == last && successor == states[last];
-                match search.admit(successor, Some(source), level + 1, at_last)? {
+                // Only the trace's own last step can exclude its last state
+                // by an action constraint; another source's step does not.
+                let last_step = at_last && *source == states[last - 1];
+                match search.admit(successor, Some(source), level + 1, at_last, last_step)? {
                     Admit::New(state) => reached.push(state),
                     Admit::Seen | Admit::Excluded => {}
                     Admit::Unproven(why) => return Ok(Levels::Unproven(why)),
@@ -327,13 +330,14 @@ impl Search<'_> {
     /// generated state is recorded at `level` when the constraints admit it
     /// and it is new. Constraints read the state's level, action
     /// constraints the source's. `last` marks the trace's last state at its
-    /// position's level.
+    /// position's level, and `last_step` the trace's own step to it.
     fn admit(
         &mut self,
         state: State,
         source: Option<&State>,
         level: usize,
         last: bool,
+        last_step: bool,
     ) -> Result<Admit, EvalError> {
         (self.poll)()?;
         let here = St::state(state.clone());
@@ -355,7 +359,7 @@ impl Search<'_> {
                 match self.truth(c, &step)? {
                     Ok(true) => {}
                     Ok(false) => {
-                        self.excluded_last |= last;
+                        self.excluded_last |= last_step;
                         return Ok(Admit::Excluded);
                     }
                     Err(why) => return Ok(Admit::Unproven(why)),
