@@ -6,7 +6,8 @@
 //! arguments close over the frame they are created in. A three-house riddle
 //! in the shape of `EinsteinRiddle` (its `Permutation` and `FunAsSeq`) has
 //! Core's counts when its clues have no solution and is replayed at Core's
-//! depth when they have one. The Python engine
+//! depth when they have one. Its layout bound is a filter, whose rejected
+//! candidates are not members. The Python engine
 //! (`scripts/symbolic/engine.py`) reads them the same way.
 
 use std::path::{Path, PathBuf};
@@ -44,8 +45,9 @@ Permutation(S) == {{
 COLORS == Permutation({{\"red\", \"green\", \"blue\"}})
 PETS == Permutation({{\"cat\", \"dog\", \"fish\"}})
 VARIABLES color, pet
-TypeOK == color \\in COLORS /\\ pet \\in PETS
-Init == color \\in {{c \\in COLORS : c[1] = \"green\"}} /\\ pet \\in PETS
+GREEN == {{c \\in COLORS : c[1] = \"green\"}}
+TypeOK == color \\in GREEN /\\ pet \\in PETS
+Init == color \\in GREEN /\\ pet \\in PETS
 Next == UNCHANGED <<color, pet>>
 Solution ==
   /\\ \\E i \\in House : color[i] = \"red\" /\\ pet[i] = \"fish\"

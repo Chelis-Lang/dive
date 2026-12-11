@@ -61,22 +61,43 @@ pub struct Env {
     /// Bound variables, operator arguments and `LET` values of the current
     /// frame, by slot.
     pub locals: OrderedMap<Slot, Value>,
-    /// Operator arguments of the current frame, by slot.
-    pub operators: OrderedMap<Slot, Closure>,
-    /// The frame a `LET` operator or `LAMBDA` was created in: `None` for the
-    /// frame of a top-level definition.
-    pub parent: Option<Rc<Env>>,
+    /// The operator arguments and enclosing frame of the current frame:
+    /// `None` for a top-level definition without operator arguments. One
+    /// pointer keeps the environments the walks copy small.
+    pub context: Option<Rc<Context>>,
     /// The value `@` stands for inside an `EXCEPT` update.
     pub at: Option<Value>,
 }
 
+/// What a frame binds besides values.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Context {
+    /// Operator arguments, by slot.
+    pub operators: OrderedMap<Slot, Closure>,
+    /// The frame a `LET` operator or `LAMBDA` was created in: `None` for the
+    /// frame of a top-level definition.
+    pub parent: Option<Rc<Env>>,
+}
+
 impl Env {
+    /// The frame that encloses this one.
+    #[must_use]
+    pub fn parent(&self) -> Option<&Env> {
+        self.context.as_deref()?.parent.as_deref()
+    }
+
+    /// The operator argument in `slot` of this frame.
+    #[must_use]
+    pub fn operator(&self, slot: Slot) -> Option<&Closure> {
+        self.context.as_deref()?.operators.get(&slot)
+    }
+
     /// The frame `up` frames out, or `None` past the outermost one.
     #[must_use]
     pub fn frame(&self, up: u32) -> Option<&Env> {
         let mut frame = self;
         for _ in 0..up {
-            frame = frame.parent.as_deref()?;
+            frame = frame.parent()?;
         }
         Some(frame)
     }
@@ -86,7 +107,7 @@ impl Env {
     pub fn depth(&self) -> u32 {
         let mut depth = 0;
         let mut frame = self;
-        while let Some(parent) = frame.parent.as_deref() {
+        while let Some(parent) = frame.parent() {
             depth += 1;
             frame = parent;
         }
