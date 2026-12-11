@@ -104,7 +104,8 @@ fn generate(seed: u64) -> Model {
                     "VARIABLE x\n\
                      TypeInvariant == x \\in ({start})..(({start}) + 3)\n\
                      Init == x = {start}\n\
-                     Next == IF x < ({start}) + 3 THEN x' = x + 1 ELSE x' = x\n\
+                     Next == \\/ x < ({start}) + 3 /\\ x' = x + 1\n\
+                     \x20       \\/ x >= ({start}) + 3 /\\ x' = x\n\
                      Inv == x /= ({start}) + {hit}\n"
                 ),
                 String::new(),
@@ -130,8 +131,8 @@ fn generate(seed: u64) -> Model {
                     "VARIABLES x, n\n\
                      TypeInvariant == n \\in 0..3 /\\ x \\in {{{}}}\n\
                      Init == x = {start} /\\ n = 0\n\
-                     Next == IF n < 3 THEN x' = x {operator} {operand} /\\ n' = n + 1\n\
-                     \x20       ELSE UNCHANGED <<x, n>>\n\
+                     Next == \\/ n < 3 /\\ x' = x {operator} {operand} /\\ n' = n + 1\n\
+                     \x20       \\/ n = 3 /\\ UNCHANGED <<x, n>>\n\
                      {}\n",
                     values.join(", "),
                     invariant(&mut random, "x"),
@@ -157,7 +158,7 @@ fn generate(seed: u64) -> Model {
                      VARIABLE x\n\
                      TypeInvariant == x \\in {{C, C + 1, C - 1}}\n\
                      Init == x = C\n\
-                     Next == x' \\in {{x, C + 1, C - 1}} \\cap {{C, C + 1, C - 1}}\n\
+                     Next == x' \\in {{C, C + 1, C - 1}}\n\
                      {}\n",
                     invariant(&mut random, "x"),
                 ),
@@ -400,7 +401,7 @@ fn compare(model: &Model, folder: &Path, tally: &mut Tally) -> Checked<()> {
                         finding(format!("{label} {kind} without a reason"));
                     }
                     tally.refused += 1;
-                    let short: String = reason.chars().take(90).collect();
+                    let short: String = reason.chars().take(160).collect();
                     *tally
                         .reasons
                         .entry(format!("{label} {profile} {kind}: {short}"))
