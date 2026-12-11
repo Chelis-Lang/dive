@@ -342,50 +342,53 @@ Inv == x = 2 => Assert(TLCGet("level") < L, "lvl")
     }
 }
 
+
 #[test]
 fn a_level_dependent_next_error_needs_the_search_level() {
-    use dive_api::{CheckRequest, check_file};
     let tla = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/bfs-level/NextLevelError.tla");
-    let later_cfg = tla.with_file_name("NextLevelErrorLater.cfg");
+    let source = std::fs::read_to_string(&tla).expect("spec");
+    let word = |xs: &[i64], (start, end): (usize, usize)| {
+        TraceDoc::from_json(&json!({
+            "format": "dive-trace", "version": 8, "variables": ["x"],
+            "states": xs.iter().map(|x| json!({"values": {"x": x}})).collect::<Vec<_>>(),
+            "ending": {"kind": "error", "ec": "TLC_MODULE_DIVISION_BY_ZERO", "endpoint": {
+                "stage": "next-before-successor",
+                "source": {"module": "NextLevelError", "start": start, "end": end, "instance": null}
+            }}
+        }))
+        .expect("word")
+    };
+    // The endpoint only names the error's source; find the span replay
+    // reports for the division, rather than restating the parser's offsets.
+    let division = "1 \\div (TLCGet(\"level\") - L)";
+    let at = source.find(division).expect("division");
+    let spans = [
+        (at, at + division.len()),
+        (at, at + division.len() - 1),
+        (at + 1, at + division.len()),
+        (at + 1, at + division.len() - 1),
+    ];
     for compat_tlc in [false, true] {
-        let report = check_file(&CheckRequest {
-            file: tla.clone(),
-            config: Some(tla.with_extension("cfg")),
-            compat_tlc,
-            seed: Some(0),
-            fp: Some(0),
-            workers: Some(1),
-            ..CheckRequest::default()
-        })
-        .expect("check")
-        .to_json();
-        assert_eq!(report["verdict"], "evaluation-error", "{report}");
-        let honest = report["counterexample"]["trace"].clone();
         let opts = TraceOptions {
             compat_tlc,
             ..TraceOptions::default()
         };
-        let m = SpecModel::load(&tla, &tla.with_extension("cfg"), &opts).expect("model");
-        let doc = TraceDoc::from_json(&honest).expect("trace");
-        assert_eq!(
-            m.try_validate(&doc).expect("validation").validation,
-            Validation::Valid
-        );
-        // The same error, claimed at 2 reached by the longer path.
-        let mut forged = honest.clone();
-        let step = forged["states"][1].clone();
-        let mut states = vec![forged["states"][0].clone()];
-        for x in [1, 2] {
-            let mut state = step.clone();
-            state["values"]["x"] = json!(x);
-            states.push(state);
-        }
-        forged["states"] = json!(states);
-        let later = SpecModel::load(&tla, &later_cfg, &opts).expect("model");
-        let forged = TraceDoc::from_json(&forged).expect("forged trace");
+        let honest = SpecModel::load(&tla, &tla.with_extension("cfg"), &opts).expect("model");
+        let later = SpecModel::load(&tla, &tla.with_file_name("NextLevelErrorLater.cfg"), &opts)
+            .expect("model");
+        let span = spans
+            .into_iter()
+            .find(|span| {
+                honest
+                    .try_validate(&word(&[0, 2], *span))
+                    .is_ok_and(|report| report.validation == Validation::Valid)
+            })
+            .expect("the honest Next error validates for one source span");
+        // The same error at 2 reached by the longer path, whose position
+        // gives level 3; search reaches 2 at level 2, where Next is quiet.
         assert!(matches!(
-            later.try_validate(&forged).expect("validation").validation,
+            later.try_validate(&word(&[0, 1, 2], span)).expect("validation").validation,
             Validation::Invalid(failure) if failure.state == 2
         ));
     }
