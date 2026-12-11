@@ -298,10 +298,7 @@ fn role(m: &dive_model::Model, exported: &Ir, p: &dive_model::Pred) -> Result<Ex
     let def = m.ir.def(p.scope.def());
     // A role found under an instance keeps its substitutions in its scope.
     // They cannot change its value once nothing it evaluates reads one.
-    if !def.params.is_empty()
-        || ((p.scope.has_substitutions() || def.source.is_some())
-            && reaches_substitution(exported, p.expr))
-    {
+    if !def.params.is_empty() || reaches_substitution(exported, p.expr) {
         return Err(unsupported("unsupported captured role"));
     }
     for i in 0..def.frame.len() {
@@ -358,12 +355,18 @@ fn check_config(cfg: &dive_config::ModelConfig, orbits: bool) -> Result<(), Expo
 }
 
 fn constants(m: &dive_model::Model, orbits: bool) -> Result<Vec<Constant>, ExportError> {
+    // A constant of an instantiated module that every instance renames is
+    // no longer read; it is written with the value of its target.
+    let renamed = m.ir.renamed_constants();
     let mut constants = Vec::new();
     for &decl in m.ir.consts() {
         let c = m.ir.decl(decl);
-        let binding = m
-            .evaluator
-            .constant_binding(c.constant.ok_or_else(|| internal("constant"))?);
+        let id = c.constant.ok_or_else(|| internal("constant"))?;
+        let binding = m.evaluator.constant_binding(id).or_else(|| {
+            renamed
+                .get(&id)
+                .and_then(|target| m.evaluator.constant_binding(*target))
+        });
         constants.push(match binding {
             Some(ConstBinding::Value(v)) => Constant::Value(
                 dive_trace::value_json::to_json(&v, m.evaluator.options().ctx)
@@ -528,7 +531,7 @@ fn lower(analysis: &dive_sema::Analysis) -> Result<Arc<Ir>, ExportError> {
 /// properties (outside [`InputFormat::OrbitProof`]), `VIEW`, `ALIAS`, action
 /// constraints, operator or scoped constant bindings, roles that read an
 /// instance substitution other than a renaming of each declaration to the
-/// same root variable of its name, root constant or literal, or a
+/// same root variable of its name or one root constant, or a
 /// `SYMMETRY` that starts with a warning.
 ///
 /// ```

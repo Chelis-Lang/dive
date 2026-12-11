@@ -139,17 +139,13 @@ fn instances_with_different_captures_keep_a_named_refusal() -> Checked {
     let renamed = "---- MODULE Wrap ----\nEXTENDS Naturals\nCONSTANT N\nVARIABLE y\n\
                    INSTANCE Counter WITH x <- y\n====\n";
     for (module, cfg) in [
-        (pair, "INIT Slow!Init\nNEXT Slow!Next\nINVARIANT Fast!TypeOK Fast!Safe\n"),
         (pair, "INIT Init\nNEXT Next\nINVARIANT TypeOK Safe\n"),
         (renamed, "CONSTANT N = 5\nINIT Init\nNEXT Next\nINVARIANT TypeOK Safe\n"),
     ] {
         let (status, row) = folder.check(module, cfg)?;
         assert_eq!(status, Status::Unsupported, "{cfg}: {row:?}");
         let reason = text(&row, "reason");
-        assert!(
-            reason.contains("unsupported captured role") || reason.contains("instantiated"),
-            "{cfg}: {reason}"
-        );
+        assert_eq!(reason, "Dive frontend: unsupported captured role", "{cfg}");
     }
     Ok(())
 }

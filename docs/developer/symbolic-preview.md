@@ -464,11 +464,11 @@ when the selected configuration never uses it. Selecting the definition under
 Roles can come from another module through `INSTANCE`, named or not, when
 every instance in the specification substitutes each of that module's
 constants and variables with the root symbol of the same name, as an
-annotation wrapper's `INSTANCE M` does, or with one root constant or literal.
-The checker then reads the instantiated definitions as if the root module
-defined them. Any other substitution, or two instances that give one
-declaration different values, refuses with `unsupported captured role` or an
-instantiated-operator refusal.
+annotation wrapper's `INSTANCE M` does, or with one root constant. The
+checker then reads the instantiated definitions as if the root module defined
+them. A role that reads any other substitution, such as `WITH x <- y`,
+`WITH N <- 3`, or two instances that give one declaration different values,
+refuses with `unsupported captured role`.
 
 Finite scalar fields can contain integers, strings, untyped model values and records over supported scalars. Subsets and fixed-domain functions can use those finite domains. Ground assumptions must evaluate to TRUE. Boolean configuration flags can select constant branches. Each enabled Init witness must give a ground, complete assignment. Next can use bounded choices, disjunction,
 `UNCHANGED` and deterministic assignments to all variables per action
