@@ -364,7 +364,9 @@ impl Evaluator {
                 Expr::Subst { bindings, .. } => {
                     for b in bindings {
                         if let Arg::Op { op, .. } = &b.value
-                            && opref_impure(op, None, &mut work, &mut |d, work| reach(d, true, work))
+                            && opref_impure(op, None, &mut work, &mut |d, work| {
+                                reach(d, true, work)
+                            })
                         {
                             return true;
                         }

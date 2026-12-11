@@ -75,8 +75,7 @@ pub(crate) struct Core {
     /// Each instance declaration's substituted expressions across the IR,
     /// or `None` when some substitution passes it an operator; built on first
     /// use by the start-up effect walk.
-    pub(crate) subst_bindings:
-        OnceLock<HashMap<dive_ir::DeclId, Option<Vec<dive_ir::ExprId>>>>,
+    pub(crate) subst_bindings: OnceLock<HashMap<dive_ir::DeclId, Option<Vec<dive_ir::ExprId>>>>,
     /// Configuration overrides of definitions TLC implements in Java
     /// (`Nat <- NatOverride`): the override replaces the Java method.
     pub(crate) std_redirects: HashMap<dive_ir::StdOp, DefId>,
