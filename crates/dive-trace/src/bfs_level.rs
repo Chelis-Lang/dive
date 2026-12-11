@@ -190,11 +190,15 @@ fn actions(model: &Model) -> Result<Result<(Vec<Action>, Action), &'static str>,
     }
     // Init may read the registers the start-up `ASSUME`s wrote, which
     // replay serves with start-up authority, as it does for the first state.
-    let startup_reads = !model.sequential.is_empty()
-        && model
-            .sequential
-            .iter()
-            .all(|reason| reason.ends_with("(reads a register)"));
+    let startup_reads = model.init.iter().all(|init| {
+        !model
+            .ir
+            .node(init.pred.expr)
+            .effects
+            .intersects(dive_ir::Effects::LIVE_TLCGET)
+            && !model.evaluator.scope_has_effects(&init.pred.scope)
+            && only_reads(&model.ir, init.pred.expr)
+    });
     if model.init.iter().any(|init| effects(&init.pred)) && !startup_reads
         || effects(next)
         || model
@@ -219,6 +223,48 @@ fn actions(model: &Model) -> Result<Result<(Vec<Action>, Action), &'static str>,
             .evaluator
             .predicate_in(&next.scope, next.expr, ActionName::Unnamed, inits.len())?;
     Ok(Ok((inits, next)))
+}
+
+/// Whether the only effect `root` can have, through the definitions it
+/// uses, is `TLCGet`: a read that changes nothing, so generating Init again
+/// gives the same states.
+fn only_reads(ir: &dive_ir::Ir, root: dive_ir::ExprId) -> bool {
+    use dive_ir::{Expr, OpRef, StdOp};
+    let mut seen = vec![false; ir.nodes().len()];
+    let mut pending = vec![root];
+    while let Some(at) = pending.pop() {
+        let Some(slot) = seen.get_mut(at.index()) else {
+            return false;
+        };
+        if std::mem::replace(slot, true) {
+            continue;
+        }
+        let node = ir.node(at);
+        if !node.effects.intersects(dive_ir::Effects::IMPURE) {
+            continue;
+        }
+        match &node.expr {
+            Expr::Def(def) => pending.push(ir.def(*def).body),
+            Expr::Let { defs, .. } => pending.extend(defs.iter().map(|d| ir.def(*d).body)),
+            _ => {}
+        }
+        for op in node.expr.op_refs() {
+            let std = match op {
+                OpRef::Std(op) => Some(*op),
+                OpRef::Def(def) => {
+                    pending.push(ir.def(*def).body);
+                    ir.def(*def).std
+                }
+                OpRef::Builtin(_) | OpRef::Unbound(_) => None,
+                OpRef::Param(_) | OpRef::Const(_) | OpRef::Subst(_) => return false,
+            };
+            if std.is_some_and(|op| op.impure() && op != StdOp::TlcTLCGet) {
+                return false;
+            }
+        }
+        node.expr.for_each_child(|child| pending.push(child));
+    }
+    true
 }
 
 enum Admit {
