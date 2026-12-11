@@ -204,21 +204,19 @@ fn tlc_module_fixtures_match_or_are_refused() {
 /// after 4 distinct states, pinned TLC).
 #[test]
 fn a_violation_reading_start_up_registers_is_reported_and_validated() {
+    use dive_api::trace::{SpecModel, TraceDoc, TraceOptions, Validation};
     let dir = std::env::temp_dir().join(format!("dive-core-registers-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("private directory");
     let spec = dir.join("ReadOnly.tla");
-    std::fs::write(
-        &spec,
-        "---- MODULE ReadOnly ----\nEXTENDS Naturals, TLC\nASSUME TLCSet(1, 42)\nVARIABLE x\n\
-         Init == x = 0 /\\ TLCGet(1) = 42\nNext == x' = (x + 1) % 10 /\\ TLCGet(1) = 42\n\
-         Inv == TLCGet(\"level\") < 4 /\\ TLCGet(1) = 42\n====\n",
-    )
-    .expect("module");
-    std::fs::write(
-        spec.with_extension("cfg"),
-        "INIT Init\nNEXT Next\nINVARIANT Inv\n",
-    )
-    .expect("config");
+    let source = "---- MODULE ReadOnly ----\nEXTENDS Naturals, TLC\nASSUME TLCSet(1, 42)\n\
+         VARIABLE x\nInit == x = 0 /\\ TLCGet(1) = 42\n\
+         Next == x' = (x + 1) % 10 /\\ TLCGet(1) = 42\n\
+         Inv == TLCGet(\"level\") < 4 /\\ TLCGet(1) = 42\n====\n";
+    let config = "INIT Init\nNEXT Next\nINVARIANT Inv\n";
+    std::fs::write(&spec, source).expect("module");
+    std::fs::write(spec.with_extension("cfg"), config).expect("config");
+    let model = SpecModel::from_source("ReadOnly.tla", source, config, &TraceOptions::default())
+        .expect("independent model");
     for compat in [false, true] {
         let report = run(&spec, compat, 1);
         assert_eq!(
@@ -228,10 +226,9 @@ fn a_violation_reading_start_up_registers_is_reported_and_validated() {
         assert_eq!(report["property"], "Inv", "{report:#}");
         assert_eq!(report["statistics"]["distinct"], 4, "{report:#}");
         assert_eq!(report["statistics"]["depth"], 4, "{report:#}");
-        assert_eq!(
-            report["counterexample"]["validation"]["result"], "valid",
-            "{report:#}"
-        );
+        let trace = TraceDoc::from_json(&report["counterexample"]["trace"]).expect("trace");
+        assert_eq!(trace.states.len(), 4, "{report:#}");
+        assert_eq!(model.validate(&trace).validation, Validation::Valid);
     }
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
