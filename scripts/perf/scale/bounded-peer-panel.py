@@ -158,7 +158,7 @@ def dive_outcome(report, code, row, replay, ending):
     return f"Error {name} {depth + 1}", None
 
 
-def run_dive(dive, engine, row, directory, temp, seconds, peers):
+def run_dive(dive, row, directory, temp, seconds, peers):
     cfg = Path(row["cfg"]).name
     module = Path(row["module"]).name
     if digest(directory / cfg) != row["cfg_sha256"] or digest(directory / module) != row["module_sha256"]:
@@ -167,7 +167,7 @@ def run_dive(dive, engine, row, directory, temp, seconds, peers):
     command = [dive, "check", module, "--config", cfg, "--strategy", "symbolic-path",
                "--path-bound", str(BOUND), "--trace", trace, "--output", "json",
                "--time-limit", f"{seconds}s", "--max-memory", "8g"]
-    environment = {**os.environ, "DIVE_SYMBOLIC_ENGINE": engine, "LC_ALL": "C"}
+    environment = {**os.environ, "LC_ALL": "C"}
     output, diagnostics, timing = measure(command, directory, temp, seconds, environment, separate_stderr=True)
     report = json_report(output)
     if isinstance(report.get("trace"), dict) and not trace.exists():
@@ -210,7 +210,6 @@ def main():
                       help="instead run a separate explicit Core prefix diagnostic on the same input bytes")
     mode.add_argument("--dive", type=Path,
                       help="run only Dive symbolic-path and compare with the existing peer outcomes")
-    parser.add_argument("--dive-engine", choices=("python", "rust"), default="python")
     args = parser.parse_args()
     root = args.manyan_checkout.resolve()
     if args.seconds < 2:
@@ -243,13 +242,6 @@ def main():
     binaries = list(paths.values())
     if not (args.dive or args.dive_prefix):
         binaries.extend(sorted((apalache / "lib").glob("*.jar")))
-    if args.dive and args.dive_engine == "python":
-        worker = paths["dive"].parent / "libexec/dive-symbolic"
-        python = worker / "python/bin/python3.11"
-        runtime = subprocess.check_output([python, "-Es", "-c", "import importlib.metadata as m, sys; "
-                                           "from dd import cudd; print(sys.version.split()[0], m.version('dd'))"],
-                                          text=True).strip().split()
-        binaries.append(worker / "symbolic_input")
     report = {
         "schema": "dive-bounded-peers-v1", "examples": EXAMPLES, "manyan": MANYAN, "apalache": APALACHE,
         "tlapm_library": TLAPM, "community_modules": COMMUNITY,
@@ -275,12 +267,10 @@ def main():
                       peer_record=PEER_RECORD.name, peer_record_sha256=digest(PEER_RECORD),
                       apalache_module_sha256=APALACHE_MODULE_SHA256,
                       dive_version=subprocess.check_output([paths["dive"], "--version"], text=True).strip(),
-                      dive_engine=args.dive_engine, checker_max_memory="8g",
-                      address_space_limit_mib=8192 if args.dive_engine == "python" else None,
+                      dive_engine="in-process", checker_max_memory="8g",
+                      address_space_limit_mib=None,
                       checker_workers="symbolic-path default (one worker)",
                       measurement=report["measurement"] + "; independent replay outside the measurement")
-        if args.dive_engine == "python":
-            report.update(worker_python=runtime[0], worker_dd=runtime[1])
     else:
         report["java"] = subprocess.check_output(["java", "-version"], stderr=subprocess.STDOUT,
                                                  text=True).splitlines()[0]
@@ -304,7 +294,7 @@ def main():
                     directory = temp / "spec"
                     stage(examples / path.parent, libraries, directory)
                     if tool == "dive":
-                        row[tool] = run_dive(paths[tool], args.dive_engine, row, directory, temp,
+                        row[tool] = run_dive(paths[tool], row, directory, temp,
                                              args.seconds, row["peer_outcomes"])
                     else:
                         row[tool] = run_peer(tool, paths[tool], path.name, module, directory, temp, args.seconds)

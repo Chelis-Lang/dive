@@ -20,7 +20,7 @@ compiled`) run in an in-process Rust engine, a port of the Python/CUDD worker
 in `scripts/symbolic/`. The engine is pure Rust, with no CUDD FFI, so a
 strategy needs no Python environment and no companion install.
 [ADR 0161](decisions/0161-optional-finite-symbolic-safety.md) and
-[ADR 0164](decisions/0164-optional-compiled-finite-safety.md) hold the
+[ADR 0170](decisions/0170-in-process-compiled-finite-safety.md) hold the
 contracts; charter appendix item 17 records the scope change.
 
 macOS arm64 archives join the install routes (#1415), next to

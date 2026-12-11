@@ -105,8 +105,8 @@ pub const EPOCH_EXCLUDES: &str = "crates/dive-symbolic/src/formats.rs";
 /// value when a covered file changes.
 pub const EPOCH_SOURCES: &str = "be502620239357982ffb6ab95721cb054dddfb5073cb281d3b66ba9b9bbdd5be";
 
-/// The capabilities callers may probe for: the names the Python worker's
-/// installation listed under `libexec/dive-symbolic/capabilities/`.
+/// The capabilities callers may probe for: the names the retired Python
+/// worker's installation listed under `libexec/dive-symbolic/capabilities/`.
 pub const CAPABILITIES: &[&str] = &["named-predicate-repair-v1"];
 
 #[cfg(test)]
