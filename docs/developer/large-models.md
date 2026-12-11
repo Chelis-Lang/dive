@@ -307,6 +307,25 @@ same host in 29.93 s with 621 MiB peak RSS. Both strategies agreed on all
 depth 30. The [wide compiled measurements](../../conformance/reports/perf/2026-11-21-compiled-wide-safety.json)
 include the CFG digests, commands, time budgets and the 32-bit Medium control.
 
+## Check the 46 length-five peer configurations
+
+The Python-backed `symbolic-path` dress run returned exit 2 on all 46 original
+configurations on a shared Linux review host. The front end declined 24 scoped
+or operator constant bindings, 12 captured roles and seven temporal or implied
+obligations. It rejected negative constants in the two Disruptor CFGs, and the
+worker required a configured finite layout invariant for Einstein. The panel
+produced no counterexamples, cutoffs or peer agreements. Rust-only controls
+reproduced all five refusal families. Both backends reported too-short
+executions in a synthetic control and produced an independently replayed
+two-state word when the configured claim was changed. The validator also
+rejected a damaged copy of the word.
+[Per-configuration outcomes and input digests](../../conformance/reports/perf/2026-12-10-bounded-peer-python.json) ·
+[Constant bindings](https://github.com/jeffreykentjr/dive/issues/1560) ·
+[Captured roles](https://github.com/jeffreykentjr/dive/issues/1561) ·
+[Implied obligations](https://github.com/jeffreykentjr/dive/issues/1562) ·
+[Signed CFG constants](https://github.com/jeffreykentjr/dive/issues/1563) ·
+[Einstein layout](https://github.com/jeffreykentjr/dive/issues/1564).
+
 ## Three ways to check an edit
 
 - **Reachability.** Enumerate bounded action witnesses, compile guards and deterministic updates into Boolean functions, and compute exact images to a fixed point. Group writes by index and consume readers before overwriting their inputs. Cyclic dependencies use a simultaneous image. Symmetry counting requires a configured full group and checks that its generators preserve Init, every property and the multiset of guarded updates. Burnside counting preserves duplicate successor witnesses. Reverse images through BFS layers recover a shortest concrete counterexample. The CLI runs `dive validate-trace` on each reported violation.
@@ -2262,6 +2281,20 @@ existing fixtures. Run it with a Python environment that has `dd==0.6.0`.
 
 ```sh
 python3 scripts/perf/scale/replay_reference.py fixture.json
+```
+
+For the length-five peer panel, set `MANYAN` to the pinned checkout with its
+CommunityModules, TLAPS library and Examples. Set `DIVE` to an installed Linux
+companion. The Dive column uses one fresh check process per original CFG and
+replays each word independently. It compares outcomes with the existing peer
+record and reports resource cutoffs as inconclusive.
+[Pinned peer setup](../internal/survey/verification-workloads.md#reproduce-the-comparisons).
+
+```sh
+mkdir -p "$MANYAN/.obj/Apalache-0.63.0"
+curl -fsSL https://raw.githubusercontent.com/apalache-mc/apalache/v0.63.0/src/tla/Apalache.tla \
+  -o "$MANYAN/.obj/Apalache-0.63.0/Apalache.tla"
+python3 scripts/perf/scale/bounded-peer-panel.py "$MANYAN" t2a.json --dive "$DIVE"
 ```
 
 Build the checker's exporter and validator and install the Python dependencies
