@@ -445,14 +445,18 @@ enum Stage {
 /// The k-induction step of `length`: from every legal state that satisfies
 /// the invariants, `length` constrained steps through safe states, then
 /// one unsafe state, or none. The base case is the layers up to `length`.
-fn induction_step(cx: &mut Cx<'_>, length: u32) -> Result<Json, Error> {
+/// With deadlock checked, a safe state is also not `deadlocked`.
+fn induction_step(cx: &mut Cx<'_>, length: u32, deadlocked: Option<&Bdd>) -> Result<Json, Error> {
     cx.probe.stage("induction");
-    let predicates: Vec<Bdd> = cx
+    let mut predicates: Vec<Bdd> = cx
         .model
         .properties
         .iter()
         .map(|(_, term)| term.clone())
         .collect();
+    if let Some(deadlocked) = deadlocked {
+        predicates.push(cx.manager.not(deadlocked)?);
+    }
     let safe = cx.manager.conjunction(&predicates)?;
     // No field takes one of its padding codes.
     let mut terms = Vec::new();
@@ -503,6 +507,20 @@ fn induction_step(cx: &mut Cx<'_>, length: u32) -> Result<Json, Error> {
     Ok(Json::Object(result))
 }
 
+/// The admitted states no action can leave, when deadlock is checked (by
+/// default, or unless the configuration says `CHECK_DEADLOCK FALSE`): the
+/// deadlock of [`search::violations`].
+fn deadlocked(cx: &mut Cx<'_>) -> Result<Option<Bdd>, Error> {
+    if !cx.model.doc.check_deadlock {
+        return Ok(None);
+    }
+    let guards = search::actions(cx)?;
+    let enabled = cx.manager.any(guards.iter().map(|(guard, _)| guard))?;
+    let disabled = cx.manager.not(&enabled)?;
+    let constraint = cx.model.constraint.clone();
+    cx.manager.and(&constraint, &disabled).map(Some)
+}
+
 /// The layers, the bounds they answer and the induction step:
 /// `bounded_path`'s `solve`. Returns the row, a counterexample candidate and the seconds of
 /// each completed depth.
@@ -524,6 +542,7 @@ fn layers(
     let mut completed: Vec<Json> = Vec::new();
     let mut timings = Vec::new();
     let properties = cx.model.properties.clone();
+    let deadlocked = deadlocked(cx)?;
     for depth in 0..=last {
         cx.limits.check()?;
         let started = clock();
@@ -547,6 +566,17 @@ fn layers(
             if !cx.manager.is_false(&bad) {
                 let ending = Ending::Invariant { name: name.clone() };
                 let (mut row, trace) = search::failure(cx, &layers, &bad, &ending, false)?;
+                row.insert("path_depth", u64::from(depth))
+                    .insert("completed_bounds", Json::Array(completed))
+                    .insert("model_proved", false);
+                return Ok((row, trace, timings));
+            }
+        }
+        if let Some(deadlocked) = &deadlocked {
+            let bad = cx.manager.and(&layer, deadlocked)?;
+            if !cx.manager.is_false(&bad) {
+                let (mut row, trace) =
+                    search::failure(cx, &layers, &bad, &Ending::Deadlock, false)?;
                 row.insert("path_depth", u64::from(depth))
                     .insert("completed_bounds", Json::Array(completed))
                     .insert("model_proved", false);
@@ -584,7 +614,7 @@ fn layers(
     .insert("completed_bounds", Json::Array(completed))
     .insert("model_proved", false);
     if let Some(length) = query.induction() {
-        let step = induction_step(cx, length)?;
+        let step = induction_step(cx, length, deadlocked.as_ref())?;
         let proved = step.get("step").and_then(Json::as_str) == Some("unsat");
         row.insert("induction", step)
             .insert("model_proved", proved)

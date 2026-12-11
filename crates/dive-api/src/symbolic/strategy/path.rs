@@ -317,6 +317,26 @@ Admitted == x # 3
         }
     }
 
+    impl Folder {
+        /// The status and row of `bounds` and `k_induction` on the files.
+        fn query(&self, bounds: Vec<u32>, k_induction: Option<u32>) -> (Status, Row) {
+            let mut request = CheckRequest::new(
+                self.file("PathControls.tla"),
+                self.file("PathControls.cfg"),
+                Strategy::symbolic_path(bounds, k_induction, PathReceipt::default()),
+            );
+            request.type_invariant = Some("TypeOK".to_owned());
+            let mut printed = Vec::new();
+            let outcome =
+                check(&request, &mut |row| printed.push(row.clone())).expect("a valid request");
+            assert_eq!(printed.len(), 1, "{printed:?}");
+            let Outcome::Done(status) = outcome else {
+                panic!("no row: {outcome:?}");
+            };
+            (status, printed.remove(0))
+        }
+    }
+
     impl Drop for Folder {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
@@ -436,6 +456,72 @@ Admitted == x # 3
         let (_, row) = folder.run(None, PathReceipt::new(Some(receipt.clone()), None), None);
         assert_eq!(text(&row, "verdict"), "invariant-violation");
         assert!(!receipt.exists());
+    }
+
+    /// Deadlock is checked unless the configuration says
+    /// `CHECK_DEADLOCK FALSE`.
+    const DEFAULT_CFG: &str = "INIT Init\nNEXT Next\nINVARIANT TypeOK\n";
+
+    #[test]
+    fn a_default_deadlock_is_found_and_validated() {
+        let folder = Folder::new("deadlock");
+        let stops = r"---- MODULE PathControls ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == \/ x = 0 /\ x' = 1
+        \/ x = 1 /\ x' = 2
+TypeOK == x \in 0..2
+====
+";
+        folder.write(stops, DEFAULT_CFG);
+        let (status, row) = folder.query(vec![2], Some(2));
+        assert_eq!(status, Status::Violation, "{row:?}");
+        assert_eq!(text(&row, "verdict"), "deadlock");
+        assert_eq!(int(row.get("path_depth")), 2);
+        assert_eq!(
+            row.get("ending").and_then(|ending| ending.get("kind")),
+            Some(&Json::from("deadlock"))
+        );
+        assert_eq!(row.get("trace_validated"), Some(&Json::Bool(true)));
+        assert_eq!(row.get("model_proved"), Some(&Json::Bool(false)));
+        let (_, row) = folder.query(vec![1], None);
+        assert_eq!(text(&row, "verdict"), "bounded-safe");
+
+        folder.write(stops, &format!("{DEFAULT_CFG}CHECK_DEADLOCK FALSE\n"));
+        let (status, row) = folder.query(vec![2], Some(2));
+        assert_eq!(status, Status::Success, "{row:?}");
+        assert_eq!(text(&row, "verdict"), "inductive-safety");
+    }
+
+    #[test]
+    fn an_unreachable_deadlock_defeats_only_the_induction_step() {
+        let folder = Folder::new("unreachable-deadlock");
+        let source = r"---- MODULE PathControls ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == \/ x < 2 /\ x' = x + 1
+        \/ x = 2 /\ x' = 0
+        \/ x = 4 /\ x' = 3
+TypeOK == x \in 0..4
+====
+";
+        folder.write(source, DEFAULT_CFG);
+        let (status, row) = folder.query(vec![3], Some(1));
+        assert_eq!(status, Status::Success, "{row:?}");
+        assert_eq!(text(&row, "verdict"), "induction-inconclusive");
+        assert_eq!(row.get("model_proved"), Some(&Json::Bool(false)));
+        let step = row.get("induction").expect("an induction step");
+        assert_eq!(
+            step.get("final_assignment")
+                .and_then(|state| state.get("x")),
+            Some(&Json::from(3_u64))
+        );
+
+        folder.write(source, &format!("{DEFAULT_CFG}CHECK_DEADLOCK FALSE\n"));
+        let (_, row) = folder.query(vec![3], Some(1));
+        assert_eq!(text(&row, "verdict"), "inductive-safety");
     }
 
     #[test]

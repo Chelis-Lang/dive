@@ -23,6 +23,26 @@ Admitted == x # 3
 ====
 """
 CFG = "INIT Init\nNEXT Next\nINVARIANTS TypeOK Safe\nCHECK_DEADLOCK FALSE\n"
+DEFAULT_CFG = "INIT Init\nNEXT Next\nINVARIANT TypeOK\n"
+STOPS = r"""---- MODULE PathControls ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == \/ x = 0 /\ x' = 1
+        \/ x = 1 /\ x' = 2
+TypeOK == x \in 0..2
+====
+"""
+UNREACHABLE = r"""---- MODULE PathControls ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == \/ x < 2 /\ x' = x + 1
+        \/ x = 2 /\ x' = 0
+        \/ x = 4 /\ x' = 3
+TypeOK == x \in 0..4
+====
+"""
 
 
 def controls(dive, exporter, directory):
@@ -86,6 +106,25 @@ def controls(dive, exporter, directory):
     module.write_text(SOURCE.replace("x \\in 1..2", "x = 1"))
     row = run(*bounds, "--k-induction", "2")
     assert row["verdict"] == "inductive-safety" and row["model_proved"]
+
+    # Deadlock is checked unless the configuration says CHECK_DEADLOCK FALSE.
+    module.write_text(STOPS)
+    config.write_text(DEFAULT_CFG)
+    row = run("--path-bound", "2", "--k-induction", "2", "--trace", trace, code=1)
+    assert row["verdict"] == "deadlock" and row["path_depth"] == 2 and row["trace_validated"]
+    assert row["ending"] == {"kind": "deadlock"} and not row["model_proved"]
+    replay(True)
+    assert run("--path-bound", "1")["verdict"] == "bounded-safe"
+    config.write_text(DEFAULT_CFG + "CHECK_DEADLOCK FALSE\n")
+    assert run("--path-bound", "2", "--k-induction", "2")["verdict"] == "inductive-safety"
+    # An unreachable deadlock defeats the induction step only.
+    module.write_text(UNREACHABLE)
+    config.write_text(DEFAULT_CFG)
+    row = run("--path-bound", "3", "--k-induction", "1")
+    assert row["verdict"] == "induction-inconclusive" and not row["model_proved"]
+    assert row["induction"]["final_assignment"] == {"x": 3}
+    config.write_text(DEFAULT_CFG + "CHECK_DEADLOCK FALSE\n")
+    assert run("--path-bound", "3", "--k-induction", "1")["verdict"] == "inductive-safety"
 
 
 def main():
