@@ -256,7 +256,7 @@ impl Machine {
                     if !self.plain(code, g) {
                         return self.gen_node(code, g, c.next, sink);
                     }
-                    if !self.holds(code, g)? {
+                    if !self.holds(code, g, &*sink)? {
                         return Ok(());
                     }
                 }
@@ -288,7 +288,7 @@ impl Machine {
                         self.restore(mark, slots.iter().copied());
                         return r;
                     }
-                    let held = self.holds(code, body);
+                    let held = self.holds(code, body, &*sink);
                     self.restore(mark, slots.iter().copied());
                     if !held? {
                         return Ok(());
@@ -300,36 +300,65 @@ impl Machine {
     }
 
     /// Whether generator node `g` only tests: a guard, or a conjunction,
-    /// `\A` or `IF` of such nodes. Its rule continues at most once, with the
-    /// state unchanged, so [`Self::holds`] can run it without the
-    /// continuation. Not under a debugger, which observes each step.
+    /// `\A`, `IF`, `CASE`, `=>`, label test or `LET`/operator scope of such
+    /// nodes. Its rule continues at most once, with the state unchanged, so
+    /// [`Self::holds`] can run it without the continuation. Not under a
+    /// debugger, which observes each step.
     fn plain(&self, code: &Code, g: G) -> bool {
         if self.debugger.is_some() {
             return false;
         }
         match code.gnodes.get(g as usize) {
-            Some(GNode::Guard(_)) => true,
-            Some(GNode::Conj(items)) => items.iter().all(|&(gi, _)| self.plain(code, gi)),
-            Some(GNode::Forall { body, .. }) => self.plain(code, *body),
+            Some(GNode::Guard(_) | GNode::LabelGuard(..)) => true,
+            Some(GNode::Conj(items) | GNode::LabelArm(items, _)) => {
+                items.iter().all(|&(gi, _)| self.plain(code, gi))
+            }
+            Some(
+                GNode::Forall { body, .. }
+                | GNode::Scope { body, .. }
+                | GNode::Implies { rhs: body, .. },
+            ) => self.plain(code, *body),
             Some(GNode::If { then, other, .. }) => {
                 self.plain(code, *then) && self.plain(code, *other)
+            }
+            Some(GNode::Case { arms, other }) => {
+                arms.iter().all(|&(_, gi)| self.plain(code, gi))
+                    && other.is_none_or(|o| self.plain(code, o))
             }
             _ => false,
         }
     }
 
-    /// Whether the [`Self::plain`] node `g` continues: its rule run with the
-    /// continuation cut off, evaluating and charging what the rule does, in
-    /// its order.
-    fn holds(&mut self, code: &Code, g: G) -> Result<bool, Error> {
+    /// Whether the [`Self::plain`] node `g` continues: its rule in
+    /// [`Self::gen_node_inner`] run with the continuation cut off, evaluating
+    /// and charging what the rule does, in its order.
+    #[allow(clippy::too_many_lines, reason = "one arm per generator rule")]
+    fn holds(&mut self, code: &Code, g: G, sink: &dyn Sink) -> Result<bool, Error> {
         if self.fuel != u64::MAX {
             self.charge(1)?;
         }
         match code.gnodes.get(g as usize) {
             Some(GNode::Guard(p)) => self.eval_bool(code, *p),
-            Some(GNode::Conj(items)) => {
+            Some(GNode::LabelGuard(p, test)) => {
+                if self.fuel == u64::MAX && self.debugger.is_none() && sink.exhaustive() {
+                    self.label_matches(code, *p, *test)
+                } else {
+                    self.eval_bool(code, *p)
+                }
+            }
+            Some(GNode::LabelArm(_, test))
+                if self.fuel == u64::MAX
+                    && self.debugger.is_none()
+                    && sink.exhaustive()
+                    && self
+                        .known_label(*test, self.slot(test.slot))
+                        .is_some_and(|value| value != test.label) =>
+            {
+                Ok(false)
+            }
+            Some(GNode::Conj(items) | GNode::LabelArm(items, _)) => {
                 for &(gi, _) in items {
-                    if !self.holds(code, gi)? {
+                    if !self.holds(code, gi, sink)? {
                         return Ok(false);
                     }
                 }
@@ -341,7 +370,41 @@ impl Machine {
                 } else {
                     *other
                 };
-                self.holds(code, branch)
+                self.holds(code, branch, sink)
+            }
+            Some(GNode::Implies { lhs, rhs }) => {
+                if self.eval_bool(code, *lhs)? {
+                    self.holds(code, *rhs, sink)
+                } else {
+                    Ok(true)
+                }
+            }
+            Some(GNode::Case { arms, other }) => {
+                if sink.constructive() {
+                    return Err(Error::unsupported(
+                        "constructive generation of CASE actions",
+                    ));
+                }
+                for &(p, gi) in arms {
+                    if self.eval_bool(code, p)? {
+                        return self.holds(code, gi, sink);
+                    }
+                }
+                match other {
+                    Some(o) => self.holds(code, *o, sink),
+                    None => Err(Error::eval(
+                        "TLC encountered a CASE with no conditions true",
+                    )),
+                }
+            }
+            Some(GNode::Scope { reset, body }) => {
+                let mark = self.save(reset.iter().copied());
+                for &s in reset {
+                    self.set_slot(s, Handle::EMPTY);
+                }
+                let r = self.holds(code, *body, sink);
+                self.restore(mark, reset.iter().copied());
+                r
             }
             Some(GNode::Forall { binds, body, .. }) => {
                 self.charge(binds.iter().map(|b| b.slots.len()).sum())?;
@@ -364,7 +427,7 @@ impl Machine {
                         for (&s, &v) in slots.iter().zip(ctx) {
                             self.set_slot(s, v);
                         }
-                        if !self.holds(code, *body)? {
+                        if !self.holds(code, *body, sink)? {
                             return Ok(false);
                         }
                     }
