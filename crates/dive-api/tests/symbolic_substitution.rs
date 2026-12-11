@@ -9,8 +9,8 @@
 use std::path::{Path, PathBuf};
 
 use dive_api::symbolic::{
-    self, CheckRequest, Constant, ExportError, InputFormat, Outcome, PathReceipt, Profile, ProofKey, Replay,
-    Revision, Row, Status, Strategy,
+    self, CheckRequest, Constant, ExportError, InputFormat, Outcome, PathReceipt, Profile,
+    ProofKey, Replay, Revision, Row, Status, Strategy,
 };
 use dive_symbolic::Json;
 
@@ -269,7 +269,8 @@ fn core_in(
 
 /// The symbolic route on `module` under `config`, in `profile`.
 fn symbolic_in(folder: &Path, module: &str, config: &str, profile: Profile) -> CheckRequest {
-    let mut request = CheckRequest::new(folder.join(module), folder.join(config), Strategy::Symbolic);
+    let mut request =
+        CheckRequest::new(folder.join(module), folder.join(config), Strategy::Symbolic);
     request.proof_key = ProofKey::None;
     request.type_invariant = Some("TypeOK".to_owned());
     request.compat_tlc = profile == Profile::Tlc;
@@ -361,7 +362,14 @@ fn substitutions_overflow_in_the_tlc_profile_as_core_does() -> Checked {
         "{refused:?}"
     );
     let request = symbolic_in(&folder.0, "Wrap.tla", "Wrap.cfg", Profile::Tlc);
-    assert!(run(&request).is_err(), "the TLC profile accepted the overflow");
+    let (status, row) = run(&request)?;
+    assert_eq!(status, Status::Unsupported, "{row:?}");
+    assert!(
+        row.get("reason")
+            .and_then(Json::as_str)
+            .is_some_and(|reason| reason.contains("constant substitution C <- D")),
+        "{row:?}"
+    );
 
     // The default profile: `C` is 2147483647, and the route agrees with Core.
     let input = symbolic::export_file(&module, &config, InputFormat::Safety, Profile::Default)?;

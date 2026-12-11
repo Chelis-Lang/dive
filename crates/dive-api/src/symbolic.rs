@@ -411,10 +411,7 @@ fn check_config(cfg: &dive_config::ModelConfig, orbits: bool) -> Result<(), Expo
     Ok(())
 }
 
-fn constants(
-    m: &dive_model::Model,
-    orbits: bool,
-) -> Result<Vec<Constant>, ExportError> {
+fn constants(m: &dive_model::Model, orbits: bool) -> Result<Vec<Constant>, ExportError> {
     // A constant of an instantiated module that every instance renames is
     // no longer read; it is written with the value of its target.
     let renamed = m.ir.renamed_constants();
@@ -432,9 +429,7 @@ fn constants(
                 dive_trace::value_json::to_json(&v, m.evaluator.options().ctx)
                     .map_err(unsupported)?,
             ),
-            Some(ConstBinding::Def(target)) => {
-                Constant::Value(substituted(m, &c.name, target)?)
-            }
+            Some(ConstBinding::Def(target)) => Constant::Value(substituted(m, &c.name, target)?),
             None if orbits => Constant::Unbound {
                 unbound: c.name.clone(),
             },
