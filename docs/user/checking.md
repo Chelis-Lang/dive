@@ -9,6 +9,11 @@ dive check docs/user/examples/Counter.tla --seed 7 --workers auto --output json
 dive check docs/user/examples/Counter.tla --compat=tlc --seed 7 --fp 0 --workers 8 --store exact --output json
 ```
 
+`--compat=tlc`, `--compat tlc` or `DIVE_COMPAT=tlc` selects the TLC profile,
+and `dive` in any of these forms selects the default profile. The flag wins
+over the environment. Any other value, such as `TLC` or `none`, is a usage
+error (exit 2). The symbolic strategies read the profile the same way.
+
 For message types written as unions of finite record sets, Core can check
 membership directly against the fields. This also works inside a containing
 record or a powerset, such as `MessagePool \in SUBSET Message`. Asking for the

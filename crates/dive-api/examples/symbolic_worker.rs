@@ -349,8 +349,9 @@ pub fn request(parsed: &Parsed) -> Result<CheckRequest, String> {
         None if flags.prove_inductive => Mode::ProveInductive,
         None => Mode::Search,
     };
-    // finite_certificate.py reads the profile from the environment.
-    request.compat_tlc = std::env::var("DIVE_COMPAT").is_ok_and(|profile| profile != "dive");
+    // The profile comes from `DIVE_COMPAT`, by the rule `dive check` uses.
+    request.compat_tlc =
+        dive_api::compat_tlc_from_env(None).map_err(|unknown| unknown.to_string())?;
     request.type_invariant.clone_from(&parsed.type_invariant);
     request.refine_domains = flags.refine_domains;
     request.write_predicate.clone_from(&parsed.write_predicate);
