@@ -9,7 +9,7 @@
 //! Ported from `scripts/symbolic/engine.py` (`check_specification`), with
 //! its refusals in its order.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use dive_ir::{DefScope, Expr, ExprId, JunctionKind, OpRef, QuantKind};
 
@@ -75,12 +75,12 @@ fn always_conjunct(ir: &dive_ir::Ir, expr: ExprId, depth: usize) -> Option<ExprI
     let mut items: &[ExprId] = items;
     while let [rest @ .., last] = items
         && rest.len() >= 2
-        && fairness(ir, *last, 0)
+        && fairness(ir, *last, 0, &mut HashMap::new())
     {
         items = rest;
     }
     match *items {
-        [first, second] if depth < 64 && fairness(ir, second, 0) => {
+        [first, second] if depth < 64 && fairness(ir, second, 0, &mut HashMap::new()) => {
             always_conjunct(ir, first, depth + 1).or(Some(second))
         }
         [_, second] => Some(second),
@@ -90,13 +90,26 @@ fn always_conjunct(ir: &dive_ir::Ir, expr: ExprId, depth: usize) -> Option<ExprI
 
 /// Whether `expr` is a fairness condition: `WF_v(A)` or `SF_v(A)`, under
 /// conjunctions, universal quantifiers, labels and top-level definitions.
-fn fairness(ir: &dive_ir::Ir, expr: ExprId, depth: usize) -> bool {
+///
+/// `seen` holds the definitions already decided, so a definition shared by
+/// several conjuncts is walked once.
+fn fairness(
+    ir: &dive_ir::Ir,
+    expr: ExprId,
+    depth: usize,
+    seen: &mut HashMap<dive_ir::DefId, bool>,
+) -> bool {
     if depth > 64 {
         return false;
     }
-    let body = |def: dive_ir::DefId| {
+    let mut body = |def: dive_ir::DefId| {
+        if let Some(&known) = seen.get(&def) {
+            return known;
+        }
         let definition = ir.def(def);
-        definition.std.is_none() && fairness(ir, definition.body, depth + 1)
+        let fair = definition.std.is_none() && fairness(ir, definition.body, depth + 1, seen);
+        seen.insert(def, fair);
+        fair
     };
     match ir.expr(expr) {
         Expr::Wf { .. } | Expr::Sf { .. } => true,
@@ -105,12 +118,14 @@ fn fairness(ir: &dive_ir::Ir, expr: ExprId, depth: usize) -> bool {
             body: inner,
             ..
         }
-        | Expr::Label { body: inner, .. } => fairness(ir, *inner, depth + 1),
+        | Expr::Label { body: inner, .. } => fairness(ir, *inner, depth + 1, seen),
         Expr::Junction {
             kind: JunctionKind::And,
             items,
             ..
-        } => items.iter().all(|&item| fairness(ir, item, depth + 1)),
+        } => items
+            .iter()
+            .all(|&item| fairness(ir, item, depth + 1, seen)),
         Expr::Def(def)
         | Expr::Apply {
             callee: OpRef::Def(def),
