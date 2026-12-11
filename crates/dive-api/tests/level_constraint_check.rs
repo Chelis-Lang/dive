@@ -59,8 +59,7 @@ fn a_seen_successor_outside_a_level_constraint_is_checked() {
                     assert_eq!(stats["distinct"], counts["distinct_states"], "{at}");
                     assert_eq!(stats["depth"], counts["depth"], "{at}");
                 }
-                let trace =
-                    TraceDoc::from_json(&result["counterexample"]["trace"]).expect("trace");
+                let trace = TraceDoc::from_json(&result["counterexample"]["trace"]).expect("trace");
                 let word: Vec<_> = trace.states.iter().map(|s| s["x"].clone()).collect();
                 assert_eq!(word, pinned_word, "{at}");
                 let model = SpecModel::load(
