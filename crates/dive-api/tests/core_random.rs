@@ -33,7 +33,10 @@ const SEEDS: &[i64] = &[0, 7, -3, i64::MAX];
 const REFUSED: &[(&str, &str)] = &[
     ("RndBfs", "more than one conjunct"),
     // Two uses in one `PrintT` of `Init`, and uses in three conjuncts.
-    ("RndLetRedraw", "an effect (Print, PrintT, RandomElement) used"),
+    (
+        "RndLetRedraw",
+        "an effect (Print, PrintT, RandomElement) used",
+    ),
     ("RndNext", "printing a set of consecutive integers"),
     ("RndStartup", "ASSUMEs drew"),
     ("RndTraceAssume", "ASSUMEs drew"),
@@ -1550,8 +1553,18 @@ fn a_reused_let_draw_is_one_value_by_default_and_refused_under_compat() {
     let twice = "used more than once in one conjunct";
     let again = "used under a quantifier or after a conjunct with several successors";
     let refused = [
-        ("Twice", "x = 0".to_owned(), format!("{draw} x' = s + s"), twice),
-        ("InitTwice", format!("{draw} x = s + s"), "x' = x".to_owned(), twice),
+        (
+            "Twice",
+            "x = 0".to_owned(),
+            format!("{draw} x' = s + s"),
+            twice,
+        ),
+        (
+            "InitTwice",
+            format!("{draw} x = s + s"),
+            "x' = x".to_owned(),
+            twice,
+        ),
         (
             "Under",
             "x = 0".to_owned(),
