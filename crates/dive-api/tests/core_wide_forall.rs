@@ -65,11 +65,27 @@ fn a_conjunct_forall_over_a_large_set_is_checked() {
     let cases = [
         ("Member", "(\\A i \\in 1..100000 : i \\in {i, 2})", 2),
         ("Both", "(\\A i \\in 1..100000 : i > 0 /\\ i < 200000)", 2),
-        ("Branch", "(\\A i \\in 1..100000 : IF i > 5 THEN i > 0 ELSE i < 9)", 2),
-        ("Nested", "(\\A i \\in 1..300 : \\A j \\in 1..300 : i + j > 0)", 2),
+        (
+            "Branch",
+            "(\\A i \\in 1..100000 : IF i > 5 THEN i > 0 ELSE i < 9)",
+            2,
+        ),
+        (
+            "Nested",
+            "(\\A i \\in 1..300 : \\A j \\in 1..300 : i + j > 0)",
+            2,
+        ),
         ("Functions", "(\\A f \\in [1..3 -> 1..40] : f[1] > 0)", 2),
-        ("Two", "(\\A i \\in 1..100000 : i > 0) /\\ (\\A i \\in 1..50000 : i < 60000)", 2),
-        ("Drawn", "(\\A i \\in 1..100000 : RandomElement({1, 2}) \\in {1, 2})", 2),
+        (
+            "Two",
+            "(\\A i \\in 1..100000 : i > 0) /\\ (\\A i \\in 1..50000 : i < 60000)",
+            2,
+        ),
+        (
+            "Drawn",
+            "(\\A i \\in 1..100000 : RandomElement({1, 2}) \\in {1, 2})",
+            2,
+        ),
         ("Half", "(\\A i \\in 1..100000 : i < 50000)", 1),
     ];
     for (name, conjunct, states) in cases {
@@ -112,7 +128,9 @@ fn a_branching_forall_body_refuses_by_name_at_depth() {
         let report = run(&large, compat, 1);
         assert_eq!(report["verdict"], "unsupported", "{report:#}");
         assert!(
-            report.to_string().contains("successor-generation depth limit"),
+            report
+                .to_string()
+                .contains("successor-generation depth limit"),
             "{report:#}"
         );
     }
