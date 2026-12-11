@@ -130,7 +130,9 @@ fn solve(
     }
     if let Some(trace) = &answer.trace {
         let trace = trace.to_json();
-        if let Err(report) = validate::validate_trace(revision, &trace, Replay::of(request.profile())) {
+        if let Err(report) =
+            validate::validate_trace(revision, &trace, Replay::of(request.profile()))
+        {
             return Err(Error::refusal(format!(
                 "{}{}",
                 validate::FAILED,
@@ -203,7 +205,7 @@ fn export(request: &CheckRequest, revision: &Revision) -> Result<SymbolicInput, 
         InputFormat::Safety,
         request.profile(),
     )
-        .map_err(|error: ExportError| Error::refusal(format!("{FRONTEND}{}", error.message())))
+    .map_err(|error: ExportError| Error::refusal(format!("{FRONTEND}{}", error.message())))
 }
 
 /// `str(OSError)` for an error on `path`: `[Errno 2] No such file or

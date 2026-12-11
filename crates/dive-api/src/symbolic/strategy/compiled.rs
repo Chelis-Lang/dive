@@ -155,7 +155,7 @@ fn check(
         InputFormat::Safety,
         request.profile(),
     )
-        .map_err(|error| Error::refusal(format!("{FRONTEND}{}", error.message())))?;
+    .map_err(|error| Error::refusal(format!("{FRONTEND}{}", error.message())))?;
     limits.check()?;
     let type_invariant = request
         .type_invariant
@@ -216,8 +216,12 @@ pub(super) fn search_bound(
             ) = (invariant, deadlock)
             {
                 let trace = compiled_witness(cx, program, depth, property)?;
-                let replayed =
-                    validate::validate_trace(revision, &trace.to_json(), Replay::of(request.profile())).is_ok();
+                let replayed = validate::validate_trace(
+                    revision,
+                    &trace.to_json(),
+                    Replay::of(request.profile()),
+                )
+                .is_ok();
                 let row = finding(
                     trace.ending.verdict(),
                     &trace.ending.to_json(),
@@ -233,14 +237,15 @@ pub(super) fn search_bound(
                     ),
                     ("deadlock", layer(deadlock)?),
                 ];
-                let found =
-                    core_search::core_witness(
+                let found = core_search::core_witness(
                     revision,
                     request.profile(),
                     &depths,
                     request.budget.cancel.clone(),
                 )?;
-                let replayed = validate::replay_value(revision, &found.trace, Replay::of(request.profile())).is_ok();
+                let replayed =
+                    validate::replay_value(revision, &found.trace, Replay::of(request.profile()))
+                        .is_ok();
                 let trace = validate::from_value(&found.trace);
                 let states = found
                     .trace
@@ -495,7 +500,8 @@ Mixed == \/ /\ \A id \in IDs : got[id] = {}
 
         /// Core's exact search in the default profile, the requests' own.
         fn core(&self) -> Result<Value, Error> {
-            core_search::search(&self.revision, dive_symbolic::Profile::Default).map(|report| report.report)
+            core_search::search(&self.revision, dive_symbolic::Profile::Default)
+                .map(|report| report.report)
         }
     }
 

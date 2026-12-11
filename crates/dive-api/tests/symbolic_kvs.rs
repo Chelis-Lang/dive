@@ -248,10 +248,7 @@ fn the_bad_invariant_ends_with_a_validated_trace() -> Checked {
     let revision = Revision::new(folder.0.join("MCKVS.tla"), folder.0.join("bad.cfg"));
     // A KVS word is a behaviour in both profiles.
     for replay in [Replay::Tlc, Replay::Default] {
-        assert_eq!(
-            symbolic::validate_trace(&revision, &trace, replay),
-            Ok(())
-        );
+        assert_eq!(symbolic::validate_trace(&revision, &trace, replay), Ok(()));
     }
 
     // In the trace file, which holds the same document as Python's

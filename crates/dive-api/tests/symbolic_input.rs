@@ -81,7 +81,13 @@ fn bound(
 }
 
 /// The exported fixture documents: name, directory, module, cfg and format.
-type Case = (&'static str, &'static str, &'static str, &'static str, InputFormat);
+type Case = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    InputFormat,
+);
 
 fn cases() -> [Case; 8] {
     [

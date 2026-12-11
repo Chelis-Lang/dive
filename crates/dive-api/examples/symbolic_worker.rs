@@ -32,8 +32,7 @@ use std::time::Duration;
 
 use dive_api::symbolic::{
     self, CheckRequest, Flags, Json, Mode, Outcome, PathReceipt, Profile, Replay, Revision, Row,
-    Strategy,
-    StrategyKind,
+    Strategy, StrategyKind,
 };
 
 fn main() -> ExitCode {

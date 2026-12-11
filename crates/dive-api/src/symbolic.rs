@@ -618,7 +618,10 @@ fn safety_only(ir: &Ir, m: &dive_model::Model, orbits: bool) -> Result<(), Expor
 fn profile_options(profile: Profile) -> (dive_config::Options, dive_model::BindOptions) {
     match profile {
         Profile::Tlc => (dive_config::Options::tlc(), dive_model::BindOptions::tlc()),
-        Profile::Default => (dive_config::Options::dive(), dive_model::BindOptions::dive()),
+        Profile::Default => (
+            dive_config::Options::dive(),
+            dive_model::BindOptions::dive(),
+        ),
     }
 }
 

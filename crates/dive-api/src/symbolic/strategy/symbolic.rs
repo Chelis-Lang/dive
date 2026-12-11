@@ -198,7 +198,7 @@ pub(super) fn export(
         InputFormat::Safety,
         request.profile(),
     )
-        .map_err(|error: ExportError| Error::refusal(format!("{FRONTEND}{}", error.message())))
+    .map_err(|error: ExportError| Error::refusal(format!("{FRONTEND}{}", error.message())))
 }
 
 /// The first bytes of the predicate file at `path`, one more than the file

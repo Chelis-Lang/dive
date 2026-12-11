@@ -102,7 +102,7 @@ fn check(request: &CheckRequest, watch: &budget::Watch) -> Result<(Row, Status),
         InputFormat::Safety,
         request.profile(),
     )
-        .map_err(|error: ExportError| Error::refusal(format!("{EXPORTER}{}", error.message())))?;
+    .map_err(|error: ExportError| Error::refusal(format!("{EXPORTER}{}", error.message())))?;
     separate_from_sources(request, &input)?;
     let type_name = request.type_invariant.as_deref().unwrap_or(TYPE_INVARIANT);
     let model = source::admit(&input, type_name)?;
