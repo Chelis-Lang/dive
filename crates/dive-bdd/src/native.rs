@@ -3827,7 +3827,7 @@ mod tests {
         let (op, a, b, c) = (OP_AND_EXISTS, 6, 8, 10);
         let len = home.cache.len();
         let at = cache_slot(cache_hash(op, a, b, c), len);
-        let other = (c + 1..)
+        let other = (c + 1..c + 1_000_000)
             .find(|&other| cache_slot(cache_hash(op, a, b, other), len) == at)
             .unwrap_or(c);
         assert_ne!(other, c, "no colliding third operand");
