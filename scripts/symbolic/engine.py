@@ -788,8 +788,9 @@ class SourceModel(FiniteRelation):
                 require(isinstance(left, tuple) and left[0] == "int"
                         and isinstance(right, tuple) and right[0] == "int", "integer operands for " + op)
                 x, y = left[1], right[1]
-                if op == "NaturalsMod":
-                    require(y > 0, "modulus must be a positive integer")
+                if op == "NaturalsMod" and y <= 0:
+                    self.partial(guard, "modulus must be a positive integer")
+                    continue
                 if op == "NaturalsDotDot":
                     require(guard == self.b.true and y - x < 16384, "nonconstant or oversized integer interval")
                     return Members(((self.integer(n), self.b.true) for n in range(x, y + 1)),
@@ -835,7 +836,9 @@ class SourceModel(FiniteRelation):
                 join(self.integer(len(items)), guard)
         elif op in ("SequencesHead", "SequencesTail") and len(args) == 1:
             for items, guard in self.sequence_operands(args[0], name):
-                require(items, name + " of the empty sequence")
+                if not items:
+                    self.partial(guard, name + " of the empty sequence")
+                    continue
                 join(items[0] if op == "SequencesHead" else ("tuple", items[1:]), guard)
         elif op == "SequencesAppend" and len(args) == 2:
             elements = self.scalar_operands(args[1], name)
@@ -867,7 +870,9 @@ class SourceModel(FiniteRelation):
                         if i > j:
                             join(("tuple", ()), both)
                         else:
-                            require(1 <= i and j <= len(items), "SubSeq index outside the sequence")
+                            if not (1 <= i and j <= len(items)):
+                                self.partial(both, "SubSeq index outside the sequence")
+                                continue
                             join(("tuple", items[i - 1:j]), both)
         else:
             raise Unsupported("standard operator arity: " + name)
@@ -897,6 +902,52 @@ class SourceModel(FiniteRelation):
             out[key] = out.get(key, self.b.false) | guard
             require(len(out) <= 16384, "sequence operator exceeds 16384 alternatives")
         return out
+
+    # What TLC has evaluated to TRUE before the expression being evaluated:
+    # the conjuncts to its left, the enclosing IF condition, premise and
+    # binding. None is TRUE. A partial operator refuses only where its bad
+    # alternatives meet it.
+    context = None
+    # Whether the formula being evaluated is in action position, where TLC's
+    # getNextStates explores every disjunct: its disjunctions then do not
+    # narrow the context.
+    action_formula = False
+
+    def partial(self, guard, reason):
+        live = guard if self.context is None else guard & self.context
+        require(live == self.b.false, reason)
+
+    def narrowed(self, condition, thunk):
+        saved = self.context
+        narrowed = condition if saved is None else saved & condition
+        self.context = None if narrowed == self.b.true else narrowed
+        try:
+            return thunk()
+        finally:
+            self.context = saved
+
+    def in_action(self, guard, thunk):
+        """thunk() under the branch guard, in action position."""
+        saved, self.action_formula = self.action_formula, True
+        try:
+            return self.narrowed(guard, thunk)
+        finally:
+            self.action_formula = saved
+
+    def formula(self, guard, i, env, assigned):
+        """The formula i in action position, under the branch guard."""
+        return self.in_action(guard, lambda: self.eval(i, env, assigned))
+
+    def within(self, guard, items):
+        """Iterate items, an evaluation within the action walk, under the
+        branch guard; the consumer of each item sets its own."""
+        items = iter(items)
+        while True:
+            try:
+                item = self.narrowed(guard, lambda: next(items))
+            except StopIteration:
+                return
+            yield item
 
     def eval(self, i, env, assigned):
         tag, x = self.node(i)
@@ -952,7 +1003,10 @@ class SourceModel(FiniteRelation):
             if self.reading_init:
                 require(not x["primed"] and name in assigned, "unbound state read in Init or layout: " + name)
                 return assigned[name]
-            return (assigned if x["primed"] else self.state)[name]
+            if x["primed"]:
+                require(name in assigned, "primed state read before assignment: " + name)
+                return assigned[name]
+            return self.state[name]
         if tag == "Local":
             require(x["up"] == 0, "captured local")
             return env[x["slot"]]
@@ -1012,10 +1066,13 @@ class SourceModel(FiniteRelation):
             for record, guard in records.items():
                 if self.padding(record):
                     continue
-                require(isinstance(record, tuple) and record[0] == "record",
-                        "field selection outside a finite record domain")
+                if not (isinstance(record, tuple) and record[0] == "record"):
+                    self.partial(guard, "field selection outside a finite record domain")
+                    continue
                 fields = dict(record[1])
-                require(x["field"] in fields, "record lacks field " + x["field"])
+                if x["field"] not in fields:
+                    self.partial(guard, "record lacks field " + x["field"])
+                    continue
                 key = fields[x["field"]]
                 result[key] = result.get(key, self.b.false) | guard
             return result
@@ -1034,7 +1091,8 @@ class SourceModel(FiniteRelation):
                     out[k] = self.eval(x["body"], scope, assigned)
                 return out
             require(x["kind"] in ("Forall", "Exists"), "quantifier " + x["kind"])
-            terms = ((g, self.boolean(self.eval(x["body"], scope, assigned))) for _, g, scope in bindings)
+            terms = ((g, self.boolean(self.narrowed(g, lambda scope=scope: self.eval(x["body"], scope, assigned))))
+                     for _, g, scope in bindings)
             return (
                 self.conjunction(~g | v for g, v in terms)
                 if x["kind"] == "Forall"
@@ -1049,15 +1107,22 @@ class SourceModel(FiniteRelation):
                 for value, guard in f.items():
                     if self.padding(value):
                         continue
-                    require(isinstance(value, tuple) and value[0] == "tuple", "function application")
+                    if not (isinstance(value, tuple) and value[0] == "tuple"):
+                        self.partial(guard, "function application")
+                        continue
                     position = index[1] if isinstance(index, tuple) and index[0] == "int" else 0
-                    require(1 <= position <= len(value[1]), "index outside finite function domain")
+                    if not 1 <= position <= len(value[1]):
+                        self.partial(guard, "index outside finite function domain")
+                        continue
                     chosen = value[1][position - 1]
                     result[chosen] = result.get(chosen, self.b.false) | guard
                 return result
             require(isinstance(f, Function), "function application")
             key = self.key(sub(x["arg"]))
-            require(key in f, "index outside finite function domain")
+            if key not in f:
+                # TLC never applies the function here: any value will do.
+                self.partial(self.b.true, "index outside finite function domain")
+                return Atom()
             return f[key]
         if tag == "SetEnum":
             out = Members(enumeration=Enumeration.REDUCIBLE)
@@ -1083,25 +1148,41 @@ class SourceModel(FiniteRelation):
                     return self.eval(update["value"], {**env, "@": value}, assigned)
                 require(isinstance(value, Function), "EXCEPT through a nonfunction")
                 k = path[depth]
-                require(k in value, "EXCEPT index outside finite function domain")
+                if k not in value:
+                    # TLC never evaluates the update here: any value will do.
+                    self.partial(self.b.true, "EXCEPT index outside finite function domain")
+                    return value
                 return Function({**value, k: replace(value[k], depth + 1)})
 
             base = replace(base, 0)
             return base
         if tag == "Junction":
-            values = (self.boolean(sub(e)) for e in x["items"])
-            return self.conjunction(values) if x["kind"] == "And" else self.any(values)
+            # TLC reads a conjunct only where those to its left hold, and a
+            # disjunct only where those to its left fail.
+            if x["kind"] == "And":
+                result = self.b.true
+                for e in x["items"]:
+                    result &= self.boolean(self.narrowed(result, lambda e=e: sub(e)))
+                return result
+            # In action position TLC explores every disjunct.
+            result = self.b.false
+            for e in x["items"]:
+                unread = self.b.true if self.action_formula else ~result
+                result |= self.boolean(self.narrowed(unread, lambda e=e: sub(e)))
+            return result
         if tag == "Not":
             return ~self.boolean(sub(x))
         if tag == "Implies":
-            return ~self.boolean(sub(x[0])) | self.boolean(sub(x[1]))
+            premise = self.boolean(sub(x[0]))
+            return ~premise | self.boolean(self.narrowed(premise, lambda: sub(x[1])))
         if tag == "If":
             cond = self.boolean(sub(x["cond"]))
             if cond == self.b.true:
                 return sub(x["then"])
             if cond == self.b.false:
                 return sub(x["other"])
-            return self.select(cond, sub(x["then"]), sub(x["other"]))
+            then = self.narrowed(cond, lambda: sub(x["then"]))
+            return self.select(cond, then, self.narrowed(~cond, lambda: sub(x["other"])))
         if tag == "Builtin":
             op = x["op"]
             require(x["args"], "unsupported nullary builtin " + op)
@@ -1158,12 +1239,15 @@ class SourceModel(FiniteRelation):
             return
         tag, x = self.node(i)
         if tag == "Let":
-            yield from self.branches(x["body"], self.let_scope(x, env, assigned), init, guard, assigned)
+            # TLC reads a definition, and below an argument, where the body
+            # uses it, which may be action position.
+            scope = self.in_action(guard, lambda: self.let_scope(x, env, assigned))
+            yield from self.branches(x["body"], scope, init, guard, assigned)
         elif tag == "Apply" and "Std" in x["callee"]:
             require(x["callee"]["Std"] in ("NaturalsLeq", "NaturalsGeq", "NaturalsLt", "NaturalsGt"), "nondeterministic standard action guard")
-            yield guard & self.boolean(self.eval(i, env, assigned)), assigned
+            yield guard & self.boolean(self.formula(guard, i, env, assigned)), assigned
         elif tag in ("Def", "Apply") and not (tag == "Def" and x in self.overrides):
-            body, args = self.call(tag, x, env, assigned)
+            body, args = self.in_action(guard, lambda: self.call(tag, x, env, assigned))
             yield from self.branches(body, args, init, guard, assigned)
         elif tag == "Junction":
             items = x["items"]
@@ -1180,7 +1264,7 @@ class SourceModel(FiniteRelation):
                     tag, v = self.node(item)
                     require(tag in ("Const", "Bool") or (tag == "Builtin" and v["op"] in ("Eq", "Neq", "In", "NotIn", "Subseteq")),
                             "unsupported action guard: " + tag)
-                    alt = self.boolean(self.eval(item, env, assigned))
+                    alt = self.boolean(self.narrowed(guard, lambda: self.eval(item, env, assigned)))
                     if alt & combined & guard != self.b.false:
                         require(can_count_arms, "unsupported action guard: overlapping boolean alternatives")
                         overlapping = True
@@ -1208,7 +1292,7 @@ class SourceModel(FiniteRelation):
 
                 yield from conjunction(0, guard, assigned)
         elif tag == "Quant" and x["kind"] == "Exists":
-            for _, g, scope in self.bindings(x, env, assigned, multiple=True):
+            for _, g, scope in self.within(guard, self.bindings(x, env, assigned, multiple=True)):
                 yield from self.action_alternatives(x["body"], scope, init, guard & g, assigned)
         elif tag == "Unchanged":
             require(not init, "UNCHANGED in Init")
@@ -1230,9 +1314,22 @@ class SourceModel(FiniteRelation):
             and not self.node(x["args"][0])[1]["primed"]
             and (name := self.names[self.node(x["args"][0])[1]["var"]]) not in assigned
         ):
-            domain = self.member_domain(x["args"][1], env, assigned)
+            domain = self.narrowed(guard, lambda: self.member_domain(x["args"][1], env, assigned))
             for included, value in self.initial_choices(domain):
                 yield guard & included, {**assigned, name: value}
+        elif (
+            not init and tag == "Builtin" and x["op"] == "In"
+            and self.node(x["args"][0])[0] == "Var"
+            and self.node(x["args"][0])[1]["primed"]
+            and (name := self.names[self.node(x["args"][0])[1]["var"]]) not in assigned
+        ):
+            # x' \in S binds x' to each member, as TLC's getNextStates does.
+            domain = self.narrowed(guard, lambda: self.member_domain(x["args"][1], env, assigned))
+            for included, value in self.next_choices(domain):
+                # A member under a false guard is no successor: TLC never
+                # reaches it, and its value may lie outside the layout.
+                if guard & included != self.b.false:
+                    yield guard & included, {**assigned, name: value}
         elif (
             tag == "Builtin"
             and x["op"] == "Eq"
@@ -1241,7 +1338,7 @@ class SourceModel(FiniteRelation):
         ):
             name = self.names[self.node(x["args"][0])[1]["var"]]
             require(name not in assigned, "duplicate assignment " + name)
-            yield guard, {**assigned, name: self.eval(x["args"][1], env, assigned)}
+            yield guard, {**assigned, name: self.narrowed(guard, lambda: self.eval(x["args"][1], env, assigned))}
         else:
             require(
                 tag in ("Bool", "Not", "Const")
@@ -1254,12 +1351,21 @@ class SourceModel(FiniteRelation):
                 or (tag == "Builtin" and x["op"] in ("Eq", "Neq", "In", "NotIn", "Subseteq")),
                 "unsupported action guard: " + tag,
             )
-            yield guard & self.boolean(self.eval(i, env, assigned)), assigned
+            yield guard & self.boolean(self.formula(guard, i, env, assigned)), assigned
 
     def initial_choices(self, domain):
         require(isinstance(domain, Members), "Init choice over a non-atomic set")
         require(domain.enumeration != Enumeration.UNPROVED,
                 "Init membership may enumerate duplicate witnesses in a lazy set")
+        self.comparable(domain)
+        for key, included in domain.items():
+            yield included, self.atom(key)
+
+    def next_choices(self, domain):
+        # getNextStates enumerates x' \in S with getInitStates's loop.
+        require(isinstance(domain, Members), "Next choice over a non-atomic set")
+        require(domain.enumeration != Enumeration.UNPROVED,
+                "Next membership may enumerate duplicate witnesses in a lazy set")
         self.comparable(domain)
         for key, included in domain.items():
             yield included, self.atom(key)

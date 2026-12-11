@@ -90,6 +90,7 @@ tests=(
     'check_property_proof|fast|worker|"$py" "$here/check_property_proof.py" "$recomp/lockserv/20/lockserv.tla" "$recomp/two_phase_counter/9/TwoPhaseCounter.tla" --dive "$dive" --exporter "$exporter"'
     'test_auto|fast|cli|"$py" "$here/test_auto.py" "$installed"'
     'test_bounded_path|fast|worker|"$py" "$here/test_bounded_path.py" --dive "$dive" --exporter "$exporter"'
+    'test_partial_operators|fast|worker|"$py" "$here/test_partial_operators.py" --dive "$dive" --exporter "$exporter"'
     'test_compiled|fast|cli|"$py" "$here/test_compiled.py" "$installed" --native'
     'test_hash_order|fast|worker|"$py" "$here/test_hash_order.py" --dive "$dive" --exporter "$exporter"'
     'test_finite_certificate|fast|cli|"$py" "$here/test_finite_certificate.py" "$installed"'
