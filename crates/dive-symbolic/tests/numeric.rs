@@ -494,12 +494,10 @@ fn an_interval_answers_at_a_constant_pair_or_spreads() -> Outcome<()> {
         let truth = cx.manager.constant(true);
         let varying = atom(&[(Key::Int(1), &b0), (Key::Int(2), &n0)]);
         let three = atom(&[(Key::Int(3), &truth)]);
-        let Value::Members(spread) = numeric::numeric(
-            cx,
-            StdOp::NaturalsDotDot,
-            &[varying.clone(), three.clone()],
-        )
-        .map_err(text)? else {
+        let Value::Members(spread) =
+            numeric::numeric(cx, StdOp::NaturalsDotDot, &[varying.clone(), three.clone()])
+                .map_err(text)?
+        else {
             return Err("a varying interval is not a set".to_owned());
         };
         assert_eq!(spread.enumeration, Enumeration::Unique);

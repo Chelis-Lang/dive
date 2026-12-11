@@ -197,12 +197,7 @@ fn bound_over(cx: &mut Cx<'_>, rhs: ExprId, found: &Types) -> Result<Value, Erro
 }
 
 /// [`bound_over`] for a bound that reads `reads`.
-fn dependent(
-    cx: &mut Cx<'_>,
-    rhs: ExprId,
-    found: &Types,
-    reads: &[VarId],
-) -> Result<Value, Error> {
+fn dependent(cx: &mut Cx<'_>, rhs: ExprId, found: &Types, reads: &[VarId]) -> Result<Value, Error> {
     let mut domains = Vec::with_capacity(reads.len());
     for var in reads {
         let bound = found
