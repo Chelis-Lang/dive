@@ -313,11 +313,65 @@ class SourceModel(FiniteRelation):
                 require(tag == "Var" and not var["primed"], "expected a state variable in layout")
                 name = self.names[var["var"]]
                 require(name not in found, "duplicate type declaration " + name)
-                bound = self.eval(rhs, {}, {})
+                bound = self.bound_over(rhs, found)
                 found[name] = PowerSet(bound) if x["op"] == "Subseteq" else bound
 
         visit(role)
         return self.complete_layout(found)
+
+    def bound_over(self, rhs, found):
+        """A layout bound, joined over the earlier bounds of the variables it reads (#1638)."""
+        reads = []
+        while True:
+            try:
+                return self.dependent_bound(rhs, found, reads) if reads else self.eval(rhs, {}, {})
+            except Unsupported as error:
+                prefix = "unbound state read in Init or layout: "
+                reason = str(error)
+                if not reason.startswith(prefix):
+                    raise
+                name = reason[len(prefix):]
+                if name not in found or name in reads:
+                    raise
+                reads.append(name)
+
+    def dependent_bound(self, rhs, found, reads):
+        domains = []
+        for name in reads:
+            try:
+                domains.append(self.static_set(found[name]))
+            except Unsupported:
+                raise Unsupported("layout bound reads " + name + " outside a constant set of scalars") from None
+        require(math.prod(map(len, domains)) <= 100000, "layout bound reads more than 100000 states")
+        joined = None
+        for keys in itertools.product(*domains):
+            value = self.ground_bound(self.eval(rhs, {}, {name: self.atom(k) for name, k in zip(reads, keys)}))
+            joined = value if joined is None else self.join_layout(joined, value)
+        return Members() if joined is None else joined
+
+    def ground_bound(self, value):
+        if isinstance(value, Members):
+            items = []
+            for k, present in value.items():
+                if present == self.b.true:
+                    items.append((k, present))
+                else:
+                    require(present == self.b.false, "state-dependent layout bound with a nonconstant member")
+            return Members(items)
+        if isinstance(value, FunctionSpace):
+            return FunctionSpace(self.ground_bound(value.domain), self.ground_bound(value.codomain))
+        if isinstance(value, PowerSet):
+            return PowerSet(self.ground_bound(value.domain))
+        raise Unsupported("state-dependent layout bound of an unsupported kind")
+
+    def join_layout(self, left, right):
+        require(type(left) is type(right), "inconsistent shapes in inferred layout")
+        if isinstance(left, FunctionSpace):
+            require(left.domain == right.domain, "changing function domain in inferred layout")
+            return FunctionSpace(left.domain, self.join_layout(left.codomain, right.codomain))
+        if isinstance(left, PowerSet):
+            return PowerSet(self.join_layout(left.domain, right.domain))
+        return Members(left | right)
 
     def complete_layout(self, found):
         require(found.keys() == set(self.names), "need one finite bound for every state variable")
