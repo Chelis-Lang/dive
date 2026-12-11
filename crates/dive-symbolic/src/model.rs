@@ -61,8 +61,47 @@ pub struct Env {
     /// Bound variables, operator arguments and `LET` values of the current
     /// frame, by slot.
     pub locals: OrderedMap<Slot, Value>,
+    /// Operator arguments of the current frame, by slot.
+    pub operators: OrderedMap<Slot, Closure>,
+    /// The frame a `LET` operator or `LAMBDA` was created in: `None` for the
+    /// frame of a top-level definition.
+    pub parent: Option<Rc<Env>>,
     /// The value `@` stands for inside an `EXCEPT` update.
     pub at: Option<Value>,
+}
+
+impl Env {
+    /// The frame `up` frames out, or `None` past the outermost one.
+    #[must_use]
+    pub fn frame(&self, up: u32) -> Option<&Env> {
+        let mut frame = self;
+        for _ in 0..up {
+            frame = frame.parent.as_deref()?;
+        }
+        Some(frame)
+    }
+
+    /// How many frames enclose this one.
+    #[must_use]
+    pub fn depth(&self) -> u32 {
+        let mut depth = 0;
+        let mut frame = self;
+        while let Some(parent) = frame.parent.as_deref() {
+            depth += 1;
+            frame = parent;
+        }
+        depth
+    }
+}
+
+/// An operator passed as an argument: a user definition with the frame it
+/// was created in, which encloses its body's frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Closure {
+    /// The definition.
+    pub def: DefId,
+    /// The enclosing frame: `None` for a top-level definition.
+    pub parent: Option<Rc<Env>>,
 }
 
 /// The bits and alphabet of one layout field.

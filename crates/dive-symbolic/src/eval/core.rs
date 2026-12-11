@@ -37,7 +37,8 @@
 use std::rc::Rc;
 
 use dive_ir::{
-    Arg, Bound, BuiltinOp, ConstId, DefId, DefScope, ExceptUpdate, ExprId, JunctionKind, LocalRef,
+    Arg, Bound, BuiltinOp, ConstId, Def, DefId, DefScope, ExceptUpdate, ExprId, JunctionKind,
+    LocalRef,
     OpRef, QuantKind, Slot, VarId,
 };
 
@@ -45,7 +46,7 @@ use crate::bdd::Bdd;
 use crate::dialect::{self, Binder, EmitBinding};
 use crate::error::{Error, require};
 use crate::eval;
-use crate::model::{Assigned, Cx, Env};
+use crate::model::{Assigned, Closure, Cx, Env};
 use crate::ops;
 use crate::ordered::OrderedMap;
 use crate::pyrepr::Key;
@@ -128,17 +129,16 @@ pub fn var(cx: &mut Cx<'_>, var: VarId, primed: bool, assigned: &Assigned) -> Re
     }
 }
 
-/// A bound variable, operator argument or `LET` value (`Local`).
+/// A bound variable, operator argument or `LET` value (`Local`), of the
+/// current frame or of one that encloses it.
 ///
 /// # Errors
 ///
-/// A refusal of a slot of an enclosing frame and of a slot the environment
-/// does not bind.
+/// A refusal of a slot the frame does not bind.
 pub fn local(cx: &mut Cx<'_>, local: LocalRef, env: &Env) -> Result<Value, Error> {
     let _ = cx;
-    require(local.up == 0, "captured local")?;
-    env.locals
-        .get(&local.slot)
+    env.frame(local.up)
+        .and_then(|frame| frame.locals.get(&local.slot))
         .cloned()
         .ok_or_else(|| Error::refusal("unbound local"))
 }
@@ -177,8 +177,8 @@ pub fn def(cx: &mut Cx<'_>, def: DefId, env: &Env, assigned: &Assigned) -> Resul
 ///
 /// # Errors
 ///
-/// A refusal of an operator parameter, constant operator or other dynamic
-/// callee; the refusals of [`call`] and of the body.
+/// A refusal of a constant operator or other dynamic callee; the refusals
+/// of [`call`] and of the body.
 pub fn apply(
     cx: &mut Cx<'_>,
     callee: &OpRef,
@@ -186,26 +186,75 @@ pub fn apply(
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Value, Error> {
-    let OpRef::Def(def) = callee else {
-        return Err(Error::refusal(
-            "unsupported operator argument or dynamic callee",
-        ));
+    let (body, frame) = match callee {
+        OpRef::Def(def) => call(cx, *def, args, env, assigned)?,
+        OpRef::Param(param) => {
+            let closure = parameter(env, *param)?;
+            enter(cx, closure.def, closure.parent, args, env, assigned)?
+        }
+        _ => {
+            return Err(Error::refusal(
+                "unsupported operator argument or dynamic callee",
+            ));
+        }
     };
-    let (body, frame) = call(cx, *def, args, env, assigned)?;
     eval::eval(cx, body, &frame, assigned)
+}
+
+/// The operator an operator parameter is bound to.
+fn parameter(env: &Env, param: LocalRef) -> Result<Closure, Error> {
+    env.frame(param.up)
+        .and_then(|frame| frame.operators.get(&param.slot))
+        .cloned()
+        .ok_or_else(|| Error::refusal("unbound operator parameter"))
+}
+
+/// The definition `def` names.
+fn definition<'a>(cx: &Cx<'a>, def: DefId) -> Result<&'a Def, Error> {
+    cx.ir.defs().get(def.index()).ok_or_else(|| {
+        Error::Bug(format!(
+            "definition {} is outside the specification",
+            def.0
+        ))
+    })
+}
+
+/// The frame that encloses the frame of `def` when it is called or passed
+/// from `env`: none for a top-level definition, the frame of the `LET` for
+/// a `LET` operator and the frame of the use for a `LAMBDA`.
+fn enclosing(cx: &Cx<'_>, def: DefId, env: &Env) -> Result<Option<Rc<Env>>, Error> {
+    let definition = definition(cx, def)?;
+    match definition.scope {
+        DefScope::Local { .. } | DefScope::Inline { .. } => {
+            let frame = definition
+                .depth
+                .checked_sub(1)
+                .and_then(|outer| env.depth().checked_sub(outer))
+                .and_then(|up| env.frame(up))
+                .ok_or_else(|| {
+                    Error::Bug(format!(
+                        "{} is used outside the frame it is defined in",
+                        definition.name
+                    ))
+                })?;
+            Ok(Some(Rc::new(frame.clone())))
+        }
+        _ => Ok(None),
+    }
 }
 
 /// The body of a user operator and the environment of its arguments:
 /// the Python engine's `call`. The arguments are evaluated left to right in
-/// the caller's environment; the frame binds slot `i` to argument `i` and
-/// nothing else.
+/// the caller's environment; the frame binds slot `i` to argument `i`, and
+/// encloses nothing for a top-level definition, the frame of its `LET` for
+/// a `LET` operator and the frame of the use for a `LAMBDA`.
 ///
 /// # Errors
 ///
-/// A refusal of a definition the configuration replaces by a value, of a
-/// local, instantiated, recursive or standard operator, of a wrong number of
-/// arguments, of an operator passed as an argument, and the arguments'
-/// refusals.
+/// A refusal of a definition the configuration replaces by a value, of an
+/// instantiated, recursive or standard operator, of a wrong number of
+/// arguments, of an operator argument that is not a user definition or
+/// operator parameter, and the arguments' refusals.
 pub fn call(
     cx: &mut Cx<'_>,
     def: DefId,
@@ -217,16 +266,25 @@ pub fn call(
         !cx.model.overrides.contains_key(&def),
         "operator or layout body replaced by a value",
     )?;
-    let ir = cx.ir;
-    let Some(definition) = ir.defs().get(def.index()) else {
-        return Err(Error::Bug(format!(
-            "definition {} is outside the specification",
-            def.0
-        )));
-    };
+    let parent = enclosing(cx, def, env)?;
+    enter(cx, def, parent, args, env, assigned)
+}
+
+/// [`call`] with the enclosing frame already found.
+fn enter(
+    cx: &mut Cx<'_>,
+    def: DefId,
+    parent: Option<Rc<Env>>,
+    args: &[Arg],
+    env: &Env,
+    assigned: &Assigned,
+) -> Result<(ExprId, Env), Error> {
+    let definition = definition(cx, def)?;
     require(
-        matches!(definition.scope, DefScope::TopLevel)
-            && definition.source.is_none()
+        matches!(
+            definition.scope,
+            DefScope::TopLevel | DefScope::Local { .. } | DefScope::Inline { .. }
+        ) && definition.source.is_none()
             && !definition.recursive
             && definition.std.is_none(),
         &format!(
@@ -235,15 +293,38 @@ pub fn call(
         ),
     )?;
     require(args.len() == definition.params.len(), "operator arity")?;
-    let mut frame = Env::default();
-    for (index, arg) in args.iter().enumerate() {
-        let Arg::Expr { expr, .. } = arg else {
-            return Err(Error::refusal("operator argument"));
-        };
-        let value = eval::eval(cx, *expr, env, assigned)?;
-        let slot = u32::try_from(index)
-            .map_err(|_| Error::Bug("an operator with more than 2^32 arguments".to_owned()))?;
-        frame.locals.insert(Slot(slot), value);
+    let mut frame = Env {
+        parent,
+        ..Env::default()
+    };
+    for (index, (arg, param)) in args.iter().zip(&definition.params).enumerate() {
+        let slot = Slot(
+            u32::try_from(index)
+                .map_err(|_| Error::Bug("an operator with more than 2^32 arguments".to_owned()))?,
+        );
+        match arg {
+            Arg::Expr { expr, .. } if param.arity == 0 => {
+                let value = eval::eval(cx, *expr, env, assigned)?;
+                frame.locals.insert(slot, value);
+            }
+            Arg::Op {
+                op: OpRef::Def(passed),
+                ..
+            } if param.arity > 0 => {
+                let closure = Closure {
+                    def: *passed,
+                    parent: enclosing(cx, *passed, env)?,
+                };
+                frame.operators.insert(slot, closure);
+            }
+            Arg::Op {
+                op: OpRef::Param(passed),
+                ..
+            } if param.arity > 0 => {
+                frame.operators.insert(slot, parameter(env, *passed)?);
+            }
+            _ => return Err(Error::refusal("operator argument")),
+        }
     }
     Ok((definition.body, frame))
 }

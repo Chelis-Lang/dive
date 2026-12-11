@@ -107,6 +107,34 @@ class PowerSet:
     domain: Members
 
 
+# An environment maps slots to values and operator arguments; PARENT holds the
+# frame a LET operator or LAMBDA was created in.
+PARENT = "parent"
+
+
+@dataclass
+class Closure:
+    """An operator argument: a user definition and its enclosing frame."""
+    definition: int
+    parent: object
+
+
+def frame_out(env, up):
+    for _ in range(up):
+        env = env.get(PARENT)
+        if env is None:
+            return None
+    return env
+
+
+def frame_depth(env):
+    depth = 0
+    while PARENT in env:
+        env = env[PARENT]
+        depth += 1
+    return depth
+
+
 def merged_keys(a, b):
     """Keys of both mappings in a defined order: those of a, then the new ones of b."""
     return [*a, *(k for k in b if k not in a)]
@@ -662,19 +690,56 @@ class SourceModel(FiniteRelation):
     def node(self, i):
         return unpack(self.ir["exprs"][i]["expr"])
 
+    @staticmethod
+    def parameter(env, param):
+        frame = frame_out(env, param["up"])
+        require(frame is not None and isinstance(frame.get(param["slot"]), Closure),
+                "unbound operator parameter")
+        return frame[param["slot"]]
+
+    def enclosing(self, idx, env):
+        # The frame of the LET for a LET operator, of the use for a LAMBDA.
+        d = self.ir["defs"][idx]
+        if not (isinstance(d["scope"], dict) and ("Local" in d["scope"] or "Inline" in d["scope"])):
+            return None
+        up = frame_depth(env) - (d["depth"] - 1)
+        frame = frame_out(env, up) if d["depth"] >= 1 and up >= 0 else None
+        if frame is None:
+            raise AssertionError(d["name"] + " is used outside the frame it is defined in")
+        return frame
+
     def call(self, tag, data, env, assigned):
         if tag == "Apply":
-            require("Def" in data["callee"], "unsupported operator argument or dynamic callee")
-        idx = data if tag == "Def" else data["callee"]["Def"]
-        require(idx not in self.overrides, "operator or layout body replaced by a value")
+            require("Def" in data["callee"] or "Param" in data["callee"],
+                    "unsupported operator argument or dynamic callee")
+        if tag == "Apply" and "Param" in data["callee"]:
+            closure = self.parameter(env, data["callee"]["Param"])
+            idx, parent = closure.definition, closure.parent
+        else:
+            idx = data if tag == "Def" else data["callee"]["Def"]
+            require(idx not in self.overrides, "operator or layout body replaced by a value")
+            parent = self.enclosing(idx, env)
         d = self.ir["defs"][idx]
+        scope = d["scope"]
         require(
-            d["scope"] == "TopLevel" and d["source"] is None and not d["recursive"] and not d["std"],
+            (scope == "TopLevel" or isinstance(scope, dict) and ("Local" in scope or "Inline" in scope))
+            and d["source"] is None and not d["recursive"] and not d["std"],
             "local, instantiated, recursive or standard operator: " + d["name"]
         )
         args = [] if tag == "Def" else data["args"]
         require(len(args) == len(d["params"]), "operator arity")
-        return d["body"], {i: self.eval(a["Expr"]["expr"], env, assigned) for i, a in enumerate(args)}
+        frame = {} if parent is None else {PARENT: parent}
+        for i, (a, param) in enumerate(zip(args, d["params"])):
+            op = a["Op"]["op"] if "Op" in a and param["arity"] > 0 else {}
+            if "Expr" in a and param["arity"] == 0:
+                frame[i] = self.eval(a["Expr"]["expr"], env, assigned)
+            elif "Def" in op:
+                frame[i] = Closure(op["Def"], self.enclosing(op["Def"], env))
+            elif "Param" in op:
+                frame[i] = self.parameter(env, op["Param"])
+            else:
+                require(False, "operator argument")
+        return d["body"], frame
 
     def member_domain(self, expr, env, assigned):
         return self.eval(expr, env, assigned)
@@ -751,11 +816,63 @@ class SourceModel(FiniteRelation):
         for idx in expr["defs"]:
             definition = self.ir["defs"][idx]
             scope = definition["scope"]
+            if isinstance(scope, dict) and "Local" in scope and not definition["recursive"]:
+                continue  # A LET operator is called by name; its call finds this frame.
             require(isinstance(scope, dict) and "LetValue" in scope
                     and not definition["params"] and not definition["recursive"],
                     "non-value or recursive LET")
             local[scope["LetValue"]["slot"]] = self.eval(definition["body"], local, assigned)
         return local
+
+    @staticmethod
+    def indices(keys):
+        """The length n of a domain that is exactly 1..n, or None."""
+        seen = []
+        for key in keys:
+            if not (isinstance(key, tuple) and key[0] == "int"):
+                return None
+            seen.append(key[1])
+        return len(seen) if sorted(seen) == list(range(1, len(seen) + 1)) else None
+
+    def tuple_product(self, factors):
+        require(math.prod(len(v) for v in factors) <= 16384, "tuple domain exceeds 16384 alternatives")
+        result = {}
+        for choices in itertools.product(*(v.items() for v in factors)):
+            guard = self.conjunction(bit for _, bit in choices)
+            if guard != self.b.false:
+                result[("tuple", tuple(k for k, _ in choices))] = guard
+        return result
+
+    def as_sequence(self, f):
+        """A function on 1..n as the tuple of its values, which is the same TLA+ value."""
+        length = self.indices(f)
+        if length is None:
+            return None
+        values = []
+        for position in range(1, length + 1):
+            value = f[("int", position)]
+            if isinstance(value, cudd.Function):
+                value = self.boolean_atom(value)
+            if not isinstance(value, Atom):
+                return None
+            values.append(value)
+        require_index_permutation(not self.doc["symmetry"], "symmetry on tuple-valued finite domains")
+        return Atom(self.tuple_product(values))
+
+    def function_tuples(self, space):
+        """[1..n -> S] as the set of tuples of members of S, which are the same TLA+ values."""
+        if not (isinstance(space.domain, Members) and isinstance(space.codomain, Members)):
+            return None
+        if any(bit != self.b.true for bit in space.domain.values()):
+            return None
+        length = self.indices(space.domain)
+        if length is None:
+            return None
+        require_index_permutation(not self.doc["symmetry"], "symmetry on tuple-valued finite domains")
+        codomain = space.codomain
+        enumeration = (Enumeration.UNPROVED if codomain.enumeration == Enumeration.UNPROVED
+                       else Enumeration.UNIQUE)
+        return Members(self.tuple_product([codomain] * length), enumeration=enumeration)
 
     @staticmethod
     def padding(key):
@@ -843,6 +960,9 @@ class SourceModel(FiniteRelation):
             if tag == "SetFilter":
                 require(x["bound"]["domain"] is not None, "unbounded set filter")
                 domain = self.member_domain(x["bound"]["domain"], env, assigned)
+                if isinstance(domain, FunctionSpace):
+                    tuples = self.function_tuples(domain)
+                    domain = domain if tuples is None else tuples
                 require(isinstance(domain, Members), "filter over a non-atomic set")
                 domains = [domain]
                 enumeration = domain.enumeration
@@ -854,6 +974,9 @@ class SourceModel(FiniteRelation):
                     result[key] = active & self.boolean(self.eval(x["pred"], scope, assigned))
                 else:
                     elem = self.eval(x["expr"], scope, assigned)
+                    if isinstance(elem, Function):
+                        tuples = self.as_sequence(elem)
+                        elem = elem if tuples is None else tuples
                     require(isinstance(elem, Atom), "set map of compound values")
                     for k, g in elem.items():
                         result[k] = result.get(k, self.b.false) | (active & g)
@@ -882,8 +1005,9 @@ class SourceModel(FiniteRelation):
                 return assigned[name]
             return (assigned if x["primed"] else self.state)[name]
         if tag == "Local":
-            require(x["up"] == 0, "captured local")
-            return env[x["slot"]]
+            frame = frame_out(env, x["up"])
+            require(frame is not None, "unbound local")
+            return frame[x["slot"]]
         if tag == "Const":
             return self.constants[x]
         if tag == "Def" and x in self.overrides:
