@@ -105,6 +105,7 @@ const OVERRIDES: &[(&str, &str, Home)] = &[
     ("InductionModel", "branches", hook("branches")),
     // bounded_path.py
     ("PathModel", "layout_escape", hook("layout_escape")),
+    ("PathModel", "layout_types", hook("layout_types")),
     // engine.py
     ("PermutedModel", "counts", hook("counts")),
     (
