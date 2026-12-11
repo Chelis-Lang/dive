@@ -1,6 +1,7 @@
 //! A budget that expires at any point of a safety search, including while
 //! the deciding state is recorded and its word rebuilt, stops the search or
-//! leaves its exact result: never a verdict without its counterexample.
+//! leaves its exact result: never a verdict without its counterexample
+//! (#1609).
 #![allow(clippy::expect_used, reason = "test fixtures")]
 
 use std::sync::Arc;
