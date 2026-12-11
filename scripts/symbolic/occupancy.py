@@ -11,7 +11,7 @@ import time
 from induction import write_atomic
 import occupancy_predicate
 from occupancy_source import PopulationSource, Unsupported
-from worker_process import Stopped, limit_memory, replay_options, run_helper
+from worker_process import Stopped, limit_memory, profiled, replay_options, run_helper
 
 
 class Budget(Exception):
@@ -176,7 +176,7 @@ def main():
     except (OSError, RuntimeError, json.JSONDecodeError) as error:
         row, code = {"verdict": "error", "reason": str(error)}, 3
     row.update(format="dive-occupancy-report-v1", module=args.module, config=args.config, seconds=round(time.monotonic() - started, 6))
-    print(json.dumps(row))
+    print(json.dumps(profiled(row)))
     return code
 
 

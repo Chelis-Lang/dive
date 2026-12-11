@@ -300,7 +300,12 @@ class Stream:
         if threading.current_thread() is not self.main_thread:
             self.child.replies.put(text + "\n")
         else:
-            self.row(json.loads(text))
+            row = json.loads(text)
+            if isinstance(row, dict):
+                # The profile is the checker's envelope (dive-api adds it);
+                # the engine rows the Rust probe sees carry none.
+                row.pop("profile", None)
+            self.row(row)
 
     def layers(self, layers):
         reached = None
