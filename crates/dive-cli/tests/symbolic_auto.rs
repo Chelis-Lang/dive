@@ -69,12 +69,212 @@ fn auto_stamps_the_temporal_core_counterexample() -> Result<(), Box<dyn std::err
         FLAG,
         "INIT Init NEXT Next INVARIANT Bounds PROPERTY RecurringOff",
     )?;
-    let result = model.check(&["--strategy", "auto", "--output", "json"])?;
-    assert_eq!(result.status.code(), Some(13), "{result:?}");
-    let row: serde_json::Value = serde_json::from_slice(&result.stdout)?;
+    let row = same_as_core(&model.0, "Auto.tla", 13)?;
     assert_eq!(row["verdict"], "liveness-violation");
     assert_eq!(row["counterexample"]["validation"], "valid");
     assert!(row["counterexample"]["trace"].is_object());
+    Ok(())
+}
+
+/// A JSON report without the fields that legitimately differ between two
+/// runs of one check: timings, process memory, the random seed and auto's
+/// validation stamp.
+fn comparable(stdout: &[u8]) -> Result<serde_json::Value, serde_json::Error> {
+    fn strip(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => {
+                map.retain(|key, _| {
+                    !key.ends_with("_ms")
+                        && !matches!(key.as_str(), "seed" | "resources" | "validation")
+                });
+                map.values_mut().for_each(strip);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    let mut report = serde_json::from_slice(stdout)?;
+    strip(&mut report);
+    Ok(report)
+}
+
+/// Collects the paths at which `left` and `right` differ.
+fn differ(left: &serde_json::Value, right: &serde_json::Value, path: &str, out: &mut Vec<String>) {
+    match (left, right) {
+        (serde_json::Value::Object(l), serde_json::Value::Object(r)) => {
+            for key in l.keys().chain(r.keys().filter(|key| !l.contains_key(*key))) {
+                let null = serde_json::Value::Null;
+                let (a, b) = (l.get(key).unwrap_or(&null), r.get(key).unwrap_or(&null));
+                differ(a, b, &format!("{path}/{key}"), out);
+            }
+        }
+        (serde_json::Value::Array(l), serde_json::Value::Array(r)) if l.len() == r.len() => {
+            for (index, (a, b)) in l.iter().zip(r).enumerate() {
+                differ(a, b, &format!("{path}/{index}"), out);
+            }
+        }
+        _ if left != right => out.push(format!("{path}: {left} vs {right}")),
+        _ => {}
+    }
+}
+
+/// Runs `dive check FILE --output json` with and without `--strategy auto`
+/// in `folder` and requires the finite attempt to fall back to Core with
+/// Core's report and exit code (#1595). Returns the auto report.
+fn same_as_core(
+    folder: &std::path::Path,
+    file: &str,
+    code: i32,
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let check = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_dive"))
+            .current_dir(folder)
+            .env_clear()
+            .env("PATH", "/nonexistent")
+            .args(["check", file, "--output", "json", "--workers", "1"])
+            .args(args)
+            .output()
+    };
+    let plain = check(&[])?;
+    let auto = check(&["--strategy", "auto"])?;
+    let stderr = String::from_utf8_lossy(&auto.stderr);
+    assert!(stderr.starts_with("dive: auto selected Core ("), "{stderr}");
+    assert_eq!(plain.status.code(), Some(code), "{plain:?}");
+    assert_eq!(auto.status.code(), Some(code), "{auto:?}");
+    let mut differences = Vec::new();
+    differ(
+        &comparable(&auto.stdout)?,
+        &comparable(&plain.stdout)?,
+        "",
+        &mut differences,
+    );
+    assert!(
+        differences.is_empty(),
+        "auto and Core differ at {differences:?}"
+    );
+    Ok(serde_json::from_slice(&auto.stdout)?)
+}
+
+/// A model of [`VERDICTS`]: `(test, next, cfg, exit, verdict, ending)`.
+type Case = (
+    &'static str,
+    &'static str,
+    &'static str,
+    i32,
+    &'static str,
+    Option<&'static str>,
+);
+
+/// Each verdict class of a Core fallback. `x` has no type invariant, so no
+/// finite strategy admits the model.
+const VERDICTS: [Case; 7] = [
+    (
+        "success",
+        "Next == x' = (x + 1) % 3",
+        "",
+        0,
+        "success",
+        None,
+    ),
+    (
+        "invariant",
+        "Next == x' = (x + 1) % 3\nSmall == x < 2",
+        "INVARIANT Small",
+        12,
+        "invariant-violation",
+        Some("invariant"),
+    ),
+    (
+        "deadlock",
+        "Next == x < 2 /\\ x' = x + 1",
+        "",
+        11,
+        "deadlock",
+        Some("deadlock"),
+    ),
+    (
+        "next-error",
+        "Next == x' = x + 1 /\\ 1 \\div (1 - x) >= 0",
+        "",
+        255,
+        "evaluation-error",
+        Some("error"),
+    ),
+    (
+        "invariant-error",
+        "Next == x' = x + 1\nSafe == 1 \\div (2 - x) >= 0",
+        "INVARIANT Safe",
+        76,
+        "evaluation-error",
+        Some("invariant-error"),
+    ),
+    (
+        "assert",
+        "Next == Assert(x < 2, \"x too big\") /\\ x' = x + 1",
+        "",
+        14,
+        "assertion-failure",
+        Some("error"),
+    ),
+    (
+        "partial-next",
+        "Next == x' = x + 1",
+        "",
+        75,
+        "incomplete-state",
+        Some("partial-state"),
+    ),
+];
+
+/// Auto's JSON after a Core fallback is plain Core's JSON for every verdict
+/// class. Only endings `dive-trace` validates in full carry
+/// `counterexample.validation`.
+#[test]
+fn auto_core_fallback_reports_what_core_reports() -> Result<(), Box<dyn std::error::Error>> {
+    for (test, next, cfg, code, verdict, ending) in VERDICTS {
+        let (y, init) = if test == "partial-next" {
+            ("VARIABLE y\n", " /\\ y = 0")
+        } else {
+            ("", "")
+        };
+        let module = format!(
+            "---- MODULE Auto ----\nEXTENDS Naturals, TLC\nVARIABLE x\n{y}Init == x = 0{init}\n{next}\n===="
+        );
+        let model = Model::new(test, &module, &format!("INIT Init NEXT Next {cfg}"))?;
+        let row = same_as_core(&model.0, "Auto.tla", code)?;
+        assert_eq!(row["verdict"], verdict, "{test}: {row}");
+        let trace = &row["counterexample"]["trace"];
+        assert_eq!(trace["ending"]["kind"].as_str(), ending, "{test}: {row}");
+        let replayed = matches!(ending, Some("invariant" | "deadlock"));
+        assert_eq!(
+            row["counterexample"]["validation"].as_str(),
+            replayed.then_some("valid"),
+            "{test}: {row}"
+        );
+    }
+    Ok(())
+}
+
+/// The review repro of #1595: a Core evaluation error in `Next` of the KVS
+/// fixture after finite admission.
+#[test]
+fn auto_keeps_a_core_evaluation_error_in_json() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../dive-api/tests/fixtures/symbolic-kvs");
+    let store = fs::read_to_string(fixture.join("KeyValueStore.tla"))?;
+    let broken = store.replacen(
+        "/\\ snapshotStore[t][k] = NoVal\n",
+        "/\\ store[v] = NoVal\n",
+        1,
+    );
+    assert_ne!(broken, store, "the fixture changed");
+    let model = Model::new("eval-error", "", "")?;
+    fs::copy(fixture.join("MCKVS.tla"), model.0.join("MCKVS.tla"))?;
+    fs::copy(fixture.join("MCKVSTiny.cfg"), model.0.join("MCKVS.cfg"))?;
+    fs::write(model.0.join("KeyValueStore.tla"), broken)?;
+    let row = same_as_core(&model.0, "MCKVS.tla", 75)?;
+    assert_eq!(row["verdict"], "evaluation-error", "{row}");
+    assert!(row["counterexample"].get("validation").is_none(), "{row}");
     Ok(())
 }
 

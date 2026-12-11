@@ -280,6 +280,7 @@ pub(super) fn run(
     out: &mut impl std::io::Write,
     err: &mut impl std::io::Write,
 ) -> ExitCode {
+    let started = std::time::Instant::now();
     let core = auto::without_auto(args);
     if let Some(core) = &core
         && !auto::finite_request(core)
@@ -305,7 +306,15 @@ pub(super) fn run(
         Err(error) => super::simulation_usage_error(err, error.message()),
         Ok(Outcome::Done(status)) => ExitCode::from(status.exit_code()),
         Ok(Outcome::UseCore { reason, .. }) => match (&core, request.revisions.first()) {
-            (Some(core), Some(revision)) => auto::use_core(core, revision, &reason, out, err),
+            (Some(core), Some(revision)) => {
+                // Core gets what is left of the invocation's time limit.
+                let remaining = request
+                    .budget
+                    .time_limit
+                    .map(|limit| limit.saturating_sub(started.elapsed()));
+                let core = auto::with_time_limit(core, remaining);
+                auto::use_core(&core, revision, &reason, out, err)
+            }
             _ => super::simulation_usage_error(err, "auto selected Core without a Core request"),
         },
         Ok(_) => ExitCode::from(3),

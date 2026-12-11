@@ -325,14 +325,17 @@ thread.
 When no finite strategy admits the model, `auto` prints
 `dive: auto selected Core (REASON)` on standard error and runs ordinary
 `dive check` with the same arguments, store and output format, so the result
-is Core's report and exit code. A Core counterexample in a JSON report carries
-`counterexample.validation`. `auto` checks one configuration exhaustively; it
-refuses `--trace`, `--recheck`, predicates and `--refine-domains`. Without
+is Core's report and exit code, the same as plain `dive check --output json`.
+A JSON counterexample for a false invariant or property, a deadlock or a
+liveness word is also replayed independently and carries
+`counterexample.validation: "valid"`. Evaluation errors, assertions and
+incomplete states are Core's report unchanged.
+Core gets what is left of `--time-limit` after the finite attempt. `auto`
+checks one configuration exhaustively; it refuses `--trace`, `--recheck`, predicates and `--refine-domains`. Without
 `--max-memory`, its finite strategies use at most half of physical memory.
 Options owned by Core, such as `--store`, `--compat`, `--seed` and human output,
 route directly to Core. That route prints `dive: auto selected Core` and uses
-the ordinary Core report. JSON rows from a fallback after finite admission
-carry the independent validation result described above.
+the ordinary Core report.
 
 ## Named induction and source obligations
 
