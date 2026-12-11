@@ -1,5 +1,5 @@
 //! An invariant is checked on every successor a CONSTRAINT or
-//! ACTION_CONSTRAINT excludes, even a state already seen, when the check can
+//! `ACTION_CONSTRAINT` excludes, even a state already seen, when the check can
 //! read the BFS level (#1594).
 #![allow(clippy::expect_used, reason = "pinned finite oracle controls")]
 
