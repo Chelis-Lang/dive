@@ -1053,7 +1053,6 @@ dive refuses by name where it cannot match TLC. These are the refusals.
 - **Configurations embedded in a `.tla` file.** TLC can read a configuration from a `---- CONFIG Name ----` section of a `.tla` file. `dive parse --config X.tla` refuses this as `unsupported`.
 - **Binding refusals.** Binding a specification to its configuration refuses, naming the feature:
   - a constant operator given values in the `.cfg` (`F(1) = 2`), which TLC holds as a table of values (`OpRcdValue`);
-  - a `SYMMETRY` group of more than 4,096 permutations besides the identity, such as `Permutations` of seven or more model values ([D-051](#d-051-symmetry-group-capacity));
   - unknown or changed Java classes next to a module: TLC loads them as module
     overrides, while dive cannot run arbitrary Java. The exact Hanoi `Bits.class`
     has a native port ([D-024](#d-024-the-hanoi-bits-override-gives-the-one-worker-result-at-any-width));
@@ -1709,23 +1708,6 @@ Only an explicit `--strategy` gives this verdict: `--prove-inductive`,
 `--strategy symbolic-path --k-induction`. TLC has no counterpart, so
 `DIVE_COMPAT=tlc` does not change it, and `--strategy finite-induction` refuses
 `DIVE_COMPAT=tlc`. See [symbolic checking](user/symbolic.md#prove-safety-by-induction).
-
-## D-051: SYMMETRY group capacity
-
-```tla
-CONSTANT Procs
-Sym == Permutations(Procs)
-```
-
-With `Procs` set to seven or more model values in the configuration and
-`SYMMETRY Sym`, TLC builds every permutation (5,040 for seven, 3,628,800 for
-ten) and tries each one on every state it reaches. dive refuses such a group
-by name, in both profiles. Its limit is 4,096 permutations besides the
-identity, so symmetry over up to six interchangeable values is checked.
-For ten or more values dive refuses before enumerating `Permutations`
-(`SYMMETRY generator work limit`), since the maps alone would hold more than
-32,000,000 entries. Remove the `SYMMETRY` line, or make fewer values
-interchangeable, to check the model.
 
 ## D-030: Finite symbolic safety evidence
 

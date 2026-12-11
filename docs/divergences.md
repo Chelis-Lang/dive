@@ -14,7 +14,6 @@ Ids are never reused. D-032 to D-035 were never assigned: the ADR 0162 design dr
 
 | Name (dive option) | TLC behaviour (the handcuff) | dive default | dive option | Kind | Status | Evidence / tests |
 |---|---|---|---|---|---|---|
-| SYMMETRY group capacity (Core; D-051) | Builds and applies any permutation group the `SYMMETRY` definition yields, however large; all permutations of ten model values are 3,628,800 maps, each tried on every state | Refuses by name, in both profiles, a group with more than 4,096 maps besides the identity (all permutations of seven or more values), and, before enumerating them, a `Permutations(S)` whose maps would hold more than 32,000,000 function entries (ten or more values) | Nominal compat has the same limits | changing (capacity refusal) | implemented on Core | `crates/dive-model/tests/symmetry_declaration.rs` (`oversized_permutation_declarations_stop_before_startup_allocates_their_maps`); `dive_model::symmetry::Limits` |
 | Inductive-safety proofs (`--prove-inductive`, `--verify-predicate`, `--property-proof`, `--strategy finite-induction`, `--strategy symbolic-path --k-induction`; D-049) | No proof verdict: safety is established only by exhausting the reachable states, and the report carries their counts | Core BFS; no proof verdict | The symbolic strategies report `proof: "inductive-safety"` (path rows: `verdict: "inductive-safety"`, `model_proved: true`), exit 0 and no state counts, after proving initial inclusion, preservation and the requested safety obligations; an undischarged obligation is `inconclusive`, exit 2, never a violation; `DIVE_COMPAT=tlc` does not change it and finite induction refuses that profile | changing (opt-in) | implemented in the in-process symbolic strategies | Symbolic regression suite: the predicate cases of `check_source.py`, `check_property_proof.py`, `test_finite_certificate.py`, `test_bounded_path.py`; frozen probe digests in `crates/dive-symbolic/tests/fixtures/probes/` |
 | Temporal formulas TLC refuses at start-up (D-048) | TLC stops before computing a state on a temporal-level `<=>` (2213) and on an action in a temporal formula outside `[]<>A` and `<>[]A` (2214), such as `<><<A>>_v` | Check the formula with its TLA+ meaning | `--compat=tlc` reports TLC's error, code and exit 255 | changing | default on Core | `temporal-startup-shapes` corpus; `crates/dive-api/tests/temporal_startup_shapes.rs` |
 | Finite predecessor function equation (D-046) | TLC reports an unbounded CHOOSE on the published LuPastry+ routing table | Construct the unique solution over the finite integer domain in predecessor order | The TLC comparison profile reports the named unbounded CHOOSE refusal | changing | default on Core | ADR 0165 and `crates/dive-api/tests/core_prefix_function.rs` |
@@ -1426,20 +1425,6 @@ does not change it, because TLC has no counterpart; finite induction refuses
 that profile and runs in the default profile only.
 See [the user explanation](tlc-differences.md#d-049-inductive-safety-proofs)
 and the [symbolic checking guide](user/symbolic.md#prove-safety-by-induction).
-
-## D-051: SYMMETRY group capacity
-
-TLC enumerates the `SYMMETRY` definition and canonicalizes every state under
-each permutation it yields, with no size limit. Core keeps the group as dense
-maps over the model values and bounds it: more than 4,096 non-identity maps
-refuses with `symmetry resource limit: maps`, so a full symmetric group on
-seven or more values refuses. `Permutations(S)` is sized before it is
-enumerated, and a call whose maps would hold more than 32,000,000 function
-entries (|S| times |S|!, so ten or more values) refuses with
-`SYMMETRY generator work limit` before allocating them. Both are named
-`unsupported` results in both profiles; neither approximates the reduction.
-Checking without `SYMMETRY` explores the full state space instead.
-[User explanation](tlc-differences.md#d-051-symmetry-group-capacity).
 
 <a id="d-030-canonical-bag-fold-order"></a>
 
