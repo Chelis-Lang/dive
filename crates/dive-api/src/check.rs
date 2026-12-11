@@ -980,6 +980,7 @@ pub(crate) fn check_file_in(
     if initial_states != InitialStates::All {
         certify_cold_safety_word(&mut report, &ir, &model, &armed);
     }
+    certify_register_word(&mut report, &ir, &model, &armed);
     if let Some(watchdog) = &mut watchdog {
         let finished = watchdog.finish();
         report.finish_budget(finished, checking_started.elapsed());
@@ -997,13 +998,35 @@ fn certify_cold_safety_word(
     config: &dive_config::ModelConfig,
     options: &CheckOptions,
 ) {
+    let Some(validation) = independent_check(report, ir, config, options) else {
+        return;
+    };
     let Phase::Checked(result) = &mut report.phase else {
         return;
     };
-    let Some(path) = result.counterexample.as_ref() else {
-        return;
+    if let Err(reason) = validation {
+        result.counterexample = None;
+        result.diagnostic_witness = None;
+        report.partial_terminal_endpoint = None;
+        result.verdict = Verdict::Unsupported {
+            feature: format!("independent cold fair safety replay: {reason}"),
+        };
+    }
+}
+
+/// The independent validator's check of the reported finite counterexample
+/// on a freshly bound model: `None` without one.
+fn independent_check(
+    report: &CheckReport,
+    ir: &Arc<dive_ir::Ir>,
+    config: &dive_config::ModelConfig,
+    options: &CheckOptions,
+) -> Option<Result<(), String>> {
+    let Phase::Checked(result) = &report.phase else {
+        return None;
     };
-    let validation = (|| {
+    let path = result.counterexample.as_ref()?;
+    Some((|| {
         let value = trace_doc(
             result,
             &path.states,
@@ -1035,15 +1058,36 @@ fn certify_cold_safety_word(
             dive_trace::Validation::Valid => Ok(()),
             invalid => Err(format!("{invalid:?}")),
         }
-    })();
-    if let Err(reason) = validation {
-        result.counterexample = None;
-        result.diagnostic_witness = None;
-        report.partial_terminal_endpoint = None;
-        result.verdict = Verdict::Unsupported {
-            feature: format!("independent cold fair safety replay: {reason}"),
-        };
+    })())
+}
+
+/// A Core run with TLC registers that does not end in success reports its
+/// counterexample only once the independent validator accepts it, which it
+/// does for registers that `ASSUME`s wrote and a single-candidate `Init`
+/// read. Anything else keeps the named refusal.
+fn certify_register_word(
+    report: &mut CheckReport,
+    ir: &Arc<dive_ir::Ir>,
+    config: &dive_config::ModelConfig,
+    options: &CheckOptions,
+) {
+    if !report.core.as_ref().is_some_and(|run| run.registers) {
+        return;
     }
+    let Some(Err(reason)) = independent_check(report, ir, config, options) else {
+        return;
+    };
+    let Phase::Checked(result) = &mut report.phase else {
+        return;
+    };
+    result.counterexample = None;
+    result.diagnostic_witness = None;
+    report.partial_terminal_endpoint = None;
+    result.verdict = Verdict::Unsupported {
+        feature: format!(
+            "TLCSet or TLCGet in a run that does not end in success, whose counterexample the independent validator does not accept: {reason} (M1 core)"
+        ),
+    };
 }
 
 /// Select the ordinary profile schedule or an explicit all-property prefix search.

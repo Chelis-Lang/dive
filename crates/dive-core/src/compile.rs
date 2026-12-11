@@ -2207,7 +2207,10 @@ impl Compiler<'_> {
             match op {
                 StdOp::TlcPrint | StdOp::TlcPrintT => self.effects.prints = true,
                 op if crate::stdlib::random_op(*op) => self.effects.draws = true,
-                StdOp::TlcTLCSet => self.effects.registers = true,
+                StdOp::TlcTLCSet => {
+                    self.effects.registers = true;
+                    self.effects.register_changes = true;
+                }
                 _ => {}
             }
         }
@@ -5426,18 +5429,19 @@ impl Compiler<'_> {
                 // `"level"` is the engine's, any other key a register.
                 let lit = match args {
                     Some([Arg::Expr { expr, .. }]) => match &self.ir.node(*expr).expr {
-                        Expr::Str(k) => Some(k.as_ref() != "level"),
-                        Expr::Num(_) => Some(true),
+                        Expr::Str(k) => Some((k.as_ref() != "level", k.as_ref() != "level")),
+                        Expr::Num(_) => Some((true, false)),
                         _ => None,
                     },
                     _ => None,
                 };
-                let Some(register) = lit else {
+                let Some((register, changes)) = lit else {
                     return Err(Error::unsupported(
                         "TLCGet of an expression other than a literal, whose errors TLC reports inside TLCGet (M1 core)",
                     ));
                 };
                 self.effects.registers |= register;
+                self.effects.register_changes |= changes;
                 self.effects.level |= !register;
                 self.lib_node(op, ps)
             }

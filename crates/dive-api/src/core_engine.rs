@@ -30,6 +30,9 @@ pub(crate) struct CoreRun {
     pub(crate) searched: bool,
     /// The successor sample (`--core-sample`), as JSON; `Null` without one.
     pub(crate) sample: Json,
+    /// Whether the plan reads or writes TLC registers: a counterexample is
+    /// then reported only once the independent validator accepts it.
+    pub(crate) registers: bool,
 }
 
 /// What a core run produced: a safety result, or a temporal report.
@@ -1131,9 +1134,15 @@ pub(crate) fn safety_result(
     ) || storage_failed;
     // A reached owned budget publishes observed prefix facts, not a model
     // verdict or an effect/replay parity claim. Preserve that stop and output.
-    if plan.effects.registers && !owned_budget && out.verdict != dive_explore::Verdict::Success {
+    if (plan.effects.register_changes || store.register_read_after_init())
+        && !owned_budget
+        && out.verdict != dive_explore::Verdict::Success
+    {
         // TLC writes and reads its registers again while it rebuilds a
         // trace or replays an error; the core does not reproduce that yet.
+        // A plan that only reads integer registers in `Init`, which keep
+        // their start-up values, reads the same values again, and the
+        // independent validator reads them too.
         let v = match out.verdict {
             dive_explore::Verdict::Unsupported { feature } => unsupported(feature),
             dive_explore::Verdict::Internal { message } => Verdict::InternalError { message },
@@ -1454,6 +1463,7 @@ pub(crate) fn check(
         metrics: Json::Null,
         searched: false,
         sample: Json::Null,
+        registers: false,
     };
     let finish = |mut r: CheckResult| {
         r.elapsed = started.elapsed();
@@ -1474,6 +1484,7 @@ pub(crate) fn check(
         Ok(p) => p,
         Err(r) => return (finish(*r), run),
     };
+    run.registers = prepared.plan.effects.registers;
     if (options.store_compact_bytes.is_some() || options.independent_frontier)
         && (prepared.plan.effects.any || !prepared.model.implied_temporals.is_empty())
     {

@@ -752,6 +752,11 @@ pub struct Effects {
     pub draws: bool,
     /// `TLCSet` or `TLCGet` of a register (not of `"level"`).
     pub registers: bool,
+    /// `TLCSet`, or `TLCGet` of a string key other than `"level"`: a
+    /// register or checker value that can change while the search runs.
+    /// Without it the plan only reads integer registers, which keep the
+    /// values the start-up evaluation wrote.
+    pub register_changes: bool,
     /// `TLCGet("level")`: the engine sets `Machine::level`.
     pub level: bool,
 }

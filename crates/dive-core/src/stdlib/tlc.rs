@@ -125,6 +125,9 @@ fn register(m: &mut Machine, op: StdOp, args: &[Handle]) -> Result<Handle, Error
             "registers outside a model-checking run (M1 core)",
         ));
     };
+    if m.level != 0 {
+        m.heap.store().note_register_read_after_init();
+    }
     let out = registers.call(op, &vals)?;
     crate::convert::from_value(&mut m.heap, &out, p.ctx)
 }

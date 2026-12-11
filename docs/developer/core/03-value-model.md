@@ -390,9 +390,14 @@ the run, and the seed is always reported.
 - **The argument of `TLCGet`** must be a literal: TLC reports an error
   raised while evaluating the argument inside `TLCGet`'s own wrapper.
 - **Refused by name.**
-  - a run with registers that does not end in success, because TLC
-    writes and reads them again while it rebuilds a trace or replays an
-    error;
+  - a run that writes registers (`TLCSet`) or reads a string key other
+    than `"level"`, and does not end in success, because TLC writes and
+    reads them again while it rebuilds a trace or replays an error. A run
+    that reads integer registers only in `Init` reads the values the
+    `ASSUME`s wrote both times, and reports its result once the
+    independent validator, checking the counterexample in-process on a
+    freshly bound model, accepts it (an `Init` with one candidate and an
+    invariant or deadlock ending); otherwise the refusal stands;
   - TLC's call-stack replay after a failing check, in a plan with
     registers or the level;
   - `TLCSet("exit")`, `TLCSet("pause")`, `TLCSet("-D...")`, and `TLCGet`
