@@ -162,10 +162,10 @@ impl Evaluator {
     /// [`Self::startup_fixed`] is a value, and that a configured redirect
     /// (`Op <- D`, `C <- D`) reaches `D`'s body. When some redirect reaches
     /// an impure body, the IR's flags, which follow syntactic references
-    /// only, are not trusted and the walk visits every reachable node. Every
-    /// source the walk does not resolve (operator parameters, instance
-    /// substitutions, `LET` and parameter reads, an unknown node) counts as
-    /// impure.
+    /// only, are not trusted and the walk visits every reachable node. A read
+    /// of a bound variable is a value. Every source the walk does not resolve
+    /// (operator parameters, instance substitutions, `LET` and parameter
+    /// reads, an unknown node) counts as impure.
     ///
     /// ```
     /// # fn example(ev: &dive_eval::Evaluator, e: dive_ir::ExprId) {
@@ -236,6 +236,11 @@ impl Evaluator {
                 Expr::Const(c) if self.bound_def(*c).is_some_and(|d| reach(d, &mut work)) => {
                     return true;
                 }
+                // A bound variable or a recursive function's name reads a
+                // value its binder computed from expressions this walk
+                // visits; the IR gives exactly that read no effects. A
+                // parameter or `LET` read may run a thunk from elsewhere.
+                Expr::Local(_) if node.effects == Effects::NONE => continue,
                 Expr::Local(_) | Expr::SubstRef { .. } | Expr::Subst { .. } => return true,
                 Expr::Apply { callee, args } => {
                     let key = args.first().and_then(|a| match a {
