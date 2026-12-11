@@ -93,7 +93,14 @@ fn session(request: &CheckRequest, rows: &mpsc::Sender<Row>) -> Result<Outcome, 
                 let mut row = Row::terminal(&error);
                 row.insert("module", module)
                     .insert("config", config)
-                    .insert("refinement_rounds", if index == 0 { 1_u64 } else { 2 })
+                    .insert(
+                        "refinement_rounds",
+                        if index == 0 || engine.violated() {
+                            1_u64
+                        } else {
+                            2
+                        },
+                    )
                     .insert("learned_members", 0_u64)
                     .insert("initial_hint_members", 0_u64)
                     .seconds(started.elapsed().as_secs_f64());
