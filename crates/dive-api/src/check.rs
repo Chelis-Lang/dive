@@ -978,7 +978,29 @@ pub(crate) fn check_file_in(
         result.notes.push("Init partial error witness remains unconfirmed: its observed source/bindings were unavailable, its compound assignment encoding is unsupported, or the controlling budget stopped evidence capture.".into());
     }
     if initial_states != InitialStates::All {
-        certify_cold_safety_word(&mut report, &ir, &model, &armed);
+        certify_cold_safety_word(&mut report, &ir, &model, &armed, &|reason| {
+            format!("independent cold fair safety replay: {reason}")
+        });
+    }
+    // A reported later Next error under temporal properties needs a word
+    // dive-trace confirms; otherwise it keeps the named refusal (D-053).
+    if let Phase::Checked(result) = &report.phase
+        && result
+            .notes
+            .iter()
+            .any(|note| crate::core_temporal::later_next_error_note(note))
+    {
+        certify_cold_safety_word(&mut report, &ir, &model, &armed, &|_| {
+            crate::core_temporal::LATER_NEXT_ERROR_REFUSAL.to_owned()
+        });
+        if let Phase::Checked(result) = &mut report.phase
+            && matches!(result.verdict, Verdict::Unsupported { .. })
+        {
+            result
+                .notes
+                .retain(|note| !crate::core_temporal::later_next_error_note(note));
+            result.tlc_prints_stats = false;
+        }
     }
     if let Some(watchdog) = &mut watchdog {
         let finished = watchdog.finish();
@@ -996,6 +1018,7 @@ fn certify_cold_safety_word(
     ir: &Arc<dive_ir::Ir>,
     config: &dive_config::ModelConfig,
     options: &CheckOptions,
+    refusal: &dyn Fn(&str) -> String,
 ) {
     let Phase::Checked(result) = &mut report.phase else {
         return;
@@ -1041,7 +1064,7 @@ fn certify_cold_safety_word(
         result.diagnostic_witness = None;
         report.partial_terminal_endpoint = None;
         result.verdict = Verdict::Unsupported {
-            feature: format!("independent cold fair safety replay: {reason}"),
+            feature: refusal(&reason),
         };
     }
 }

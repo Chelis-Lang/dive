@@ -424,6 +424,11 @@ fn check_configured_inner(
     if let Some(setup) = source_setup {
         sink.prepare_source_rows(setup);
     }
+    // D-053 bounds a later Next error over every initial state's row.
+    let all_initial = matches!(
+        route.as_ref().map(|route| &route.2),
+        None | Some(dive_explore::storage::InitialStates::All)
+    );
     run.searched = true;
     // Exact storage keeps full state identities, so equal 64-bit keys of
     // distinct states stay distinct vertices (ADR 0158).
@@ -650,7 +655,12 @@ fn check_configured_inner(
     }
     dive_runtime::capture::refuse_unproved_temporal_next_error(&model, &mut safety);
     dive_runtime::capture::refuse_next_error_behind_initial_tableau_error(&model, &mut safety);
-    refuse_next_error_behind_later_tableau(&model, &mut safety, &control);
+    refuse_next_error_behind_later_tableau(
+        &model,
+        &mut safety,
+        &control,
+        all_initial.then_some((&graph, &mut values)),
+    );
     if safety.verdict != Verdict::Success {
         record_metrics(run, &graph, &values, &atoms);
         safety.symmetry_liveness = Some(model.symmetry_liveness().clone());
@@ -741,12 +751,34 @@ fn check_configured_inner(
     )
 }
 
-/// A newly reached state's tableau predicates may fail before its own Next
-/// expansion. The observed Next error alone cannot establish which failed first.
+/// The note on a later Next error the default profile reports (D-053); the
+/// check confirms its word independently before reporting it.
+pub(crate) const LATER_NEXT_ERROR_NOTE: &str = "The specification may have other evaluation errors: TLC reports the first in its own order, which may be a temporal property's error with another class, exit code, behavior and counts (D-053). This Next error and its behavior are independently validated";
+
+/// The note on a later Next error `--compat=tlc` reports because no other error
+/// can come first; the check confirms its word independently too.
+pub(crate) const LATER_NEXT_ERROR_SOLE_NOTE: &str = "The erroring state is the only state outside Init, and every temporal formula evaluates on it and on every initial state, so TLC reports this Next error too";
+
+/// Whether `note` marks a later Next error whose word the check must confirm.
+pub(crate) fn later_next_error_note(note: &str) -> bool {
+    note == LATER_NEXT_ERROR_NOTE || note == LATER_NEXT_ERROR_SOLE_NOTE
+}
+
+/// The named refusal of a later Next error behind unproved tableau predicates.
+pub(crate) const LATER_NEXT_ERROR_REFUSAL: &str = "a later Next error where the state predicates of the temporal properties are not proved total on the erroring state";
+
+/// A Next error on a later state under temporal properties.
+///
+/// The default profile reports it, marked with [`LATER_NEXT_ERROR_NOTE`], once
+/// the check validates its word (D-053): which of several real errors is
+/// reported first is TLC's search-order bookkeeping. Under `--compat=tlc` it
+/// is reported only when no other error can come first
+/// ([`sole_row_next_error`]) and refused by name otherwise.
 fn refuse_next_error_behind_later_tableau(
     model: &dive_model::Model,
     result: &mut CheckResult,
     control: &Arc<EvaluationControl>,
+    capture: Option<(&NativeGraph, &mut NativeValues<'_>)>,
 ) {
     let Verdict::EvaluationError {
         site: dive_runtime::ErrorSite::Next,
@@ -756,6 +788,9 @@ fn refuse_next_error_behind_later_tableau(
     else {
         return;
     };
+    if model.temporals.is_empty() && model.implied_temporals.is_empty() {
+        return;
+    }
     let Some([_, .., terminal]) = result
         .counterexample
         .as_ref()
@@ -763,15 +798,24 @@ fn refuse_next_error_behind_later_tableau(
     else {
         return;
     };
-    let total = if terminal.partial.is_none() && terminal.values.len() == result.var_names.len() {
-        later_tableau_state_total(model, terminal, control)
-    } else {
-        Ok(false)
+    if !model.evaluator.options().is_tlc() {
+        result.notes.push(LATER_NEXT_ERROR_NOTE.into());
+        return;
+    }
+    let complete = terminal.partial.is_none() && terminal.values.len() == result.var_names.len();
+    let sole = match capture {
+        Some((graph, values)) if complete => {
+            sole_row_next_error(model, control, terminal, graph, values)
+        }
+        _ => Ok(false),
     };
-    let verdict = match total {
-        Ok(true) => return,
+    let verdict = match sole {
+        Ok(true) => {
+            result.notes.push(LATER_NEXT_ERROR_SOLE_NOTE.into());
+            return;
+        }
         Ok(false) => Verdict::Unsupported {
-            feature: "a later Next error where the state predicates of the temporal properties are not proved total on the erroring state".into(),
+            feature: LATER_NEXT_ERROR_REFUSAL.into(),
         },
         Err(verdict) => verdict,
     };
@@ -784,29 +828,86 @@ fn refuse_next_error_behind_later_tableau(
     result.counterexample = None;
 }
 
-fn later_tableau_state_total(
+/// Marks the initial rows in one pass over the roots, so membership stays
+/// linear in the initial states. `None` for a duplicate or out-of-range root.
+fn initial_rows(roots: &[usize], vertices: usize) -> Option<Vec<bool>> {
+    let mut initial = vec![false; vertices];
+    for &root in roots {
+        let seen = initial.get_mut(root)?;
+        if *seen {
+            return None;
+        }
+        *seen = true;
+    }
+    Some(initial)
+}
+
+/// Whether TLC reaches no other error before this Next error.
+///
+/// The erroring state must be the capture's only state outside Init: TLC
+/// then generates no other non-initial state, so its only checks before this
+/// Next are those of the initial states, their rows and the erroring state.
+/// Every temporal formula, fairness included and with no part skipped, must
+/// evaluate on each of those states
+/// ([`dive_model::Model::temporal_parts_total_everywhere`]).
+fn sole_row_next_error(
     model: &dive_model::Model,
-    terminal: &dive_runtime::TraceState,
     control: &Arc<EvaluationControl>,
+    terminal: &dive_runtime::TraceState,
+    graph: &NativeGraph,
+    values: &mut NativeValues<'_>,
 ) -> Result<bool, Verdict> {
+    let input = graph.input();
+    let vertices = graph.state_count();
+    if vertices != input.roots.len() + 1 {
+        return Ok(false);
+    }
+    let Some(initial) = initial_rows(input.roots, vertices) else {
+        return Ok(false);
+    };
+    if initial.get(input.closed_rows) != Some(&false) {
+        return Ok(false);
+    }
     let _scope = control
         .enter(&model.evaluator)
         .map_err(|error| Verdict::InternalError {
             message: format!("could not control later temporal state admission: {error}"),
         })?;
-    let state = terminal.values.iter().cloned().map(Some).collect();
-    model
-        .evaluator
-        .poll_host_control()
-        .and_then(|()| model.temporal_state_parts_total(&state))
-        .and_then(|total| model.evaluator.poll_host_control().map(|()| total))
-        .map_err(|error| {
-            control
-                .verdict(&error)
-                .unwrap_or_else(|| Verdict::InternalError {
-                    message: format!("later temporal state admission failed: {error}"),
-                })
-        })
+    let failed = |error: &dive_eval::EvalError| {
+        control
+            .verdict(error)
+            .unwrap_or_else(|| Verdict::InternalError {
+                message: format!("later temporal state admission failed: {error}"),
+            })
+    };
+    for (vertex, &is_initial) in initial.iter().enumerate() {
+        let Some(&row) = input.representatives.get(vertex) else {
+            return Ok(false);
+        };
+        let state = values
+            .read_retained(graph, row as usize, control)
+            .map_err(crate::core_native_graph::source_error)?;
+        if !is_initial {
+            // The one state outside Init is the open row Next failed on.
+            let same = state.len() == terminal.values.len()
+                && state
+                    .iter()
+                    .zip(&terminal.values)
+                    .all(|(value, recorded)| value.as_ref() == Some(recorded));
+            if vertex != input.closed_rows || !same {
+                return Ok(false);
+            }
+        }
+        let total = model
+            .evaluator
+            .poll_host_control()
+            .and_then(|()| model.temporal_parts_total_everywhere(&state))
+            .map_err(|error| failed(&error))?;
+        if !total {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Stops retain their budget authority. A failed state label explains a
@@ -970,3 +1071,24 @@ mod resource_tests;
 #[cfg(test)]
 #[path = "core_temporal_name_tests.rs"]
 mod name_tests;
+
+#[cfg(test)]
+mod initial_rows_tests {
+    use super::initial_rows;
+
+    #[test]
+    fn initial_rows_are_marked_in_linear_work() {
+        // Ten million roots: a per-vertex scan of the roots would make about
+        // 10^14 comparisons; one pass finishes in well under the bound.
+        let roots: Vec<usize> = (0..10_000_000).collect();
+        let started = std::time::Instant::now();
+        let initial = initial_rows(&roots, roots.len() + 1);
+        assert!(started.elapsed() < std::time::Duration::from_secs(30));
+        let initial = initial.unwrap_or_default();
+        assert_eq!(initial.len(), roots.len() + 1);
+        assert_eq!(initial.iter().filter(|&&is| is).count(), roots.len());
+        assert_eq!(initial.last(), Some(&false));
+        assert_eq!(initial_rows(&[0, 0], 3), None);
+        assert_eq!(initial_rows(&[3], 3), None);
+    }
+}
