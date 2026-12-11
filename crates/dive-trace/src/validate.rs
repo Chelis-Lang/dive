@@ -229,6 +229,9 @@ pub const RUNTIME_NAMES_UNSUPPORTED: &str = "runtime string encounter order: dec
 /// draws, when the trace's recorded draws do not establish it.
 pub const DRAWN_DEADLOCK_UNSUPPORTED: &str = "deadlock: the next-state relation draws on the last state, and the trace's recorded draws (`ending_draws`) do not show that it has no successor; every other check passed";
 
+const DEADLOCK_LEVEL: &str =
+    "TLCGet(\"level\") in a deadlock claim without a proven BFS discovery level";
+
 /// The reason given when a check draws a random value.
 pub const RANDOM_UNSUPPORTED: &str = "a random draw: the value depends on the checking run's stream position, which only the successor generator determines, so the independent validator cannot check it";
 
@@ -338,6 +341,7 @@ impl<'a> Run<'a> {
         let inner = model.evaluator.host();
         let host = Arc::new(TraceHost {
             level: AtomicI64::new(0),
+            unproven_bfs_level: AtomicBool::new(false),
             inner: inner.clone(),
             drew: Mutex::new(None),
             any: AtomicBool::new(false),
@@ -790,6 +794,15 @@ impl<'a> Run<'a> {
                 return self.sampled_deadlock(&trace.states[last], last, what);
             }
             Goal::Deadlock | Goal::Terminal => {
+                let bfs_deadlock =
+                    self.finite_scope == FiniteScope::Behavior && matches!(goal, Goal::Deadlock);
+                if bfs_deadlock && last == 0 {
+                    self.host.set_replay_level(1);
+                }
+                // A path can be longer than the shortest path to its last
+                // state. Keep that distinction in both successor searches.
+                let _level = (bfs_deadlock && last > 0)
+                    .then(|| UnprovenBfsLevel::new(Arc::clone(&self.host)));
                 let drawn = match &m.next {
                     Some(next) => self.drawn_ending(next, &trace.states[last], last, what)?,
                     None => DrawnEnding::Declined,
@@ -1795,6 +1808,7 @@ impl Drop for Run<'_> {
 pub(crate) struct TraceHost {
     inputs: Option<Arc<dive_eval::inputs::InputReplay>>,
     level: AtomicI64,
+    unproven_bfs_level: AtomicBool,
     inner: Option<Arc<dyn Host>>,
     /// The first operator that drew.
     drew: Mutex<Option<StdOp>>,
@@ -1820,6 +1834,22 @@ pub(crate) struct TraceHost {
     predicate_next: AtomicBool,
     /// The recorded existential witnesses of the step being checked.
     witnesses: Mutex<Option<Arc<[Value]>>>,
+}
+
+/// Keeps a later BFS deadlock query from treating its path length as a level.
+struct UnprovenBfsLevel(Arc<TraceHost>);
+
+impl UnprovenBfsLevel {
+    fn new(host: Arc<TraceHost>) -> Self {
+        host.unproven_bfs_level.store(true, Ordering::Relaxed);
+        Self(host)
+    }
+}
+
+impl Drop for UnprovenBfsLevel {
+    fn drop(&mut self) {
+        self.0.unproven_bfs_level.store(false, Ordering::Relaxed);
+    }
 }
 
 /// Whether `error` is TLC's failure to enumerate an infinite set.
@@ -1851,6 +1881,7 @@ impl TraceHost {
         Arc::new(Self {
             inputs,
             level: AtomicI64::new(0),
+            unproven_bfs_level: AtomicBool::new(false),
             inner: None,
             drew: Mutex::new(None),
             any: AtomicBool::new(false),
@@ -2078,6 +2109,10 @@ impl Host for TraceHost {
     }
 
     fn level(&self) -> Option<i64> {
+        if self.unproven_bfs_level.load(Ordering::Relaxed) {
+            let _ = self.refuse_effect(DEADLOCK_LEVEL.to_owned());
+            return None;
+        }
         Some(self.level.load(Ordering::Relaxed))
     }
 
