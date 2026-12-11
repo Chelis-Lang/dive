@@ -10,6 +10,7 @@ mod bounded;
 mod debug;
 mod explain;
 mod help;
+mod signals;
 mod symbolic;
 mod tlc;
 mod translate;
@@ -456,6 +457,10 @@ fn check_command_mode(
             .and_then(|v| v.parse().ok()),
         ..dive_api::CheckRequest::default()
     };
+    if !worker_mode {
+        // Ctrl-C, SIGTERM and SIGHUP stop the check with a report.
+        req.cancel = Some(signals::flag());
+    }
     let mut seen_policy = dive_api::SeenOptions::default();
     let mut host_access_given = false;
     let mut seen_entries = false;

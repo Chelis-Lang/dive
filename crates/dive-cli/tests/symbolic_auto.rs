@@ -78,17 +78,18 @@ fn auto_stamps_the_temporal_core_counterexample() -> Result<(), Box<dyn std::err
     Ok(())
 }
 
+/// A signal during auto's Core fallback stops Core with its report, as
+/// for any Core check (#1620).
 #[cfg(unix)]
 #[test]
-fn auto_core_fallback_keeps_the_normal_signal_exit() -> io::Result<()> {
-    use std::io::{BufRead as _, BufReader};
-    use std::os::unix::process::ExitStatusExt as _;
+fn auto_core_fallback_reports_an_interrupt_as_stopped() -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::{BufRead as _, BufReader, Read as _};
     use std::process::Stdio;
 
     let model = Model::new(
         "interrupt",
         "---- MODULE Auto ----\nEXTENDS Naturals\nVARIABLE x\nInit == x = 0\nNext == x' = x + 1\n====",
-        "INIT Init NEXT Next",
+        "INIT Init\nNEXT Next",
     )?;
     let mut child = model
         .command()
@@ -102,28 +103,30 @@ fn auto_core_fallback_keeps_the_normal_signal_exit() -> io::Result<()> {
             "--max-memory",
             "none",
             "--time-limit",
-            "10s",
+            "60s",
         ])
         .stderr(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .spawn()?;
-    let Some(stderr) = child.stderr.take() else {
+    let (Some(stderr), Some(mut stdout)) = (child.stderr.take(), child.stdout.take()) else {
         let _ = child.kill();
-        return Err(io::Error::other("missing stderr pipe"));
+        return Err("missing pipes".into());
     };
+    // The symbolic attempt installed the handlers before auto chose Core.
     let mut line = String::new();
     let read = BufReader::new(stderr).read_line(&mut line);
     let signalled = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
         .status();
+    let mut report = String::new();
+    stdout.read_to_string(&mut report)?;
     let status = child.wait()?;
     read?;
     assert!(line.starts_with("dive: auto selected Core ("), "{line}");
     assert!(signalled?.success(), "{status}");
-    assert_eq!(
-        status.signal(),
-        Some(signal_hook::consts::SIGTERM),
-        "{status}"
-    );
+    assert_eq!(status.code(), Some(5), "{status}: {report}");
+    let report: serde_json::Value = serde_json::from_str(&report)?;
+    assert_eq!(report["verdict"], "stopped", "{report}");
+    assert_eq!(report["stopped"]["resource"], "cancelled", "{report}");
     Ok(())
 }
