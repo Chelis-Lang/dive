@@ -92,7 +92,11 @@ finite sets, use bounded `\E` and have several branches; each enabled branch
 must assign every variable. `Next` may use bounded choices, disjunction,
 `UNCHANGED`, `IF`, `EXCEPT` through known indices and the usual Boolean,
 set and arithmetic operators. A primed variable must be assigned before it is
-read.
+read. A `\A` or `\E` guard over a finite set, such as
+`\A q \in Proc \ {p} : beats(p, q)`, is walked as TLC walks it while a
+variable is still unassigned: `\E` gives one successor per element that
+holds, and `\A` reads each element's body in turn, so the generated counts
+match TLC's.
 
 `INIT` and `NEXT`, or a `SPECIFICATION` of the form `Init /\ [][Next]_vars`
 covering every variable, are accepted. A `CONSTRAINT` limits which states are

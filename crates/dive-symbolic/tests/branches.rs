@@ -192,7 +192,7 @@ fn shapes() -> Vec<(String, Option<u32>)> {
         ),
         (format!(r"({STATE_GUARD} /\ {KEEP}) \/ {KEEP}"), Some(4)),
         (format!(r"{KEEP} /\ {STATE_GUARD}"), None),
-        (format!(r"StateGuard /\ {KEEP}"), None),
+        (format!(r"StateGuard /\ {KEEP}"), Some(3)),
         (format!(r"({STATE_GUARD} = TRUE) /\ {KEEP}"), Some(2)),
         (format!(r"\E i \in Colors : {KEEP}"), Some(3)),
         (format!(r"{KEEP} /\ ((TRUE \/ TRUE) = TRUE)"), Some(2)),
@@ -260,10 +260,6 @@ fn refused_action_shapes_name_the_python_reason() -> Outcome<()> {
             "unsupported action guard: overlapping boolean alternatives",
         ),
         (
-            format!(r"StateGuard /\ {KEEP}"),
-            "unsupported action guard: overlapping boolean alternatives",
-        ),
-        (
             format!(r"{GUARD} /\ {KEEP}"),
             "unsupported action guard: overlapping boolean alternatives",
         ),
@@ -292,7 +288,7 @@ fn refused_action_shapes_name_the_python_reason() -> Outcome<()> {
             "unsupported action guard: Local",
         ),
         (
-            format!(r"(x = A \/ (TRUE /\ TRUE)) /\ {KEEP}"),
+            format!(r"(x = A \/ (TRUE \/ TRUE)) /\ {KEEP}"),
             "unsupported action guard: Junction",
         ),
     ];
