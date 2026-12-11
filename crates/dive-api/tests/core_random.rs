@@ -1615,3 +1615,91 @@ fn a_reused_let_draw_is_one_value_by_default_and_refused_under_compat() {
     }
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+#[test]
+fn draws_reused_after_a_quantifier_or_through_recursion_refuse_under_compat() {
+    let dir = std::env::temp_dir().join(format!("dive-core-random-reach-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("private directory");
+    let write = |name: &str, body: &str| {
+        let spec = dir.join(format!("{name}.tla"));
+        let head = "EXTENDS Naturals, TLC\nVARIABLES x, y\n";
+        std::fs::write(
+            &spec,
+            format!("---- MODULE {name} ----\n{head}{body}\n====\n"),
+        )
+        .expect("module");
+        std::fs::write(
+            spec.with_extension("cfg"),
+            "INIT Init\nNEXT Next\nINVARIANT Inv\n",
+        )
+        .expect("config");
+        spec
+    };
+    let again = "used under a quantifier or after a conjunct with several successors";
+    let twice = "used more than once in one conjunct";
+    let refused = [
+        // TLC draws `s` again for each `i`, and finds x = 2 /\ y = 25.
+        (
+            "QuantInit",
+            "Init == LET s == RandomElement(1..100) IN\n  /\\ \\E i \\in {1, 2} : x = i\n  /\\ y = s\n\
+             Next == UNCHANGED <<x, y>>\nInv == ~(x = 2 /\\ y = 25)",
+            again,
+        ),
+        (
+            "QuantNext",
+            "Init == x = 0 /\\ y = 0\n\
+             Next == LET s == RandomElement(1..3) IN\n  /\\ \\E i \\in {1, 2} : x' = i\n  /\\ y' = s\n\
+             Inv == TRUE",
+            again,
+        ),
+        // A RECURSIVE operator reaches the draw: TLC draws at each use.
+        (
+            "Recursive",
+            "RECURSIVE Draw(_)\nDraw(n) == IF n = 0 THEN RandomElement({1, 2}) ELSE Draw(n - 1)\n\
+             Init == x = 0 /\\ y = 0\nNext == LET s == Draw(1) IN x' = s + s /\\ y' = y\n\
+             Inv == x # 3",
+            twice,
+        ),
+    ];
+    for (name, body, word) in refused {
+        let spec = write(name, body);
+        for &seed in SEEDS {
+            let report = run(&spec, true, seed, 1);
+            assert_eq!(report["verdict"], "unsupported", "{name}: {report:#}");
+            assert!(
+                report["message"].as_str().is_some_and(|m| m.contains(word)),
+                "{name}: {report:#}"
+            );
+            let report = run(&spec, false, seed, 1);
+            assert_ne!(report["verdict"], "unsupported", "{name}: {report:#}");
+        }
+    }
+    // One use in a set the raw plan compiles again, and an operator
+    // argument used twice, which TLC caches: both run in either profile.
+    let runs = [
+        (
+            "UnionOnce",
+            "Init == x = 0 /\\ y = 0\n\
+             Next == LET s == RandomElement({1, 2}) IN x' \\in UNION {{1, 2}, {s}} /\\ y' = y\n\
+             Inv == x # 3",
+        ),
+        (
+            "ArgTwice",
+            "Op(a) == a + a\nInit == x = 0 /\\ y = 0\n\
+             Next == x' = Op(RandomElement({1, 2})) /\\ y' = y\nInv == x # 3",
+        ),
+    ];
+    for (name, body) in runs {
+        let spec = write(name, body);
+        for compat in [false, true] {
+            for &seed in SEEDS {
+                let report = run(&spec, compat, seed, 1);
+                assert_eq!(
+                    report["verdict"], "success",
+                    "{name} compat={compat}: {report:#}"
+                );
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
