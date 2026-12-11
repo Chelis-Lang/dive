@@ -1072,6 +1072,17 @@ class SourceModel(FiniteRelation):
             name = self.names[self.node(x["args"][0])[1]["var"]]
             require(name not in assigned, "duplicate assignment " + name)
             yield guard, {**assigned, name: self.eval(x["args"][1], env, assigned)}
+        elif tag == "Var" and not x["primed"]:
+            # A Boolean state variable as a guard holds where it is TRUE.
+            value = self.eval(i, env, assigned)
+            if isinstance(value, cudd.Function):
+                holds = value
+            else:
+                require(isinstance(value, Atom) and all(
+                    (isinstance(key, tuple) and key[0] == "boolean") or self.padding(key) for key in value),
+                    "unsupported action guard: Var")
+                holds = value.get(("boolean", True), self.b.false)
+            yield guard & holds, assigned
         else:
             require(
                 tag in ("Bool", "Not", "Const")

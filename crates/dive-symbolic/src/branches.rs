@@ -25,7 +25,7 @@
 //! | `UNCHANGED` | one, assigning the current values |
 //! | `x \in S` in `Init` | one per member of `S` |
 //! | `x' = e` (`x = e` in `Init`) | one, assigning `e` |
-//! | a guard (`TRUE`, `~`, a constant, `=`, `/=`, `\in`, `\notin`, `\subseteq`, a state-level `\A` over one of those) | one, guarded by it |
+//! | a guard (`TRUE`, `~`, a constant, a Boolean state variable, `=`, `/=`, `\in`, `\notin`, `\subseteq`, a state-level `\A` over one of those) | one, guarded by it |
 //!
 //! A false guard ends a branch before its formula is read; a witness whose
 //! guard became false on the last step is still yielded, so the generated
@@ -42,6 +42,7 @@ use crate::error::{Error, require};
 use crate::eval::{self, comprehension, core};
 use crate::model::{Assigned, Cx, Env};
 use crate::ops;
+use crate::pyrepr::Key;
 use crate::value::{Enumeration, Value};
 
 /// The arguments of one `branches` call.
@@ -221,6 +222,7 @@ pub fn base(cx: &mut Cx<'_>, call: &Call<'_>, emit: &mut EmitBranch<'_>) -> Resu
                 cx.nested(|cx| action_alternatives(cx, &arm, emit))
             });
         }
+        Expr::Var { primed: false, .. } => return variable_guard(cx, call, emit),
         Expr::Unchanged(operand) => return unchanged(cx, call, *operand, emit),
         Expr::Builtin {
             op: BuiltinOp::In,
@@ -276,6 +278,33 @@ pub fn base(cx: &mut Cx<'_>, call: &Call<'_>, emit: &mut EmitBranch<'_>) -> Resu
         &format!("unsupported action guard: {}", node.expr.tag()),
     )?;
     yield_guard(cx, call, emit)
+}
+
+/// A state variable read as a guard (`b /\ x' = e`): one witness that
+/// assigns nothing, where the variable is `TRUE`.
+///
+/// TLC evaluates the variable as a Boolean and fails on any other value, so
+/// a variable whose layout holds anything but `TRUE` and `FALSE` (padding
+/// codes aside, which no search reaches) is refused by name.
+fn variable_guard(cx: &mut Cx<'_>, call: &Call<'_>, emit: &mut EmitBranch<'_>) -> Result<(), Error> {
+    let value = eval::eval(cx, call.expr, call.env, call.assigned)?;
+    let holds = match &value {
+        Value::Bool(holds) => holds.clone(),
+        Value::Atom(atom)
+            if atom
+                .0
+                .keys()
+                .all(|key| matches!(key, Key::Bool(_)) || key.is_padding()) =>
+        {
+            match atom.0.get(&Key::Bool(true)) {
+                Some(holds) => holds.clone(),
+                None => cx.manager.constant(false),
+            }
+        }
+        _ => return Err(Error::refusal("unsupported action guard: Var")),
+    };
+    let active = cx.manager.and(&call.guard, &holds)?;
+    emit(cx, active, call.assigned)
 }
 
 /// One witness that assigns nothing, guarded by the formula's value.
