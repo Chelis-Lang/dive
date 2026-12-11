@@ -528,6 +528,13 @@ path = "kraft/kip_996/model_liveness.cfg"
 reason = "pinned TLC does not finish in 600 s at one worker (8103 distinct states, 7946 on queue at the cap, 2026-11-08)"
 oracle_timeout = true
 
+# A signed decimal cfg constant (`NULL = -1`): TLC rejects it, the default profile reads an integer (D-052, #1563).
+[[corpus]]
+id = "cfg-signed-integer"
+path = "conformance/corpus/cfg-signed-integer"
+license = "MIT"
+layout = "examples-manifest"
+
 # A configured Boolean can replace a parameterized action without demanding its arguments.
 [[corpus]]
 id = "configured-boolean-action"
