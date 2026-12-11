@@ -38,7 +38,7 @@ class PopulationSource:
     """An admitted action changes one anonymous owner and observes only local statuses."""
 
     def __init__(self, doc, type_name):
-        require(doc["format"] == "dive-symbolic-input-v3", "bound exporter format")
+        require(doc["format"] == "dive-symbolic-input-v3" and doc.get("profile") in ("tlc", "dive"), "bound exporter format")
         require(doc["symmetry"] is None, "configured symmetry changes labeled count scope")
         require(not doc["constraints"], "state constraint")
         require(not doc["assumptions"], "ASSUME")

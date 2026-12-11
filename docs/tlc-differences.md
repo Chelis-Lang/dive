@@ -54,6 +54,11 @@ reproduce TLC:
 - A formal parameter forced by an earlier conjunct is still expanded when it
   is used as an action ([D-047](#d-047-forced-boolean-formals)).
   `ForcedFormal` generates 3 states instead of TLC's 2.
+- `--strategy symbolic --property-proof` refuses every projected integer
+  counter under `DIVE_COMPAT=tlc` ("projected integer counter n in the TLC
+  profile"), including one whose values stay within TLC's 32 bits, such as
+  `n' = n + 1` taken once. TLC checks such a model. The default profile proves
+  it.
 - Temporal `CASE` and an action-guarded temporal `IF`, which TLC rejects with
   2213 and 2214, refuse by name instead of reporting TLC's error. The `<=>`
   and `<><<A>>_v` shapes of

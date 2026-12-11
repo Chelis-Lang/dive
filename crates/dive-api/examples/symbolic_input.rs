@@ -9,7 +9,7 @@ use std::{env, path::Path};
 #[path = "finite_induction/engine.rs"]
 mod finite_induction;
 
-use dive_api::symbolic::{InputFormat, Profile, export_file};
+use dive_api::symbolic::{InputFormat, environment_profile, export_file};
 
 fn main() -> Result<(), String> {
     let args = env::args_os().skip(1).collect::<Vec<_>>();
@@ -24,21 +24,11 @@ fn main() -> Result<(), String> {
         [flag, module, cfg] if flag == "--orbit-proof" => (module, cfg, InputFormat::OrbitProof),
         _ => return Err("expected [--orbit-proof] MODULE.tla MODEL.cfg".into()),
     };
-    let input = export_file(Path::new(module), Path::new(cfg), format, profile())
+    let input = export_file(Path::new(module), Path::new(cfg), format, environment_profile()?)
         .map_err(|error| error.to_string())?;
     println!(
         "{}",
         serde_json::to_string(&input).map_err(|error| error.to_string())?
     );
     Ok(())
-}
-
-/// The profile `DIVE_COMPAT` names, as the symbolic worker reads it: the
-/// default one when it is unset or `dive`, TLC's otherwise.
-fn profile() -> Profile {
-    if std::env::var("DIVE_COMPAT").is_ok_and(|profile| profile != "dive") {
-        Profile::Tlc
-    } else {
-        Profile::Default
-    }
 }

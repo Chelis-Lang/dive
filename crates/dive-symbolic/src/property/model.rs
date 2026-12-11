@@ -546,8 +546,8 @@ impl Dialect for Property {
                 counters.insert(var);
             }
         }
-        // A counter's values are unbounded, where TLC's integers stop at
-        // 2^31 - 1.
+        // A counter's values are not bounded by the layout, where TLC's
+        // integers stop at 2^31 - 1; the TLC profile refuses every one.
         if let Some(&var) = counters.first()
             && cx.model.doc.profile == Profile::Tlc
         {
@@ -556,7 +556,7 @@ impl Dialect for Property {
                 .and_then(|index| cx.model.names.get(index))
                 .map_or("", String::as_str);
             return Err(Error::refusal(format!(
-                "unbounded integer counter {name} in the TLC profile"
+                "projected integer counter {name} in the TLC profile"
             )));
         }
         // A singleton coordinate keeps trace decoding and every assignment

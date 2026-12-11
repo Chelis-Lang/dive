@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use dive_api::symbolic::{Profile, export_file};
+use dive_api::symbolic::{Profile, environment_profile, export_file};
 use dive_symbolic::bdd::Manager;
 use dive_symbolic::bind::{self, Request};
 use dive_symbolic::limits::on_engine_stack;
@@ -28,6 +28,7 @@ struct Args {
     order_by_path: bool,
     single_partition: bool,
     skip_engine_check: bool,
+    profile: Profile,
 }
 
 impl Args {
@@ -41,6 +42,7 @@ impl Args {
             order_by_path: false,
             single_partition: false,
             skip_engine_check: false,
+            profile: environment_profile()?,
         };
         while let Some(word) = words.next() {
             match word.to_str() {
@@ -88,7 +90,7 @@ fn peak_rss_kib() -> Option<u64> {
 }
 
 fn capture(args: &Args, started: Instant) -> Result<Json, Error> {
-    let input = export_file(&args.module, &args.config, InputFormat::Safety, profile())
+    let input = export_file(&args.module, &args.config, InputFormat::Safety, args.profile)
         .map_err(|error| Error::refusal(format!("Dive frontend: {error}")))?;
     let request = Request {
         input: &input,
@@ -193,15 +195,5 @@ fn main() -> ExitCode {
             eprintln!("export_replay: {error}");
             ExitCode::FAILURE
         }
-    }
-}
-
-/// The profile `DIVE_COMPAT` names, as the symbolic worker reads it: the
-/// default one when it is unset or `dive`, TLC's otherwise.
-fn profile() -> Profile {
-    if std::env::var("DIVE_COMPAT").is_ok_and(|profile| profile != "dive") {
-        Profile::Tlc
-    } else {
-        Profile::Default
     }
 }

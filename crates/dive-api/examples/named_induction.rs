@@ -25,7 +25,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use dive_api::symbolic::{self, NamedInduction, ObligationRequest, Profile, Revision, Row};
+use dive_api::symbolic::{self, NamedInduction, ObligationRequest, Revision, Row};
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -180,20 +180,10 @@ pub fn parse(args: &[OsString]) -> Result<NamedInduction, Refusal> {
     request.candidate = name("--candidate")?;
     request.property = name("--property")?;
     request.obligation_cache = value("--obligation-cache").map(PathBuf::from);
-    request.profile = profile();
+    request.profile = symbolic::environment_profile().map_err(Refusal::Usage)?;
     let mut run = NamedInduction::new(request);
     run.save = save.map(PathBuf::from);
     run.verify = verify.map(PathBuf::from);
     run.rebind = rebind;
     Ok(run)
-}
-
-/// The profile `DIVE_COMPAT` names, as the symbolic worker reads it: the
-/// default one when it is unset or `dive`, TLC's otherwise.
-fn profile() -> Profile {
-    if std::env::var("DIVE_COMPAT").is_ok_and(|profile| profile != "dive") {
-        Profile::Tlc
-    } else {
-        Profile::Default
-    }
 }

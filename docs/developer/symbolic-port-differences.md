@@ -6,10 +6,6 @@ preview. See the rules for declaring a difference in a probe or report row.
 
 Regenerate this document with `python3 scripts/symbolic/differential/declared.py`.
 
-## [D052](../../scripts/symbolic/differential/normalize/D052.toml)
-
-- `negative-cfg-replay` (probe). Python behaviour — a violation of a model whose cfg gives a negative integer, such as NULL = -1, is refused: validate_finding runs dive validate-trace --compat=tlc, which reads the cfg as TLC does and rejects it. Rust behaviour — the default profile reads -1 as the integer, and validation reads the cfg the same way, so the violation is reported with its replayed word; with DIVE_COMPAT=tlc the check refuses the cfg as an invalid configuration before binding.
-
 ## [E3](../../scripts/symbolic/differential/normalize/E3.toml)
 
 - `pair-exclusion-shape` (probe). Python behaviour — refusal, verdict unsupported: engine.py pair_exclusion reads self.types[name] and self.types[name].domain.keys(); a state variable the layout types lack raises KeyError and a function-space domain without keys raises AttributeError, before the quantifier is evaluated. Rust behaviour — the shortcut does not apply (pair_exclusion returns None) and the general quantifier decides, so the value is the one the quantifier denotes, or the general evaluation's own refusal.

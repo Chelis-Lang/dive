@@ -741,6 +741,36 @@ fn lower(analysis: &dive_sema::Analysis) -> Result<Arc<Ir>, ExportError> {
     ))
 }
 
+/// The profile `DIVE_COMPAT` selects, by the rule of `dive check`'s
+/// `--compat`: exactly `tlc` or `dive`, the default profile when it is
+/// unset or empty.
+///
+/// ```no_run
+/// use dive_api::symbolic::{self, Profile};
+///
+/// let profile = symbolic::environment_profile()?;
+/// println!("{}", if profile == Profile::Tlc { "TLC profile" } else { "default profile" });
+/// # Ok::<(), String>(())
+/// ```
+///
+/// # Errors
+///
+/// For any other value, such as `TLC` or `none`: "DIVE_COMPAT expects
+/// `tlc` or `dive`, not `TLC`".
+pub fn environment_profile() -> Result<Profile, String> {
+    match std::env::var_os("DIVE_COMPAT") {
+        None => Ok(Profile::Default),
+        Some(value) => match value.to_str() {
+            Some("" | "dive") => Ok(Profile::Default),
+            Some("tlc") => Ok(Profile::Tlc),
+            _ => Err(format!(
+                "DIVE_COMPAT expects `tlc` or `dive`, not `{}`",
+                value.to_string_lossy()
+            )),
+        },
+    }
+}
+
 /// Builds the document for an analysed specification and the text of its
 /// model configuration, bound in `profile`: the cfg file is read and the
 /// constants are evaluated as a check in that profile does, and the

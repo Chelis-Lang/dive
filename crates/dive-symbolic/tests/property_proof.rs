@@ -201,7 +201,7 @@ fn counters_are_refused_in_the_tlc_profile_and_proved_in_the_default_one() -> Ou
         Ok(refused) => format!("{:?} {:?}", refused.flow, refused.row.get("reason")),
     };
     assert!(
-        reason.contains("unbounded integer counter n in the TLC profile"),
+        reason.contains("projected integer counter n in the TLC profile"),
         "{reason}"
     );
     Ok(())

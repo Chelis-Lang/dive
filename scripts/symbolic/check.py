@@ -12,6 +12,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from worker_process import profile
+
 
 def positive_seconds(value):
     number = float(value)
@@ -85,6 +87,10 @@ def main():
     parser.add_argument("--max-memory", type=positive_mib, metavar="MIB",
                         help="virtual address-space limit inherited by the worker and each child")
     args = parser.parse_args()
+    try:
+        profile()
+    except ValueError as error:
+        parser.error(str(error))
     if args.finite_induction and any((args.type_invariant, args.recheck, args.refine_domains, args.prove_inductive,
                                       args.order_by_path, args.single_partition, args.workers, args.max_orbits)):
         parser.error("finite induction accepts only a fresh finite safety question or a portable predicate")

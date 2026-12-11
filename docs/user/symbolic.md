@@ -63,8 +63,12 @@ A symbolic check runs in the profile of the invocation: the default profile,
 or TLC's under `DIVE_COMPAT=tlc`. The profile decides how the cfg file is
 read and how constants are evaluated, and every counterexample is replayed
 in it. Under `DIVE_COMPAT=tlc`, numerals of the whole-values model outside
-TLC's 32-bit integers and the unbounded integer counters of
-`--property-proof` are refused by name.
+TLC's 32-bit integers are refused by name. So is every projected integer
+counter of `--property-proof`, including one that never grows past 32 bits,
+such as `n' = n + 1` taken once; run such a proof in the default profile
+([compat gaps](../tlc-differences.md#compat-gaps)).
+`DIVE_COMPAT` must be exactly `tlc` or `dive`; an empty one is unset, and any
+other value is a usage error.
 
 The configuration defaults to the module name with a `.cfg` extension;
 `--config FILE` names another. Each strategy prints one JSON object per line,

@@ -7,8 +7,13 @@ import subprocess
 
 
 def profile():
-    """The profile DIVE_COMPAT names: the default one when it is unset or `dive`, TLC's otherwise."""
-    return "dive" if os.environ.get("DIVE_COMPAT", "dive") == "dive" else "tlc"
+    """The profile DIVE_COMPAT names, by dive check's rule: exactly `tlc` or `dive`, unset or empty is `dive`."""
+    value = os.environ.get("DIVE_COMPAT", "")
+    if value in ("", "dive"):
+        return "dive"
+    if value == "tlc":
+        return "tlc"
+    raise ValueError(f"DIVE_COMPAT expects `tlc` or `dive`, not `{value}`")
 
 
 def replay_options():

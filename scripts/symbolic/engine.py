@@ -106,7 +106,8 @@ class SourceModel(FiniteRelation):
 
     def __init__(self, doc, type_invariant, manager=None, order_by_path=False, single_partition=False,
                  learned=None, table_order="inner", state_bit_limit=512):
-        require(doc["format"] == "dive-symbolic-input-v3", "incompatible bound IR exporter")
+        require(doc["format"] == "dive-symbolic-input-v3" and doc.get("profile") in ("tlc", "dive"),
+                "incompatible bound IR exporter")
         self.doc = doc
         self.ir = doc["ir"]
         self.b = cudd.BDD(memory_estimate=512 << 20) if manager is None else manager
