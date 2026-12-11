@@ -1179,7 +1179,20 @@ impl Explorer<'_> {
     }
 
     /// Records the successor in `m.s1` as the last state of the trace.
+    /// The deciding stop or failure is set before. If the state cannot be
+    /// recorded, neither stands: a work-control stop (an expired budget)
+    /// stops the search, and another error decides it, so that no verdict
+    /// is reported without its word.
     fn end_here(&mut self, m: &mut Machine) -> Result<(), Error> {
+        let recorded = self.record_end(m);
+        if let Err(error) = &recorded {
+            self.failure = None;
+            self.stop = (error.kind() == ErrorKind::Stop).then_some(Verdict::Budget);
+        }
+        recorded
+    }
+
+    fn record_end(&mut self, m: &mut Machine) -> Result<(), Error> {
         let mut values = Vec::with_capacity(m.s1.len());
         for &h in &m.s1 {
             values.push(if h.is_empty() { h } else { m.heap.intern(h)? });

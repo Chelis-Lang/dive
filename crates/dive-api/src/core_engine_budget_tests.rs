@@ -8,11 +8,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use dive_runtime::CheckOptions;
 
-/// A violation at depth 4 of a model with more state variables than the
-/// heap's work polls between two consultations of its control, so that
-/// recording the deciding state consults it at least once.
+/// A violation at depth 4 of a model with 64 state variables, the core's
+/// most: as many as the heap's work polls between two consultations of its
+/// control, so that recording the deciding state consults it once.
 fn spec() -> String {
-    let vars: Vec<String> = (0..80).map(|i| format!("v{i}")).collect();
+    let vars: Vec<String> = (1..64).map(|i| format!("v{i}")).collect();
     let init: String = vars.iter().map(|v| format!(" /\\ {v} = 0")).collect();
     format!(
         "---- MODULE B ----\nEXTENDS Naturals\nVARIABLES x, {}\nInit == x = 0{init}\nNext == x' = x + 1 /\\ UNCHANGED <<{}>>\nInv == x < 3\n====\n",
