@@ -3817,4 +3817,35 @@ mod tests {
         assert_eq!(exported(&m, &second)?, exported(&one, &expected)?);
         Ok(())
     }
+
+    /// Two calls of one operation on the same first operands whose results
+    /// share a slot of the one-thread computed cache: the second is a miss.
+    #[test]
+    fn plain_cache_compares_the_third_operand() {
+        let mut engine = Engine::new(4, &Config::default());
+        let home = &mut engine.run.home;
+        let (op, a, b, c) = (OP_AND_EXISTS, 6, 8, 10);
+        let len = home.cache.len();
+        let at = cache_slot(cache_hash(op, a, b, c), len);
+        let other = (c + 1..c + 1_000_000)
+            .find(|&other| cache_slot(cache_hash(op, a, b, other), len) == at)
+            .unwrap_or(c);
+        assert_ne!(other, c, "no colliding third operand");
+        home.remember(op, a, b, c, 42);
+        assert_eq!(home.cached(op, a, b, c), Some(42));
+        assert_eq!(home.cached(op, a, b, other), None);
+    }
+
+    /// A slot of the shared computed cache answers only for the operation
+    /// and third operand it holds, not just for the first two operands.
+    #[test]
+    fn shared_cache_slot_compares_operation_and_third_operand() {
+        let slot = Slot::default();
+        let ab = pair(6, 8);
+        slot.put(ab, pair(10, OP_AND_EXISTS), 42);
+        assert_eq!(slot.get(ab, pair(10, OP_AND_EXISTS)), Some(42));
+        assert_eq!(slot.get(ab, pair(12, OP_AND_EXISTS)), None);
+        assert_eq!(slot.get(ab, pair(10, OP_ITE)), None);
+        assert_eq!(slot.get(pair(6, 9), pair(10, OP_AND_EXISTS)), None);
+    }
 }
