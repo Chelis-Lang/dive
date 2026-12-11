@@ -693,8 +693,8 @@ fn lower(analysis: &dive_sema::Analysis) -> Result<Arc<Ir>, ExportError> {
 }
 
 /// The profile `DIVE_COMPAT` selects, by the rule of `dive check`'s
-/// `--compat`: exactly `tlc` or `dive`, the default profile when it is
-/// unset or empty.
+/// `--compat` ([`compat_tlc_from_env`](crate::compat_tlc_from_env)):
+/// exactly `tlc` or `dive`, the default profile when it is unset or empty.
 ///
 /// ```no_run
 /// use dive_api::symbolic::{self, Profile};
@@ -709,16 +709,10 @@ fn lower(analysis: &dive_sema::Analysis) -> Result<Arc<Ir>, ExportError> {
 /// For any other value, such as `TLC` or `none`: "`DIVE_COMPAT` expects
 /// `tlc` or `dive`, not `TLC`".
 pub fn environment_profile() -> Result<Profile, String> {
-    match std::env::var_os("DIVE_COMPAT") {
-        None => Ok(Profile::Default),
-        Some(value) => match value.to_str() {
-            Some("" | "dive") => Ok(Profile::Default),
-            Some("tlc") => Ok(Profile::Tlc),
-            _ => Err(format!(
-                "DIVE_COMPAT expects `tlc` or `dive`, not `{}`",
-                value.to_string_lossy()
-            )),
-        },
+    match crate::compat_tlc_from_env(None) {
+        Ok(true) => Ok(Profile::Tlc),
+        Ok(false) => Ok(Profile::Default),
+        Err(unknown) => Err(unknown.to_string()),
     }
 }
 
