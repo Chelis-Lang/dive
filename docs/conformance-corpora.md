@@ -86,6 +86,16 @@ at `x = 3`. Its one-worker report has one state left on the queue. The
 `GenError` cases exercise a recurrence whose atom evaluates on the later
 state.
 
+## Level-dependent deadlocks
+
+`bfs-level-deadlock` holds two deadlocks whose `Next` reads `TLCGet("level")`
+past the first state. Pinned TLC at one worker reports `LevelDeadlock` at
+`x = 1, 2` (2 generated, 2 distinct, depth 2) and `ShortcutDeadlock` at
+`x = 1, 3, 4` (5 generated, 4 distinct, depth 3), both exit 11. In
+`ShortcutDeadlock`, the longer path `x = 1, 2, 3` also ends where `Next` is
+disabled at its position's level; `dive validate-trace` rejects it because
+breadth-first search first reaches `x = 3` at level 2.
+
 ## Constant predicate binding capacity
 
 `constant-predicate-binders` contains two finite Boolean models with a pure
