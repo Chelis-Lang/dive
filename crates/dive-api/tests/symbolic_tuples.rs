@@ -115,17 +115,21 @@ fn tuple_violations_replay_at_cores_depth() -> Checked {
         write(&dir.0, init, &config)?;
         let core = core(&dir.0)?;
         assert_eq!(core["verdict"], "invariant-violation", "{init}: {core}");
-        let states = core["counterexample"]["trace"]["states"]
+        // The search reports the states on the trace, as TLC's depth
+        // does; the path search reports its steps.
+        let length = core["counterexample"]["trace"]["states"]
             .as_array()
             .ok_or_else(|| format!("no trace in {core}"))?
             .len();
-        let depth = Json::from(states.saturating_sub(1));
         let path = Strategy::symbolic_path(vec![12], None, PathReceipt::default());
-        for (strategy, key) in [(Strategy::Symbolic, "depth"), (path, "path_depth")] {
+        for (strategy, key, expected) in [
+            (Strategy::Symbolic, "depth", length),
+            (path, "path_depth", length.saturating_sub(1)),
+        ] {
             let (status, row) = symbolic(&dir.0, strategy)?;
             assert_eq!(status, Status::Violation, "{init}: {row:?}");
             assert_eq!(field(&row, "trace_validated")?, &Json::from(true), "{init}");
-            assert_eq!(field(&row, key)?, &depth, "{init}: {key}");
+            assert_eq!(field(&row, key)?, &Json::from(expected), "{init}: {key}");
         }
     }
     Ok(())
