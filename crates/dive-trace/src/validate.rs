@@ -598,6 +598,9 @@ impl<'a> Run<'a> {
                     | Goal::NextStateError
             ))
         .then(|| LevelWatch::new(Arc::clone(&self.host)));
+        // An invariant that read the level failed on an action property's
+        // last state; TLC skipped it only if that state was seen.
+        let mut skipped_invariant = false;
         for k in 0..=last {
             if k.is_multiple_of(1024) {
                 self.poll(Some(k), None)?;
@@ -738,6 +741,26 @@ impl<'a> Run<'a> {
                     }
                     return Ok(None);
                 }
+                (Goal::ImpliedAction(_), true) => {
+                    // TLC checks invariants only on a new successor. When
+                    // one that read the level fails, the breadth-first
+                    // search must show TLC had already recorded the state.
+                    for inv in &m.invariants {
+                        if self.holds(&inv.pred, &here, k, Check::Invariant)? {
+                            self.passed += 1;
+                            continue;
+                        }
+                        if !path_level.as_ref().is_some_and(LevelWatch::read) {
+                            return Err(invalid(
+                                k,
+                                Check::Invariant,
+                                format!("invariant {} is false here, so the search would have stopped at this state", inv.name),
+                            ));
+                        }
+                        skipped_invariant = true;
+                        break;
+                    }
+                }
                 _ => {
                     for inv in &m.invariants {
                         self.require(&inv.pred, &here, k, Check::Invariant, || {
@@ -792,6 +815,7 @@ impl<'a> Run<'a> {
         drop(path_level);
         let mode = match &goal {
             Goal::Invariant(_) => Some(Last::Checked),
+            Goal::ImpliedAction(_) if skipped_invariant => Some(Last::Seen),
             Goal::ImpliedAction(_) => Some(Last::Successor),
             Goal::NextStateError => Some(Last::Expanded),
             _ => None,
@@ -1623,6 +1647,11 @@ impl<'a> Run<'a> {
                 },
             )),
             Ok(crate::bfs_level::Levels::Unproven(why)) => Ok(Some(format!("{PATH_LEVEL}: {why}"))),
+            Ok(crate::bfs_level::Levels::Unseen) => Err(invalid(
+                last,
+                Check::Invariant,
+                "an invariant is false on this state and TLC checks it: breadth-first search first reaches it at this level, or the constraints exclude its step".to_owned(),
+            )),
             Err(error) => Err(self.evaluation_refusal(&error, Some(last), Check::Ending)),
         }
     }

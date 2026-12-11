@@ -49,6 +49,9 @@ pub(crate) enum Levels {
     },
     /// The search could not be regenerated, and why.
     Unproven(String),
+    /// Under [`Last::Seen`]: TLC checked the invariants on the last state,
+    /// which is new at its level or excluded on its step.
+    Unseen,
 }
 
 /// What the ending claims TLC did with the trace's last state, which decides
@@ -67,6 +70,10 @@ pub(crate) enum Last {
     /// source's level, whether or not the state is new, so only the earlier
     /// states need their levels.
     Successor,
+    /// As [`Last::Successor`], and TLC skipped the invariants on it: its
+    /// step stays inside the constraints and it was recorded at a lower
+    /// level.
+    Seen,
 }
 
 /// Regenerates TLC's breadth-first search through level `states.len()` and
@@ -87,7 +94,9 @@ pub(crate) fn prove(
         Last::Expanded => (states, false),
         Last::Checked => (states, true),
         Last::Successor => (&states[..states.len().saturating_sub(1)], false),
+        Last::Seen => (states, false),
     };
+    let seen_last = last == Last::Seen;
     let (inits, next) = match actions(model) {
         Ok(Ok(actions)) => actions,
         Ok(Err(why)) => return Ok(Levels::Unproven(why.to_owned())),
@@ -147,10 +156,11 @@ pub(crate) fn prove(
             // rest of this frontier would cost its whole width again.
             let (source, state) = (&states[last - 1], &states[last]);
             poll()?;
-            if let Admit::Unproven(why) =
-                search.admit(state.clone(), Some(source), level + 1, true, true)?
-            {
-                return Ok(Levels::Unproven(why));
+            match search.admit(state.clone(), Some(source), level + 1, true, true)? {
+                Admit::Unproven(why) => return Ok(Levels::Unproven(why)),
+                Admit::Seen if seen_last => return Ok(Levels::Proven),
+                _ if seen_last => return Ok(Levels::Unseen),
+                _ => {}
             }
             continue;
         }

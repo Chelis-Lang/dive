@@ -516,3 +516,51 @@ fn the_last_level_proof_expands_no_other_frontier_state() {
         }
     }
 }
+
+#[test]
+fn an_action_property_into_a_seen_state_skips_level_invariants() {
+    use dive_api::{CheckRequest, check_file};
+    let tla = fixture("SeenInvProp");
+    let prop = || Ending::Property("Prop".into());
+    for compat_tlc in [false, true] {
+        let opts = TraceOptions {
+            compat_tlc,
+            ..TraceOptions::default()
+        };
+        let m = SpecModel::load(&tla, &tla.with_extension("cfg"), &opts).expect("model");
+        for lossy in [false, true] {
+            // Pinned TLC's counterexample: 1 is seen, so Inv is not checked.
+            assert_eq!(
+                m.validate(&doc(&[0, 1, 2, 1], lossy, prop())).validation,
+                Validation::Valid
+            );
+            // 3 is new at level 4, where Inv is false and decides first.
+            let forged = m.validate(&doc(&[0, 1, 2, 3], lossy, prop())).validation;
+            assert!(
+                matches!(&forged, Validation::Invalid(f) if f.state == 3 && f.check == Check::Invariant),
+                "{forged:?}"
+            );
+        }
+        for workers in [1, 4] {
+            let report = check_file(&CheckRequest {
+                file: tla.clone(),
+                config: Some(tla.with_extension("cfg")),
+                compat_tlc,
+                seed: Some(0),
+                fp: Some(0),
+                workers: Some(workers),
+                ..CheckRequest::default()
+            })
+            .expect("check")
+            .to_json();
+            assert_eq!(report["property"], "Prop", "{report}");
+            let cx = TraceDoc::from_json(&report["counterexample"]["trace"])
+                .unwrap_or_else(|e| panic!("{e}: {report}"));
+            assert_eq!(
+                m.try_validate(&cx).expect("validation").validation,
+                Validation::Valid,
+                "{workers} workers: {report}"
+            );
+        }
+    }
+}

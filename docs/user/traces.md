@@ -46,7 +46,10 @@ with the `CONSTRAINT`s and `ACTION_CONSTRAINT`s, and checks that every state
 it expanded was first reached at its position. Those are all states but the
 last; the last too for a deadlock or `Next` error, which TLC finds while
 expanding it. An action property reads the level of the step's source, so its
-last state may have been reached before. An invariant is checked only on a
+last state may have been reached before. TLC checks invariants on that state
+only if it is new, so when an invariant that reads the level is false there,
+the search must show the state was reached before and its step stays inside
+the constraints. An invariant is checked only on a
 state TLC has not recorded, so its last state must be first reached at its
 position or excluded there by the constraints. A state reached at another
 level makes the trace `invalid`.
