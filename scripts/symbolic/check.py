@@ -12,6 +12,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from worker_process import profiled
+
 
 def positive_seconds(value):
     number = float(value)
@@ -201,16 +203,18 @@ def supervise(args):
         if status == 1:
             # Only the worker's private status 11 certifies a validated witness.
             if args.max_memory:
-                print(json.dumps(dict(verdict="stopped", reason="native worker exited under its memory budget")),
+                stopped = dict(verdict="stopped", reason="native worker exited under its memory budget")
+                print(json.dumps(profiled(stopped)),
                       flush=True)
                 return 4
-            print(json.dumps(dict(verdict="error", reason="native worker exited before returning a result")),
+            failed = dict(verdict="error", reason="native worker exited before returning a result")
+            print(json.dumps(profiled(failed)),
                   flush=True)
             return 3
         if status >= 0:
             return status
         reason = "worker terminated by " + signal.Signals(-status).name
-    print(json.dumps(dict(verdict="stopped", reason=reason)), flush=True)
+    print(json.dumps(profiled(dict(verdict="stopped", reason=reason))), flush=True)
     return 4
 
 

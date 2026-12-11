@@ -12,7 +12,7 @@ import time
 from dd import cudd
 from engine import SourceModel, Unsupported, require, validate_finding
 from induction import write_atomic
-from worker_process import Stopped, limit_memory, run_helper
+from worker_process import Stopped, limit_memory, profiled, run_helper
 
 
 def digest(data):
@@ -136,7 +136,7 @@ def check(args, raw, manager, source_digests, exporter_digest):
     row.update(strategy="symbolic-path", query=binding, state_bits=len(model.variables),
                relation_actions=actions, active_properties=[name for name, _ in model.properties],
                relation_build_seconds=construction, depth_seconds=timings, query_seconds=checking)
-    print(json.dumps(row), flush=True)
+    print(json.dumps(profiled(row)), flush=True)
     return 11 if trace else 0
 
 
@@ -152,7 +152,7 @@ def main(args):
     try:
         status = check(args, exported.stdout, manager, source_digests, digest(Path(args.exporter).read_bytes()))
     except Unsupported as error:
-        print(json.dumps(dict(verdict="unsupported", reason=str(error))), flush=True)
+        print(json.dumps(profiled(dict(verdict="unsupported", reason=str(error)))), flush=True)
         status = 2
     finally:
         gc.collect()
@@ -163,8 +163,8 @@ if __name__ == "__main__":
     try:
         sys.exit(main(argparse.Namespace(**json.loads(sys.argv[1]))))
     except (MemoryError, Stopped) as error:
-        print(json.dumps(dict(verdict="stopped", reason=str(error) or "memory exhausted")), flush=True)
+        print(json.dumps(profiled(dict(verdict="stopped", reason=str(error) or "memory exhausted"))), flush=True)
         sys.exit(4)
     except (Unsupported, OSError, ValueError, KeyError, IndexError, TypeError, RecursionError) as error:
-        print(json.dumps(dict(verdict="unsupported", reason=str(error))), flush=True)
+        print(json.dumps(profiled(dict(verdict="unsupported", reason=str(error)))), flush=True)
         sys.exit(2)

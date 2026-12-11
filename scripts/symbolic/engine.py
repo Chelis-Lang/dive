@@ -24,7 +24,7 @@ except ImportError:
     print(json.dumps(dict(verdict="unsupported", reason="install dd==0.6.0 with its CUDD extension")))
     sys.exit(2)
 from finite_relation import FiniteRelation
-from worker_process import Stopped, limit_memory, replay_options, run_helper
+from worker_process import Stopped, limit_memory, profiled, replay_options, run_helper
 import induction
 
 
@@ -1837,7 +1837,7 @@ def refine_one(args, worker, module, config, hints, trace, last):
                    learned_members=len(learned) if selected is None else len(current),
                    initial_hint_members=0 if discarded_hints else len(hints.keys() & current.keys()),
                    seconds=round(time.monotonic() - started, 6))
-        print(json.dumps(row), flush=True)
+        print(json.dumps(profiled(row)), flush=True)
         return (1 if status == 11 else status), current
 
 
@@ -1996,7 +1996,7 @@ def check_revisions(args, revisions, owner):
             )
             if whole:
                 row.update(encoding="whole-values", authorized_closure=authorized)
-            print(json.dumps(row), flush=True)
+            print(json.dumps(profiled(row)), flush=True)
             if failed:
                 return 2
             continue
@@ -2024,7 +2024,7 @@ def check_revisions(args, revisions, owner):
             violated = True
         row.update(format="dive-symbolic-report-v1", module=str(module), config=str(config))
         row["seconds"] = round(time.monotonic() - start, 6)
-        print(json.dumps(row), flush=True)
+        print(json.dumps(profiled(row)), flush=True)
         if args.refine_domains and trace is not None:
             return 1
         previous = None if whole else model
@@ -2045,17 +2045,17 @@ def main():
         print(json.dumps(sorted(extra, key=repr)), flush=True)
         return 6
     except Stopped as err:
-        print(json.dumps(dict(verdict="stopped", reason=str(err))), flush=True)
+        print(json.dumps(profiled(dict(verdict="stopped", reason=str(err)))), flush=True)
         return 4
     except MemoryError:
-        print(json.dumps(dict(verdict="stopped", reason="memory exhausted")), flush=True)
+        print(json.dumps(profiled(dict(verdict="stopped", reason="memory exhausted"))), flush=True)
         return 4
     except (Unsupported, ValueError, KeyError, IndexError, TypeError, OSError, RecursionError) as err:
-        print(json.dumps(dict(verdict="unsupported", reason=str(err))), flush=True)
+        print(json.dumps(profiled(dict(verdict="unsupported", reason=str(err)))), flush=True)
         return 2
     except Exception as err:
         # An internal or CUDD failure can never publish a safety verdict.
-        print(json.dumps(dict(verdict="error", reason=f"{type(err).__name__}: {err}")), flush=True)
+        print(json.dumps(profiled(dict(verdict="error", reason=f"{type(err).__name__}: {err}"))), flush=True)
         return 3
 
 

@@ -61,12 +61,18 @@ impl Drop for Scratch {
 
 /// Bounds 0 and 2 with a 2-induction step on the preview's model.
 fn run(bounds: Vec<u32>, receipt: PathReceipt) -> (Status, Row) {
+    run_in(bounds, receipt, false)
+}
+
+/// [`run`] in the TLC profile when `compat_tlc`.
+fn run_in(bounds: Vec<u32>, receipt: PathReceipt, compat_tlc: bool) -> (Status, Row) {
     let mut request = CheckRequest::new(
         models().join("PathControls.tla"),
         models().join("PathControls.cfg"),
         Strategy::symbolic_path(bounds, Some(2), receipt),
     );
     request.type_invariant = Some("TypeOK".to_owned());
+    request.compat_tlc = compat_tlc;
     let mut printed = Vec::new();
     let outcome =
         symbolic::check(&request, &mut |row| printed.push(row.clone())).expect("a valid request");
@@ -156,6 +162,23 @@ fn an_edited_preview_receipt_is_refused() {
         let (status, row) = verify(&file);
         assert_eq!(status, Status::Unsupported, "{name}");
         assert_eq!(reason(&row), refusal, "{name}");
+    }
+}
+
+/// A receipt written in one profile is not reused in the other, in either
+/// direction; each verifies in its own.
+#[test]
+fn a_receipt_is_bound_to_its_profile() {
+    let scratch = Scratch::new("profiles");
+    for (written, read) in [(false, true), (true, false)] {
+        let file = scratch.0.join(format!("receipt-{written}.json"));
+        let (status, row) = run_in(vec![0, 2], PathReceipt::new(Some(file.clone()), None), written);
+        assert_eq!(status, Status::Success, "{row:?}");
+        let (status, row) = run_in(vec![0, 2], PathReceipt::new(None, Some(file.clone())), read);
+        assert_eq!(status, Status::Unsupported, "{row:?}");
+        assert_eq!(reason(&row), "path receipt does not match the bound query");
+        let (status, row) = run_in(vec![0, 2], PathReceipt::new(None, Some(file)), written);
+        assert_eq!(status, Status::Success, "{row:?}");
     }
 }
 
