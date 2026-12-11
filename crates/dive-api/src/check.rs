@@ -521,10 +521,6 @@ pub fn check_file_checkpoint(
     check_file_in(req, Some(checkpoint), false, None, InitialStates::All)
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "single ordered loader dispatch for ordinary and native recovery admission"
-)]
 pub(crate) fn check_file_in(
     req: &CheckRequest,
     checkpoint: Option<&dive_runtime::checkpoint::Request>,
@@ -550,6 +546,10 @@ pub(crate) fn check_file_in(
     })
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "single ordered loader dispatch for ordinary and native recovery admission"
+)]
 fn check_file_on_stack(
     req: &CheckRequest,
     checkpoint: Option<&dive_runtime::checkpoint::Request>,
