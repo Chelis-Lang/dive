@@ -90,8 +90,13 @@ fn peak_rss_kib() -> Option<u64> {
 }
 
 fn capture(args: &Args, started: Instant) -> Result<Json, Error> {
-    let input = export_file(&args.module, &args.config, InputFormat::Safety, args.profile)
-        .map_err(|error| Error::refusal(format!("Dive frontend: {error}")))?;
+    let input = export_file(
+        &args.module,
+        &args.config,
+        InputFormat::Safety,
+        args.profile,
+    )
+    .map_err(|error| Error::refusal(format!("Dive frontend: {error}")))?;
     let request = Request {
         input: &input,
         type_invariant: Some(&args.layout),

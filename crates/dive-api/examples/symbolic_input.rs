@@ -24,8 +24,13 @@ fn main() -> Result<(), String> {
         [flag, module, cfg] if flag == "--orbit-proof" => (module, cfg, InputFormat::OrbitProof),
         _ => return Err("expected [--orbit-proof] MODULE.tla MODEL.cfg".into()),
     };
-    let input = export_file(Path::new(module), Path::new(cfg), format, environment_profile()?)
-        .map_err(|error| error.to_string())?;
+    let input = export_file(
+        Path::new(module),
+        Path::new(cfg),
+        format,
+        environment_profile()?,
+    )
+    .map_err(|error| error.to_string())?;
     println!(
         "{}",
         serde_json::to_string(&input).map_err(|error| error.to_string())?

@@ -755,7 +755,7 @@ fn lower(analysis: &dive_sema::Analysis) -> Result<Arc<Ir>, ExportError> {
 ///
 /// # Errors
 ///
-/// For any other value, such as `TLC` or `none`: "DIVE_COMPAT expects
+/// For any other value, such as `TLC` or `none`: "`DIVE_COMPAT` expects
 /// `tlc` or `dive`, not `TLC`".
 pub fn environment_profile() -> Result<Profile, String> {
     match std::env::var_os("DIVE_COMPAT") {
