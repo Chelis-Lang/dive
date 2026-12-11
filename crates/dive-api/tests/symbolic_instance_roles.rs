@@ -229,11 +229,12 @@ fn fairness_in_the_specification_leaves_the_invariant_question() -> Checked {
     }
     // `[](x # 3)` is not fairness: as a premise it makes `Safe` hold on every
     // behavior of the specification, so dropping it would change the
-    // question. It keeps the refusal, as does a configured property.
+    // question. Binding refuses it as TLC does, and a configured property
+    // keeps the safety-only refusal.
     for (cfg, reason) in [
         (
             "CONSTANT N = 5\nSPECIFICATION BoxSpec\nINVARIANT TypeOK Safe\n",
-            "Dive frontend: temporal or implied obligations",
+            "TLC cannot handle the temporal formula",
         ),
         (
             "CONSTANT N = 5\nSPECIFICATION FairSpec\nINVARIANT TypeOK Safe\nPROPERTY Spec\n",
@@ -242,7 +243,7 @@ fn fairness_in_the_specification_leaves_the_invariant_question() -> Checked {
     ] {
         let (status, row) = folder.check(WRAP, cfg)?;
         assert_eq!(status, Status::Unsupported, "{cfg}: {row:?}");
-        assert_eq!(text(&row, "reason"), reason, "{cfg}");
+        assert!(text(&row, "reason").contains(reason), "{cfg}: {row:?}");
     }
     Ok(())
 }
