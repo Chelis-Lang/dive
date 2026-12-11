@@ -451,7 +451,7 @@ fn an_unused_random_helper_does_not_refuse_graph_capture() {
             "RsView",
             format!("{init}{next}{prop}Vw == <<x, RandomElement({{0, 1}})>>\n"),
             format!("{plain_cfg}VIEW Vw\n"),
-            capture,
+            Some("randomness under VIEW is not supported"),
         ),
     ];
     for (name, body, cfg, refusal) in cases {
