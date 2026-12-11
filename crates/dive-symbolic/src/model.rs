@@ -61,12 +61,10 @@ pub struct Env {
     /// Bound variables, operator arguments and `LET` values of the current
     /// frame, by slot.
     pub locals: OrderedMap<Slot, Value>,
-    /// The operator arguments and enclosing frame of the current frame:
-    /// `None` for a top-level definition without operator arguments. One
-    /// pointer keeps the environments the walks copy small.
+    /// The operator arguments, enclosing frame and `@` of the current frame:
+    /// `None` when it has none of them. One pointer keeps the environments
+    /// the walks hold on the stack small.
     pub context: Option<Rc<Context>>,
-    /// The value `@` stands for inside an `EXCEPT` update.
-    pub at: Option<Value>,
 }
 
 /// What a frame binds besides values.
@@ -77,9 +75,28 @@ pub struct Context {
     /// The frame a `LET` operator or `LAMBDA` was created in: `None` for the
     /// frame of a top-level definition.
     pub parent: Option<Rc<Env>>,
+    /// The value `@` stands for inside an `EXCEPT` update.
+    pub at: Option<Value>,
 }
 
 impl Env {
+    /// The value `@` stands for, inside an `EXCEPT` update.
+    #[must_use]
+    pub fn at(&self) -> Option<&Value> {
+        self.context.as_deref()?.at.as_ref()
+    }
+
+    /// This environment with `@` standing for `value`.
+    #[must_use]
+    pub fn with_at(&self, value: Value) -> Env {
+        let mut context = self.context.as_deref().cloned().unwrap_or_default();
+        context.at = Some(value);
+        Env {
+            locals: self.locals.clone(),
+            context: Some(Rc::new(context)),
+        }
+    }
+
     /// The frame that encloses this one.
     #[must_use]
     pub fn parent(&self) -> Option<&Env> {
