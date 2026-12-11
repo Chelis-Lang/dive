@@ -227,7 +227,7 @@ source:    input constants assume* spec layout.types layout.leaves* variables* i
 permuted:  constants assume* spec layout.types layout.leaves* variables* init constraint property* witness* effects* partitions* permutations* layer* closure? result trace*
 property:  input? constants assume* spec layout.types layout.leaves* variables* init constraint property* witness* effects* partitions* support certify certify? (sweep+ certify?)? layer* result trace*
 induction: input constants assume* spec layout.types layout.leaves* variables* init constraint property* witness* effects* result
-path:      input constants assume* spec layout.types layout.leaves* variables* init constraint property* witness* effects* partitions* layer+ induction* result trace*
+path:      input? constants assume* spec layout.types layout.leaves* variables* init constraint property* witness* effects* partitions* layer+ induction* result trace*
 whole:     (whole.alphabets+ variables+ init effects* partitions* whole.checks layer*)? result trace*
 ```
 
@@ -236,7 +236,7 @@ whole:     (whole.alphabets+ variables+ init effects* partitions* whole.checks l
   `value-permutation`, `whole-values` or `layout-growth` opened it: those
   rebind the document already read. So `permuted` and `whole` segments never
   have `input`, their `constants` and `spec` having been emitted under kind
-  `source`, and a property trial after the first starts at `constants`.
+  `source`, and a property or path trial after the first starts at `constants`.
 - `layer` events of the bit-level kinds are the layers the revision's model
   holds when its search returns. A revision that reuses its predecessor's
   search (`reused: true`) emits every kept layer again.
@@ -259,7 +259,7 @@ progress: the stage whose event would have come next.
 
 | stage | kinds | fields | meaning |
 | --- | --- | --- | --- |
-| `retry` | all | `cause`, `at`, `reason?`, `class?`, `escapes?` | another bind takes over. Causes: `value-permutation` (the permuted model replaces the source model), `whole-values` (the whole-value model does), `changed-relation` and `restart` (the refinement worker starts again), all with `reason` and `class`; and `layout-growth` (the next property trial) with `escapes` as `[variable, [keys]]` and `at` equal to `support` |
+| `retry` | all | `cause`, `at`, `reason?`, `class?`, `escapes?` | another bind takes over. Causes: `value-permutation` (the permuted model replaces the source model), `whole-values` (the whole-value model does), `changed-relation` and `restart` (the refinement worker starts again), all with `reason` and `class`; and `layout-growth` (the next property or inferred path trial) with `escapes` as `[variable, [keys]]` and `at` equal to `support` for a property and `layer` for a path |
 | `grow` | all | `at`, `members` | a refinement attempt begins with these members added: sorted keys of `(path, member)` pairs |
 | `refusal` | all | `at`, `verdict`, `reason`, `class`, `row?` | the driver gave up; `end` follows. `verdict` is `unsupported`, `stopped`, `error` or `inconclusive`; `row` holds any other fields of the refusing row |
 | `unported` | all | `at`, `feature?` | an emitter that does not implement the next stage stops here; `end` follows |

@@ -84,6 +84,7 @@ class Stream:
         self.sweep_layers = []
         self.certified = 0
         self.escapes = []
+        self.path_escapes = {}
         self.path_mode = None
         self.path_depth = 0
         self.managers = {}
@@ -264,9 +265,15 @@ class Stream:
         return pending is not None
 
     def begin_bind(self, kind, inferred=None):
-        if kind == "property":
+        if kind in ("property", "path"):
             self.ctx["trial"] = 0 if inferred is None else self.ctx["trial"] + 1
-        if not self.announce(kind) and kind == "property" and inferred is not None:
+        if kind == "path" and inferred is not None:
+            # The last path trial stopped at a source outside its layout;
+            # the next one binds over the layout grown by its escapes.
+            self.pending = None
+            self.escapes = [[name, sorted(map(repr, keys))]
+                            for name, keys in self.path_escapes.items()]
+        if not self.announce(kind) and kind in ("property", "path") and inferred is not None:
             self.emit("retry", cause="layout-growth", at=self.stage, escapes=self.escapes)
         self.stage = "constants"
 
@@ -363,7 +370,14 @@ class Probed:
     probe_kind = "source"
 
     def __init__(self, *args, **kwargs):
-        S.begin_bind(self.probe_kind, args[4] if self.probe_kind == "property" and len(args) > 4 else None)
+        inferred = None
+        if self.probe_kind == "property" and len(args) > 4:
+            inferred = args[4]
+        elif self.probe_kind == "path" and len(args) > 3:
+            inferred = args[3]
+        S.begin_bind(self.probe_kind, inferred)
+        if self.probe_kind == "path":
+            S.path_escapes = self.escapes
         self.p_binding = True
         self.p_depth = 0
         self.p_assumed = 0

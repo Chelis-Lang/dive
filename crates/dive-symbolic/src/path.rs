@@ -725,7 +725,12 @@ fn inferred(
 ) -> Result<Answer, Error> {
     let mut layout = None;
     let mut escaped = infer::Escapes::new();
-    for _ in 0..infer::TRIALS {
+    for number in 0..infer::TRIALS {
+        if number > 0 {
+            let announced = crate::probe::property_infer::escapes(&*probe, &escaped)?;
+            probe.trial(&announced);
+            probe.begin("path");
+        }
         // Each trial builds its own relation; the row reports the last one,
         // as `bounded_path.py` does.
         let started = clock();
@@ -747,7 +752,9 @@ fn inferred(
             .borrow()
             .clone();
         if escaped.is_empty() {
-            return Err(Error::refusal(OUTSIDE_LAYOUT));
+            let error = Error::refusal(OUTSIDE_LAYOUT);
+            probe.failed(&error);
+            return Err(error);
         }
         let Bound { model, dialect } = &mut bound;
         let ir = Arc::clone(&model.doc.ir);
@@ -806,6 +813,7 @@ fn answer(
     clock: &mut dyn FnMut() -> f64,
     started: f64,
 ) -> Result<Answer, Error> {
+    let trial = bound.dialect.as_any().is::<InferredPathDialect>();
     let ir = Arc::clone(&bound.model.doc.ir);
     let mut cx = Cx::new(
         &ir,
@@ -822,7 +830,11 @@ fn answer(
     let (result, trace, depth_seconds) = match layers(&mut cx, query, clock) {
         Ok(solved) => solved,
         Err(error) => {
-            cx.probe.failed(&error);
+            // A source outside an inferred trial's layout opens the next
+            // trial ([`inferred`]), which announces it.
+            if !(trial && matches!(&error, Error::Refusal(reason) if reason == OUTSIDE_LAYOUT)) {
+                cx.probe.failed(&error);
+            }
             return Err(error);
         }
     };
