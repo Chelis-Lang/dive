@@ -106,12 +106,8 @@ fn a_seen_successor_outside_a_level_constraint_is_checked() {
                     },
                 )
                 .expect("model");
-                // The trace validator proves the level only once #1577 lands;
-                // until then it may decline, but must never reject the trace.
-                assert!(
-                    !matches!(model.validate(&trace).validation, Validation::Invalid(_)),
-                    "{at}"
-                );
+                // The validator proves the BFS level of the excluded state.
+                assert_eq!(model.validate(&trace).validation, Validation::Valid, "{at}");
             }
         }
     }
