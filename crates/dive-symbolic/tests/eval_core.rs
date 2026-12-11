@@ -1001,7 +1001,7 @@ fn a_specification_is_init_and_a_stuttering_next() -> Outcome<()> {
             "unsupported stuttering action",
         ),
         (
-            r"WF_vars(Next) /\ [][Next]_vars",
+            r"[][Next]_vars /\ WF_vars(Next)",
             "",
             "expected always-action specification",
         ),
