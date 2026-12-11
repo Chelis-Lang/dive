@@ -241,6 +241,17 @@ fn mk_int(v: i64) -> Result<Handle, Error> {
 }
 
 impl Machine {
+    /// An end of `a..b`. Intervals hold inline integers; an end outside
+    /// that range is refused, as when a constant interval is converted.
+    fn interval_end(&self, h: Handle) -> Result<i64, Error> {
+        if self.heap.kind(h) == Some(Kind::BigInt) {
+            return Err(Error::unsupported(
+                "an interval bound outside the core's 61-bit range",
+            ));
+        }
+        int_of(h)
+    }
+
     /// A machine over `store` for states of `nvars` variables.
     #[must_use]
     pub fn new(store: Arc<Store>, nvars: usize, opts: Opts, mut memo: Memo) -> Self {
@@ -990,8 +1001,10 @@ impl Machine {
                 self.heap.int_neg(x)
             }
             Node::Range(a, b) => {
-                let x = int_of(self.eval(code, *a)?)?;
-                let y = int_of(self.eval(code, *b)?)?;
+                let x = self.eval(code, *a)?;
+                let x = self.interval_end(x)?;
+                let y = self.eval(code, *b)?;
+                let y = self.interval_end(y)?;
                 Ok(self.heap.interval(x, y))
             }
             Node::SetEnum(items) => {

@@ -318,7 +318,7 @@ the overflow, before it evaluates `Next`. The default profile evaluates the
 predicate and reports the `Next` error (2179). The TLC profile refuses by
 name.
 
-**What dive does.** dive computes with unbounded integers, as the language intends; small numbers use an inline 64-bit fast path. Under `--compat=tlc` every report above is reproduced word for word. When a run would have stopped with TLC's overflow error, dive's output says so, so the difference is never silent.
+**What dive does.** dive computes with unbounded integers, as the language intends; small numbers use an inline 64-bit fast path. Under `--compat=tlc` every report above is reproduced word for word. When a run would have stopped with TLC's overflow error, dive's output says so, so the difference is never silent. An interval `a..b` whose ends lie outside about ±2^60 is refused by name (`an interval bound outside the core's 61-bit range`).
 
 **Why it matters.** Four of the five other Rust or Go TLA+ checkers we measured widen integers silently, with no TLC mode and no sign of it in their output.
 
