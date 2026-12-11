@@ -44,6 +44,10 @@ use crate::value::{Atom, Enumeration, Members, Value};
 /// The widest interval `x..y` evaluates: `y - x` must stay below this.
 pub const INTERVAL_LIMIT: i128 = 16_384;
 
+/// The interval ends Core holds inline, `-2^60 .. 2^60 - 1`; it refuses
+/// others by name, so the symbolic engine does too.
+pub const CORE_INTERVAL: std::ops::RangeInclusive<i128> = -(1 << 60)..=(1 << 60) - 1;
+
 /// The expression of an operand.
 fn operand(arg: &Arg) -> Result<ExprId, Error> {
     match arg {
@@ -168,7 +172,8 @@ fn binary(op: StdOp) -> Option<Binary> {
 /// A refusal of `Cardinality` of a value that is not a finite set, of an
 /// operator outside the fragment, of operands that are not integers, of a
 /// modulus that is not positive, of an interval that is not constant or has
-/// 16384 or more members beyond its first, and of a result outside the
+/// 16384 or more members beyond its first or an end outside Core's
+/// [`CORE_INTERVAL`], and of a result outside the
 /// profile's range ([`ops::integer`]).
 pub fn numeric(cx: &mut Cx<'_>, op: StdOp, args: &[Value]) -> Result<Value, Error> {
     if op == StdOp::FiniteSetsCardinality {
@@ -213,6 +218,13 @@ pub fn numeric(cx: &mut Cx<'_>, op: StdOp, args: &[Value]) -> Result<Value, Erro
                     require(
                         cx.manager.is_true(&guard) && y - x < INTERVAL_LIMIT,
                         "nonconstant or oversized integer interval",
+                    )?;
+                    // Core holds interval ends inline, in 61 bits, and
+                    // refuses others; nothing independent would check such
+                    // a set.
+                    require(
+                        CORE_INTERVAL.contains(&x) && CORE_INTERVAL.contains(&y),
+                        "integer interval bound outside the core's 61-bit range",
                     )?;
                     return interval(cx, x, y);
                 }
