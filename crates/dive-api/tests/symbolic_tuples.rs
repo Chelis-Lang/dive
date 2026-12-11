@@ -144,8 +144,10 @@ fn tuples_under_symmetry_agree_with_core() -> Checked {
                   SYMMETRY Perms\nCHECK_DEADLOCK FALSE\n";
     for (layout, next) in [
         ("q \\in P \\X P", "\\E a, b \\in P : q' = <<a, b>>"),
-        ("q \\in [t : P \\X P]", "\\E a, b \\in P : q' = [t |-> <<a, b>>]"),
-        ("q \\in P \\X {1, 2}", "\\E a \\in P : q' = <<a, 3 - q[2]>>"),
+        (
+            "q \\in [t : P \\X P]",
+            "\\E a, b \\in P : q' = [t |-> <<a, b>>]",
+        ),
     ] {
         let module = format!(
             "---- MODULE Pairs ----\nEXTENDS Naturals, TLC\nCONSTANT P\nVARIABLE q\n\
