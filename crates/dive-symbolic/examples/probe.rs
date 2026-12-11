@@ -264,7 +264,9 @@ fn run(arguments: &[String]) -> Result<(), String> {
                 dump_seq = Some(seq.ok_or("--dump-seq takes an event number")?);
             }
             "--image-threads" => {
-                let count = arguments.next().and_then(|count| count.parse::<usize>().ok());
+                let count = arguments
+                    .next()
+                    .and_then(|count| count.parse::<usize>().ok());
                 image_threads = count
                     .filter(|count| (1..=8).contains(count))
                     .ok_or("--image-threads takes a count from 1 to 8")?;
@@ -277,7 +279,8 @@ fn run(arguments: &[String]) -> Result<(), String> {
             path => request = Some(PathBuf::from(path)),
         }
     }
-    let request = request.ok_or("usage: probe [--image-threads N] [--dump-seq N --dump-dir DIR] REQUEST.json")?;
+    let request = request
+        .ok_or("usage: probe [--image-threads N] [--dump-seq N --dump-dir DIR] REQUEST.json")?;
     let folder = request.parent().unwrap_or_else(|| Path::new("."));
     let raw = std::fs::read(&request).map_err(|error| format!("{}: {error}", request.display()))?;
     let request: Value = serde_json::from_slice(&raw)

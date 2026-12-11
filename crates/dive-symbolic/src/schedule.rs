@@ -102,7 +102,8 @@ mod tests {
 
     type Checked<T> = Result<T, Box<dyn std::error::Error>>;
 
-    /// Five actions over a counter and a set of marks: 1,024 reachable states.
+    /// Five actions over a counter and a set of marks: 512 reachable states,
+    /// the marks keeping the parity of the counter.
     const SOURCE: &str = r"---- MODULE Scheduled ----
 EXTENDS Integers
 VARIABLES x, marks
@@ -196,7 +197,7 @@ Next == \E i \in 0..4 :
     fn the_raw_retry_stays_within_the_node_budget() -> Checked<()> {
         let input = input()?;
         let (expected, _, _) = closure(&input, None, 1)?;
-        assert_eq!(expected, BigUint::from(1024_u32));
+        assert_eq!(expected, BigUint::from(512_u32));
         let mut retried = 0;
         let mut stopped = 0;
         for threads in [1, 4] {
@@ -208,7 +209,9 @@ Next == \E i \in 0..4 :
                             assert!(peak <= budget, "peak {peak} over budget {budget}");
                         }
                         retried += usize::from(raw_only);
-                        eprintln!("budget {budget} threads {threads}: ok raw_only={raw_only} peak={peak}");
+                        eprintln!(
+                            "budget {budget} threads {threads}: ok raw_only={raw_only} peak={peak}"
+                        );
                     }
                     Err(Error::Stopped(StopReason::NodeBudget { budget: reported })) => {
                         assert_eq!(reported, budget);

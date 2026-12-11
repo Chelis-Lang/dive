@@ -755,7 +755,9 @@ fn frozen_digests_hold() {
                     continue;
                 }
                 let Ok(stream) = String::from_utf8(output.stdout) else {
-                    failures.push(format!("{slice}.json: {name} at {width} image threads: the stream is not UTF-8"));
+                    failures.push(format!(
+                        "{slice}.json: {name} at {width} image threads: the stream is not UTF-8"
+                    ));
                     continue;
                 };
                 if let Some(difference) = first_difference(record, &drops, &stream) {
@@ -766,16 +768,18 @@ fn frozen_digests_hold() {
                         .enumerate()
                         .filter_map(|(number, frozen)| {
                             let bytes =
-                                std::fs::read(folder.join(format!("revision-{number}.json"))).ok()?;
-                            let now =
-                                Sha256::digest(&bytes)
-                                    .iter()
-                                    .fold(String::new(), |mut text, byte| {
-                                        let _ = write!(text, "{byte:02x}");
-                                        text
-                                    });
-                            (frozen.as_str() != Some(now.as_str()))
-                                .then(|| format!("revision {number}'s document changed since freezing"))
+                                std::fs::read(folder.join(format!("revision-{number}.json")))
+                                    .ok()?;
+                            let now = Sha256::digest(&bytes).iter().fold(
+                                String::new(),
+                                |mut text, byte| {
+                                    let _ = write!(text, "{byte:02x}");
+                                    text
+                                },
+                            );
+                            (frozen.as_str() != Some(now.as_str())).then(|| {
+                                format!("revision {number}'s document changed since freezing")
+                            })
                         })
                         .collect();
                     failures.push(format!(

@@ -235,8 +235,7 @@ jobs:
         env:
           ALLOW_AHEAD: ${{ github.event_name == 'push' && '--allow-ahead' || '' }}
         run: |
-          cargo build --release --locked -p dive-api --example symbolic_input --example symbolic_worker \
-            --example orbit_graph --example orbit_proof
+          cargo build --release --locked -p dive-api --example symbolic_input --example symbolic_worker
           cargo build --release --locked -p dive-symbolic --example probe
           python -m venv "$RUNNER_TEMP/dive-symbolic"
           "$RUNNER_TEMP/dive-symbolic/bin/pip" install --only-binary=dd -r scripts/symbolic/requirements.txt
