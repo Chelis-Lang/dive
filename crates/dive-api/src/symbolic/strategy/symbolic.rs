@@ -244,7 +244,7 @@ fn validated(
     row: &mut Row,
     finding: &Finding,
 ) -> Result<(), Error> {
-    let trace = finding.trace.to_json();
+    let trace = validate::candidate(revision, finding.trace.to_json());
     if let Err(report) = validate::validate_trace(revision, &trace, Replay::of(request.profile())) {
         return Err(Error::refusal(format!(
             "{}{}",
