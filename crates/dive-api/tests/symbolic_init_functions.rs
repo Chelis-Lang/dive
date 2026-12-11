@@ -52,6 +52,57 @@ const INITS: &[&str] = &[
     "\\E m \\in 0..1 : n = m /\\ c \\in [Node -> 0..1]",
 ];
 
+/// Init shapes that bind several variables together: nested `\E`, one
+/// conjunction choosing both variables, overlapping and disjoint
+/// disjunctions, guard conjuncts, `CHOOSE` and `IF`.
+const SHAPES: &[&str] = &[
+    "\\E a \\in 0..1 : \\E b \\in 0..1 :
+        /\\ n = a + b
+        /\\ c = [i \\in Node |-> IF i = 0 THEN a ELSE b]",
+    "\\E m \\in 0..1 : n = m /\\ c = [i \\in Node |-> m]",
+    "\\/ n = 0 /\\ c \\in [Node -> {0}]
+        \\/ n = 1 /\\ c \\in [Node -> 0..1]",
+    "\\/ n = 0 /\\ c \\in [Node -> 0..1]
+        \\/ n = 0 /\\ c = [i \\in Node |-> 0]",
+    "n = 0 /\\ n < 1 /\\ c \\in [Node -> 0..1] /\\ c[0] = c[1]",
+    "c \\in [Node -> 0..1] /\\ n \\in 0..1 /\\ n <= c[2]",
+    "n = (CHOOSE m \\in 0..3 : m > 1) /\\ c \\in [Node -> 0..1]",
+    "n = 0 /\\ c = IF n = 0 THEN [i \\in Node |-> 0] ELSE [i \\in Node |-> 1]",
+    "n \\in 0..1 /\\ c \\in [Node -> IF n = 0 THEN {0} ELSE 0..1]",
+];
+
+/// Generated shapes: every order of a choice for `c` and one for `n`,
+/// under each wrapper.
+fn generated() -> Vec<String> {
+    let functions = [
+        "c \\in [Node -> 0..1]",
+        "c \\in [Node -> {1}]",
+        "c = [i \\in Node |-> 0]",
+        "c \\in {[i \\in Node |-> 0], [i \\in Node |-> 1]}",
+    ];
+    let counters = ["n = 0", "n \\in 0..1", "n = CHOOSE m \\in 0..3 : m > 1"];
+    let wrappers = [
+        "{}",
+        "\\E k \\in 0..1 : ({})",
+        "({}) \\/ (n = 3 /\\ c = [i \\in Node |-> 1])",
+        "({}) /\\ c[0] <= c[2]",
+    ];
+    let mut shapes = Vec::new();
+    for function in functions {
+        for counter in counters {
+            for body in [
+                format!("{function} /\\ {counter}"),
+                format!("({counter}) /\\ {function}"),
+            ] {
+                for wrapper in wrappers {
+                    shapes.push(wrapper.replace("{}", &body));
+                }
+            }
+        }
+    }
+    shapes
+}
+
 fn folder(name: &str) -> std::io::Result<Directory> {
     let path = std::env::temp_dir().join(format!(
         "dive-symbolic-init-functions-{name}-{}",
@@ -109,14 +160,39 @@ fn number(report: &serde_json::Value, key: &str) -> Result<Json, String> {
 fn initial_function_sets_agree_with_core() -> Checked {
     let dir = folder("success")?;
     for init in INITS {
-        write(&dir.0, &module(init), CONFIG)?;
-        let core = core(&dir.0)?;
-        assert_eq!(core["verdict"], "success", "{init}: {core}");
-        let (status, row) = symbolic(&dir.0)?;
-        assert_eq!(status, Status::Success, "{init}: {row:?}");
-        for key in ["distinct", "generated", "depth"] {
-            assert_eq!(field(&row, key)?, &number(&core, key)?, "{init}: {key}");
-        }
+        agrees(&dir.0, init)?;
+    }
+    Ok(())
+}
+
+/// Asserts that the symbolic route and Core agree on `init`'s verdict,
+/// distinct and generated counts and depth.
+fn agrees(dir: &Path, init: &str) -> Checked {
+    write(dir, &module(init), CONFIG)?;
+    let core = core(dir)?;
+    assert_eq!(core["verdict"], "success", "{init}: {core}");
+    let (status, row) = symbolic(dir)?;
+    assert_eq!(status, Status::Success, "{init}: {row:?}");
+    for key in ["distinct", "generated", "depth"] {
+        assert_eq!(field(&row, key)?, &number(&core, key)?, "{init}: {key}");
+    }
+    Ok(())
+}
+
+#[test]
+fn initial_shapes_that_bind_several_variables_agree_with_core() -> Checked {
+    let dir = folder("shapes")?;
+    for init in SHAPES {
+        agrees(&dir.0, init)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn generated_initial_shapes_agree_with_core() -> Checked {
+    let dir = folder("generated")?;
+    for init in generated() {
+        agrees(&dir.0, &init)?;
     }
     Ok(())
 }
@@ -132,6 +208,29 @@ fn initial_function_set_violations_replay_at_cores_depth() -> Checked {
     assert_eq!(status, Status::Violation, "{row:?}");
     assert_eq!(field(&row, "trace_validated")?, &Json::from(true));
     assert_eq!(field(&row, "depth")?, &number(&core, "depth")?);
+    Ok(())
+}
+
+/// `\\E` over a function set is a binder, not an Init choice: Core checks
+/// it, and the symbolic route still refuses it by name.
+#[test]
+fn a_binder_over_a_function_set_in_init_is_refused() -> Checked {
+    let dir = folder("binder")?;
+    for init in [
+        "\\E m \\in 0..1 : \\E f \\in [Node -> 0..m] : n = m /\\ c = f",
+        "\\E f \\in [Node -> 0..1] : c = f /\\ n = f[0] + f[1]",
+    ] {
+        write(&dir.0, &module(init), CONFIG)?;
+        let core = core(&dir.0)?;
+        assert_eq!(core["verdict"], "success", "{init}: {core}");
+        let (status, row) = symbolic(&dir.0)?;
+        assert_eq!(status, Status::Unsupported, "{init}: {row:?}");
+        assert_eq!(
+            field(&row, "reason")?,
+            &Json::from("binder over a non-atomic set"),
+            "{init}"
+        );
+    }
     Ok(())
 }
 
