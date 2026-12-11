@@ -976,6 +976,17 @@ fn a_specification_is_init_and_a_stuttering_next() -> Outcome<()> {
         check(r"Init /\ [][Next]_<<Xs, <<y>>>>", "Xs == <<x>>")?,
         Ok(())
     );
+    // Fairness after the stuttering Next leaves the reachable states.
+    for (spec, extra) in [
+        (r"Init /\ [][Next]_vars /\ WF_vars(Next)", ""),
+        (
+            r"Init /\ [][Next]_vars /\ (WF_vars(Next) /\ \A i \in {1, 2} : SF_vars(Next))",
+            "",
+        ),
+        (r"Init /\ [][Next]_vars /\ Fair", "Fair == WF_vars(Next)"),
+    ] {
+        assert_eq!(check(spec, extra)?, Ok(()), "{spec}");
+    }
     let refused = [
         (
             r"Init /\ [][Next]_x",
@@ -983,7 +994,12 @@ fn a_specification_is_init_and_a_stuttering_next() -> Outcome<()> {
             "stuttering subscript omits variables",
         ),
         (
-            r"Init /\ [][Next]_vars /\ WF_vars(Next)",
+            r"Init /\ [][Next]_vars /\ []Init",
+            "",
+            "unsupported stuttering action",
+        ),
+        (
+            r"WF_vars(Next) /\ [][Next]_vars",
             "",
             "expected always-action specification",
         ),

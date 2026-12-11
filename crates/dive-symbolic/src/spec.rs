@@ -111,8 +111,8 @@ fn fairness(ir: &dive_ir::Ir, expr: ExprId, depth: usize) -> bool {
             items,
             ..
         } => items.iter().all(|&item| fairness(ir, item, depth + 1)),
-        Expr::Def(def) => body(*def),
-        Expr::Apply {
+        Expr::Def(def)
+        | Expr::Apply {
             callee: OpRef::Def(def),
             ..
         } => body(*def),
