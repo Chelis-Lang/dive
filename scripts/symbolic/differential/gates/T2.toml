@@ -1,0 +1,7 @@
+# Slice T2: symbolic paths over an inferred layout. Each trial binds and
+# answers in turn; the row's `query` is the v2 binding (normalize/T2.toml),
+# so the answered entry agrees through its last layer.
+
+[[gate]]
+entries = ["path-inferred"]
+through = "layer"
