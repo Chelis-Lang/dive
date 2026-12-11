@@ -7,8 +7,7 @@ use std::process::ExitCode;
 
 use dive_api::BudgetSetting;
 use dive_api::symbolic::{
-    self, CheckRequest, Flags, Mode, Outcome, PathReceipt, Revision, Row, Strategy,
-    StrategyKind,
+    self, CheckRequest, Flags, Mode, Outcome, PathReceipt, Revision, Row, Strategy, StrategyKind,
 };
 
 pub(super) fn requested(args: &[String]) -> bool {

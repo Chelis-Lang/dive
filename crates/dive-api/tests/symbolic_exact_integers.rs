@@ -52,10 +52,8 @@ fn a_tagged_constant_reads_as_its_integer() -> Checked {
         Profile::Default,
     )?;
     assert_eq!(input.constants, [Constant::Value(json!(3))]);
-    let options = CheckOptions {
-        type_invariant: Some("TypeOK".to_owned()),
-        ..CheckOptions::default()
-    };
+    let mut options = CheckOptions::default();
+    options.type_invariant = Some("TypeOK".to_owned());
     let (status, bare) = symbolic::check_input(&input, &options);
     assert_eq!(status, Status::Success, "{bare:?}");
     let with = |constant: Value| {
@@ -94,7 +92,7 @@ fn a_witness_beyond_2_53_is_tagged_and_validates() -> Checked {
         "---- MODULE Wide ----\nVARIABLES r,x\n\
          TypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0, 9007199254740992, \
          9007199254740993, 18446744073709551616}\n\
-         Init == r = [i |-> 0] /\\ x = 0\n\
+         Init == x = 0 /\\ r = [i |-> 0] /\\ TypeInvariant\n\
          Next == /\\ \\/ x = 0 /\\ x' = 9007199254740993\n\
          \x20          \\/ x = 9007199254740993 /\\ x' = 18446744073709551616\n\
          \x20          \\/ x = 18446744073709551616 /\\ x' = 9007199254740992\n\
@@ -114,7 +112,11 @@ fn a_witness_beyond_2_53_is_tagged_and_validates() -> Checked {
         return Err(format!("{rows:?}").into());
     };
     assert_eq!(outcome, Outcome::Done(Status::Violation), "{row:?}");
-    assert_eq!(row.get("trace_validated"), Some(&Json::Bool(true)), "{row:?}");
+    assert_eq!(
+        row.get("trace_validated"),
+        Some(&Json::Bool(true)),
+        "{row:?}"
+    );
     let written: Value = serde_json::from_slice(&std::fs::read(&trace)?)?;
     let values: Vec<&Value> = written["states"]
         .as_array()

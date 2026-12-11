@@ -206,9 +206,7 @@ impl JsonReader<'_> {
                     .all(u8::is_ascii_digit);
                 if integer && value.as_i64().is_none() && value.as_u64().is_none() {
                     self.at = at;
-                    return Err(Error::refusal(format!(
-                        "{WIDE_INTEGER} at byte {at}"
-                    )));
+                    return Err(Error::refusal(format!("{WIDE_INTEGER} at byte {at}")));
                 }
                 Ok(value)
             }

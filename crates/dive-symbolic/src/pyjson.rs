@@ -223,8 +223,7 @@ fn decimal(text: &str) -> Result<BigInt, Error> {
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(Error::refusal(MALFORMED_INTEGER));
     }
-    text.parse()
-        .map_err(|_| Error::refusal(MALFORMED_INTEGER))
+    text.parse().map_err(|_| Error::refusal(MALFORMED_INTEGER))
 }
 
 /// `serde_json`'s value as a [`Json`], members in `serde_json`'s order. An
@@ -631,9 +630,13 @@ mod tests {
         for (value, written) in cases {
             let json = super::integer(&value);
             assert_eq!(text(&json), written);
-            let read: serde_json::Value = serde_json::from_str(written)
-                .map_err(|error| Error::Bug(error.to_string()))?;
-            assert_eq!(super::read_integer(&read)?, Some(value.clone()), "{written}");
+            let read: serde_json::Value =
+                serde_json::from_str(written).map_err(|error| Error::Bug(error.to_string()))?;
+            assert_eq!(
+                super::read_integer(&read)?,
+                Some(value.clone()),
+                "{written}"
+            );
             assert_eq!(super::from_serde(&read), json, "{written}");
         }
         // dive 0.2's bare 64-bit integers read exactly; a float is not one.
@@ -651,9 +654,14 @@ mod tests {
                 serde_json::from_str(other).map_err(|error| Error::Bug(error.to_string()))?;
             assert_eq!(super::read_integer(&read)?, None, "{other}");
         }
-        for malformed in [r#"{"int": 7}"#, r#"{"int": "+7"}"#, r#"{"int": "-"}"#, r#"{"int": "1e3"}"#] {
-            let read: serde_json::Value = serde_json::from_str(malformed)
-                .map_err(|error| Error::Bug(error.to_string()))?;
+        for malformed in [
+            r#"{"int": 7}"#,
+            r#"{"int": "+7"}"#,
+            r#"{"int": "-"}"#,
+            r#"{"int": "1e3"}"#,
+        ] {
+            let read: serde_json::Value =
+                serde_json::from_str(malformed).map_err(|error| Error::Bug(error.to_string()))?;
             assert_eq!(
                 super::read_integer(&read),
                 Err(Error::refusal(super::MALFORMED_INTEGER)),

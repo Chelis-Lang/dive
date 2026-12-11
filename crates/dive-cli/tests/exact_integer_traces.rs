@@ -77,7 +77,8 @@ fn core_writes_integers_beyond_2_53_in_the_tagged_form() -> TestResult {
         ],
         "{report}"
     );
-    let scratch = std::env::temp_dir().join(format!("dive-exact-trace-{}.json", std::process::id()));
+    let scratch =
+        std::env::temp_dir().join(format!("dive-exact-trace-{}.json", std::process::id()));
     std::fs::write(&scratch, serde_json::to_vec(trace)?)?;
     let validation = validate(&scratch);
     let _ = std::fs::remove_file(&scratch);
