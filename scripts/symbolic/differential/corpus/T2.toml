@@ -1,0 +1,28 @@
+# Slice T2: symbolic paths over an inferred layout. No layout invariant is
+# configured, so the layout is read from Init's values (x = 0) and grown by
+# the assignments that leave it, one trial at a time, until no reachable
+# step of the bound escapes it.
+
+# A counter modulo 5: inference grows 0 to 0..4 and finds x = 3 at depth 3.
+[[entry]]
+id = "path-inferred"
+kind = "path"
+revisions = [["Counter.tla", "Counter.cfg"]]
+[entry.options]
+path_bound = [5]
+[entry.files."Counter.tla"]
+text = '''
+---- MODULE Counter ----
+EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == x' = (x + 1) % 5
+Safe == x # 3
+====
+'''
+[entry.files."Counter.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Safe
+'''

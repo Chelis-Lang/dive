@@ -859,7 +859,7 @@ def run_path(request, options):
     first = request["revisions"][0]
     raw = S.export().stdout
     args = argparse.Namespace(
-        module=first["module"], config=first["config"], type_invariant=options.get("type_invariant", "TypeInvariant"),
+        module=first["module"], config=first["config"], type_invariant=options.get("type_invariant"),
         path_bound=options["path_bound"], k_induction=options.get("k_induction"),
         verify_path_receipt=None, write_path_receipt=None, dive=S.dive or "probe:dive", exporter=EXPORTER,
         trace=None, max_memory=None,

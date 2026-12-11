@@ -701,7 +701,7 @@ pub fn check(
     let started = clock();
     probe.begin("path");
     let Some(type_invariant) = query.type_invariant else {
-        return inferred(manager, input, query, limits, probe, clock, started);
+        return inferred(manager, input, query, limits, probe, clock);
     };
     let dialect = Box::new(PathDialect);
     let mut bound = bind_path(manager, input, Some(type_invariant), dialect, limits, probe)?;
@@ -722,11 +722,13 @@ fn inferred(
     limits: &Limits,
     probe: &mut dyn Probe,
     clock: &mut dyn FnMut() -> f64,
-    started: f64,
 ) -> Result<Answer, Error> {
     let mut layout = None;
     let mut escaped = infer::Escapes::new();
     for _ in 0..infer::TRIALS {
+        // Each trial builds its own relation; the row reports the last one,
+        // as `bounded_path.py` does.
+        let started = clock();
         let dialect = Box::new(InferredPathDialect {
             inferred: layout.take(),
             ..InferredPathDialect::default()
