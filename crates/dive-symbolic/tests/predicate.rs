@@ -2,7 +2,7 @@
 //! `dive_symbolic::predicate` against the Python engine's `induction.py`.
 //!
 //! `fixtures/predicate.json` is what `induction.py` wrote and read on CUDD
-//! (`fixtures/make_predicate.py` documents the fields). Every file Python
+//! (a frozen record; its generator was removed with the Python engine). Every file Python
 //! wrote is written here byte for byte, every file Python read reads to the
 //! same function (its re-encoding is Python's), every refusal Python words
 //! on purpose has Python's text, and the limits hold at the limit, one
@@ -91,7 +91,7 @@ fn unhex(text: &str) -> Vec<u8> {
         .collect()
 }
 
-/// Runs the fixture's program (`make_cudd_counts.py`'s ops) in `m`: one
+/// Runs the fixture's program (the `ops` of `cudd-counts.json`) in `m`: one
 /// function per op, levels as the session numbers its variables.
 fn build(m: &mut Manager, ops: &[Value]) -> Result<Vec<Bdd>, Error> {
     let mut built: Vec<Bdd> = Vec::with_capacity(ops.len());

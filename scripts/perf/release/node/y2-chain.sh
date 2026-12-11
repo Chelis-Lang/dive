@@ -1,15 +1,11 @@
 #!/bin/bash
 # Gate Y2: run the symbolic scale ladder (scripts/perf/release/y2-manifest.json)
-# on one engine, one process at a time, and check every count against the
-# recorded Python results. Run from a dive checkout on a bench node:
+# on the in-process engine, one process at a time, and check every count
+# against the recorded results. Run from a dive checkout on a bench node:
 #
-#   scripts/perf/release/node/y2-chain.sh --engine python|rust [--tier short|all]
+#   scripts/perf/release/node/y2-chain.sh [--tier short|all]
 #       [--only ID,...] [--threads 1,4,8] [--dive BIN] [--wait FILE] OUT-DIR
 #
-#   --engine python  the Python/CUDD worker: dive check --strategy symbolic with
-#                    libexec/dive-symbolic beside dive (scripts/symbolic/package-worker.sh)
-#   --engine rust    the in-process Rust engine: the same commands with
-#                    DIVE_SYMBOLIC_ENGINE=rust, and no libexec/dive-symbolic beside dive
 #   --tier short     rows whose recorded Python run took under 20 minutes (default);
 #                    all adds the long rows
 #   --dive BIN       default ~/bins/dive when it exists, else target/release/dive
@@ -32,12 +28,12 @@ while [[ $# -gt 0 ]]; do
     case $1 in
         --wait) wait_for=$2; shift 2 ;;
         --dive) dive=$2; shift 2 ;;
-        --engine|--tier|--only|--threads) args+=("$1" "$2"); shift 2 ;;
+        --tier|--only|--threads) args+=("$1" "$2"); shift 2 ;;
         -*) echo "unknown option $1" >&2; exit 2 ;;
         *) [[ -z $out ]] || { echo "one OUT-DIR" >&2; exit 2; }; out=$1; shift ;;
     esac
 done
-[[ -n $out ]] || { echo "usage: $0 --engine python|rust [options] OUT-DIR" >&2; exit 2; }
+[[ -n $out ]] || { echo "usage: $0 [options] OUT-DIR" >&2; exit 2; }
 if [[ -z $dive ]]; then
     if [[ -x $HOME/bins/dive ]]; then dive=$HOME/bins/dive; else dive=$repo/target/release/dive; fi
 fi

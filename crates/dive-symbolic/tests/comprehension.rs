@@ -2,7 +2,7 @@
 //!
 //! The differential ladder compares the comprehensions with the Python
 //! engine through `assume[i]` and `spec`
-//! (`scripts/symbolic/differential/corpus/E3.toml`). These tests pin what
+//! (`fixtures/probe-corpus/E3.toml`). These tests pin what
 //! the ladder cannot see: every refusal of the ported range, shapes no
 //! exporter writes, the bindings a false guard skips, and the
 //! pair-exclusion shortcut, which only runs once the layout is read. The

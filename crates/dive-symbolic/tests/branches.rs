@@ -2,7 +2,7 @@
 //!
 //! The differential ladder compares `init`, `constraint`, `property[i]` and
 //! `witness[i]` with the Python engine on the corpus
-//! (`scripts/symbolic/differential/corpus/K4.toml` holds the action shapes
+//! (`fixtures/probe-corpus/K4.toml` holds the action shapes
 //! of `test_fragment.py`'s `check_action_guards`). These tests pin the
 //! generated counts TLC reports for those shapes and every refusal of the
 //! ported range (`engine.py` `branches`, `initial_choices`,

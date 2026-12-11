@@ -2,8 +2,8 @@
 //! version of each stored format, as the Python preview wrote it, and the
 //! capabilities a caller probes for.
 //!
-//! `fixtures/symbolic-formats/make_python_preview.py` documents the
-//! artifacts. The node lists, receipts, caches and seals are read in
+//! The artifacts under `fixtures/symbolic-formats/` are frozen records;
+//! its generator was removed with the Python engine. The node lists, receipts, caches and seals are read in
 //! `crates/dive-symbolic/tests/formats.rs`; this file covers the ones that
 //! need the exporter. A driver slice adds the read test of its own format
 //! here when it lands.
@@ -111,7 +111,7 @@ fn rows(request: &symbolic::CheckRequest) -> (symbolic::Outcome, Vec<serde_json:
     (outcome, printed)
 }
 
-/// The stable fields of a row, as `make_python_preview.py` keeps them.
+/// The stable fields of a row, as the frozen preview rows keep them.
 fn stable(row: &serde_json::Value) -> serde_json::Value {
     let mut fields = row.as_object().expect("an object").clone();
     fields.retain(|key, _| key != "module" && key != "config" && !key.ends_with("seconds"));
