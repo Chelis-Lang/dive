@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use dive_model::symmetry::{Limits, Mode};
 use dive_model::{BindOptions, ErrorKind, Model};
 
 fn model(name: &str, source: &str, config: &str) -> Model {
@@ -102,6 +103,156 @@ fn snapshot_preserves_cfg_substitution_and_assignment_distinction() {
     let error = assigned.symmetry_declaration().unwrap_err();
     assert_eq!(error.code(), Some(1000));
     assert!(error.message.contains("symmetry function Sym"));
+}
+
+#[test]
+fn oversized_permutation_declarations_stop_before_startup_allocates_their_maps() {
+    let config = "CONSTANT Owners = {o1,o2,o3,o4,o5,o6,o7,o8,o9,o10,o11,o12}\n\
+                  INIT Init\nNEXT Next\nSYMMETRY Sym\n";
+    for (declaration, computed_definition) in [
+        ("Sym == Permutations(Owners)", "Sym"),
+        (
+            "Wrap(Op(_), S) == Op(S)\nMaps == Wrap(Permutations, Owners)\nSym == Maps",
+            "Maps",
+        ),
+        (
+            "Maps == LET Local == Permutations(Owners) IN Local\nSym == Maps",
+            "Maps",
+        ),
+    ] {
+        let source = format!(
+            "---- MODULE M ----\nEXTENDS TLC\nCONSTANT Owners\nVARIABLE x\n\
+             Init == x = TRUE\nNext == UNCHANGED x\nSmall == Permutations({{1,2,3}})\n\
+             {declaration}\n====\n"
+        );
+        let model = model("M", &source, config);
+        let def = model.ir.root_def(computed_definition).unwrap();
+        assert!(model.evaluator.precomputed(def).is_none());
+        let small = model.ir.root_def("Small").unwrap();
+        assert!(model.evaluator.precomputed(small).is_some());
+        let error = model.symmetry_declaration().unwrap_err();
+        assert_eq!(
+            error.kind,
+            ErrorKind::Unsupported {
+                feature: "SYMMETRY generator work limit".to_owned(),
+            }
+        );
+    }
+}
+
+#[test]
+fn optional_symmetry_precomputation_does_not_follow_ordinary_role_demand() {
+    let config = "CONSTANT S = {a,b,c,d,e,f,g,h,i,j,k,l}\nINIT Init\nNEXT Next\nSYMMETRY Sym\n";
+    for used in ["FALSE", "TRUE"] {
+        let source = format!(
+            "---- MODULE M ----\nEXTENDS TLC, FiniteSets\nCONSTANT S\nVARIABLE x\n\
+             Via(T) == Permutations(T)\nShared == Via(S)\n\
+             Init == IF {used} THEN x = Cardinality(Shared) ELSE x = TRUE\n\
+             Next == UNCHANGED x\nSym == Shared\n====\n"
+        );
+        let model = model("M", &source, config);
+        let shared = model.ir.root_def("Shared").unwrap();
+        assert!(model.evaluator.precomputed(shared).is_none());
+        let error = model.symmetry_declaration().unwrap_err();
+        assert_eq!(
+            error.kind,
+            ErrorKind::Unsupported {
+                feature: "SYMMETRY generator work limit".to_owned(),
+            }
+        );
+    }
+}
+
+#[test]
+fn configured_symmetry_shared_with_an_invariant_keeps_its_bound() {
+    let source = "---- MODULE M ----\nEXTENDS TLC\nCONSTANT S\nVARIABLE x\n\
+                  Init == x = TRUE\nNext == UNCHANGED x\n\
+                  Other == FALSE\nSym == Permutations(S)\n====\n";
+    let analysis = dive_sema::analyze_source("M.tla", source, &dive_sema::Options::default());
+    assert!(analysis.accepted(), "{:?}", analysis.diagnostics());
+    let ir = Arc::new(dive_ir::lower(&analysis).unwrap());
+    let base = "INIT Init\nNEXT Next\nSYMMETRY Sym\n";
+    for opts in [BindOptions::dive(), BindOptions::tlc()] {
+        let small = dive_config::parse(&format!("{base}CONSTANT S={{a,b,c}}\nINVARIANT Sym\n"))
+            .into_config()
+            .unwrap();
+        let error = dive_model::bind(ir.clone(), &small, &opts)
+            .err()
+            .unwrap()
+            .error;
+        assert_eq!(error.code(), Some(2230));
+        for invariant in ["INVARIANT Sym", "INVARIANT Other\nCONSTANT Other <- Sym"] {
+            let large = dive_config::parse(&format!(
+                "{base}CONSTANT S={{a,b,c,d,e,f,g,h,i,j,k,l}}\n{invariant}\n"
+            ))
+            .into_config()
+            .unwrap();
+            let error = dive_model::bind(ir.clone(), &large, &opts)
+                .err()
+                .unwrap()
+                .error;
+            assert_eq!(
+                error.kind,
+                ErrorKind::Unsupported {
+                    feature: "SYMMETRY generator work limit".to_owned(),
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn oversized_permutation_interval_is_refused_before_enumerating_its_domain() {
+    let source = "---- MODULE M ----\nEXTENDS TLC, Naturals\nCONSTANT N\nVARIABLE x\n\
+                  Init == x = TRUE\nNext == UNCHANGED x\nSym == Permutations(1..N)\n====\n";
+    let config = "CONSTANT N = 50000000\nINIT Init\nNEXT Next\nSYMMETRY Sym\n";
+    let model = model("M", source, config);
+    let error = model.symmetry_declaration().unwrap_err();
+    assert_eq!(
+        error.kind,
+        ErrorKind::Unsupported {
+            feature: "SYMMETRY generator work limit".to_owned(),
+        }
+    );
+}
+
+#[test]
+fn permutation_declaration_uses_the_preparation_work_limit() {
+    let source = "---- MODULE M ----\nEXTENDS TLC\nCONSTANT S\nVARIABLE x\n\
+                  Init == x = TRUE\nNext == UNCHANGED x\nSym == Permutations(S)\n====\n";
+    let config = "CONSTANT S={a,b}\nINIT Init\nNEXT Next\nSYMMETRY Sym\n";
+    let model = model("M", source, config);
+    let cfg = dive_config::parse(config).into_config().unwrap();
+    let accepted = model
+        .prepare_symmetry(&cfg, Mode::Checked, Limits::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!(accepted.reduction.unwrap().maps().len(), 1);
+    let error = model
+        .prepare_symmetry(
+            &cfg,
+            Mode::Checked,
+            Limits {
+                work: 3,
+                ..Limits::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(
+        error.kind,
+        ErrorKind::Unsupported {
+            feature: "SYMMETRY generator work limit".to_owned(),
+        }
+    );
+    assert_eq!(
+        model
+            .symmetry_declaration()
+            .unwrap()
+            .unwrap()
+            .functions
+            .len(),
+        2
+    );
 }
 
 #[test]

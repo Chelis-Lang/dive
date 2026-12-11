@@ -657,6 +657,9 @@ fn run(
         })?;
     }
     b.defer = defer.and_then(|mode| defer::candidates(b, mode));
+    if let Some(tables::Look::Def(definition)) = symmetry_definition {
+        b.symmetry_startup = defer::symmetry_startup(b, definition);
+    }
     b.process_constant_defns()?;
     b.process_config()?;
     if let Some(name) = &b.cfg.periodic {

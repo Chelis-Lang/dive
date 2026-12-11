@@ -948,7 +948,11 @@ impl Core {
             let mut fresh = Env::new(d, def.depth, def.frame.len(), None, Dyn::default());
             match self.eval(&mut fresh, &St::constant(), def.body) {
                 Ok(value) => {
-                    if let Ev::V(value) = &value {
+                    // A speculative symmetry evaluation can stop at its work
+                    // limit. Keep its intermediate values local to that attempt.
+                    if let Ev::V(value) = &value
+                        && self.permutation_work_limit().is_none()
+                    {
                         let _ = self.def_cache[d.index()].set(value.clone());
                     }
                     return Ok(value);

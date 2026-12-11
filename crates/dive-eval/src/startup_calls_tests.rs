@@ -16,6 +16,8 @@ Pairs(S) == {<<a, b>> : a \in S, b \in S}
 Id(S) == S
 Show(x) == PrintT(x)
 Repeated == {Cardinality(Pairs(N)) : i \in 1..50}
+Seed == 1 + 1
+WithPermutations == IF Seed = 2 THEN Permutations(N) ELSE {}
 Forms == <<Id(A), Id(B), Id(A)>>
 Printed == Show(N) /\ Show(N)
 Double(y) == y * 2
@@ -142,5 +144,30 @@ fn a_substitution_read_from_the_calling_context_is_an_input() {
         // the second call in each is kept, and `L(2)` does not reuse `L(1)`'s.
         assert_eq!(value, Value::tuple(vec![12.into(), 14.into()]));
         assert_eq!(hits(&ev), kept);
+    }
+}
+
+#[test]
+fn capped_symmetry_attempt_keeps_neither_root_nor_intermediate_definition() {
+    for options in [Options::dive(), Options::tlc()] {
+        let ev = evaluator(options);
+        let root = ev.ir().root_def("WithPermutations").expect("definition");
+        let seed = ev.ir().root_def("Seed").expect("definition");
+        let error = ev
+            .with_permutation_work_limit(1, || ev.precompute(root))
+            .expect_err("three atoms exceed the cap");
+        assert_eq!(error.class(), crate::ErrorClass::ResourceLimit);
+        assert_eq!(error.message(), Evaluator::PERMUTATION_WORK_LIMIT);
+        assert!(ev.precomputed(root).is_none());
+        assert!(ev.core.def_cache[seed.index()].get().is_none());
+        assert_eq!(
+            precompute(&ev, "WithPermutations")
+                .as_set()
+                .expect("permutations")
+                .size(ev.options().ctx)
+                .expect("cardinality"),
+            6
+        );
+        assert_eq!(ev.core.def_cache[seed.index()].get(), Some(&Value::Int(2)));
     }
 }

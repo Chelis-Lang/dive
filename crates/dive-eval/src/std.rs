@@ -19,7 +19,8 @@
     reason = "short names follow the Java methods ported; helpers stay methods of the shared state like their siblings"
 )]
 
-use std::sync::Arc;
+use std::cell::RefCell;
+use std::sync::{Arc, Weak};
 
 use dive_ir::{Arg, Expr, ExprId, StdKind, StdOp, StdSupport};
 use dive_value::{Atom, Int, Set, SetKind, Value, print, tlc};
@@ -34,7 +35,66 @@ pub(crate) enum StdArg {
     Op(OpVal),
 }
 
+struct PermutationLimit {
+    core: Weak<Core>,
+    work: usize,
+}
+
+thread_local! {
+    static PERMUTATION_LIMITS: RefCell<Vec<PermutationLimit>> = const { RefCell::new(Vec::new()) };
+}
+
+struct PermutationLimitGuard;
+
+impl Drop for PermutationLimitGuard {
+    fn drop(&mut self) {
+        PERMUTATION_LIMITS.with(|limits| {
+            limits.borrow_mut().pop();
+        });
+    }
+}
+
+impl crate::Evaluator {
+    /// The refusal raised before a bounded permutation call allocates its
+    /// function records.
+    pub const PERMUTATION_WORK_LIMIT: &'static str = "SYMMETRY generator work limit";
+
+    /// Bounds the number of function entries a `TLC!Permutations` call may
+    /// construct on this evaluator during `evaluate`. The limit is local to
+    /// this thread and ends with the closure.
+    ///
+    /// ```
+    /// # use dive_eval::{Evaluator, St};
+    /// # use dive_ir::DefId;
+    /// # use dive_value::Value;
+    /// # fn symmetry(ev: &Evaluator, def: DefId) -> dive_eval::Result<Value> {
+    /// ev.with_permutation_work_limit(32_000_000, || ev.eval_def(def, &St::constant()))
+    /// # }
+    /// ```
+    pub fn with_permutation_work_limit<T>(&self, work: usize, evaluate: impl FnOnce() -> T) -> T {
+        PERMUTATION_LIMITS.with(|limits| {
+            limits.borrow_mut().push(PermutationLimit {
+                core: Arc::downgrade(&self.core),
+                work,
+            });
+        });
+        let _guard = PermutationLimitGuard;
+        evaluate()
+    }
+}
+
 impl Core {
+    pub(crate) fn permutation_work_limit(&self) -> Option<usize> {
+        PERMUTATION_LIMITS.with(|limits| {
+            limits
+                .borrow()
+                .iter()
+                .filter(|limit| std::ptr::eq(self, limit.core.as_ptr()))
+                .map(|limit| limit.work)
+                .min()
+        })
+    }
+
     /// Evaluates an application of a Java-overridden operator.
     pub(crate) fn eval_std(
         self: &Arc<Self>,
@@ -861,8 +921,8 @@ impl Core {
 
     /// `TLC.Permutations`.
     fn permutations(&self, s: &Value) -> Result<Value> {
-        let elems = match s {
-            Value::Set(set) if is_enumerable(s) => set.elements(self.ctx)?,
+        let set = match s {
+            Value::Set(set) if is_enumerable(s) => set,
             _ => {
                 return Err(EvalError::eval_exception(
                     Ec::ApplyingToWrongValue,
@@ -873,6 +933,22 @@ impl Core {
                 ));
             }
         };
+        // Every permutation has `len` entries. Size the domain before
+        // enumerating it so a large interval does not allocate either.
+        if let Some(limit) = self.permutation_work_limit() {
+            let len = usize::try_from(set.size(self.ctx)?).ok();
+            let work = len.and_then(|len| {
+                (1..=len).try_fold(len, |work, factor| {
+                    work.checked_mul(factor).filter(|&work| work <= limit)
+                })
+            });
+            if work.is_none() {
+                return Err(EvalError::resource_limit(
+                    crate::Evaluator::PERMUTATION_WORK_LIMIT,
+                ));
+            }
+        }
+        let elems = set.elements(self.ctx)?;
         let mut domain = elems.to_vec();
         if self.ctx.order != crate::core::TLC_ORDER {
             domain.sort_by(|a, b| a.cmp_with(b, crate::core::TLC_ORDER));
