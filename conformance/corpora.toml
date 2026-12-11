@@ -519,3 +519,10 @@ id = "temporal-startup-shapes"
 path = "conformance/corpus/temporal-startup-shapes"
 license = "MIT"
 layout = "examples-manifest"
+
+# A LET-bound draw used twice in one action conjunct (#1479).
+[[corpus]]
+id = "let-random-reuse"
+path = "conformance/corpus/let-random-reuse"
+license = "MIT"
+layout = "examples-manifest"

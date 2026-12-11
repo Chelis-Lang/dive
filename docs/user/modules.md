@@ -272,6 +272,10 @@ dive check specifications/tower_of_hanoi/Hanoi.toolbox/Model_1/MC.tla --compat=t
 `RandomElement` and admitted `Randomization` operations use the run's recorded
 seed and mode-specific replay contract. Checker-register operations such as
 `TLCGet` and `TLCSet` need runtime context and can change parallel eligibility.
+A `LET`-bound draw in `Init` or an action is one value per binding in the
+default profile. TLC draws it again at each use, so `--compat=tlc` refuses a
+draw that would be evaluated more than once
+([D-050](../tlc-differences.md#d-050-one-value-per-let-bound-draw)).
 A pure safety run admitting these operators does not mean simulation, temporal
 capture, checkpoint recovery or independent trace validation admits them too.
 Read each mode's supported/refused combinations.

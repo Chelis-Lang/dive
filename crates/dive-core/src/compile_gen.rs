@@ -196,7 +196,7 @@ impl Compiler<'_> {
                         let (mut binds, saved) =
                             self.binds(std::slice::from_ref(&bound), env, Mode::Plain)?;
                         let p = self.p(pred, env, Mode::Plain);
-                        self.unbind(saved);
+                        self.unbind_bounds(saved);
                         let pred = p?;
                         let bind = binds
                             .pop()

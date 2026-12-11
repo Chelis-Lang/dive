@@ -11,7 +11,9 @@
 //! What the core does not run is refused by name: a draw in `Init` after
 //! start-up drew (TLC's trace rebuild restarts that stream, D-002), a
 //! `LET`-bound draw used in more than one conjunct (TLC draws it again at
-//! each, fixture `RndLetRedraw`) and a printed draw TLC may hold in another
+//! each, fixture `RndLetRedraw`), under `--compat=tlc` such a draw used
+//! twice in one conjunct, under a quantifier or after a conjunct with
+//! several successors (#1479), and a printed draw TLC may hold in another
 //! form (fixture `RndNext`).
 #![allow(clippy::expect_used, clippy::panic, reason = "test fixtures")]
 #[path = "support/agreed.rs"]
@@ -658,7 +660,8 @@ fn a_draw_dependent_deadlock_needs_a_disabling_draw() {
 
 /// A recorded draw belongs to one place of the whole expansion. In `Shared`
 /// the `LET`-bound draw `s` is one draw used on both branches of `x'`, and
-/// either result gives a step, so `dive check` never deadlocks; no record
+/// either result gives a step, so `dive check` never deadlocks (under
+/// `--compat=tlc` it refuses, since TLC draws `s` again on each branch); no record
 /// validates a claimed deadlock, including one that would give `s` a
 /// different value on each branch. In `Split` each action draws on its own,
 /// and the honest record validates while a reordered, duplicated, merged or
@@ -686,7 +689,8 @@ fn a_recorded_draw_is_bound_to_one_place_of_the_expansion() {
     for compat in [false, true] {
         for &seed in SEEDS {
             let report = run(&shared, compat, seed, 1);
-            assert_ne!(report["verdict"], "deadlock", "Shared: {report:#}");
+            let expected = if compat { "unsupported" } else { "success" };
+            assert_eq!(report["verdict"], expected, "Shared: {report:#}");
         }
         // Every record of up to three of the values a call can return.
         let mut records = vec![Value::Null, json!([]), json!([[]])];
@@ -1520,6 +1524,78 @@ fn a_shared_draw_inside_a_definition_is_one_draw() {
                 assert!(
                     matches!(outcome, dive_api::trace::Validation::Unsupported(_)),
                     "{name} with {record}: {outcome:?}"
+                );
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
+/// A draw bound by `Init` or an action around the conjunct that uses it is
+/// one value per binding in the default profile, its TLA+ meaning (D-050):
+/// `x' = s + s` reaches only 2 and 4, so `Inv` holds. TLC evaluates such a
+/// binding again at every use and can reach 3 (#1479). `--compat=tlc`
+/// refuses, by name, a second use in one conjunct, a use under a quantifier
+/// and a use after a conjunct with several successors. One use, and a
+/// binding inside the conjunct that TLC evaluates once, still run.
+#[test]
+fn a_reused_let_draw_is_one_value_by_default_and_refused_under_compat() {
+    let dir = std::env::temp_dir().join(format!("dive-core-random-reuse-{}", std::process::id()));
+    let module = |name: &str, init: &str, next: &str| {
+        let body = format!("Init == {init}\nNext ==\n  {next}\nInv == x # 3");
+        drawing_module(&dir, name, &body, "INVARIANT Inv\n")
+    };
+    let draw = "LET s == RandomElement({1, 2}) IN";
+    let twice = "used more than once in one conjunct";
+    let again = "used under a quantifier or after a conjunct with several successors";
+    let refused = [
+        ("Twice", "x = 0".to_owned(), format!("{draw} x' = s + s"), twice),
+        ("InitTwice", format!("{draw} x = s + s"), "x' = x".to_owned(), twice),
+        (
+            "Under",
+            "x = 0".to_owned(),
+            format!("{draw} \\E i \\in {{0, 1}} : x' = s + i"),
+            again,
+        ),
+        (
+            "After",
+            "x = 0".to_owned(),
+            format!("{draw} /\\ x' \\in {{2, 4}} /\\ s # 0"),
+            again,
+        ),
+    ];
+    for (name, init, next, word) in &refused {
+        let spec = module(name, init, next);
+        for &seed in SEEDS {
+            let report = run(&spec, true, seed, 1);
+            assert_eq!(report["verdict"], "unsupported", "{name}: {report:#}");
+            assert!(
+                report["message"].as_str().is_some_and(|m| m.contains(word)),
+                "{name}: {report:#}"
+            );
+            let report = run(&spec, false, seed, 1);
+            assert_ne!(report["verdict"], "unsupported", "{name}: {report:#}");
+        }
+    }
+    // The issue's model: one value per binding, so no state has x = 3.
+    let spec = module("Twice", "x = 0", &format!("{draw} x' = s + s"));
+    for &seed in SEEDS {
+        let report = run(&spec, false, seed, 1);
+        assert_eq!(report["verdict"], "success", "seed {seed}: {report:#}");
+    }
+    let runs = [
+        ("Once", format!("{draw} x' = 2 * s")),
+        ("Inside", format!("x' = {draw} s + s")),
+        ("Before", format!("{draw} /\\ x' = 2 * s /\\ x' \\in {{2, 4}}")),
+    ];
+    for (name, next) in &runs {
+        let spec = module(name, "x = 0", next);
+        for compat in [false, true] {
+            for &seed in SEEDS {
+                let report = run(&spec, compat, seed, 1);
+                assert_eq!(
+                    report["verdict"], "success",
+                    "{name} compat={compat}: {report:#}"
                 );
             }
         }
