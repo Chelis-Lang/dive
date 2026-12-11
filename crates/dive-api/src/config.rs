@@ -321,4 +321,3 @@ mod tests {
         assert!(matches!(e, Err(ApiError::Unsupported { .. })));
     }
 }
-
