@@ -90,10 +90,12 @@ fn search_within(
     budget: CoreBudget,
     limits: SearchLimits,
 ) -> Result<CoreReport, Error> {
-    let core_limit = match budget {
-        CoreBudget::Lifted => BudgetSetting::Unlimited,
-        CoreBudget::Core => BudgetSetting::Default,
-    };
+    fn core_limit<T>(budget: CoreBudget) -> BudgetSetting<T> {
+        match budget {
+            CoreBudget::Lifted => BudgetSetting::Unlimited,
+            CoreBudget::Core => BudgetSetting::Default,
+        }
+    }
     let request = CheckRequest {
         file: revision.module.clone(),
         config: Some(revision.config.clone()),
@@ -105,8 +107,10 @@ fn search_within(
         cancel: limits.cancel,
         #[cfg(test)]
         debugger: limits.observer,
-        time_limit: limits.time.map_or(core_limit, BudgetSetting::Explicit),
-        max_memory: core_limit,
+        time_limit: limits
+            .time
+            .map_or_else(|| core_limit(budget), BudgetSetting::Explicit),
+        max_memory: core_limit(budget),
         ..CheckRequest::default()
     };
     let report = check_file(&request).map_err(|error| Error::refusal(error.to_string()))?;
