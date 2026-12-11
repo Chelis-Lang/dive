@@ -105,7 +105,10 @@ fn write_json(v: &Value, ctx: Ctx, out: &mut String) -> Result<()> {
                     if !keys.insert(key.clone()) {
                         return Err(ValueError::new(
                             ErrorKind::Unsupported,
-                            format!("two domain elements with the same JSON key {}", json_string(&key)),
+                            format!(
+                                "two domain elements with the same JSON key {}",
+                                json_string(&key)
+                            ),
                         ));
                     }
                     out.push_str(&json_string(&key));
