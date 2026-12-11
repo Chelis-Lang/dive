@@ -24,7 +24,7 @@ are in git history.
 
 ### Fixed
 
-- `dive check --output json` names TLC's class of a rejected `.cfg` file in its top-level `tlc` object, as it does for a rejected spec, for example `CFG_EXPECTED_SYMBOL` (5006) for `CONSTANT N = -1` under `--compat=tlc`. The object was missing, so the class appeared only in the diagnostic.
+- Under `--compat=tlc`, `dive check --output json` names TLC's class of a rejected `.cfg` file in its top-level `tlc` object, as it does for a rejected spec, for example `CFG_EXPECTED_SYMBOL` (5006) for `CONSTANT N = -1` under `--compat=tlc`. The object was missing, so the class appeared only in the diagnostic.
 - `dive check --strategy auto --type-invariant NAME` uses `NAME` for the finite layout and runs Core without it when no finite strategy admits the model. It went to Core with the option and stopped with ``unknown option `--type-invariant` ``. The options only another strategy reads, such as `--trace` or `--max-orbits`, are refused by name (exit 2) instead of reaching Core. See the [symbolic guide](docs/user/symbolic.md#choose-a-strategy-automatically).
 - In the default profile, `dive check` refuses by name an interval `a..b` whose ends are outside the core's 61-bit integer range, such as `(2^62)..(2^62 + 2)`, where it stopped with the evaluation error `expected an integer`. See [D-004](docs/tlc-differences.md#d-004-integers-are-unbounded).
 - `dive check --strategy finite-induction` takes its profile by the same rule as the other strategies. It refused every `DIVE_COMPAT` value but `dive` as the TLC profile, including an empty or misspelled one. Now an empty `DIVE_COMPAT` is the default profile, `tlc` is refused as before, and any other value is a usage error (exit 2). See the [symbolic guide](docs/user/symbolic.md).

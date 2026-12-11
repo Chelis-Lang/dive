@@ -1792,18 +1792,21 @@ impl CheckReport {
             }
             Phase::ConfigRejected(c) => {
                 let diagnostics = c.to_json()["diagnostics"].clone();
-                // TLC's class of the first error, as the pinned TLC's cfg
-                // reader reports it for the same file (`dive-config`'s
-                // `tlc_oracle`, which compares the code, exit status and
-                // line). An error only dive has carries no class, and then
-                // none is claimed. Like a rejected spec's, it is reported
-                // in both profiles.
+                // Under `--compat=tlc`, TLC's class of the first error, as
+                // the pinned TLC's cfg reader reports it for the same file
+                // (`dive-config`'s `tlc_oracle` compares the code, exit status
+                // and line). The default reader can reject what TLC reads
+                // (D-052), and an error only dive has carries no class; then
+                // none is claimed. Only the classes that exit 151, as dive
+                // does, are claimed here.
                 let first = diagnostics.as_array().and_then(|all| {
                     all.iter()
                         .find(|d| d["severity"] == "error")
                         .map(|d| d["tlc"].clone())
                 });
-                if let Some(tlc) = first.filter(Value::is_object) {
+                if self.profile == Profile::Tlc
+                    && let Some(tlc) = first.filter(|t| t["exit_code"] == 151)
+                {
                     doc["tlc"] = json!({
                         "code": tlc["code"],
                         "name": tlc["name"],
