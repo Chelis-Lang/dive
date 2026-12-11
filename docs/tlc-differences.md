@@ -1698,7 +1698,7 @@ Both profiles refuse a draw used in two conjuncts.
 
 `--compat=tlc` also refuses the other models where TLC would draw such a
 binding more than once: a second use in the same conjunct, as here, a use
-under a quantifier such as `\E i \in S : x' = s + i`, and a use after a
+under a bound variable such as `x' = CHOOSE v \in S : v >= s`, and a use after a
 conjunct with several successors, such as `x' \in S /\ y' = s`. The refusal
 names the case. A binding used once, before any such conjunct, runs
 with TLC's draws. The same rules apply to `Print` and `PrintT`.

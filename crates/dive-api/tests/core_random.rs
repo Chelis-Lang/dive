@@ -32,7 +32,8 @@ const SEEDS: &[i64] = &[0, 7, -3, i64::MAX];
 /// The random fixtures the core refuses, with a word its refusal contains.
 const REFUSED: &[(&str, &str)] = &[
     ("RndBfs", "more than one conjunct"),
-    ("RndLetRedraw", "more than one conjunct"),
+    // Two uses in one `PrintT` of `Init`, and uses in three conjuncts.
+    ("RndLetRedraw", "an effect (Print, PrintT, RandomElement) used"),
     ("RndNext", "printing a set of consecutive integers"),
     ("RndStartup", "ASSUMEs drew"),
     ("RndTraceAssume", "ASSUMEs drew"),
@@ -1535,7 +1536,7 @@ fn a_shared_draw_inside_a_definition_is_one_draw() {
 /// one value per binding in the default profile, its TLA+ meaning (D-050):
 /// `x' = s + s` reaches only 2 and 4, so `Inv` holds. TLC evaluates such a
 /// binding again at every use and can reach 3 (#1479). `--compat=tlc`
-/// refuses, by name, a second use in one conjunct, a use under a quantifier
+/// refuses, by name, a second use in one conjunct, a use under a bound variable
 /// and a use after a conjunct with several successors. One use, and a
 /// binding inside the conjunct that TLC evaluates once, still run.
 #[test]
@@ -1554,7 +1555,7 @@ fn a_reused_let_draw_is_one_value_by_default_and_refused_under_compat() {
         (
             "Under",
             "x = 0".to_owned(),
-            format!("{draw} \\E i \\in {{0, 1}} : x' = s + i"),
+            format!("{draw} x' = CHOOSE v \\in {{2, 4}} : v >= s"),
             again,
         ),
         (
