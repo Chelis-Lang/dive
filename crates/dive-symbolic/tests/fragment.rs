@@ -204,7 +204,11 @@ fn engine_sources(dir: &Path, out: &mut String) -> Result<(), String> {
 
 #[test]
 fn the_table_lists_each_override_once() {
-    assert_eq!(table().len(), OVERRIDES.len(), "OVERRIDES lists a (class, member) twice");
+    assert_eq!(
+        table().len(),
+        OVERRIDES.len(),
+        "OVERRIDES lists a (class, member) twice"
+    );
 }
 
 #[test]
