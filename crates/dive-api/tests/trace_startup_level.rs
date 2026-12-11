@@ -374,10 +374,10 @@ fn a_level_dependent_next_error_needs_the_search_level() {
         );
         // The same error, claimed at 2 reached by the longer path.
         let mut forged = honest.clone();
-        let first = forged["states"][0].clone();
-        let mut states = Vec::new();
-        for x in [0, 1, 2] {
-            let mut state = first.clone();
+        let step = forged["states"][1].clone();
+        let mut states = vec![forged["states"][0].clone()];
+        for x in [1, 2] {
+            let mut state = step.clone();
             state["values"]["x"] = json!(x);
             states.push(state);
         }
