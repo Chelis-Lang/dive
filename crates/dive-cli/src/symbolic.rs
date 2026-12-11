@@ -7,8 +7,7 @@ use std::process::ExitCode;
 
 use dive_api::BudgetSetting;
 use dive_api::symbolic::{
-    self, CheckRequest, Flags, Json, Mode, Outcome, PathReceipt, Revision, Row, Strategy,
-    StrategyKind,
+    self, CheckRequest, Flags, Mode, Outcome, PathReceipt, Revision, Row, Strategy, StrategyKind,
 };
 
 pub(super) fn requested(args: &[String]) -> bool {
@@ -255,26 +254,6 @@ fn print(out: &mut impl std::io::Write, row: &Row) {
         .unwrap_or_else(|_| r#"{"verdict": "error"}"#.to_owned());
     let _ = writeln!(out, "{line}");
     let _ = out.flush();
-}
-
-/// `value` as the engine's JSON.
-fn to_json(value: &serde_json::Value) -> Json {
-    match value {
-        serde_json::Value::Null => Json::Null,
-        serde_json::Value::Bool(flag) => Json::Bool(*flag),
-        serde_json::Value::Number(number) => number
-            .as_i64()
-            .map(Json::from)
-            .or_else(|| number.as_u64().map(Json::from))
-            .unwrap_or_else(|| Json::Float(number.as_f64().unwrap_or(f64::NAN))),
-        serde_json::Value::String(text) => Json::Str(text.clone()),
-        serde_json::Value::Array(items) => Json::Array(items.iter().map(to_json).collect()),
-        serde_json::Value::Object(members) => Json::object(
-            members
-                .iter()
-                .map(|(key, value)| (key.clone(), to_json(value))),
-        ),
-    }
 }
 
 pub(super) fn run(

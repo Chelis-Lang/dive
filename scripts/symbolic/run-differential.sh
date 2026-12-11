@@ -100,6 +100,7 @@ tests=(
     'test_property_relations|fast|cli|"$py" "$here/test_property_relations.py" "$installed" --client-server "$recomp/client_server_ae/2-4-2/client_server_ae.tla" --lockserver "$recomp/lockserver/2-2/lockserver.tla"'
     'test_verified_obligations|fast|python|"$py" "$here/test_verified_obligations.py"'
     'test_document_profile|fast|python|"$py" "$here/test_document_profile.py" --exporter "$exporter"'
+    'test_exact_integers|fast|python|"$py" "$here/test_exact_integers.py"'
     'test_checked_orbit|slow|cli|env DIVE_ORBIT_BIN="$installed" "$py" "$repo/scripts/perf/scale/test_checked_orbit.py"'
     'test_certified_orbit|slow|cli|env DIVE_ORBIT_BIN="$installed" DIVE_ORBIT_GRAPH="$orbit_graph" DIVE_ORBIT_EXPORTER="$exporter" "$py" "$repo/scripts/perf/scale/test_certified_orbit.py"'
     'test_whole_value_predicate|fast|cli|"$py" "$here/test_whole_value_predicate.py" "$installed" --native'

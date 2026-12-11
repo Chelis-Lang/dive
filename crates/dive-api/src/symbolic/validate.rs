@@ -158,26 +158,7 @@ pub(super) fn to_value(json: &Json) -> Result<Value, String> {
 
 /// `value` as the engine's JSON. Object members keep `serde_json`'s order.
 pub(super) fn from_value(value: &Value) -> Json {
-    match value {
-        Value::Null => Json::Null,
-        Value::Bool(flag) => Json::Bool(*flag),
-        Value::Number(number) => {
-            if let Some(small) = number.as_i64() {
-                Json::from(small)
-            } else if let Some(large) = number.as_u64() {
-                Json::from(large)
-            } else {
-                Json::Float(number.as_f64().unwrap_or(f64::NAN))
-            }
-        }
-        Value::String(text) => Json::Str(text.clone()),
-        Value::Array(items) => Json::Array(items.iter().map(from_value).collect()),
-        Value::Object(members) => Json::object(
-            members
-                .iter()
-                .map(|(key, value)| (key.clone(), from_value(value))),
-        ),
-    }
+    dive_symbolic::pyjson::from_serde(value)
 }
 
 #[cfg(test)]

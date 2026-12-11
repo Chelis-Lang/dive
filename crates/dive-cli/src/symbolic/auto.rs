@@ -208,7 +208,7 @@ pub(super) fn use_core(
         .get("trace")
         .filter(|trace| REPLAYED.contains(&trace["ending"]["kind"].as_str().unwrap_or_default()))
     {
-        let trace = super::to_json(trace);
+        let trace = dive_api::symbolic::Json::from(trace);
         let replayed = dive_api::symbolic::validate_trace(
             revision,
             &trace,

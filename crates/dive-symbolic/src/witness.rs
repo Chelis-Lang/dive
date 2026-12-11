@@ -13,6 +13,8 @@
 //!
 //! Ported from `scripts/symbolic/engine.py` (`decode`, `witness`).
 
+use num_bigint::BigInt;
+
 use dive_bdd::Var;
 use dive_ir::VarId;
 
@@ -22,7 +24,7 @@ use crate::error::{Error, require};
 use crate::formats;
 use crate::model::{Cx, Path, Point};
 use crate::ordered::OrderedMap;
-use crate::pyjson::Json;
+use crate::pyjson::{self, Json};
 use crate::pyrepr::Key;
 use crate::report::Ending;
 use crate::search;
@@ -197,7 +199,7 @@ fn scalar(key: &Key) -> Result<Json, Error> {
             Json::Array(items.iter().map(scalar).collect::<Result<_, _>>()?),
         )]),
         Key::Str(text) => Json::from(text.as_str()),
-        Key::Int(value) => Json::from(*value),
+        Key::Int(value) => pyjson::integer(&BigInt::from(*value)),
         Key::Padding(_) => return Err(Error::refusal(INVALID_SCALAR)),
     })
 }

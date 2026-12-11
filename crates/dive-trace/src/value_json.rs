@@ -10,7 +10,7 @@
 //! | Value | JSON |
 //! |---|---|
 //! | `TRUE`, `FALSE` | `true`, `false` |
-//! | an integer in `i64` range | a number: `3`, `-7` |
+//! | an integer from -2^53 to 2^53 | a number: `3`, `-7` |
 //! | any other integer | `{"int": "123456789012345678901234567890"}` |
 //! | a string `"a"` | `"a"` |
 //! | a model value `m1` | `{"model": "m1"}` |
@@ -25,9 +25,20 @@
 //! in the run's normalized order. Reading reconstructs mathematical sets, so
 //! mixed structured values round-trip independently of input order. Literal/function and Raw/normalized
 //! representation flags are not preserved. Infinite sets (`Nat`) have no form.
+//!
+//! Integers are written as numbers only up to 2^53 in magnitude, which every
+//! JSON reader holds exactly. Reading accepts `{"int": "..."}` for any
+//! integer, and a bare number when it is an integer token in `i64` range,
+//! which is parsed exactly: dive 0.2 wrote every `i64` integer that way.
+//! A float token, or an integer token beyond `i64`, is refused.
 
 use dive_value::{Ctx, Int, Interner, Value};
 use serde_json::{Map, Value as J, json};
+
+/// The largest magnitude written as a JSON number, 2^53: every JSON reader
+/// holds the integers up to it exactly, including those that read numbers
+/// as IEEE doubles.
+pub const EXACT_JSON_INTEGER: u64 = 1 << 53;
 
 /// Writes `v` in dive's JSON form.
 ///
@@ -36,7 +47,8 @@ use serde_json::{Map, Value as J, json};
 pub fn to_json(v: &Value, ctx: Ctx) -> Result<J, String> {
     Ok(match v {
         Value::Bool(b) => J::Bool(*b),
-        Value::Int(i) => J::from(*i),
+        Value::Int(i) if i.unsigned_abs() <= EXACT_JSON_INTEGER => J::from(*i),
+        Value::Int(i) => json!({ "int": i.to_string() }),
         Value::BigInt(b) => json!({ "int": b.to_string() }),
         Value::Str(a) => J::String(a.as_str().to_owned()),
         Value::Model(a) => json!({ "model": a.as_str() }),
@@ -73,6 +85,42 @@ pub fn to_json(v: &Value, ctx: Ctx) -> Result<J, String> {
             }
         }
     })
+}
+
+/// The `i64` an integer in dive's JSON form holds: a bare integer token or
+/// a canonical `{"int": "..."}`. `None` for anything else, including an
+/// integer outside `i64`.
+///
+/// ```
+/// use dive_trace::value_json::int64;
+/// use serde_json::json;
+///
+/// assert_eq!(int64(&json!(-7)), Some(-7));
+/// assert_eq!(int64(&json!({"int": "1152921504606846976"})), Some(1 << 60));
+/// assert_eq!(int64(&json!({"int": "18446744073709551616"})), None);
+/// assert_eq!(int64(&json!({"int": "07"})), None);
+/// assert_eq!(int64(&json!(7.0)), None);
+/// ```
+#[must_use]
+pub fn int64(j: &J) -> Option<i64> {
+    match j {
+        J::Number(n) => n.as_i64(),
+        J::Object(m) if m.len() == 1 => match m.get("int") {
+            Some(J::String(s)) if canonical(s) => s.parse().ok(),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether `s` is a canonical decimal integer: an optional `-`, then digits
+/// without a leading zero, and not `-0`.
+fn canonical(s: &str) -> bool {
+    let digits = s.strip_prefix('-').unwrap_or(s);
+    !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && (digits == "0" || !digits.starts_with('0'))
+        && s != "-0"
 }
 
 /// Reads a value in dive's JSON form, interning names in `names`.
@@ -146,8 +194,8 @@ pub(crate) fn parse_int(s: &str, ctx: Ctx) -> Result<Value, String> {
         Some(d) => (true, d),
         None => (false, s),
     };
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(format!("`{s}` is not a decimal integer"));
+    if !canonical(s) {
+        return Err(format!("`{s}` is not a canonical decimal integer"));
     }
     let i = Int::from_literal(digits, ctx.int_mode).map_err(|e| e.message().to_owned())?;
     let i = if neg {
@@ -177,6 +225,58 @@ mod tests {
         Ok(())
     }
 
+    /// Integers beyond 2^53 are tagged; every one reads back as itself.
+    #[test]
+    fn integers_round_trip_exactly_at_the_boundaries() -> Result<(), String> {
+        let ctx = Ctx::dive();
+        let names = Interner::new();
+        let edge = 1_i64 << 53;
+        let cases: [(&str, &str); 8] = [
+            ("9007199254740992", "9007199254740992"),
+            ("-9007199254740992", "-9007199254740992"),
+            ("9007199254740993", r#"{"int":"9007199254740993"}"#),
+            ("-9007199254740993", r#"{"int":"-9007199254740993"}"#),
+            ("9223372036854775807", r#"{"int":"9223372036854775807"}"#),
+            ("-9223372036854775808", r#"{"int":"-9223372036854775808"}"#),
+            ("18446744073709551616", r#"{"int":"18446744073709551616"}"#),
+            (
+                "-1000000000000000000000000000000",
+                r#"{"int":"-1000000000000000000000000000000"}"#,
+            ),
+        ];
+        for (digits, written) in cases {
+            let tagged: J = json!({ "int": digits });
+            let value = from_json(&tagged, &names, ctx)?;
+            let back = to_json(&value, ctx)?;
+            assert_eq!(back.to_string(), written, "{digits}");
+            assert_eq!(from_json(&back, &names, ctx)?, value, "{digits}");
+        }
+        assert_eq!(to_json(&Value::Int(edge), ctx)?, J::from(edge));
+        assert_eq!(to_json(&Value::Int(-edge), ctx)?, J::from(-edge));
+        Ok(())
+    }
+
+    /// dive 0.2 wrote every `i64` integer as a bare number; those still
+    /// read exactly. A bare token beyond `i64` or a float is refused.
+    #[test]
+    fn bare_integer_tokens_read_only_where_exact() -> Result<(), String> {
+        let ctx = Ctx::dive();
+        let names = Interner::new();
+        for (text, value) in [
+            ("9007199254740993", 9_007_199_254_740_993_i64),
+            ("9223372036854775807", i64::MAX),
+            ("-9223372036854775808", i64::MIN),
+        ] {
+            let j: J = serde_json::from_str(text).map_err(|e| e.to_string())?;
+            assert_eq!(from_json(&j, &names, ctx)?, Value::Int(value), "{text}");
+        }
+        for text in ["18446744073709551616", "9223372036854775808", "1e3", "3.0"] {
+            let j: J = serde_json::from_str(text).map_err(|e| e.to_string())?;
+            assert!(from_json(&j, &names, ctx).is_err(), "{text}");
+        }
+        Ok(())
+    }
+
     #[test]
     fn rejects_ambiguous_and_malformed_input() {
         let ctx = Ctx::dive();
@@ -188,6 +288,8 @@ mod tests {
             r#"{"set": [1], "seq": []}"#,
             r#"{"bag": []}"#,
             r#"{"int": "12x"}"#,
+            r#"{"int": "007"}"#,
+            r#"{"int": "-0"}"#,
         ] {
             let j: J = serde_json::from_str(bad).unwrap_or(J::Null);
             assert!(from_json(&j, &names, ctx).is_err(), "{bad}");

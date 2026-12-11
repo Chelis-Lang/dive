@@ -902,6 +902,7 @@ the Recomp-Verify inputs and checks their SHA-256 on every run.
 | `test_property_relations` | fast | cli | Recomp `client_server_ae/2-4-2`, `lockserver/2-2` |
 | `test_verified_obligations` | fast | python | |
 | `test_document_profile` | fast | python | |
+| `test_exact_integers` | fast | python | |
 | `test_whole_value_predicate` | fast | cli | |
 | `test_installed` | fast | cli | `jq` |
 | `probe_selftest` | fast | python | the probe corpus: Examples and Recomp sources |

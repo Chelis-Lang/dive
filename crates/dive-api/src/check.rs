@@ -2080,7 +2080,7 @@ impl CheckReport {
                                 .filter_map(|&k| {
                                     let name = r.var_names.get(k)?.clone();
                                     let v = s.values.get(k)?;
-                                    let j = dive_value::json::to_tlc_json(v, ctx)
+                                    let j = dive_value::json::to_tlc_json_exact(v, ctx)
                                         .ok()
                                         .and_then(|t| serde_json::from_str(&t).ok())
                                         .unwrap_or(Value::Null);

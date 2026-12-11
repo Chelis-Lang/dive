@@ -302,7 +302,12 @@ into an exact-state proof. Safety checks support ordered frontier spill and
 predecessor-log spill under their budgets; disk seen sets and `--chaos` are
 not supported here (see [disk seen-state checking](disk-seen-safety.md)).
 Inspect `statistics`, `collision`, `counterexample`, `warnings`, `notes` and
-the resolved `options` in the JSON report. `core.metrics.store.memory` lists
+the resolved `options` in the JSON report. Every integer in the report is
+exact: one beyond 2^53 in magnitude is `{"int": "<digits>"}`, a smaller one a
+JSON number. That holds for a counterexample's `states[i].values` (TLC's
+display form otherwise: sets and sequences as arrays) and its `trace` (the
+[trace value form](traces.md)), and for the labeled graph, `ALIAS`
+renderings and `dive simulate` documents. `core.metrics.store.memory` lists
 the known allocations of the state store; its
 `known_retained_bytes_lower_bound` leaves out allocator overhead and other
 regions, so it is a lower bound. Core reports a permanently unsupported option even

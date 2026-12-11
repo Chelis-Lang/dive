@@ -1,0 +1,44 @@
+{
+ "ending": {
+  "kind": "invariant",
+  "name": "Small"
+ },
+ "format": "dive-trace",
+ "length": 3,
+ "states": [
+  {
+   "action": null,
+   "values": {
+    "x": 9007199254740991,
+    "y": -9223372036854775807
+   }
+  },
+  {
+   "action": {
+    "location": "<Next line 5, col 9 to line 5, col 32 of module BigCounter>",
+    "name": "Next"
+   },
+   "values": {
+    "x": 9007199254740992,
+    "y": -9223372036854775808
+   }
+  },
+  {
+   "action": {
+    "location": "<Next line 5, col 9 to line 5, col 32 of module BigCounter>",
+    "name": "Next"
+   },
+   "values": {
+    "x": 9007199254740993,
+    "y": {
+     "int": "-9223372036854775809"
+    }
+   }
+  }
+ ],
+ "variables": [
+  "x",
+  "y"
+ ],
+ "version": 1
+}
