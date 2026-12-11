@@ -500,7 +500,7 @@ fn the_generator_covers_every_shape() {
 }
 
 /// Seeds of the fast test.
-const FAST: u64 = 24;
+const FAST: u64 = 64;
 
 #[test]
 fn symbolic_strategies_agree_with_core_on_big_integers() -> Checked<()> {
@@ -513,11 +513,14 @@ fn symbolic_strategies_agree_with_core_on_many_big_integer_models() -> Checked<(
     sweep(FAST..FAST + 600, "wide")
 }
 
+/// Prints the models of the seeds in `BIGINT_SEEDS` (comma-separated), to
+/// reproduce a finding by hand.
 #[test]
-#[ignore = "temporary"]
-fn print_models() {
-    for seed in std::env::var("BIGINT_SEEDS").unwrap_or_default().split(',').filter_map(|s| s.parse().ok()) {
+#[ignore = "a debugging aid; run with --ignored --nocapture"]
+fn print_generated_models() {
+    let seeds = std::env::var("BIGINT_SEEDS").unwrap_or_default();
+    for seed in seeds.split(',').filter_map(|seed| seed.trim().parse().ok()) {
         let model = generate(seed);
-        eprintln!("== {}\n{}{}", model.name, model.module, model.config);
+        eprintln!("== {} ({})\n{}{}", model.name, model.shape, model.module, model.config);
     }
 }
