@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use dive_ir::{ExprId, Ir};
-use dive_symbolic::input::{InputFormat, NamedExpr, SymbolicInput};
+use dive_symbolic::input::{InputFormat, NamedExpr, Profile, SymbolicInput};
 use dive_symbolic::probe::Silent;
 use dive_symbolic::property::{closure, session};
 use dive_symbolic::pyjson::Json;
@@ -70,7 +70,7 @@ fn document(source: &str, invariants: &[&str]) -> Outcome<SymbolicInput> {
         invariants,
         next: body(&ir, "Next")?,
         overrides: BTreeMap::new(),
-        profile: dive_symbolic::input::Profile::Tlc,
+        profile: dive_symbolic::input::Profile::Default,
         specification: None,
         step_properties: None,
         symmetry: None,
@@ -170,6 +170,40 @@ fn a_projected_violation_is_rebuilt_with_its_counters() -> Outcome<()> {
     let expected = [7_i64, 10, 4].map(Json::from);
     assert_eq!(counters, expected.iter().map(Some).collect::<Vec<_>>());
     assert!(session.violated());
+    Ok(())
+}
+
+/// A counter that grows without bound.
+const UNBOUNDED: &str = r"---- MODULE Unbounded ----
+EXTENDS Integers
+VARIABLES x, n
+TypeOK == x \in {0,1}
+Init == x = 0 /\ n = 0
+Next == x' = 0 /\ n' = n + 1
+Safe == x = 0
+====
+";
+
+/// TLC's integers stop at 2^31 - 1, so the TLC profile refuses a counter
+/// by name; the default profile's integers are unbounded and prove it.
+#[test]
+fn counters_are_refused_in_the_tlc_profile_and_proved_in_the_default_one() -> Outcome<()> {
+    let mut doc = document(UNBOUNDED, &["Safe"])?;
+    let proved = step(&mut Session::new(Limits::default()), &doc, &options("Safe"))?;
+    assert_eq!(proved.flow, Flow::Continue, "{:?}", proved.row);
+    assert_eq!(
+        proved.row.get("proof"),
+        Some(&Json::from("inductive-safety"))
+    );
+    doc.profile = Profile::Tlc;
+    let reason = match Session::new(Limits::default()).step(&doc, &options("Safe"), &mut Silent) {
+        Err(error) => text(error),
+        Ok(refused) => format!("{:?} {:?}", refused.flow, refused.row.get("reason")),
+    };
+    assert!(
+        reason.contains("unbounded integer counter n in the TLC profile"),
+        "{reason}"
+    );
     Ok(())
 }
 

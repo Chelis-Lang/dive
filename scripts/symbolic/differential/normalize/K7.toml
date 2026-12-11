@@ -38,9 +38,11 @@ is Rust's Debug print of its `Err(String)` (`Error: "..."`)."""
 #   (its last 1500 characters on the engine route), as `dive validate-trace`
 #   prints it; when the model cannot be loaded or replayed, the reason is
 #   dive-api's message, where Python quotes the validator's empty stdout.
-# - validation-profile-environment: Python's property-proof and finite-
-#   induction replays omit --compat and so inherit DIVE_COMPAT; the Rust
-#   profiles (Replay::Default, Replay::DefaultSeeded) never read it.
+# - validation-profile-environment: Python reads the profile of each replay
+#   from DIVE_COMPAT when it runs dive validate-trace, the Rust checker from
+#   its request; both take the profile the worker example reads from
+#   DIVE_COMPAT. Auto's Core counterexample replays in the profile Core
+#   reports on the Rust engine and in DIVE_COMPAT's on Python.
 # - core-search-load-error: a Core-assisted search that cannot load the model
 #   is refused with dive-api's message; Python fails to parse an empty report.
 # - usage-messages: `dive check --strategy ...` on the Rust engine words a

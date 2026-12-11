@@ -2116,6 +2116,6 @@ as `{-1, 0}`. The `-` must be followed directly by digits: `- 1` keeps TLC's
 reading and error. The Examples `Disruptor/APDisruptor_*.cfg` files use
 `NULL = -1`.
 
-**TLC's behavior in dive.** `--compat=tlc` rejects the file as TLC does,
-and with `DIVE_COMPAT=tlc` the symbolic strategies refuse it as an invalid
-configuration.
+**TLC's behavior in dive.** `--compat=tlc` rejects the file as TLC does.
+With `DIVE_COMPAT=tlc` the symbolic strategies read the file as TLC does
+too, and refuse it as an invalid configuration.

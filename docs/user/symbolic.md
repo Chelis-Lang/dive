@@ -59,6 +59,13 @@ The row reports `verdict: "success"` with 8 distinct states, 21 generated
 states including the initial state, and depth 4: the same counts as
 `dive check Receipts.tla --workers 1 --store exact --compat=tlc`.
 
+A symbolic check runs in the profile of the invocation: the default profile,
+or TLC's under `DIVE_COMPAT=tlc`. The profile decides how the cfg file is
+read and how constants are evaluated, and every counterexample is replayed
+in it. Under `DIVE_COMPAT=tlc`, numerals of the whole-values model outside
+TLC's 32-bit integers and the unbounded integer counters of
+`--property-proof` are refused by name.
+
 The configuration defaults to the module name with a `.cfg` extension;
 `--config FILE` names another. Each strategy prints one JSON object per line,
 one line per check, and exits with the [codes below](#exit-codes). Use

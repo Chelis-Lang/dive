@@ -76,7 +76,7 @@ fn document(source: &str, invariants: &[&str]) -> Outcome<SymbolicInput> {
         invariants,
         next: body(&ir, "Next")?,
         overrides: BTreeMap::new(),
-        profile: dive_symbolic::input::Profile::Tlc,
+        profile: dive_symbolic::input::Profile::Default,
         specification: None,
         step_properties: None,
         symmetry: None,
