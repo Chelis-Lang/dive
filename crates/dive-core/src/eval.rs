@@ -120,7 +120,7 @@ pub struct Machine {
     /// the frame's length names a slot that has left the frame.
     transient_slots: Vec<usize>,
     depth: usize,
-    /// Nested generator rules on the stack ([`crate::generate`]).
+    /// Nested generator rules on the stack.
     pub(crate) gen_depth: u32,
     /// Loop iterations left before evaluation gives up. Unbounded at run
     /// time; the compiler bounds it while folding constants, and an

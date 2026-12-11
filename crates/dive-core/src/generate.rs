@@ -20,7 +20,7 @@ mod framed_choices;
 const NONE: u32 = u32::MAX;
 
 /// The stack a thread running successor generation reserves: room for
-/// [`MAX_GEN_DEPTH`] nested rules in an unoptimized build, with evaluation
+/// the generator's 4,096 nested rules in an unoptimized build, with evaluation
 /// on top. It is address space; pages are used only as the stack grows.
 pub const WORKER_STACK: usize = 256 << 20;
 
