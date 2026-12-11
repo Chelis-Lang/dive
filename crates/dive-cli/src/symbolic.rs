@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use dive_api::BudgetSetting;
 use dive_api::symbolic::{
-    self, CheckRequest, Flags, Json, Mode, Outcome, PathReceipt, Revision, Row, Strategy,
+    self, CheckRequest, Flags, Mode, Outcome, PathReceipt, Revision, Row, Strategy,
     StrategyKind,
 };
 

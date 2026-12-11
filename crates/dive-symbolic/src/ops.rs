@@ -51,7 +51,6 @@ pub fn literal(cx: &mut Cx<'_>, value: &serde_json::Value) -> Result<Value, Erro
     }
     match value {
         J::Bool(truth) => Ok(Value::Bool(cx.manager.constant(*truth))),
-        J::Number(_) => Err(Error::refusal("unsupported configuration value")),
         J::String(text) => dialect::atom(cx, &Key::Str(text.clone())),
         J::Object(fields) => {
             let mut entries = fields.iter();
@@ -85,7 +84,9 @@ pub fn literal(cx: &mut Cx<'_>, value: &serde_json::Value) -> Result<Value, Erro
                 )),
             }
         }
-        J::Null | J::Array(_) => Err(Error::refusal("unsupported configuration value")),
+        J::Null | J::Number(_) | J::Array(_) => {
+            Err(Error::refusal("unsupported configuration value"))
+        }
     }
 }
 
