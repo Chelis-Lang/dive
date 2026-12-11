@@ -252,3 +252,100 @@ fn a_violation_reading_start_up_registers_is_reported_and_validated() {
     }
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+/// Register runs whose counterexample the independent validator does not
+/// accept keep the named refusal: an `Init` with several candidates that
+/// read a register (an invariant, deadlock or action-property ending, under
+/// `SYMMETRY` and through an `INSTANCE`), and an evaluation error in `Next`.
+/// TLC agrees with Core's verdict on each; the refusal is because the
+/// counterexample cannot be validated. A single-candidate `Init` (`Single`)
+/// is reported.
+#[test]
+fn register_counterexamples_the_validator_refuses_keep_the_refusal() {
+    const HEAD: &str = "EXTENDS Naturals, TLC\n";
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "RMulti",
+            "ASSUME TLCSet(1, 3)\nVARIABLE x, y\nInit == x \\in 0..TLCGet(1) /\\ y = TLCGet(1)\n\
+             Next == x' = (x + 1) % 5 /\\ y' = y\nInv == x < 4\n",
+            "INIT Init\nNEXT Next\nINVARIANT Inv\n",
+        ),
+        (
+            "InitDeep",
+            "ASSUME TLCSet(1, 42)\nVARIABLE x\nInit == x \\in {TLCGet(1), 0, 7}\n\
+             Next == x < 60 /\\ (x' = x + 1 \\/ x' = x + 2)\nInv == x # 45\n",
+            "INIT Init\nNEXT Next\nINVARIANT Inv\n",
+        ),
+        (
+            "RMultiDead",
+            "ASSUME TLCSet(1, 1)\nVARIABLE x\nInit == x \\in {0, TLCGet(1)}\nNext == x = 0 /\\ x' = 0\n",
+            "INIT Init\nNEXT Next\n",
+        ),
+        (
+            "InitActProp",
+            "ASSUME TLCSet(1, 42)\nVARIABLE x\nInit == x \\in {TLCGet(1), 0}\n\
+             Next == x < 50 /\\ x' = x + 1\nProp == [][x' # 45]_x\n",
+            "INIT Init\nNEXT Next\nPROPERTY Prop\n",
+        ),
+        (
+            "Sym",
+            "CONSTANT A\nASSUME TLCSet(1, 2)\nVARIABLE x, y\nInit == x \\in A /\\ y = TLCGet(1)\n\
+             Next == y < 5 /\\ y' = y + 1 /\\ UNCHANGED x\nInv == y < 4\nSym == Permutations(A)\n",
+            "CONSTANT A = {a1, a2}\nINIT Init\nNEXT Next\nINVARIANT Inv\nSYMMETRY Sym\n",
+        ),
+        (
+            "Inst",
+            "ASSUME TLCSet(1, 42)\nVARIABLE x\nR == INSTANCE RegOps\nInit == x \\in {R!Get, 0}\n\
+             Next == x < 50 /\\ x' = x + 1\nInv == x # 45\n",
+            "INIT Init\nNEXT Next\nINVARIANT Inv\n",
+        ),
+        (
+            "RNextErr",
+            "ASSUME TLCSet(1, 42)\nVARIABLE x\nInit == x = 0 /\\ TLCGet(1) = 42\n\
+             Next == x' = IF x = 2 THEN 1 \\div 0 ELSE x + 1\n",
+            "INIT Init\nNEXT Next\n",
+        ),
+        (
+            "Single",
+            "ASSUME TLCSet(1, 42)\nVARIABLE x\nInit == x = TLCGet(1)\n\
+             Next == x < 60 /\\ (x' = x + 1 \\/ x' = x + 2)\nInv == x # 45\n",
+            "INIT Init\nNEXT Next\nINVARIANT Inv\n",
+        ),
+    ];
+    let dir = std::env::temp_dir().join(format!("dive-core-register-words-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("private directory");
+    std::fs::write(
+        dir.join("RegOps.tla"),
+        "---- MODULE RegOps ----\nEXTENDS TLC\nGet == TLCGet(1)\n====\n",
+    )
+    .expect("module");
+    for &(name, body, config) in cases {
+        let spec = dir.join(format!("{name}.tla"));
+        std::fs::write(&spec, format!("---- MODULE {name} ----\n{HEAD}{body}====\n"))
+            .expect("module");
+        std::fs::write(spec.with_extension("cfg"), config).expect("config");
+        for compat in [false, true] {
+            for workers in [1, 4] {
+                let report = run(&spec, compat, workers);
+                if name == "Single" {
+                    assert_eq!(report["verdict"], "invariant-violation", "{report:#}");
+                    assert_eq!(report["statistics"]["depth"], 3, "{report:#}");
+                    continue;
+                }
+                assert_eq!(
+                    report["verdict"], "unsupported",
+                    "{name} {compat} {workers}: {report:#}"
+                );
+                assert_eq!(report["exit"], 3, "{name}: {report:#}");
+                assert!(
+                    report["message"].as_str().is_some_and(
+                        |m| m.contains("TLCSet or TLCGet in a run that does not end in success")
+                    ),
+                    "{name}: {report:#}"
+                );
+                assert!(report["counterexample"].is_null(), "{name}: {report:#}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
