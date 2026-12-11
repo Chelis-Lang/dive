@@ -134,3 +134,32 @@ fn tuple_violations_replay_at_cores_depth() -> Checked {
     }
     Ok(())
 }
+
+/// Tuples of model values under `SYMMETRY`: the permutations rename each
+/// component, also inside a record, so the counts are Core's orbit counts.
+#[test]
+fn tuples_under_symmetry_agree_with_core() -> Checked {
+    let dir = folder("symmetry")?;
+    let config = "CONSTANT P = {p1, p2, p3}\nINIT Init\nNEXT Next\nINVARIANT TypeOK\n\
+                  SYMMETRY Perms\nCHECK_DEADLOCK FALSE\n";
+    for (layout, next) in [
+        ("q \\in P \\X P", "\\E a, b \\in P : q' = <<a, b>>"),
+        ("q \\in [t : P \\X P]", "\\E a, b \\in P : q' = [t |-> <<a, b>>]"),
+        ("q \\in P \\X {1, 2}", "\\E a \\in P : q' = <<a, 3 - q[2]>>"),
+    ] {
+        let module = format!(
+            "---- MODULE Pairs ----\nEXTENDS Naturals, TLC\nCONSTANT P\nVARIABLE q\n\
+             Perms == Permutations(P)\nTypeOK == {layout}\nInit == {layout}\nNext == {next}\n====\n"
+        );
+        std::fs::write(dir.0.join("Pairs.tla"), module)?;
+        std::fs::write(dir.0.join("Pairs.cfg"), config)?;
+        let core = core(&dir.0)?;
+        assert_eq!(core["verdict"], "success", "{layout}: {core}");
+        let (status, row) = symbolic(&dir.0, Strategy::Symbolic)?;
+        assert_eq!(status, Status::Success, "{layout}: {row:?}");
+        for key in ["distinct", "generated"] {
+            assert_eq!(field(&row, key)?, &number(&core, key)?, "{layout}: {key}");
+        }
+    }
+    Ok(())
+}
