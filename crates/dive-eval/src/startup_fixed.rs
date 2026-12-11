@@ -16,7 +16,8 @@ use std::sync::OnceLock;
 use dive_ir::{Arg, DefId, DefScope, Effects, Expr, ExprId, OpRef, SlotKind, StdOp};
 use dive_value::Value;
 
-use crate::{ConstBinding, Evaluator};
+use crate::env::{Env, Sv};
+use crate::{ConstBinding, Evaluator, Scope};
 
 impl Evaluator {
     /// Whether start-up fixed the value of `def` for the whole run: it was
@@ -180,6 +181,33 @@ impl Evaluator {
     /// ```
     #[must_use]
     pub fn impure_after_startup(&self, expr: ExprId) -> bool {
+        self.startup_walk(expr, Ctx::Unknown)
+    }
+
+    /// [`Self::impure_after_startup`] for `expr` evaluated in `scope`: a
+    /// read of a parameter of a frame in `scope` is a value when the slot
+    /// holds a value, and otherwise runs its argument, which the walk
+    /// follows in the argument's own scope. `LET` reads and substitutions
+    /// still count as impure. The caller still checks
+    /// [`Self::scope_shares_side_effects`].
+    ///
+    /// ```
+    /// # fn example(ev: &dive_eval::Evaluator, e: dive_ir::ExprId, scope: &dive_eval::Scope) {
+    /// if !ev.impure_after_startup_in(e, scope) {
+    ///     // Evaluating `e` in `scope` while checking has no side effect.
+    /// }
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn impure_after_startup_in(&self, expr: ExprId, scope: &Scope) -> bool {
+        self.validate_scope(scope).is_err() || self.startup_walk(expr, Ctx::Env(scope.env.clone()))
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one worklist walk; its cases share the reach closure and the work list"
+    )]
+    fn startup_walk(&self, expr: ExprId, root: Ctx) -> bool {
         let ir = self.ir();
         let core = &self.core;
         let trust = !self.impure_redirect();
@@ -194,15 +222,18 @@ impl Evaluator {
             return false;
         }
         let mut seen_defs = vec![false; ir.defs().len()];
-        // Nodes seen with a known frame owner, and without one.
+        // Nodes seen with a known frame owner, and without one. Nodes under
+        // a runtime scope are not deduplicated (the same node can run in
+        // different scopes); a budget bounds them instead.
         let mut seen = [vec![false; ir.nodes().len()], vec![false; ir.nodes().len()]];
+        let mut scoped_budget = SCOPED_WALK_BUDGET;
         // Definitions passed as an operator argument: a call the walk does
         // not visit can bind their parameters.
         let mut passed = vec![false; ir.defs().len()];
         // Definitions whose own parameters the walk read as values.
         let mut param_reads = Vec::new();
-        // The root's frame is unknown; a definition's body runs in its own.
-        let mut work: Work = vec![(expr, None)];
+        // A definition's body runs in its own frame.
+        let mut work: Work = vec![(expr, root)];
         // A definition the walk reaches: its body, and its redirect target.
         let mut reach = |d: DefId, as_arg: bool, work: &mut Work| -> bool {
             for d in [d, self.redirected(d)] {
@@ -233,15 +264,31 @@ impl Evaluator {
                 }
                 // A zero-arity `LET` body runs in the frame around it, which
                 // the walk does not track.
-                let owner = (!matches!(def.scope, DefScope::LetValue { .. })).then_some(d);
+                let owner = if matches!(def.scope, DefScope::LetValue { .. }) {
+                    Ctx::Unknown
+                } else {
+                    Ctx::Def(d)
+                };
                 work.push((def.body, owner));
             }
             false
         };
         while let Some((e, owner)) = work.pop() {
-            match seen[usize::from(owner.is_none())].get_mut(e.index()) {
+            let seen = match &owner {
+                Ctx::Def(_) => seen[0].get_mut(e.index()),
+                Ctx::Unknown => seen[1].get_mut(e.index()),
+                Ctx::Env(_) => {
+                    let Some(left) = scoped_budget.checked_sub(1) else {
+                        return true;
+                    };
+                    scoped_budget = left;
+                    None
+                }
+            };
+            match seen {
                 Some(s) if !*s => *s = true,
                 Some(_) => continue,
+                None if matches!(owner, Ctx::Env(_)) => {}
                 None => return true,
             }
             if !impure(e) {
@@ -266,7 +313,7 @@ impl Evaluator {
                 // as an operator argument; that is settled once the walk ends.
                 Expr::Local(r)
                     if r.up == 0
-                        && let Some(d) = owner
+                        && let Ctx::Def(d) = owner
                         && ir
                             .defs()
                             .get(d.index())
@@ -276,6 +323,26 @@ impl Evaluator {
                     param_reads.push(d);
                     continue;
                 }
+                // A parameter of a frame in a runtime scope holds a value or
+                // its argument with the argument's scope.
+                Expr::Local(r) if let Ctx::Env(env) = &owner => {
+                    let Some(frame) = env.frame_up(r.up) else {
+                        return true;
+                    };
+                    let param = ir
+                        .defs()
+                        .get(frame.def.index())
+                        .and_then(|def| def.frame.get(r.slot.index()))
+                        .is_some_and(|slot| slot.kind == SlotKind::Param);
+                    match frame.slots.get(r.slot.index()) {
+                        Some(Sv::Val(_) | Sv::AnalysisBound | Sv::AnalysisConstant) if param => {}
+                        Some(Sv::Thunk(thunk)) if param => {
+                            work.push((thunk.expr, Ctx::Env(thunk.env.clone())));
+                        }
+                        _ => return true,
+                    }
+                    continue;
+                }
                 Expr::Local(_) | Expr::SubstRef { .. } | Expr::Subst { .. } => return true,
                 Expr::Apply { callee, args } => {
                     let key = args.first().and_then(|a| match a {
@@ -283,7 +350,9 @@ impl Evaluator {
                         Arg::Op { .. } => None,
                     });
                     let mut src = |op: &OpRef, key, as_arg, work: &mut Work| match op {
-                        OpRef::Const(c) => self.bound_def(*c).is_some_and(|d| reach(d, as_arg, work)),
+                        OpRef::Const(c) => {
+                            self.bound_def(*c).is_some_and(|d| reach(d, as_arg, work))
+                        }
                         // `Java <- D` replaces the Java method by `D`.
                         OpRef::Std(op) if core.std_redirects.contains_key(op) => core
                             .std_redirects
@@ -311,7 +380,7 @@ impl Evaluator {
                 }
                 _ => {}
             }
-            node.expr.for_each_child(|c| work.push((c, owner)));
+            node.expr.for_each_child(|c| work.push((c, owner.clone())));
         }
         param_reads
             .iter()
@@ -319,9 +388,23 @@ impl Evaluator {
     }
 }
 
-/// The walk's work list: a node and the definition whose frame it runs in,
-/// when known.
-type Work = Vec<(ExprId, Option<DefId>)>;
+/// The frame a node of the start-up effect walk runs in.
+#[derive(Clone)]
+enum Ctx {
+    /// Not known: every parameter read counts as impure.
+    Unknown,
+    /// A definition's own frame, entered through calls the walk visits.
+    Def(DefId),
+    /// A runtime scope a caller supplied, or an argument's scope.
+    Env(Env),
+}
+
+/// How many nodes the walk visits under runtime scopes before it counts the
+/// expression as impure.
+const SCOPED_WALK_BUDGET: usize = 1 << 16;
+
+/// The walk's work list: a node and the frame it runs in.
+type Work = Vec<(ExprId, Ctx)>;
 
 /// Whether an operator reference is itself an impure source; a definition
 /// is walked instead.
