@@ -43,10 +43,13 @@ longer than that. So when a check past the first state reads the level, for a
 deadlock, invariant, action-property, invariant-error or `Next`-error ending,
 the validator runs its own breadth-first search through the trace's length,
 with the `CONSTRAINT`s and `ACTION_CONSTRAINT`s, and checks that every state
-of the trace is first reached at its position. The last state of an invariant
-or action-property ending may instead be a successor the constraints exclude,
-since TLC checks it before excluding it. A state reached earlier makes the
-trace `invalid`.
+it expanded was first reached at its position. Those are all states but the
+last; the last too for a deadlock or `Next` error, which TLC finds while
+expanding it. An action property reads the level of the step's source, so its
+last state may have been reached before. An invariant is checked only on a
+state TLC has not recorded, so its last state must be first reached at its
+position or excluded there by the constraints. A state reached at another
+level makes the trace `invalid`.
 The claim is `unsupported`, naming the reason, when the search exceeds 100,000
 states, fails, or cannot be repeated from the states alone: under `VIEW` or
 `SYMMETRY`, with a `<-` substitution, or when `Init`, `Next` or a constraint
