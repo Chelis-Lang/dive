@@ -105,7 +105,7 @@ above 2^53 are exact JSON integers.
 
 A failing invariant or a deadlock gives a shortest counterexample, validated
 by replay, with `verdict: "invariant-violation"` or `"deadlock"`, the `depth`
-and the `ending`. The search checks every state of a breadth-first layer
+(the number of states in the counterexample) and the `ending`. The search checks every state of a breadth-first layer
 before expanding it, so it reports the shortest depth at which any violation
 exists. That can be a different genuine violation from the one Core finds
 first: another state, another invariant, or a deadlock instead of an

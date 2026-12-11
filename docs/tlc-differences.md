@@ -1770,7 +1770,17 @@ With `INVARIANT TypeInvariant` and `INVARIANT Safe`, TLC and `dive check`
 report `Safe` violated by `a`, `b`, `d` at depth 3. `--strategy symbolic`
 reports a deadlock at depth 2 on `a`, `c`, which is also a real execution of
 the model and validates independently. Both answers are correct: the model is
-unsafe. The occupancy strategy
+unsafe.
+
+A violation row's `depth` is the number of states in its counterexample. TLC's
+depth counts only states that satisfy `CONSTRAINT`, so when the violating
+state lies outside the constraint, TLC and `dive check` report one less: with
+`Init == x = 0`, `Next == x' = (x + 1) % 6`, `CONSTRAINT x < 3` and
+`INVARIANT x # 3`, both report depth 3 for the four-state counterexample
+ending in `x = 3`, and `--strategy symbolic` reports depth 4. When another
+state of the same layer satisfies the constraint, TLC's depth depends on
+which state it inserts first, so the symbolic search does not try to
+reproduce it. The occupancy strategy
 also reports the number of reachable population vectors and exact counts as
 decimal strings. Proofs are described under
 [inductive-safety proofs](#d-049-inductive-safety-proofs). Use `dive check`
