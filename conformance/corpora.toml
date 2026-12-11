@@ -171,6 +171,14 @@ path = "conformance/corpus/json-runtime-names"
 license = "MIT"
 layout = "examples-manifest"
 
+# A trailing action disjunction after every assignment is evaluated as an
+# expression; the same disjunction first is split into branches (#1659).
+[[corpus]]
+id = "action-disjunct-order"
+path = "conformance/corpus/action-disjunct-order"
+license = "MIT"
+layout = "examples-manifest"
+
 # Primary-first source-only SelectSeq binder and retained-capture controls.
 [[corpus]]
 id = "selectseq-captures"
