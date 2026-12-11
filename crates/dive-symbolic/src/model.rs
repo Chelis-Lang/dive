@@ -80,10 +80,18 @@ pub struct Context {
 }
 
 impl Env {
-    /// The value `@` stands for, inside an `EXCEPT` update.
+    /// The value `@` stands for, inside an `EXCEPT` update: this frame's, or
+    /// for a `LET` operator or `LAMBDA` in an update, an enclosing frame's.
     #[must_use]
     pub fn at(&self) -> Option<&Value> {
-        self.context.as_deref()?.at.as_ref()
+        let mut frame = self;
+        loop {
+            let context = frame.context.as_deref()?;
+            if let Some(at) = &context.at {
+                return Some(at);
+            }
+            frame = context.parent.as_deref()?;
+        }
     }
 
     /// This environment with `@` standing for `value`.

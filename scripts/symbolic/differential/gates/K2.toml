@@ -65,3 +65,9 @@ entries = [
     "spec-subscript",
 ]
 through = "end"
+
+# Operator parameters applied in Init and Next, and @ in a LET operator
+# inside an update: the whole stream, which ends in success.
+[[gate]]
+entries = ["closure-next", "closure-init", "closure-guard", "closure-except-at"]
+through = "end"

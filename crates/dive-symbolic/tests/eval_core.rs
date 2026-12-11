@@ -288,6 +288,8 @@ Captured == \A k \in {1, 2} : LET add(v) == v + k IN Twice(add, 0) = k + k
 Forwarded == LET Again(G(_), v) == Twice(G, v) IN Again(Inc, 0) = 2
 Nested == LET outer(a) == LET inner(b) == a + b IN inner(1) IN outer(2) = 3
 Sequence == AsSeq(<<3, 4>>, 2) = [i \in 1..2 |-> i + 2]
+AtInside == [[p \in {1} |-> 1] EXCEPT ![1] = LET g(v) == @ + v IN g(1)][1] = 2
+AtLambda == [[p \in {1} |-> 1] EXCEPT ![1] = Twice(LAMBDA v : v + @, 0)][1] = 2
 ";
     with_defs(defs, |cx| {
         for name in [
@@ -297,6 +299,8 @@ Sequence == AsSeq(<<3, 4>>, 2) = [i \in 1..2 |-> i + 2]
             "Forwarded",
             "Nested",
             "Sequence",
+            "AtInside",
+            "AtLambda",
         ] {
             assert!(truth(cx, name)?, "{name}");
         }

@@ -184,19 +184,34 @@ pub fn apply(
     env: &Env,
     assigned: &Assigned,
 ) -> Result<Value, Error> {
-    let (body, frame) = match callee {
-        OpRef::Def(def) => call(cx, *def, args, env, assigned)?,
+    let (body, frame) = call_callee(cx, callee, args, env, assigned)?;
+    eval::eval(cx, body, &frame, assigned)
+}
+
+/// [`call`] of a user definition or of the operator an operator parameter
+/// is bound to. The witness walk uses it too.
+///
+/// # Errors
+///
+/// A refusal of a constant operator or other dynamic callee, of an unbound
+/// operator parameter, and the refusals of [`call`].
+pub fn call_callee(
+    cx: &mut Cx<'_>,
+    callee: &OpRef,
+    args: &[Arg],
+    env: &Env,
+    assigned: &Assigned,
+) -> Result<(ExprId, Env), Error> {
+    match callee {
+        OpRef::Def(def) => call(cx, *def, args, env, assigned),
         OpRef::Param(param) => {
             let closure = parameter(env, *param)?;
-            enter(cx, closure.def, closure.parent, args, env, assigned)?
+            enter(cx, closure.def, closure.parent, args, env, assigned)
         }
-        _ => {
-            return Err(Error::refusal(
-                "unsupported operator argument or dynamic callee",
-            ));
-        }
-    };
-    eval::eval(cx, body, &frame, assigned)
+        _ => Err(Error::refusal(
+            "unsupported operator argument or dynamic callee",
+        )),
+    }
 }
 
 /// The operator an operator parameter is bound to.
