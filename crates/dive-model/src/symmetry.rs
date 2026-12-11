@@ -229,8 +229,9 @@ impl Default for Limits {
 impl Limits {
     /// The bytes a run holds per permutation entry while it checks with
     /// symmetry: the declaration's value, the closure's dense rows and the
-    /// checker's copy of the maps, with headroom (measured on Core, #1543).
-    pub const BYTES_PER_ENTRY: u64 = 512;
+    /// checker's copy of the maps. Core peaks near 100 bytes per entry with
+    /// the 3,628,800 maps of ten values; this leaves a quarter more.
+    pub const BYTES_PER_ENTRY: u64 = 128;
 
     /// The limits of a run with `bytes` of memory: any group whose entries
     /// fit in it, at [`Self::BYTES_PER_ENTRY`] each, is built; a larger one
