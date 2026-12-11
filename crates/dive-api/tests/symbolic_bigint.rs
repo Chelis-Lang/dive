@@ -349,6 +349,8 @@ struct Tally {
     refused: usize,
     unchecked: usize,
     replayed: usize,
+    /// Refusals by strategy, profile and reason.
+    reasons: std::collections::BTreeMap<String, usize>,
 }
 
 fn compare(model: &Model, folder: &Path, tally: &mut Tally) -> Checked<()> {
@@ -398,6 +400,11 @@ fn compare(model: &Model, folder: &Path, tally: &mut Tally) -> Checked<()> {
                         finding(format!("{label} {kind} without a reason"));
                     }
                     tally.refused += 1;
+                    let short: String = reason.chars().take(90).collect();
+                    *tally
+                        .reasons
+                        .entry(format!("{label} {profile} {kind}: {short}"))
+                        .or_default() += 1;
                 }
                 (_, Answer::Success { .. } | Answer::Violation { .. }) => {
                     if answer == expected {
@@ -448,6 +455,9 @@ fn sweep(seeds: std::ops::Range<u64>, label: &str) -> Checked<()> {
         tally.replayed,
         tally.findings.len()
     )?;
+    for (reason, times) in &tally.reasons {
+        writeln!(report, "{times:5} {reason}")?;
+    }
     for finding in &tally.findings {
         writeln!(report, "\n{finding}")?;
     }
