@@ -1652,6 +1652,20 @@ fn draws_reused_after_a_quantifier_or_through_recursion_refuse_under_compat() {
              Inv == TRUE",
             again,
         ),
+        // An operator argument TLC draws again for each `i` (C1, B2).
+        (
+            "ArgQuantInit",
+            "Op(d) == \\E i \\in {1, 2} : x = i /\\ y = d\n\
+             Init == Op(RandomElement(1..1000000))\n\
+             Next == UNCHANGED <<x, y>>\nInv == ~(x = 2 /\\ y = 240537)",
+            again,
+        ),
+        (
+            "ArgQuantNext",
+            "Op(d) == \\E i \\in {1, 2} : x' = i /\\ y' = d\n\
+             Init == x = 0 /\\ y = 0\nNext == Op(RandomElement(1..3))\nInv == TRUE",
+            again,
+        ),
         // A RECURSIVE operator reaches the draw: TLC draws at each use.
         (
             "Recursive",

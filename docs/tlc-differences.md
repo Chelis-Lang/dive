@@ -156,7 +156,7 @@ The seed is not shown in the normal results, so a surprising run cannot easily b
           /\ PrintT(<<"init-x", x, d>>)
   ```
 
-  printed `<<"init", 749170, <<348310, 348310>>>>` and then `<<"init-x", 897278, 708178>>` (with `-seed 7`, after an `ASSUME` had drawn once). A `LET` inside one expression, such as an `ASSUME`, and an operator argument such as `y` are drawn once.
+  printed `<<"init", 749170, <<348310, 348310>>>>` and then `<<"init-x", 897278, 708178>>` (with `-seed 7`, after an `ASSUME` had drawn once). A `LET` inside one expression, such as an `ASSUME`, is drawn once. An operator argument such as `y` keeps its value within one conjunct, but TLC draws it again under a bound variable and after a conjunct with several successors.
 
 **What dive does.** dive also draws a fresh seed by default, and always reports it in both human and JSON output. `--seed S` reproduces the run exactly, at any worker count:
 - each random stream depends only on the seed, a key, and how many values have been drawn from it. The key is the expanded state's fingerprint for draws in `Next`, a fixed key for constants, `ASSUME`s and `Init`, and the trace number in simulation;
@@ -1701,7 +1701,9 @@ binding more than once: a second use in the same conjunct, as here, a use
 under a bound variable such as `x' = CHOOSE v \in S : v >= s`, and a use after a
 conjunct with several successors, such as `x' \in S /\ y' = s`. The refusal
 names the case. A binding used once, before any such conjunct, runs
-with TLC's draws. The same rules apply to `Print` and `PrintT`.
+with TLC's draws. The same rules apply to `Print` and `PrintT`, and to an
+operator argument, except that TLC keeps an argument's value for a second use
+in the same conjunct, so that use runs.
 
 ## D-049: Inductive-safety proofs
 

@@ -1433,15 +1433,18 @@ TLC evaluates a `LET` that `Init` or an action binds around the expression
 using it at every use of the name. With `LET s == RandomElement({1, 2}) IN
 x' = s + s` it draws twice and can assign 3 (corpus `let-random-reuse`,
 #1479; fixture `RndLetRedraw` shows the same in `Init`). A `LET` inside the
-expression and an operator argument are drawn once.
+expression is drawn once. An operator argument keeps its value within one
+conjunct, but is drawn again under a bound variable and after a conjunct with
+several successors.
 
 Core's default profile evaluates the binding once per evaluation of the
 `LET`, as TLA+ defines it; a use in a second conjunct still refuses in both
 profiles. Under `--compat=tlc` Core also refuses by name the other places
 where TLC would evaluate it again: a second use in one conjunct, a use under
 a bound variable, and a use after a conjunct with several successors
-(`x' \in S`, a disjunction, `\E`, `[A]_v` or action composition). A binding
-used once before any of these runs with TLC's draws. See [the user explanation](tlc-differences.md#d-050-one-value-per-let-bound-draw).
+(`x' \in S`, a disjunction, `\E`, `[A]_v` or action composition). Operator
+arguments follow the same rules, except that a second use in one conjunct
+runs. A binding used once before any of these runs with TLC's draws. See [the user explanation](tlc-differences.md#d-050-one-value-per-let-bound-draw).
 
 <a id="d-030-canonical-bag-fold-order"></a>
 

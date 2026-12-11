@@ -1997,8 +1997,9 @@ impl Compiler<'_> {
     /// expression, and a use under a quantifier or after a generator that
     /// can yield several successors to it. In the default profile the one
     /// value per binding is the TLA+ meaning (D-050). TLC caches an
-    /// operator argument (`argument`), so only a LET definition counts its
-    /// uses. `Info` does not follow a compiled function's body, so under
+    /// operator argument (`argument`) under the state it was evaluated in,
+    /// so an argument is refused under a bound variable or after a branch,
+    /// as a LET definition is, but only a LET definition counts its uses. `Info` does not follow a compiled function's body, so under
     /// TLC's evaluation the source expression's effects (`source`), which
     /// see through RECURSIVE operators, decide too.
     fn effect_thunk_use(
@@ -2025,7 +2026,7 @@ impl Compiler<'_> {
                 "a LET-bound definition or operator argument with an effect (Print, PrintT, RandomElement) used in more than one conjunct, which TLC evaluates again in each (M1 core)",
             ));
         }
-        if argument || self.twin > 0 || !tlc {
+        if self.twin > 0 || !tlc {
             return Ok(());
         }
         let key = (self.frame, slot);
@@ -2038,6 +2039,11 @@ impl Compiler<'_> {
             return Err(Error::unsupported(
                 "a LET-bound definition or operator argument of Init or an action with an effect (Print, PrintT, RandomElement) used under a quantifier or after a conjunct with several successors, which TLC evaluates again each time (--compat=tlc)",
             ));
+        }
+        if argument {
+            // TLC's argument `LazyValue` keeps its value for later uses
+            // under the state it was cached in.
+            return Ok(());
         }
         let uses = self.effect_uses.entry(key).or_insert(0);
         *uses += 1;
