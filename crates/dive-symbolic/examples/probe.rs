@@ -187,9 +187,7 @@ fn path<W: Write>(
         .and_then(|length| u32::try_from(length).ok());
     let type_invariant = name(options, "type_invariant");
     let query = path::Query {
-        type_invariant: type_invariant
-            .as_deref()
-            .unwrap_or(dive_symbolic::session::DEFAULT_TYPE_INVARIANT),
+        type_invariant: path::layout_invariant(&input, type_invariant.as_deref()),
         bounds: &bounds,
         k_induction,
     };

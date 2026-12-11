@@ -23,6 +23,7 @@
 //! `induction_step`, `solve`, and the pure part of `check`).
 
 use std::any::Any;
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use num_bigint::BigInt;
@@ -35,11 +36,13 @@ use crate::count;
 use crate::dialect::{self, Dialect};
 use crate::error::{Error, require};
 use crate::formats;
+use crate::layout;
 use crate::input::SymbolicInput;
 use crate::limits::Limits;
-use crate::model::{Bound, Cx, Path};
+use crate::model::{Bound, Cx, Path, Types};
 use crate::ordered::OrderedMap;
 use crate::predicate;
+use crate::property::infer;
 use crate::probe::{self, Probe};
 use crate::pyjson::{self, Json, Style};
 use crate::pyrepr::Key;
@@ -92,8 +95,10 @@ const SHARED_BINDING: &[&str] = &["source_sha256", "type_invariant", "bounds", "
 /// One symbolic-path query.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Query<'a> {
-    /// The configured invariant that declares the layout.
-    pub type_invariant: &'a str,
+    /// The configured invariant that declares the layout, or `None` for a
+    /// layout inferred from `Init` and grown by the assignments that leave
+    /// it ([`check`]).
+    pub type_invariant: Option<&'a str>,
     /// The path bounds to answer.
     pub bounds: &'a [u32],
     /// The length of the k-induction step, when one is asked for.
@@ -151,6 +156,62 @@ impl Dialect for PathDialect {
     }
 }
 
+/// The path dialect over an inferred layout: the layout read from `Init`
+/// on the first trial, from its membership conjuncts or its values, and grown by the recorded escapes afterwards
+/// ([`infer`]). An action that leaves it is recorded on its exact source
+/// guard, as [`PathDialect`] records it, together with the alternatives it
+/// leaves for.
+#[derive(Debug, Default)]
+pub struct InferredPathDialect {
+    /// The layout of this trial; `None` reads it from `Init`.
+    inferred: Option<Types>,
+    /// The alternatives enabled assignments leave the layout for.
+    escapes: RefCell<infer::Escapes>,
+    /// The encoded states, once an escape needs them.
+    domain: RefCell<Option<Bdd>>,
+}
+
+impl Dialect for InferredPathDialect {
+    fn kind(&self) -> &'static str {
+        "path"
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn layout_types(&self, cx: &mut Cx<'_>, name: Option<&str>) -> Result<Option<Types>, Error> {
+        let _ = name;
+        if let Some(inferred) = &self.inferred {
+            return Ok(Some(inferred.clone()));
+        }
+        // An `Init` that is a conjunction of `x \in S` and `x \subseteq S`
+        // bounds every initial state as a type invariant does. Otherwise
+        // the layout is read from the values `Init` assigns.
+        let init = cx.model.doc.init;
+        match layout::infer_types(cx, init) {
+            Err(Error::Refusal(_)) => infer::initial_layout(cx).map(Some),
+            read => read.map(Some),
+        }
+    }
+
+    fn layout_escape(
+        &self,
+        cx: &mut Cx<'_>,
+        path: &Path,
+        outside: &OrderedMap<Key, Bdd>,
+        guard: Option<&Bdd>,
+        reason: &'static str,
+    ) -> Result<bool, Error> {
+        let _ = reason;
+        let Some(guard) = guard else {
+            return Ok(false);
+        };
+        infer::escape(cx, &self.domain, &self.escapes, path, outside, guard)?;
+        Ok(true)
+    }
+}
+
 /// What a symbolic-path check found, before `dive-api` validates a trace,
 /// verifies or writes a receipt and finishes the row.
 #[derive(Clone, Debug, PartialEq)]
@@ -199,6 +260,23 @@ impl Answer {
             .insert("query_seconds", Json::Float(self.query_seconds));
         row
     }
+}
+
+/// The layout invariant of a path query: the requested one, otherwise the
+/// configured invariant named [`DEFAULT_TYPE_INVARIANT`], otherwise none,
+/// and the layout is inferred.
+///
+/// [`DEFAULT_TYPE_INVARIANT`]: crate::session::DEFAULT_TYPE_INVARIANT
+#[must_use]
+pub fn layout_invariant<'a>(input: &SymbolicInput, requested: Option<&'a str>) -> Option<&'a str> {
+    let default = crate::session::DEFAULT_TYPE_INVARIANT;
+    requested.or_else(|| {
+        input
+            .invariants
+            .iter()
+            .any(|invariant| invariant.name == default)
+            .then_some(default)
+    })
 }
 
 /// The refusals `check` makes before it binds the document.
@@ -622,9 +700,81 @@ pub fn check(
     admit(input)?;
     let started = clock();
     probe.begin("path");
+    let Some(type_invariant) = query.type_invariant else {
+        return inferred(manager, input, query, limits, probe, clock, started);
+    };
+    let dialect = Box::new(PathDialect);
+    let mut bound = bind_path(manager, input, Some(type_invariant), dialect, limits, probe)?;
+    answer(manager, &mut bound, query, limits, probe, clock, started)
+}
+
+/// [`check`] over an inferred layout. Each trial binds the relation over
+/// its layout and answers the query. A trial ends the check unless an
+/// admitted source state takes an action that leaves the layout
+/// ([`OUTSIDE_LAYOUT`]): the layers before that source are exact, since
+/// every action of a source is recorded on its exact guard. The next trial
+/// grows the layout by the recorded escapes ([`infer::grow_layout`]), up to
+/// [`infer::TRIALS`] trials.
+fn inferred(
+    manager: &mut Manager,
+    input: &SymbolicInput,
+    query: &Query<'_>,
+    limits: &Limits,
+    probe: &mut dyn Probe,
+    clock: &mut dyn FnMut() -> f64,
+    started: f64,
+) -> Result<Answer, Error> {
+    let mut layout = None;
+    let mut escaped = infer::Escapes::new();
+    for _ in 0..infer::TRIALS {
+        let dialect = Box::new(InferredPathDialect {
+            inferred: layout.take(),
+            ..InferredPathDialect::default()
+        });
+        let mut bound = bind_path(manager, input, None, dialect, limits, probe)?;
+        match answer(manager, &mut bound, query, limits, probe, clock, started) {
+            Err(Error::Refusal(reason)) if reason == OUTSIDE_LAYOUT => {}
+            done => return done,
+        }
+        escaped = bound
+            .dialect
+            .as_any()
+            .downcast_ref::<InferredPathDialect>()
+            .ok_or_else(|| Error::Bug("an inferred path bind without its dialect".to_owned()))?
+            .escapes
+            .borrow()
+            .clone();
+        if escaped.is_empty() {
+            return Err(Error::refusal(OUTSIDE_LAYOUT));
+        }
+        let Bound { model, dialect } = &mut bound;
+        let ir = Arc::clone(&model.doc.ir);
+        let mut cx = Cx::new(&ir, manager, model, &**dialect, limits, probe);
+        match infer::grow_layout(&mut cx, &escaped) {
+            Ok(types) => layout = Some(types),
+            Err(error) => {
+                cx.probe.failed(&error);
+                return Err(error);
+            }
+        }
+    }
+    let error = infer::gave_up(&escaped);
+    probe.failed(&error);
+    Err(error)
+}
+
+/// Binds `input` with `dialect` for a path query.
+fn bind_path(
+    manager: &mut Manager,
+    input: &SymbolicInput,
+    type_invariant: Option<&str>,
+    dialect: Box<dyn Dialect>,
+    limits: &Limits,
+    probe: &mut dyn Probe,
+) -> Result<Bound, Error> {
     let request = bind::Request {
         input,
-        type_invariant: Some(query.type_invariant),
+        type_invariant,
         order_by_path: false,
         single_partition: false,
         learned: None,
@@ -635,25 +785,25 @@ pub fn check(
         table_order: Some(TableOrder::Inner),
         state_bit_limit: SEARCH_BIT_LIMIT,
     };
-    let bound = bind::source_model(
-        manager,
-        &request,
-        Box::new(PathDialect),
-        &plan,
-        limits,
-        probe,
-    )
-    .and_then(|mut model: Bound| {
-        bind::bound(manager, &mut model, limits, probe)?;
-        Ok(model)
-    });
-    let mut bound = match bound {
-        Ok(bound) => bound,
-        Err(error) => {
-            probe.failed(&error);
-            return Err(error);
-        }
-    };
+    let bound = bind::source_model(manager, &request, dialect, &plan, limits, probe).and_then(
+        |mut model: Bound| {
+            bind::bound(manager, &mut model, limits, probe)?;
+            Ok(model)
+        },
+    );
+    bound.inspect_err(|error| probe.failed(error))
+}
+
+/// The layers and induction step of `query` on a bound relation.
+fn answer(
+    manager: &mut Manager,
+    bound: &mut Bound,
+    query: &Query<'_>,
+    limits: &Limits,
+    probe: &mut dyn Probe,
+    clock: &mut dyn FnMut() -> f64,
+    started: f64,
+) -> Result<Answer, Error> {
     let ir = Arc::clone(&bound.model.doc.ir);
     let mut cx = Cx::new(
         &ir,

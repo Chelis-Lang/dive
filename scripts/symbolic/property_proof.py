@@ -54,6 +54,9 @@ class PropertyModel(SourceModel):
             return super().layout_types("TypeInvariant" if name is None else name)
         if self.inferred is not None:
             return self.inferred
+        return self.initial_layout()
+
+    def initial_layout(self):
         found = {}
         for index, (guard, values) in enumerate(self.branches(self.doc["init"], {}, True, self.b.true, {})):
             require(index < 100000, "Init exceeds 100000 expanded witnesses")
@@ -96,6 +99,9 @@ class PropertyModel(SourceModel):
         if not self.infer_layout or guard is None:
             super().layout_escape(path, outside, guard, reason)
             return
+        self.record_escapes(path, outside, guard)
+
+    def record_escapes(self, path, outside, guard):
         if not outside:
             return
         if self.layout_domain is None:

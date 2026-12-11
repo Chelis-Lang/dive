@@ -12,6 +12,7 @@ import time
 from dd import cudd
 from engine import SourceModel, Unsupported, require, validate_finding
 from induction import write_atomic
+from property_proof import PropertyModel
 from worker_process import Stopped, limit_memory, run_helper
 
 
@@ -19,20 +20,54 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+OUTSIDE_LAYOUT = "symbolic path source emits outside the finite layout"
+
+
 class PathModel(SourceModel):
-    """Track action-layout escapes on their exact source guards."""
+    """Track action-layout escapes on their exact source guards.
+
+    Without a layout invariant the layout is read from Init on the first
+    trial and grown by the recorded escapes afterwards, as a property proof
+    infers it.
+    """
+
+    def __init__(self, doc, type_invariant, manager, inferred=None):
+        self.infer_layout = type_invariant is None
+        self.inferred = inferred
+        self.escapes = {}
+        self.layout_domain = None
+        super().__init__(doc, type_invariant, manager)
+
+    value_layout = PropertyModel.value_layout
+    join_layout = PropertyModel.join_layout
+    grow_layout = PropertyModel.grow_layout
+
+    def layout_types(self, name):
+        if not self.infer_layout:
+            return super().layout_types(name)
+        if self.inferred is not None:
+            return self.inferred
+        # An Init that is a conjunction of x \in S and x \subseteq S bounds
+        # every initial state as a type invariant does. Otherwise the layout
+        # is read from the values Init assigns.
+        try:
+            return self.infer_types(self.doc["init"])
+        except (ValueError, KeyError, IndexError, TypeError):
+            # Every refusal of the reader, as the Rust engine reads them.
+            return PropertyModel.initial_layout(self)
 
     def layout_escape(self, path, outside, guard, reason):
         if guard is None:
             super().layout_escape(path, outside, guard, reason)
-        else:
+        elif not self.infer_layout:
             self.invalid_sources |= guard & self.any(outside.values())
+        else:
+            PropertyModel.record_escapes(self, path, outside, guard)
 
 
 def image(model, layer):
     admitted = layer & model.constraint
-    require(admitted & model.invalid_sources == model.b.false,
-            "symbolic path source emits outside the finite layout")
+    require(admitted & model.invalid_sources == model.b.false, OUTSIDE_LAYOUT)
     return model.any(model.image(admitted, guard, parts) for guard, parts in model.actions)
 
 
@@ -91,9 +126,12 @@ def check(args, raw, manager, source_digests, exporter_digest):
     require(not doc["explicit_deadlock"], "symbolic paths with explicit CHECK_DEADLOCK TRUE")
     require(doc["invariants"], "symbolic paths require a configured invariant")
     bounds = sorted(set(args.path_bound))
+    type_invariant = args.type_invariant
+    if type_invariant is None and any(name == "TypeInvariant" for name, _ in doc["invariants"]):
+        type_invariant = "TypeInvariant"
     binding = dict(format="dive-symbolic-path-receipt-v1", input_sha256=digest(raw.encode()),
                    exporter_sha256=exporter_digest, source_sha256=source_digests,
-                   type_invariant=args.type_invariant,
+                   type_invariant=type_invariant,
                    bounds=bounds, k_induction=args.k_induction)
     expect = None
     if args.verify_path_receipt:
@@ -101,13 +139,26 @@ def check(args, raw, manager, source_digests, exporter_digest):
             expect = json.load(stream)
         require(isinstance(expect, dict) and expect.get("binding") == binding,
                 "path receipt does not match the bound query")
-    started = time.monotonic()
-    model = PathModel(doc, args.type_invariant, manager)
-    # Build relation partitions once for all depth images and the induction step.
-    actions = len(model.actions)
-    construction = time.monotonic() - started
-    started = time.monotonic()
-    row, trace, timings = solve(model, set(bounds), args.k_induction)
+    inferred = None
+    for _ in range(8):
+        started = time.monotonic()
+        model = PathModel(doc, type_invariant, manager, inferred)
+        # Build relation partitions once for all depth images and the induction step.
+        actions = len(model.actions)
+        construction = time.monotonic() - started
+        started = time.monotonic()
+        try:
+            row, trace, timings = solve(model, set(bounds), args.k_induction)
+            break
+        except Unsupported as error:
+            # The layers before an escaping admitted source are exact; a
+            # trial over an inferred layout grows it by the escapes instead.
+            if not model.infer_layout or str(error) != OUTSIDE_LAYOUT or not model.escapes:
+                raise
+            inferred = model.grow_layout()
+    else:
+        names = ", ".join(sorted(model.escapes))
+        raise ValueError(f"cannot certify inferred finite layout: enabled assignment leaves bounds for {names}")
     checking = time.monotonic() - started
     receipt = dict(binding=binding, result=row.copy())
     if expect is not None:

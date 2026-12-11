@@ -20,7 +20,6 @@ use dive_symbolic::limits::on_engine_stack;
 use dive_symbolic::path::{self as engine, Query};
 use dive_symbolic::predicate;
 use dive_symbolic::probe::{self, Silent};
-use dive_symbolic::session::DEFAULT_TYPE_INVARIANT;
 use dive_symbolic::{Error, InputFormat, Row, Status, SymbolicInput, pyjson, pyrepr};
 
 use super::super::budget::{self, Watch};
@@ -78,10 +77,7 @@ fn check(
     }
     watch.limits().check().map_err(stop)?;
     let query = Query {
-        type_invariant: request
-            .type_invariant
-            .as_deref()
-            .unwrap_or(DEFAULT_TYPE_INVARIANT),
+        type_invariant: engine::layout_invariant(&input, request.type_invariant.as_deref()),
         bounds,
         k_induction,
     };

@@ -98,7 +98,9 @@ def main():
             parser.error("symbolic-path uses one source relation and its configured invariants")
     elif any((args.path_bound, args.k_induction is not None, args.write_path_receipt, args.verify_path_receipt)):
         parser.error("path bounds, k-induction and path receipts require symbolic-path")
-    if args.type_invariant is None and not args.property_proof:
+    # A symbolic path without a layout invariant reads TypeInvariant when it
+    # is configured and otherwise infers the layout.
+    if args.type_invariant is None and not args.property_proof and not args.symbolic_path:
         args.type_invariant = "TypeInvariant"
     auto = args.auto_core_args is not None
     if auto and args.max_memory is None and not any(
