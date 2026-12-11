@@ -48,6 +48,7 @@ mod lower;
 pub mod origin;
 mod prefix;
 mod pretty;
+mod renaming;
 pub mod std_op;
 pub mod validate;
 

@@ -220,7 +220,11 @@ class SourceModel(FiniteRelation):
         # The implicit stutter in [Next]_v preserves every state invariant
         # only when v contains all state variables. Bind INIT/NEXT directly
         # or admit the common two-conjunct SPECIFICATION with this property.
-        matching = [d for d in self.ir["defs"] if d["name"] == name and d["scope"] == "TopLevel"]
+        # TLC resolves the name in the root module's context, which also holds
+        # the definitions an unnamed INSTANCE imports under their own names.
+        context = self.ir["modules"][self.ir["root"]]["context"]
+        found = [s["Def"] for n, s in context if n == name and isinstance(s, dict) and "Def" in s]
+        matching = [self.ir["defs"][d] for d in found[:1] if self.ir["defs"][d]["scope"] == "TopLevel"]
         require(len(matching) == 1, "ambiguous specification definition")
         tag, value = self.node(matching[0]["body"])
         require(
