@@ -3,7 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use dive_api::symbolic::{self, CheckRequest, Json, Outcome, PathReceipt, Replay, Revision, Row, Status, Strategy};
+use dive_api::symbolic::{
+    self, CheckRequest, Json, Outcome, PathReceipt, Replay, Revision, Row, Status, Strategy,
+};
 
 type Checked = Result<(), Box<dyn std::error::Error>>;
 
@@ -11,7 +13,8 @@ struct Folder(PathBuf);
 
 impl Folder {
     fn new(name: &str) -> std::io::Result<Self> {
-        let path = std::env::temp_dir().join(format!("dive-instance-roles-{name}-{}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("dive-instance-roles-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path)?;
         std::fs::write(path.join("Counter.tla"), COUNTER)?;
@@ -22,10 +25,11 @@ impl Folder {
         self.0.join(name)
     }
 
-    /// Writes `Wrap.tla` and `Wrap.cfg` and checks bounds 0..=5.
+    /// Writes `Wrap.tla` and `Wrap.cfg` and checks the length-five bound.
     fn check(&self, module: &str, cfg: &str) -> Result<(Status, Row), Box<dyn std::error::Error>> {
         std::fs::write(self.file("Wrap.tla"), module)?;
         std::fs::write(self.file("Wrap.cfg"), cfg)?;
+        let _ = std::fs::remove_file(self.file("word.json"));
         let mut request = CheckRequest::new(
             self.file("Wrap.tla"),
             self.file("Wrap.cfg"),
@@ -44,11 +48,11 @@ impl Folder {
 
     /// Replays the written word against the wrapper, independently of the
     /// check.
-    fn replay(&self, row: &Row) -> Checked {
-        assert!(std::fs::read_to_string(self.file("word.json"))?.contains("dive-trace"));
-        let word = row.get("trace").ok_or("no word in the row")?;
+    fn replay(&self) -> Checked {
+        let text = std::fs::read_to_string(self.file("word.json"))?;
+        let word = json(&serde_json::from_str(&text)?);
         let revision = Revision::new(self.file("Wrap.tla"), self.file("Wrap.cfg"));
-        symbolic::validate_trace(&revision, word, Replay::Tlc).map_err(|e| format!("{e:?}"))?;
+        symbolic::validate_trace(&revision, &word, Replay::Tlc)?;
         Ok(())
     }
 }
@@ -56,6 +60,24 @@ impl Folder {
 impl Drop for Folder {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `value` as the engine's JSON.
+fn json(value: &serde_json::Value) -> Json {
+    match value {
+        serde_json::Value::Null => Json::Null,
+        serde_json::Value::Bool(flag) => Json::Bool(*flag),
+        serde_json::Value::Number(number) => number
+            .as_i64()
+            .map_or_else(|| Json::Float(number.as_f64().unwrap_or(0.0)), Json::from),
+        serde_json::Value::String(text) => Json::Str(text.clone()),
+        serde_json::Value::Array(items) => Json::Array(items.iter().map(json).collect()),
+        serde_json::Value::Object(members) => Json::object(
+            members
+                .iter()
+                .map(|(key, value)| (key.clone(), json(value))),
+        ),
     }
 }
 
@@ -71,12 +93,22 @@ Safe == x # 3
 ====
 ";
 
+const WRAP: &str =
+    "---- MODULE Wrap ----\nEXTENDS Naturals\nCONSTANT N\nVARIABLE x\nINSTANCE Counter\n====\n";
+
+const CFG: &str = "CONSTANT N = 5\nINIT Init\nNEXT Next\nINVARIANT TypeOK Safe\n";
+
 fn text(row: &Row, key: &str) -> String {
-    row.get(key).and_then(Json::as_str).unwrap_or_default().to_owned()
+    row.get(key)
+        .and_then(Json::as_str)
+        .unwrap_or_default()
+        .to_owned()
 }
 
 fn depth(row: &Row) -> Option<i64> {
-    row.get("path_depth").and_then(Json::as_int).and_then(|d| i64::try_from(d).ok())
+    row.get("path_depth")
+        .and_then(Json::as_int)
+        .and_then(|d| i64::try_from(d).ok())
 }
 
 fn ending(row: &Row) -> String {
@@ -90,41 +122,41 @@ fn ending(row: &Row) -> String {
 #[test]
 fn unnamed_renaming_instances_check_their_roles() -> Checked {
     let folder = Folder::new("renaming")?;
-    let wrap = "---- MODULE Wrap ----\nEXTENDS Naturals\nCONSTANT N\nVARIABLE x\nINSTANCE Counter\n====\n";
     // Core reaches x = 3 after three steps with N = 5.
     for cfg in [
-        "CONSTANT N = 5\nINIT Init\nNEXT Next\nINVARIANT TypeOK Safe\n",
+        CFG,
         "CONSTANT N = 5\nSPECIFICATION Spec\nINVARIANT TypeOK Safe\n",
     ] {
-        let (status, row) = folder.check(wrap, cfg)?;
+        let (status, row) = folder.check(WRAP, cfg)?;
         assert_eq!(status, Status::Violation, "{cfg}: {row:?}");
         assert_eq!(depth(&row), Some(3), "{row:?}");
         assert_eq!(ending(&row), "Safe");
         assert_eq!(row.get("trace_validated"), Some(&Json::Bool(true)));
-        folder.replay(&row)?;
+        folder.replay()?;
     }
     // With N = 3 the counter never reaches 3, so the length-five bound holds.
-    let (status, row) = folder.check(wrap, "CONSTANT N = 3\nINIT Init\nNEXT Next\nINVARIANT TypeOK Safe\n")?;
+    let (status, row) = folder.check(WRAP, &CFG.replace("N = 5", "N = 3"))?;
     assert_eq!(status, Status::Success, "{row:?}");
     assert_eq!(text(&row, "verdict"), "bounded-safe");
     // The explicit `WITH x <- x, N <- N` is the same renaming.
-    let explicit = wrap.replace("INSTANCE Counter", "INSTANCE Counter WITH x <- x, N <- N");
-    let (status, row) = folder.check(&explicit, "CONSTANT N = 5\nINIT Init\nNEXT Next\nINVARIANT TypeOK Safe\n")?;
+    let explicit = WRAP.replace("INSTANCE Counter", "INSTANCE Counter WITH x <- x, N <- N");
+    let (status, row) = folder.check(&explicit, CFG)?;
     assert_eq!(status, Status::Violation, "{row:?}");
     assert_eq!(depth(&row), Some(3));
-    folder.replay(&row)?;
+    folder.replay()?;
     Ok(())
 }
 
 #[test]
 fn a_named_renaming_instance_is_read_through() -> Checked {
     let folder = Folder::new("named")?;
-    let wrap = "---- MODULE Wrap ----\nEXTENDS Naturals\nCONSTANT N\nVARIABLE x\nC == INSTANCE Counter\n\
+    let wrap = "---- MODULE Wrap ----\nEXTENDS Naturals\nCONSTANT N\nVARIABLE x\n\
+                C == INSTANCE Counter\n\
                 Init == C!Init\nNext == C!Next\nTypeOK == C!TypeOK\nSafe == C!Safe\n====\n";
-    let (status, row) = folder.check(wrap, "CONSTANT N = 5\nINIT Init\nNEXT Next\nINVARIANT TypeOK Safe\n")?;
+    let (status, row) = folder.check(wrap, CFG)?;
     assert_eq!(status, Status::Violation, "{row:?}");
     assert_eq!(depth(&row), Some(3));
-    folder.replay(&row)?;
+    folder.replay()?;
     Ok(())
 }
 
@@ -135,17 +167,21 @@ fn instances_with_different_captures_keep_a_named_refusal() -> Checked {
     // counter stays below 3, with N = 5 it reaches 3.
     let pair = "---- MODULE Wrap ----\nEXTENDS Naturals\nVARIABLE x\n\
                 Slow == INSTANCE Counter WITH N <- 2\nFast == INSTANCE Counter WITH N <- 5\n\
-                Init == Slow!Init\nNext == Slow!Next\nTypeOK == Fast!TypeOK\nSafe == Fast!Safe\n====\n";
+                Init == Slow!Init\nNext == Slow!Next\nTypeOK == Fast!TypeOK\nSafe == Fast!Safe\n\
+                ====\n";
     let renamed = "---- MODULE Wrap ----\nEXTENDS Naturals\nCONSTANT N\nVARIABLE y\n\
                    INSTANCE Counter WITH x <- y\n====\n";
     for (module, cfg) in [
         (pair, "INIT Init\nNEXT Next\nINVARIANT TypeOK Safe\n"),
-        (renamed, "CONSTANT N = 5\nINIT Init\nNEXT Next\nINVARIANT TypeOK Safe\n"),
+        (renamed, CFG),
     ] {
         let (status, row) = folder.check(module, cfg)?;
         assert_eq!(status, Status::Unsupported, "{cfg}: {row:?}");
-        let reason = text(&row, "reason");
-        assert_eq!(reason, "Dive frontend: unsupported captured role", "{cfg}");
+        assert_eq!(
+            text(&row, "reason"),
+            "Dive frontend: unsupported captured role",
+            "{module}"
+        );
     }
     Ok(())
 }
@@ -153,11 +189,8 @@ fn instances_with_different_captures_keep_a_named_refusal() -> Checked {
 #[test]
 fn the_exported_document_has_no_substitution_left() -> Checked {
     let folder = Folder::new("document")?;
-    std::fs::write(
-        folder.file("Wrap.tla"),
-        "---- MODULE Wrap ----\nEXTENDS Naturals\nCONSTANT N\nVARIABLE x\nINSTANCE Counter\n====\n",
-    )?;
-    std::fs::write(folder.file("Wrap.cfg"), "CONSTANT N = 5\nINIT Init\nNEXT Next\nINVARIANT TypeOK Safe\n")?;
+    std::fs::write(folder.file("Wrap.tla"), WRAP)?;
+    std::fs::write(folder.file("Wrap.cfg"), CFG)?;
     let input = symbolic::export_file(
         Path::new(&folder.file("Wrap.tla")),
         Path::new(&folder.file("Wrap.cfg")),
