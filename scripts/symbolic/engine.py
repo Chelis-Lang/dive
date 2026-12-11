@@ -1001,6 +1001,16 @@ class SourceModel(FiniteRelation):
             if op == "PowerSet":
                 return PowerSet(a)
             require(len(x["args"]) == 2, "unsupported builtin " + op)
+            kind, set_expr = self.node(x["args"][1])
+            if op in ("In", "NotIn") and kind == "Apply" and not set_expr["args"] and set_expr["callee"] in (
+                    {"Std": "NaturalsNat"}, {"Std": "IntegersNat"}, {"Std": "IntegersInt"}):
+                # Membership in Nat or Int, decided without evaluating the set.
+                message = "integer membership requires finite integer alternatives"
+                require(isinstance(a, Atom), message)
+                require(all(isinstance(key, tuple) and key[0] == "int" for key in a), message)
+                signed = set_expr["callee"] == {"Std": "IntegersInt"}
+                present = self.any(bit for key, bit in a.items() if signed or key[1] >= 0)
+                return ~present if op == "NotIn" else present
             b = sub(x["args"][1])
             if op in ("Eq", "Neq"):
                 eq = self.same(a, b)

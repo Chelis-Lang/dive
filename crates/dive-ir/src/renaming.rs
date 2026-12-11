@@ -9,10 +9,17 @@
 //! falls back to the root variable of the same name.
 //! [`Ir::with_renamings_resolved`] writes such references as the target
 //! itself, and drops the substitution nodes whose bindings are all resolved.
+//!
+//! A constant that every instance substitutes by the same closed
+//! constant-level expression, such as `WITH Values <- Int`, is resolved the
+//! same way: its references read a copy of that expression. A closed
+//! expression reads no variable, bound name, parameter, definition or
+//! substituted declaration, so it has the same value in the instantiating
+//! module and at every reference.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{Arg, ConstId, DeclId, Expr, ExprId, Ir, OpRef, Symbol, VarId};
+use crate::{Arg, ConstId, DeclId, Effects, Expr, ExprId, Ir, Level, OpRef, Symbol, VarId};
 
 /// What every substitution of one declaration names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +28,74 @@ enum Target {
     Var(VarId),
     /// A constant no instance substitutes.
     Const(ConstId),
+    /// A closed constant-level expression ([`closed`]).
+    Closed(ExprId),
+}
+
+/// Whether `e` is closed: built from literals, unsubstituted constants,
+/// built-in and standard operators applied to closed operands, set
+/// enumerations and tuples, at constant level and without effects on the
+/// host. It then has one value wherever it is evaluated.
+fn closed(ir: &Ir, e: ExprId, depth: usize) -> bool {
+    let Some(node) = ir.exprs.get(e.index()) else {
+        return false;
+    };
+    if depth > 64
+        || node.level != Level::Constant
+        || node
+            .effects
+            .intersects(Effects::IMPURE.union(Effects::LIVE_TLCGET))
+    {
+        return false;
+    }
+    match &node.expr {
+        Expr::Bool(_) | Expr::Num(_) | Expr::Str(_) | Expr::Const(_) => true,
+        Expr::Apply {
+            callee: OpRef::Std(_) | OpRef::Builtin(_),
+            args,
+        } => args
+            .iter()
+            .all(|a| matches!(a, Arg::Expr { expr, .. } if closed(ir, *expr, depth + 1))),
+        Expr::Builtin { args, .. } | Expr::SetEnum(args) | Expr::Tuple(args) => {
+            args.iter().all(|&a| closed(ir, a, depth + 1))
+        }
+        _ => false,
+    }
+}
+
+/// Whether the closed expressions `a` and `b` are written alike.
+fn same_closed(ir: &Ir, a: ExprId, b: ExprId) -> bool {
+    if a == b {
+        return true;
+    }
+    let (Some(x), Some(y)) = (ir.exprs.get(a.index()), ir.exprs.get(b.index())) else {
+        return false;
+    };
+    let all = |p: &[ExprId], q: &[ExprId]| {
+        p.len() == q.len() && p.iter().zip(q).all(|(&i, &j)| same_closed(ir, i, j))
+    };
+    match (&x.expr, &y.expr) {
+        (
+            Expr::Apply { callee: f, args: p },
+            Expr::Apply { callee: g, args: q },
+        ) => {
+            f == g
+                && p.len() == q.len()
+                && p.iter().zip(q.iter()).all(|pair| match pair {
+                    (
+                        Arg::Expr { expr: i, pass: m },
+                        Arg::Expr { expr: j, pass: n },
+                    ) => m == n && same_closed(ir, *i, *j),
+                    _ => false,
+                })
+        }
+        (Expr::Builtin { op: f, args: p }, Expr::Builtin { op: g, args: q }) => {
+            f == g && all(p, q)
+        }
+        (Expr::SetEnum(p), Expr::SetEnum(q)) | (Expr::Tuple(p), Expr::Tuple(q)) => all(p, q),
+        (Expr::Bool(_) | Expr::Num(_) | Expr::Str(_) | Expr::Const(_), _) => x.expr == y.expr,
+        _ => false,
+    }
 }
 
 /// The binding values of each substituted declaration, and the declarations
@@ -94,10 +169,15 @@ impl Resolver<'_> {
                     decl: inner,
                     primed: false,
                 } => self.resolve(*inner, depth + 1)?,
+                _ if closed(self.ir, value, 0) => Target::Closed(value),
                 _ => return None,
             };
+            let same = |t: Target| match (t, this) {
+                (Target::Closed(a), Target::Closed(b)) => same_closed(self.ir, a, b),
+                _ => t == this,
+            };
             match target {
-                Some(t) if t != this => return None,
+                Some(t) if !same(t) => return None,
                 _ => target = Some(this),
             }
         }
@@ -125,6 +205,9 @@ impl Resolver<'_> {
                         .is_some_and(|root| root.name == d.name)
             }
             Target::Const(c) => !d.variable && (!visible || d.constant == Some(c)),
+            // A reference in the root module's context reads the constant
+            // itself, so only an invisible one always reads the expression.
+            Target::Closed(_) => !d.variable && !visible,
         };
         admitted.then_some(target)
     }
@@ -132,8 +215,9 @@ impl Resolver<'_> {
 
 impl Ir {
     /// A copy in which references to declarations that every instance
-    /// substitutes by the same root variable of their name, or by the same
-    /// unsubstituted constant, read that target directly, and substitution
+    /// substitutes by the same root variable of their name, by the same
+    /// unsubstituted constant, or (for a constant) by the same closed
+    /// constant-level expression, read that target directly, and substitution
     /// nodes whose bindings are all such renamings are replaced by their
     /// bodies. Definitions whose body was such a node are no longer marked
     /// as instantiated ([`crate::Def::source`]). Everything else is
@@ -178,6 +262,9 @@ impl Ir {
                     Target::Var(var) => Expr::Var { var, primed },
                     // A constant is the same in either state.
                     Target::Const(c) => Expr::Const(c),
+                    // A closed expression reads no substitution, so its
+                    // original node is unchanged here.
+                    Target::Closed(e) => self.exprs[e.index()].expr.clone(),
                 };
             }
         }
@@ -237,6 +324,29 @@ impl Ir {
             .into_iter()
             .filter_map(|(d, t)| match (self.decls.get(d.index())?.constant, t) {
                 (Some(own), Target::Const(c)) if own != c => Some((own, c)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The substituted constants that [`Ir::with_renamings_resolved`]
+    /// writes as a closed expression, such as `Values` under
+    /// `INSTANCE M WITH Values <- Int`. The resolved copy no longer reads
+    /// them, so their value cannot change its meaning.
+    ///
+    /// ```
+    /// # fn example(ir: &dive_ir::Ir) {
+    /// for unread in ir.inlined_constants() {
+    ///     assert!(!ir.renamed_constants().contains_key(&unread));
+    /// }
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn inlined_constants(&self) -> BTreeSet<ConstId> {
+        self.renaming_targets()
+            .into_iter()
+            .filter_map(|(d, t)| match t {
+                Target::Closed(_) => self.decls.get(d.index())?.constant,
                 _ => None,
             })
             .collect()
