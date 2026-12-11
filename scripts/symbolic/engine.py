@@ -341,6 +341,10 @@ class SourceModel(FiniteRelation):
                 name = self.names[var["var"]]
                 require(name not in found, "duplicate type declaration " + name)
                 bound = self.eval(rhs, {}, {})
+                if isinstance(bound, Members):
+                    # A member under a false condition, as a filter leaves it, is not one.
+                    bound = Members(((k, g) for k, g in bound.items() if g != self.b.false),
+                                    enumeration=bound.enumeration)
                 found[name] = PowerSet(bound) if x["op"] == "Subseteq" else bound
 
         visit(role)

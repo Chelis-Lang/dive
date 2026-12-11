@@ -45,7 +45,7 @@ use crate::bdd::Bdd;
 use crate::dialect::{self, Binder, EmitBinding};
 use crate::error::{Error, require};
 use crate::eval;
-use crate::model::{Assigned, Closure, Cx, Env};
+use crate::model::{Assigned, Closure, Context, Cx, Env};
 use crate::ops;
 use crate::ordered::OrderedMap;
 use crate::pyrepr::Key;
@@ -203,7 +203,7 @@ pub fn apply(
 /// The operator an operator parameter is bound to.
 fn parameter(env: &Env, param: LocalRef) -> Result<Closure, Error> {
     env.frame(param.up)
-        .and_then(|frame| frame.operators.get(&param.slot))
+        .and_then(|frame| frame.operator(param.slot))
         .cloned()
         .ok_or_else(|| Error::refusal("unbound operator parameter"))
 }
@@ -290,10 +290,8 @@ fn enter(
         ),
     )?;
     require(args.len() == definition.params.len(), "operator arity")?;
-    let mut frame = Env {
-        parent,
-        ..Env::default()
-    };
+    let mut frame = Env::default();
+    let mut operators = OrderedMap::new();
     for (index, (arg, param)) in args.iter().zip(&definition.params).enumerate() {
         let slot = Slot(
             u32::try_from(index)
@@ -312,16 +310,19 @@ fn enter(
                     def: *passed,
                     parent: enclosing(cx, *passed, env)?,
                 };
-                frame.operators.insert(slot, closure);
+                operators.insert(slot, closure);
             }
             Arg::Op {
                 op: OpRef::Param(passed),
                 ..
             } if param.arity > 0 => {
-                frame.operators.insert(slot, parameter(env, *passed)?);
+                operators.insert(slot, parameter(env, *passed)?);
             }
             _ => return Err(Error::refusal("operator argument")),
         }
+    }
+    if parent.is_some() || !operators.is_empty() {
+        frame.context = Some(Rc::new(Context { operators, parent }));
     }
     Ok((definition.body, frame))
 }
