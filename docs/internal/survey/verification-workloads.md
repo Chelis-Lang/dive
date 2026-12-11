@@ -481,7 +481,7 @@ python3 scripts/perf/scale/published-peer-artifacts.py published.json
 ```
 
 For the 34 named properties, use the pinned Recomp-Verify checkout, its bundled
-portfolio and an installed Dive worker. The driver makes a fresh directory
+portfolio and an installed `dive`. The driver makes a fresh directory
 and process group for each command and verifies the checkout and each requested
 property. To measure both process families' resident charges (including
 descendant JVMs and charged file pages), use a fresh systemd service with

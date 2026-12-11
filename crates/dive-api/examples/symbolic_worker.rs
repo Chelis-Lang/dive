@@ -17,8 +17,8 @@
 //! instead (`--checker`, `DIVE_SYMBOLIC_CHECKER`), and
 //! `scripts/symbolic/run-differential.sh` uses
 //! `target/release/examples/symbolic_worker` as the Rust checker. It is a test
-//! seam, not shipped: `dive check --strategy ...` reaches the same engine
-//! with `DIVE_SYMBOLIC_ENGINE=rust`.
+//! seam, not shipped: `dive check --strategy ...` runs the same engine in
+//! process.
 //!
 //! The engine exports each revision itself, so `--exporter` is accepted and
 //! not used. `--dive` names the `dive` that runs `auto`'s Core fallback.

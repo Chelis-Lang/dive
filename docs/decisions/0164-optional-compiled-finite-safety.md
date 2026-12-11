@@ -1,6 +1,6 @@
 # 0164. Optional compiled finite safety
 
-- **Status:** accepted
+- **Status:** superseded by [0170](0170-in-process-compiled-finite-safety.md)
 - **Date:** 2026-11-21
 
 ## Context

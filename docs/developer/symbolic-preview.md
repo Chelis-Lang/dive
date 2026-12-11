@@ -1,34 +1,33 @@
-# Finite symbolic safety checking (source-tree preview)
+# Finite symbolic safety checking: developer notes
 
-This is a preview of the symbolic proofs planned for dive 0.3
-([#1417](https://github.com/jeffreykentjr/dive/issues/1417)). The worker is not
-part of the 0.2 release archive or `cargo install`, and its strategies are not
-listed in `dive --help`. It runs from a source checkout once the worker sits
-in `libexec/dive-symbolic` beside the built `dive`:
+The installed `dive` runs every symbolic strategy in process, on every install
+route, with nothing else to install
+([#1417](https://github.com/jeffreykentjr/dive/issues/1417)). The
+[symbolic checking guide](../user/symbolic.md) is the reference for flags,
+reports, exit codes and limits. This page keeps the measurements, the
+reproduction commands and the differential tests. Some reproductions use the
+Python oracle in `scripts/symbolic/`, which stays the differential reference
+until it is deleted; each such command says so.
+
+The `symbolic_input` example prints the JSON form of
+`dive_api::symbolic::SymbolicInput`, which the Python oracle reads:
 
 ```sh
-cargo build --release --locked -p dive-cli --bin dive
 cargo build --release --locked -p dive-api --example symbolic_input
-scripts/symbolic/package-worker.sh target/release/examples/symbolic_input \
-    target/release/libexec/dive-symbolic
 ```
 
-Flags and report formats may change before 0.3.
+A Rust caller builds the same document in process with
+`dive_api::symbolic::export` or `export_file`, and the finite-induction
+reports with `dive_api::symbolic::finite::FiniteQuestion`.
 
-The `symbolic_input` helper prints the JSON form of
-`dive_api::symbolic::SymbolicInput`. A Rust caller builds the same document
-in process with `dive_api::symbolic::export` or `export_file`, and the
-finite-induction reports with `dive_api::symbolic::finite::FiniteQuestion`.
+Use `dive check --strategy symbolic` when a finite TLA+ model has many
+combinations of the same few fields. It can search the complete reachable set,
+check a new invariant against that set, or prove safety by induction. It reads
+the original TLA+ module and configuration through Dive's binder.
 
-Use `dive check --strategy symbolic` from such a checkout when a finite TLA+
-model has many combinations of the same few fields. It can search the complete
-reachable set, check a new invariant against that set, or prove safety by
-induction. It reads the original TLA+ module and configuration through Dive's
-binder.
-
-With `DIVE_SYMBOLIC_ENGINE=rust`, `dive check --strategy symbolic --workers N`
-uses up to N threads for each bit-level forward image. N may be 1 through 8
-and defaults to 1. Whole-values and direct-induction checks use one thread.
+`dive check --strategy symbolic --workers N` uses up to N threads for each
+bit-level forward image. N may be 1 through 8 and defaults to 1.
+Whole-values and direct-induction checks use one thread.
 
 ## Check the AsyncRaft log invariant
 
@@ -132,14 +131,13 @@ and deadlock checking. A temporal property goes to ordinary Core. A named
 proof, a bounded bug search and an edit session each have a different
 completion condition and use their own commands.
 
-On Linux with the matching companion, the selector binds the original
-source. It tries exact population counts when the actions and invariants
+The selector binds the original source. It tries exact population counts when the actions and invariants
 treat the processes in a status table interchangeably. Otherwise it derives a
 finite bit layout from a configured invariant. A 22–32 bit layout with an
 action that changes several coordinates can use the packed compiler when its
-visited bitmap fits a quarter of the memory budget and the installed compiler
-and relation pass admission. Independent single-bit updates, wider layouts
-and absent compilers use decision diagrams when admitted. These thresholds
+visited bitmap fits a quarter of the memory budget and the packed program
+passes admission. Independent single-bit updates and wider layouts use
+decision diagrams when admitted. These thresholds
 come from the measured workloads. They predict cost and have no role in
 establishing a verdict. [Measurements and controls](../../conformance/reports/perf/2026-11-22-auto-strategy.json).
 
@@ -148,11 +146,10 @@ decision-diagram searches use one worker. A finite result has
 `format: "dive-symbolic-report-v1"`, the selected `strategy`, and the
 [finite strategy exit codes](#admission-and-reports). Core handles sources
 outside the finite fragment and returns its ordinary JSON report and exit
-code, with exact state identity for this request. Without the companion, or
-off Linux, `--strategy auto` runs exactly the Core check the same command
-without `--strategy auto` runs: same store, output format and exit code. The
-companion independently replays a concrete Core counterexample
-before forwarding it. The wall budget covers selection, search and replay.
+code, with exact state identity for this request. When it selects Core,
+`--strategy auto` runs exactly the Core check the same command without
+`--strategy auto` runs: same store, output format and exit code. dive
+independently replays a concrete Core counterexample before forwarding it. The wall budget covers selection, search and replay.
 The finite path uses half of physical RAM as its default per-process address
 space limit. Explicit time and memory flags also apply.
 
@@ -165,8 +162,8 @@ finite `format` field or Core's `schema_version`.
 
 ## Run a check
 
-Keep `dive` and `libexec/dive-symbolic` together. The worker and validator run
-offline. From the directory containing an existing finite spec:
+The strategies and the trace validator run offline in the `dive` process.
+From the directory containing an existing finite spec:
 
 ```sh
 dive check Model.tla --config Model.cfg --strategy symbolic --output json
@@ -178,23 +175,10 @@ The configuration defaults to the module basename with a `.cfg` extension.
 Select the finite layout with `--type-invariant NAME`. The explicit symbolic
 strategy emits symbolic JSON, including on an unsupported feature. Its exit
 codes are 0 for success, 1 for a validated violation, 2 for an unsupported
-model or inconclusive proof, 3 for a worker error, and 4 for a resource stop.
+model or inconclusive proof, 3 for an internal error, and 4 for a resource stop.
 `--time-limit` accepts the normal duration units, including milliseconds.
-`--max-memory` takes a per-process address-space budget of at least 1 MiB.
-The Linux archives contain the worker. A binary-only Cargo installation
-requires the companion from a matching release to use this strategy.
-
-For source development on Linux x86-64, build the binder and validator
-from the same source as the script. Install the optional CUDD Python binding
-in a Python 3.11 virtual environment.
-
-```sh
-export CARGO_TARGET_DIR=target
-cargo build --release --locked -p dive-api --example symbolic_input
-cargo build --release --locked -p dive-cli --bin dive
-python3.11 -m venv target/symbolic-python
-target/symbolic-python/bin/pip install --only-binary=dd -r scripts/symbolic/requirements.txt
-```
+`--max-memory` bounds the check's growth in resident memory and must be at
+least 1 MiB ([budgets](../user/symbolic.md#budgets)).
 
 The following model delivers each receipt at most once. A stuttering
 action keeps the fully delivered state enabled.
@@ -217,8 +201,7 @@ INIT Init
 NEXT Next
 INVARIANT TypeInvariant
 CFG
-PY=target/symbolic-python/bin/python
-"$PY" scripts/symbolic/check.py Receipts.tla Receipts.cfg
+dive check Receipts.tla --config Receipts.cfg --strategy symbolic --output json
 ```
 
 The completed search reports eight distinct states, 21 generated states
@@ -227,7 +210,7 @@ including the initial state, and depth four. For comparison, run
 
 ## Check finite records and sets as whole values
 
-Some specifications declare a message as a record and update the entire message at once. For an eligible fresh safety check, the symbolic worker assigns a small integer code to each possible value of each variable. A decision diagram can then share the same message and policy choices across many combinations of states. The report identifies this encoding with `"encoding": "whole-values"`.
+Some specifications declare a message as a record and update the entire message at once. For an eligible fresh safety check, the symbolic strategy assigns a small integer code to each possible value of each variable. A decision diagram can then share the same message and policy choices across many combinations of states. The report identifies this encoding with `"encoding": "whole-values"`.
 
 Run the ordinary symbolic command on the current source. For example, with the [released EmergencyCall module and f3 configuration](https://github.com/FormalCellular/EmergencyCall/tree/093684f1bb02d733cae95d50f1690f1cb792296a/model):
 
@@ -296,10 +279,9 @@ is inconclusive. [Complete TwoPhase and AsyncRaft edit histories](../../conforma
 
 ## Compile a finite safety check
 
-Use `dive check --strategy compiled` with the worker installed to compile a
-small finite state layout into native guards and updates. Install `rustc`
-1.99.0 and the host linker before running this strategy. Dive resolves an
-installed compiler through `PATH` or rustup and compiles offline.
+`dive check --strategy compiled` lowers a small finite state layout to a
+packed program of guards and updates and searches it in process. No compiler
+or toolchain is used ([ADR 0170](../decisions/0170-in-process-compiled-finite-safety.md)).
 
 ```sh
 dive check MCKVS.tla --config MCKVSSafetyMedium.cfg --strategy compiled \
@@ -316,25 +298,25 @@ admits a membership bitset of up to 8 GiB. The layout comes from
 `--type-invariant NAME`. The checker requires a complete `Init` and `Next`,
 supports configured safety invariants and deadlock checking, and refuses
 state constraints, liveness and expressions outside the supported fragment.
-Every invocation binds and compiles the current source and configuration.
+Every invocation binds and lowers the current source and configuration.
 
-The worker searches breadth-first using exact keys. It counts each enabled
+The search is breadth-first over exact keys. It counts each enabled
 successor occurrence before deduplication and reports states modulo configured
 symmetry. `--workers` accepts 1 through 8 and defaults to 1. The JSON report
 gives the largest width used, `state_bits`, the membership bitset capacity in
-bits, `membership_bits`, compilation and search times, and complete counts
+bits, `membership_bits`, `compile_seconds` (always 0), the search time, and complete counts
 on success. A successor outside the projected rank space still undergoes
 invariant checking. When the first failing layer identifies a single
-invariant, the compiled worker repeats the search to that layer and retains
+invariant, the compiled search repeats itself to that layer and retains
 concrete predecessors for a shortest trace. If the search finds a deadlock
 or competing invariant names, exact Core finds the trace. Dive independently
 validates either trace. The report gives the search used as
 `witness_strategy` and the time through replay as `witness_seconds`.
 `--trace FILE` saves the validated trace. The Rust engine replaces the
 destination after it accepts the finding. A stopped check preserves the
-destination. The time limit covers binding, compilation, search, replay and
-preparing the trace file. The memory limit applies to each process's address
-space. This strategy uses the finite checker exit codes above.
+destination. The time limit covers binding, lowering, search, replay and
+preparing the trace file. This strategy uses the finite checker exit codes
+above.
 
 With an injected depth-13 invariant failure in KVS Large, the eight-worker
 compiled command returned a validated trace in 2.75 s. The same command had
@@ -518,13 +500,12 @@ exploration counts. See [symbolic evidence and TLC](../tlc-differences.md#d-030-
 | 1 | A requested check produced an independently validated violation. |
 | 2 | Unsupported input, inconclusive induction, or command usage error. |
 | 3 | Internal checker error. |
-| 4 | Interrupted worker or exhausted resource budget. |
+| 4 | Interrupted check or exhausted resource budget. |
 
 Unproved, refused and interrupted checks establish no safety result.
-`--time-limit SECONDS` bounds the entire invocation, including child
-processes and rechecks. `--max-memory MIB` limits virtual address space
-per worker process on Linux. Set an external cgroup limit when the budget
-covers aggregate physical memory. Compilation admits 16,384 visited layout fields and 100,000 expanded action witnesses. The ordinary search limit is 512 state bits. Eligible direct proofs admit 2,048 bits. Above 52 state bits, search counts assignments with arbitrary-precision
+`--time-limit` bounds the entire invocation, including rechecks.
+`--max-memory` bounds the check's growth in resident memory
+([budgets](../user/symbolic.md#budgets)). Compilation admits 16,384 visited layout fields and 100,000 expanded action witnesses. The ordinary search limit is 512 state bits. Eligible direct proofs admit 2,048 bits. Above 52 state bits, search counts assignments with arbitrary-precision
 integers over the decision diagram. JSON counters are exact decimal integers. The transferred predicate format admits 100,000 nodes and
 16 MiB. Actual time and memory depend on intermediate decision diagrams.
 
@@ -596,7 +577,7 @@ dive check edited/lockserv.tla --config lockserv.cfg --strategy symbolic \
 A named proof can use a finite relation such as `sent \in SUBSET (Clients \X Requests)`,
 tuple literals and tuple-pattern quantifiers over it. An initial choice or binder
 over `SUBSET S` represents each subset exactly when every member occurs in the
-current `S`. The named worker accepts at most 12 possible members for that
+current `S`. The named checker accepts at most 12 possible members for that
 enumeration and 16,384 combinations per tuple expression. Exceeding a bound
 gives an explicit refusal. A subset used directly as a tuple component must
 be ground. [Original Recomp-Verify configurations and measured limits](../../conformance/reports/perf/2026-11-22-recomp-originals.json)
@@ -604,16 +585,16 @@ be ground. [Original Recomp-Verify configurations and measured limits](../../con
 For a finite function choice in Init, such as `table \in [Node -> SUBSET Key]`,
 the checker enumerates each ground function and applies the original Init
 guards. Each choice has a limit of 65,536 functions, 1,024 keys and, for
-multi-valued ranges, 16 keys. The worker checks state-level quantified guards
+multi-valued ranges, 16 keys. The checker checks state-level quantified guards
 and can compare a Boolean-valued function cell with a Boolean expression.
 It treats equivalent successors as one possibility in a named proof. A finite
 integer can be tested for membership in `Nat` or `Int`; modulo requires a
 positive divisor. Enumerating an unbounded integer set still refuses.
 
 When Init chooses a function from the layout's finite scalar function space,
-the named worker can represent the whole choice with the function's state
+the named checker can represent the whole choice with the function's state
 bits. The original Init predicates still restrict the assigned values. If a
-predicate requires ground evaluation, the worker uses the bounded enumerator.
+predicate requires ground evaluation, the checker uses the bounded enumerator.
 
 The layout can be an unconfigured, parameterless source operator. Its bounds
 must admit Init and the encoded assignments. A variable without a finite
@@ -843,8 +824,8 @@ recovered the previously checked results.
 
 ## Reuse a finite symbolic relation across path bounds
 
-Linux builds with the symbolic worker can reuse one bound relation across
-multiple exact-depth path queries. Select the configured invariant that
+`--strategy symbolic-path` can reuse one bound relation across multiple
+exact-depth path queries. Select the configured invariant that
 declares the finite layout of all state variables.
 
 ```sh
@@ -869,7 +850,7 @@ preceding `K` positions. Only two discharged obligations yield
 gets an independently validated trace and can be written with `--trace`.
 
 `--write-path-receipt FILE` records the bound query and its result when the
-worker completes without a reachable violation. `--verify-path-receipt FILE`
+check completes without a reachable violation. `--verify-path-receipt FILE`
 requires the same source, CFG, exporter, layout, bounds and induction depth
 and independently repeats the check. Temporal and implied obligations,
 symmetry, action constraints and explicit deadlock checks currently refuse

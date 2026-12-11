@@ -32,7 +32,6 @@ case $mode in
     symbolic)
         [[ $workers == 1 ]] || { echo 'symbolic is single-worker' >&2; exit 2; }
         cmd=("$input/dive" check "$module" --config "$cfg" --strategy symbolic --output json)
-        export DIVE_SYMBOLIC_ENGINE=rust
         timeout_secs=600
         ;;
     *) echo "unknown checker $mode" >&2; exit 2 ;;

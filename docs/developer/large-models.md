@@ -2284,8 +2284,8 @@ python3 scripts/perf/scale/replay_reference.py fixture.json
 ```
 
 For the length-five peer panel, set `MANYAN` to the pinned checkout with its
-CommunityModules, TLAPS library and Examples. Set `DIVE` to an installed Linux
-companion. The Dive column uses one fresh check process per original CFG and
+CommunityModules, TLAPS library and Examples. Set `DIVE` to an installed
+`dive`; it runs the symbolic strategy in process. The Dive column uses one fresh check process per original CFG and
 replays each word independently. It compares outcomes with the existing peer
 record and reports resource cutoffs as inconclusive.
 [Pinned peer setup](../internal/survey/verification-workloads.md#reproduce-the-comparisons).
