@@ -225,46 +225,144 @@ impl Machine {
         }
     }
 
-    fn cont(&mut self, code: &Code, acts: u32, sink: &mut dyn Sink) -> Result<(), Error> {
-        if acts == NONE {
-            return sink.emit(self, code);
-        }
-        if self.warn && self.assigned == self.s1.len() {
-            return self.fast(code, acts, sink);
-        }
-        let Some(&c) = self.conts.get(acts as usize) else {
-            return Err(Error::internal("continuation out of range"));
-        };
-        match c.item {
-            Item::Conj(g, _) => self.gen_node(code, g, c.next, sink),
-            Item::Unch { g, from } => self.unchanged(code, g, from, c.next, sink),
-            Item::Changed(same) => {
-                if self.changed(code, same)? {
-                    self.cont(code, c.next, sink)
-                } else {
-                    Ok(())
+    /// Runs the continuation `acts`. A run of boolean conjuncts, `\A` bodies
+    /// under their later bindings and `CHANGED` items is evaluated in a loop,
+    /// as the tail calls of their generator rules, so a conjunct `\A` over a
+    /// large domain needs no stack frame per element (#1654).
+    fn cont(&mut self, code: &Code, mut acts: u32, sink: &mut dyn Sink) -> Result<(), Error> {
+        loop {
+            if acts == NONE {
+                return sink.emit(self, code);
+            }
+            if self.warn && self.assigned == self.s1.len() {
+                return self.fast(code, acts, sink);
+            }
+            let Some(&c) = self.conts.get(acts as usize) else {
+                return Err(Error::internal("continuation out of range"));
+            };
+            match c.item {
+                Item::Conj(g, _) => {
+                    if !self.plain(code, g) {
+                        return self.gen_node(code, g, c.next, sink);
+                    }
+                    if !self.holds(code, g)? {
+                        return Ok(());
+                    }
+                }
+                Item::Unch { g, from } => return self.unchanged(code, g, from, c.next, sink),
+                Item::Changed(same) => {
+                    if !self.changed(code, same)? {
+                        return Ok(());
+                    }
+                }
+                Item::Under { g, vals } => {
+                    let binds = forall_binds(code, g)?;
+                    let slots: Vec<u32> =
+                        binds.iter().flat_map(|b| b.slots.iter().copied()).collect();
+                    let body = match code.gnodes.get(g as usize) {
+                        Some(GNode::Forall { body, .. }) => *body,
+                        _ => return Err(Error::internal("continuation of a non-\\A node")),
+                    };
+                    let mark = self.save(slots.iter().copied());
+                    for (k, &s) in slots.iter().enumerate() {
+                        let v = self
+                            .cvals
+                            .get(vals as usize + k)
+                            .copied()
+                            .unwrap_or(Handle::EMPTY);
+                        self.set_slot(s, v);
+                    }
+                    if !self.plain(code, body) {
+                        let r = self.gen_node(code, body, c.next, sink);
+                        self.restore(mark, slots.iter().copied());
+                        return r;
+                    }
+                    let held = self.holds(code, body);
+                    self.restore(mark, slots.iter().copied());
+                    if !held? {
+                        return Ok(());
+                    }
                 }
             }
-            Item::Under { g, vals } => {
-                let binds = forall_binds(code, g)?;
+            acts = c.next;
+        }
+    }
+
+    /// Whether generator node `g` only tests: a guard, or a conjunction,
+    /// `\A` or `IF` of such nodes. Its rule continues at most once, with the
+    /// state unchanged, so [`Self::holds`] can run it without the
+    /// continuation. Not under a debugger, which observes each step.
+    fn plain(&self, code: &Code, g: G) -> bool {
+        if self.debugger.is_some() {
+            return false;
+        }
+        match code.gnodes.get(g as usize) {
+            Some(GNode::Guard(_)) => true,
+            Some(GNode::Conj(items)) => items.iter().all(|&(gi, _)| self.plain(code, gi)),
+            Some(GNode::Forall { body, .. }) => self.plain(code, *body),
+            Some(GNode::If { then, other, .. }) => {
+                self.plain(code, *then) && self.plain(code, *other)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the [`Self::plain`] node `g` continues: its rule run with the
+    /// continuation cut off, evaluating and charging what the rule does, in
+    /// its order.
+    fn holds(&mut self, code: &Code, g: G) -> Result<bool, Error> {
+        if self.fuel != u64::MAX {
+            self.charge(1)?;
+        }
+        match code.gnodes.get(g as usize) {
+            Some(GNode::Guard(p)) => self.eval_bool(code, *p),
+            Some(GNode::Conj(items)) => {
+                for &(gi, _) in items {
+                    if !self.holds(code, gi)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            Some(GNode::If { cond, then, other }) => {
+                let branch = if self.eval_bool(code, *cond)? {
+                    *then
+                } else {
+                    *other
+                };
+                self.holds(code, branch)
+            }
+            Some(GNode::Forall { binds, body, .. }) => {
+                self.charge(binds.iter().map(|b| b.slots.len()).sum())?;
                 let slots: Vec<u32> = binds.iter().flat_map(|b| b.slots.iter().copied()).collect();
                 let mark = self.save(slots.iter().copied());
-                for (k, &s) in slots.iter().enumerate() {
-                    let v = self
-                        .cvals
-                        .get(vals as usize + k)
-                        .copied()
-                        .unwrap_or(Handle::EMPTY);
-                    self.set_slot(s, v);
-                }
-                let body = match code.gnodes.get(g as usize) {
-                    Some(GNode::Forall { body, .. }) => *body,
-                    _ => return Err(Error::internal("continuation of a non-\\A node")),
-                };
-                let r = self.gen_node(code, body, c.next, sink);
+                let r = (|| {
+                    let mut contexts: Vec<Vec<Handle>> = Vec::new();
+                    self.for_each_binding(code, binds, &mut |machine| {
+                        machine.charge(slots.len() + 1)?;
+                        contexts.push(slots.iter().map(|&s| machine.slot(s)).collect());
+                        Ok(true)
+                    })?;
+                    for ctx in contexts.iter().skip(1) {
+                        self.charge(ctx.len() + 1)?;
+                    }
+                    // The generator runs the first binding, then the others
+                    // from the last, as it pushed them.
+                    let order = contexts.iter().take(1).chain(contexts.iter().skip(1).rev());
+                    for ctx in order {
+                        for (&s, &v) in slots.iter().zip(ctx) {
+                            self.set_slot(s, v);
+                        }
+                        if !self.holds(code, *body)? {
+                            return Ok(false);
+                        }
+                    }
+                    Ok(true)
+                })();
                 self.restore(mark, slots.iter().copied());
                 r
             }
+            _ => Err(Error::internal("a generator node that is not plain")),
         }
     }
 
