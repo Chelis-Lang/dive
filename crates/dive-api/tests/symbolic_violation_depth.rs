@@ -30,13 +30,17 @@ impl Drop for Folder {
 
 #[test]
 fn a_violation_outside_the_constraint_has_the_counterexample_length() -> Checked {
-    let folder = Folder(std::env::temp_dir().join(format!("dive-violation-depth-{}", std::process::id())));
+    let folder =
+        Folder(std::env::temp_dir().join(format!("dive-violation-depth-{}", std::process::id())));
     std::fs::create_dir_all(&folder.0)?;
     let module = folder.0.join("Out.tla");
     std::fs::write(&module, MODULE)?;
     for (cfg, core_depth) in [("CONSTRAINT C\n", 3), ("", 4)] {
         let config = folder.0.join("Out.cfg");
-        std::fs::write(&config, format!("INIT Init\nNEXT Next\n{cfg}INVARIANT TypeInvariant\nINVARIANT Inv\n"))?;
+        std::fs::write(
+            &config,
+            format!("INIT Init\nNEXT Next\n{cfg}INVARIANT TypeInvariant\nINVARIANT Inv\n"),
+        )?;
         for compat_tlc in [false, true] {
             let core = dive_api::check_file(&dive_api::CheckRequest {
                 file: module.clone(),
