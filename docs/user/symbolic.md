@@ -293,16 +293,17 @@ dive check MCKVS.tla --config MCKVSSafetySmall.cfg --strategy symbolic-path \
 
 `--strategy symbolic-path` builds the transition relation once and answers
 each `--path-bound N`: can an execution reach length N, and does any state on
-a path of length at most N violate an invariant. Each answer is an entry of
+a path of length at most N violate an invariant or, unless the configuration
+says `CHECK_DEADLOCK FALSE`, deadlock. Each answer is an entry of
 `completed_bounds`. The row's `verdict` is `bounded-safe`,
 `executions-too-short` (no execution reaches the bound), or
-`invariant-violation` with a validated trace and its `path_depth`. Only `Next`
-steps count toward length.
+`invariant-violation` or `deadlock` with a validated trace and its
+`path_depth`. Only `Next` steps count toward length.
 
 `--k-induction K` adds a step check from any K consecutive states that satisfy
-the invariants. When both the base and the step hold, the verdict is
-`inductive-safety` with `model_proved: true`; otherwise
-`induction-inconclusive`.
+the invariants and, when deadlock is checked, are not deadlocked. When both
+the base and the step hold, the verdict is `inductive-safety` with
+`model_proved: true`; otherwise `induction-inconclusive`.
 
 `--write-path-receipt FILE` records the query and its answer.
 `--verify-path-receipt FILE` repeats the query on the current files and fails

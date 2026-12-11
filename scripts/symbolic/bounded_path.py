@@ -36,8 +36,19 @@ def image(model, layer):
     return model.any(model.image(admitted, guard, parts) for guard, parts in model.actions)
 
 
+def deadlocked(model):
+    # Admitted states no action leaves, when deadlock is checked; as in
+    # SourceModel.violations.
+    if not model.doc["check_deadlock"]:
+        return None
+    return model.constraint & ~model.any(guard for guard, _ in model.actions)
+
+
 def induction_step(model, length):
+    dead = deadlocked(model)
     safe = model.conjunction(term for _, term in model.properties)
+    if dead is not None:
+        safe &= ~dead
     legal = model.conjunction(~model.encoding(bits, index)
                               for bits, choices in model.layout.values() if choices
                               for index, key in enumerate(choices) if model.padding(key))
@@ -58,6 +69,7 @@ def solve(model, bounds, induction):
     layers = [model.initial]
     completed = []
     timings = []
+    dead = deadlocked(model)
     for depth in range(max(max(bounds), induction or 0) + 1):
         started = time.monotonic()
         if depth:
@@ -71,6 +83,10 @@ def solve(model, bounds, induction):
                 row, trace = model.failure(layers, bad, dict(kind="invariant", name=name), reused=False)
                 row.update(path_depth=depth, completed_bounds=completed, model_proved=False)
                 return row, trace, timings
+        if dead is not None and layer & dead != model.b.false:
+            row, trace = model.failure(layers, layer & dead, dict(kind="deadlock"), reused=False)
+            row.update(path_depth=depth, completed_bounds=completed, model_proved=False)
+            return row, trace, timings
         if depth in bounds:
             admitted = model.state_count(layer & model.constraint)
             completed.append(dict(path_bound=depth, admitted_states=admitted,
