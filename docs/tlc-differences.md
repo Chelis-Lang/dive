@@ -1030,7 +1030,7 @@ dive refuses by name where it cannot match TLC. These are the refusals.
   - applying a function of 32 or more arguments to a value TLC cannot compare with its domain.
 
   An evaluation nested deeper than the depth limit is a resource limit, as TLC's stack overflow is.
-- **Deep successor generation.** A rule of Next whose continuation runs more than once, such as `\/` or `\E` in the body of a conjunct `\A`, nests once per element. dive refuses by name when the nesting would use more than 192 MiB of its 256 MiB stack, about 100,000 to 200,000 elements. TLC overflows its Java stack long before that. A `\A` body that only tests runs in a loop at any size, where TLC also overflows.
+- **Deep successor generation.** A rule of Next whose continuation runs more than once, such as `\/` or `\E` in the body of a conjunct `\A`, nests once per element. dive refuses by name when the nesting would use more than three quarters of its 1 GiB stack, past about 400,000 elements. TLC overflows its Java stack long before that. A `\A` body that only tests runs in a loop at any size, where TLC also overflows.
 - **Successor-generation refusals.** The successor generator refuses, naming the case, instead of guessing the successors TLC would generate:
   - `x' \in S` where `S` is a lazily represented set (for example `[a : S] \cup [a : T]`, or a set filter or `UNION` built from one) whose TLC enumeration lists an element twice, or in an order other than the normalized one. TLC's answer depends on whether it has already compared, sized or fingerprinted that same set object (see [under consideration](#under-consideration));
   - applying, as an action, a lazily evaluated function that has pending `EXCEPT`s or an argument outside its domain;
