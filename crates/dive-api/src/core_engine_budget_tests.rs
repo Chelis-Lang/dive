@@ -2,7 +2,7 @@
 //! the deciding state is recorded and its word rebuilt, stops the search or
 //! leaves its exact result: never a verdict without its counterexample
 //! (#1609).
-#![allow(clippy::expect_used, reason = "test fixtures")]
+#![allow(clippy::expect_used, clippy::panic, reason = "test fixtures")]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
