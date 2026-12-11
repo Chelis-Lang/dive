@@ -214,11 +214,17 @@ fn a_violation_reading_start_up_registers_is_reported_and_validated() {
          Inv == TLCGet(\"level\") < 4 /\\ TLCGet(1) = 42\n====\n",
     )
     .expect("module");
-    std::fs::write(spec.with_extension("cfg"), "INIT Init\nNEXT Next\nINVARIANT Inv\n")
-        .expect("config");
+    std::fs::write(
+        spec.with_extension("cfg"),
+        "INIT Init\nNEXT Next\nINVARIANT Inv\n",
+    )
+    .expect("config");
     for compat in [false, true] {
         let report = run(&spec, compat, 1);
-        assert_eq!(report["verdict"], "invariant-violation", "{compat}: {report:#}");
+        assert_eq!(
+            report["verdict"], "invariant-violation",
+            "{compat}: {report:#}"
+        );
         assert_eq!(report["property"], "Inv", "{report:#}");
         assert_eq!(report["statistics"]["distinct"], 4, "{report:#}");
         assert_eq!(report["statistics"]["depth"], 4, "{report:#}");
