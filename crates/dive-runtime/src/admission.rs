@@ -146,17 +146,7 @@ fn uses_random_except(
     let mut refs: Vec<Vec<usize>> = Vec::with_capacity(defs.len());
     // Whether a definition's own body calls a random native operator.
     let mut direct = vec![false; defs.len()];
-    // `Java <- D` redirects a native operator's standard definition, so a use
-    // of the operator references `D`.
-    let mut natives: std::collections::HashMap<dive_ir::StdOp, Vec<usize>> =
-        std::collections::HashMap::new();
-    for (def, d) in defs.iter().zip(ids()) {
-        if let (Some(op), Ok(d)) = (def.std, d)
-            && let Some(target) = redirect(d)
-        {
-            natives.entry(op).or_default().push(target.index());
-        }
-    }
+    let natives = native_redirects(ir, &redirect);
     let referenced = |e: &Expr, out: &mut Vec<usize>| -> bool {
         let mut random = false;
         if let Expr::Def(d) = e {
@@ -254,6 +244,24 @@ fn uses_random_except(
         let mut out = Vec::new();
         !owned && (referenced(&node.expr, &mut out) || reaches(&out))
     })
+}
+
+/// The targets of each native operator's `Java <- D` redirects: a use of the
+/// operator references `D`.
+fn native_redirects(
+    ir: &dive_ir::Ir,
+    redirect: &impl Fn(dive_ir::DefId) -> Option<dive_ir::DefId>,
+) -> std::collections::HashMap<dive_ir::StdOp, Vec<usize>> {
+    let mut natives: std::collections::HashMap<dive_ir::StdOp, Vec<usize>> =
+        std::collections::HashMap::new();
+    for (i, def) in ir.defs().iter().enumerate() {
+        if let (Some(op), Ok(d)) = (def.std, u32::try_from(i).map(dive_ir::DefId))
+            && let Some(target) = redirect(d)
+        {
+            natives.entry(op).or_default().push(target.index());
+        }
+    }
+    natives
 }
 
 /// The definitions reachable from `roots` and from every node that belongs
