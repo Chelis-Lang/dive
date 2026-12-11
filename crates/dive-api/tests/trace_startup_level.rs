@@ -342,7 +342,6 @@ Inv == x = 2 => Assert(TLCGet("level") < L, "lvl")
     }
 }
 
-
 #[test]
 fn a_level_dependent_next_error_needs_the_search_level() {
     let tla = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -350,7 +349,7 @@ fn a_level_dependent_next_error_needs_the_search_level() {
     let source = std::fs::read_to_string(&tla).expect("spec");
     let word = |xs: &[i64], (start, end): (usize, usize)| {
         TraceDoc::from_json(&json!({
-            "format": "dive-trace", "version": 8, "variables": ["x"],
+            "format": "dive-trace", "version": 1, "variables": ["x"],
             "states": xs.iter().map(|x| json!({"values": {"x": x}})).collect::<Vec<_>>(),
             "ending": {"kind": "error", "ec": "TLC_MODULE_DIVISION_BY_ZERO", "endpoint": {
                 "stage": "next-before-successor",
