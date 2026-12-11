@@ -113,12 +113,20 @@ fn generate(seed: u64) -> Model {
         }
         // Three steps of one operator: the run can overflow partway.
         1 | 2 => {
-            let start = random.value();
-            let operator = random.pick(&["+", "-", "*", "%", "\\div"]);
-            let operand = if matches!(operator, "%" | "\\div") {
-                random.pick(&["3", "7", "2147483648", "9223372036854775808"]).to_owned()
+            let operator = random.pick(&["+", "-", "*", "%", "%", "\\div"]);
+            let (start, operand) = if matches!(operator, "%" | "\\div") {
+                // Mostly negative dividends and small divisors, where floor
+                // and truncating division differ.
+                let start = random.value();
+                let start = if start.starts_with('(') || random.below(4) == 0 {
+                    start
+                } else {
+                    format!("(0 - {start})")
+                };
+                let divisor = random.pick(&["3", "7", "3", "7", "2147483648", "9223372036854775808"]);
+                (start, divisor.to_owned())
             } else {
-                random.value()
+                (random.value(), random.value())
             };
             let mut values = vec![start.clone()];
             for step in 0..3 {
