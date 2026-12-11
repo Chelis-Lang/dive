@@ -63,17 +63,9 @@ fn a_preview_occupancy_support_reads_and_verifies_as_python_did() {
 
 #[test]
 fn capabilities_list_what_the_python_installation_listed() {
-    // package-worker.sh marks each capability with an empty file under
-    // capabilities/; capabilities() replaces that directory.
-    let script = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/symbolic/package-worker.sh"),
-    )
-    .expect("the packaging script");
-    let marked: Vec<&str> = script
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("touch worker/capabilities/"))
-        .collect();
-    assert_eq!(symbolic::capabilities(), marked.as_slice());
+    // The Python installation marked each capability with an empty file
+    // under libexec/dive-symbolic/capabilities/; it listed exactly this one.
+    assert_eq!(symbolic::capabilities(), ["named-predicate-repair-v1"]);
 }
 
 /// A scratch copy of the preview's `Families` model and its closure file.

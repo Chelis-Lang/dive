@@ -632,8 +632,8 @@ fn long_conjunction(n: usize, in_init: bool) -> String {
 
 const STACK_REFUSAL: &str = dive_symbolic::limits::CALLER_STACK_REFUSAL;
 
-/// The differences `normalize/K4.toml` declares from the Python engine.
-const DECLARED: &str = include_str!("../../../scripts/symbolic/differential/normalize/K4.toml");
+/// The differences `fixtures/declared/K4.toml` declares from the Python engine.
+const DECLARED: &str = include_str!("fixtures/declared/K4.toml");
 
 /// Declared difference `long-conjunction`: Python refuses a conjunction of a
 /// few thousand items with an accidental `RecursionError`; the walk binds it

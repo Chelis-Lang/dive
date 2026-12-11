@@ -2826,7 +2826,7 @@ conjunctively partitioned transition relation (Burch, Clarke and Long,
 "Symbolic model checking with partitioned transition relations", VLSI 1991),
 written from the paper's description. Its schedule (the source set, the
 guard, the partitions in order, the union of the actions) and the Burnside
-count follow `scripts/symbolic/replay_reference.py`.
+count follow `scripts/perf/scale/replay_reference.py`.
 
 ## Symbolic engine (ADR 0168)
 

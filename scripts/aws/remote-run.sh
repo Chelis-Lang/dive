@@ -11,8 +11,8 @@
 # name take turns; different names run at once. The command is shell text, as with
 # scripts/aws/ssm.sh, and runs under `timeout` (default 10800 s) in its own systemd
 # unit capped at --mem (default 64G, no swap) with core dumps off. Its environment
-# has DIVE_SYMBOLIC_PYTHON and PATH set to ~/symbolic-python (Python 3.11 with
-# dd/CUDD), GH_TOKEN, and the cache ~/.cache/dive holding the oracle, the Examples
+# has DIVE_SYMBOLIC_PYTHON and PATH set to ~/symbolic-python (Python 3.11),
+# GH_TOKEN, and the cache ~/.cache/dive holding the oracle, the Examples
 # corpus and the Recomp-Verify inputs.
 # Full output goes to ~/logs/<name>-<n>.log. The script waits, then prints the exit
 # code and the last 150 lines, and exits with the command's status: 124 is a timeout,

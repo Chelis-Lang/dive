@@ -781,8 +781,8 @@ fn nesting_past_the_depth_limit_is_refused() -> Outcome<()> {
     })
 }
 
-/// The differences `normalize/K2.toml` declares from the Python engine.
-const DECLARED: &str = include_str!("../../../scripts/symbolic/differential/normalize/K2.toml");
+/// The differences `fixtures/declared/K2.toml` declares from the Python engine.
+const DECLARED: &str = include_str!("fixtures/declared/K2.toml");
 
 fn declared(id: &str) -> Outcome<()> {
     if DECLARED.contains(&format!("id = \"{id}\"")) {

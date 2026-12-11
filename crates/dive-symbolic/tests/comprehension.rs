@@ -683,8 +683,8 @@ fn the_shortcut_is_not_tried_while_init_is_read() -> Outcome<()> {
     })
 }
 
-/// The differences `normalize/E3.toml` declares from the Python engine.
-const DECLARED: &str = include_str!("../../../scripts/symbolic/differential/normalize/E3.toml");
+/// The differences `fixtures/declared/E3.toml` declares from the Python engine.
+const DECLARED: &str = include_str!("fixtures/declared/E3.toml");
 
 /// Declared difference `pair-exclusion-shape`: where Python's shortcut fails
 /// on a layout type it cannot read (a variable without a type, a function
