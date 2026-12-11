@@ -738,7 +738,7 @@ fn integer_set(cx: &Cx<'_>, set: ExprId) -> Result<Option<bool>, Error> {
 }
 
 /// `x \in Nat`, `x \in Int` and their negations, for `x` a choice among
-/// integers.
+/// integers. Padding alternatives are no member.
 fn integer_membership(
     cx: &mut Cx<'_>,
     op: BuiltinOp,
@@ -749,10 +749,10 @@ fn integer_membership(
     let Value::Atom(atom) = value else {
         return Err(Error::refusal(message));
     };
-    require(atom.0.keys().all(|key| matches!(key, Key::Int(_))), message)?;
-    let terms: Vec<Bdd> = atom
-        .0
-        .iter()
+    // Padding codes are no value of the state, as `r.f` skips them.
+    let keys = || atom.0.iter().filter(|(key, _)| !key.is_padding());
+    require(keys().all(|(key, _)| matches!(key, Key::Int(_))), message)?;
+    let terms: Vec<Bdd> = keys()
         .filter(|(key, _)| signed || matches!(key, Key::Int(value) if *value >= 0))
         .map(|(_, when)| when.clone())
         .collect();

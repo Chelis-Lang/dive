@@ -1007,9 +1007,11 @@ class SourceModel(FiniteRelation):
                 # Membership in Nat or Int, decided without evaluating the set.
                 message = "integer membership requires finite integer alternatives"
                 require(isinstance(a, Atom), message)
-                require(all(isinstance(key, tuple) and key[0] == "int" for key in a), message)
+                # Padding codes are no value of the state, as `r.f` skips them.
+                keys = [(key, bit) for key, bit in a.items() if not self.padding(key)]
+                require(all(isinstance(key, tuple) and key[0] == "int" for key, _ in keys), message)
                 signed = set_expr["callee"] == {"Std": "IntegersInt"}
-                present = self.any(bit for key, bit in a.items() if signed or key[1] >= 0)
+                present = self.any(bit for key, bit in keys if signed or key[1] >= 0)
                 return ~present if op == "NotIn" else present
             b = sub(x["args"][1])
             if op in ("Eq", "Neq"):
