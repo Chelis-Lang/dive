@@ -344,7 +344,11 @@ liveness word is also replayed independently and carries
 `counterexample.validation: "valid"`. Evaluation errors, assertions and
 incomplete states are Core's report unchanged.
 Core gets what is left of `--time-limit` after the finite attempt. `auto`
-checks one configuration exhaustively; it refuses `--trace`, `--recheck`, predicates and `--refine-domains`. Without
+checks one configuration exhaustively. `--type-invariant NAME` selects the
+finite layout; Core checks every configured invariant and does not read it.
+`auto` refuses, by name, the options only another strategy reads, such as
+`--trace`, `--recheck`, predicates, `--refine-domains`, `--max-orbits` and
+`--path-bound`. Without
 `--max-memory`, its finite strategies use at most half of physical memory.
 Options owned by Core, such as `--store`, `--compat`, `--seed` and human output,
 route directly to Core. That route prints `dive: auto selected Core` and uses

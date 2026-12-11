@@ -284,6 +284,10 @@ pub(super) fn run(
 ) -> ExitCode {
     let started = std::time::Instant::now();
     let core = auto::without_auto(args);
+    if let Some(reason) = core.as_deref().and_then(auto::refusal) {
+        return super::simulation_usage_error(err, &reason);
+    }
+    let core = core.map(|core| auto::for_core(&core));
     if let Some(core) = &core
         && !auto::finite_request(core)
     {
