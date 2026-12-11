@@ -78,6 +78,14 @@ complete. This establishes no liveness verdict. Negative API controls keep
 multiple emissions, false/erroring atoms, ToolRuntime and forged endpoints
 outside the proof. The corpus is separate from historical baseline populations.
 
+`LaterTableauNextError` exercises a different demand. From `x = 3`, `Next`
+generates `x = 0`, where both the tableau state predicate and the next
+expansion divide by zero. Pinned TLC reports the predicate error (2179, exit
+255), with two generated and distinct states, depth two, and a behavior ending
+at `x = 3`. Its one-worker report has one state left on the queue. The
+`GenError` cases exercise a recurrence whose atom evaluates on the later
+state.
+
 ## Constant predicate binding capacity
 
 `constant-predicate-binders` contains two finite Boolean models with a pure

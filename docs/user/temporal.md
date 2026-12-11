@@ -314,6 +314,11 @@ count, in both profiles:
   and the error endpoint are each replayed on a fresh runtime. A row error
   claims no lasso or violated property.
 
+A later state may enter the tableau when it is generated. If `Next` then
+fails on that state and dive cannot establish that its tableau state
+predicates evaluate to Booleans, the check reports a named refusal with the
+observed search counts.
+
 A quiet earlier action may reach a later state error; an earlier failing action
 takes priority. Unknown source order, targets other than the source itself,
 effects, `VIEW` or symmetry, cached values and any other action error with pending temporal obligations refuse, with their counters,
