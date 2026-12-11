@@ -87,6 +87,7 @@ struct Model {
 }
 
 /// A model of `seed`.
+#[allow(clippy::too_many_lines, reason = "one arm per generated shape")]
 fn generate(seed: u64) -> Model {
     let mut random = Random(seed);
     let name = format!("Big{seed}");
@@ -123,7 +124,8 @@ fn generate(seed: u64) -> Model {
                 } else {
                     format!("(0 - {start})")
                 };
-                let divisor = random.pick(&["3", "7", "3", "7", "2147483648", "9223372036854775808"]);
+                let divisor =
+                    random.pick(&["3", "7", "3", "7", "2147483648", "9223372036854775808"]);
                 (start, divisor.to_owned())
             } else {
                 (random.value(), random.value())
@@ -165,7 +167,11 @@ fn generate(seed: u64) -> Model {
                 format!("CONSTANT C = {value}\n")
             };
             (
-                if by_definition { "constant <-" } else { "constant =" },
+                if by_definition {
+                    "constant <-"
+                } else {
+                    "constant ="
+                },
                 format!(
                     "CONSTANT C\n\
                      D == {value}\n\
@@ -198,10 +204,10 @@ fn generate(seed: u64) -> Model {
         }
     };
     Model {
-        module: format!(
-            "---- MODULE {name} ----\nEXTENDS Integers, FiniteSets\n{body}====\n"
+        module: format!("---- MODULE {name} ----\nEXTENDS Integers, FiniteSets\n{body}====\n"),
+        config: format!(
+            "{constants}INIT Init\nNEXT Next\nINVARIANT TypeInvariant\nINVARIANT Inv\n"
         ),
-        config: format!("{constants}INIT Init\nNEXT Next\nINVARIANT TypeInvariant\nINVARIANT Inv\n"),
         name,
         shape,
     }
@@ -210,10 +216,19 @@ fn generate(seed: u64) -> Model {
 /// One engine's answer, reduced to what the profiles compare.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Answer {
-    Success { distinct: String, generated: String },
-    Violation { name: String, depth: usize },
+    Success {
+        distinct: String,
+        generated: String,
+    },
+    Violation {
+        name: String,
+        depth: usize,
+    },
     /// A refusal, an evaluation error or a stop: no verdict.
-    NoVerdict { kind: String, reason: String },
+    NoVerdict {
+        kind: String,
+        reason: String,
+    },
     /// An internal error: always a finding.
     Broken(String),
 }
@@ -273,11 +288,7 @@ fn strategy(
     strategy: Strategy,
     compat_tlc: bool,
 ) -> Checked<Option<(Answer, Option<Json>)>> {
-    let mut request = CheckRequest::new(
-        revision.module.clone(),
-        revision.config.clone(),
-        strategy,
-    );
+    let mut request = CheckRequest::new(revision.module.clone(), revision.config.clone(), strategy);
     request.compat_tlc = compat_tlc;
     let mut rows = Vec::new();
     let outcome = symbolic::check(&request, &mut |row| rows.push(row.clone()))?;
@@ -433,11 +444,10 @@ fn compare(model: &Model, folder: &Path, tally: &mut Tally) -> Checked<()> {
                         finding(format!("{label} {answer:?}, Core {expected:?}"));
                     }
                 }
-                (Answer::Violation { .. }, _) => tally.unchecked += 1,
                 (Answer::Success { .. }, _) if compat_tlc => {
                     finding(format!("{label} {answer:?}, Core {expected:?}"));
                 }
-                (Answer::Success { .. }, _) => tally.unchecked += 1,
+                (Answer::Success { .. } | Answer::Violation { .. }, _) => tally.unchecked += 1,
             }
         }
     }
@@ -492,10 +502,17 @@ fn sweep(seeds: std::ops::Range<u64>, label: &str) -> Checked<()> {
 /// Every shape is generated: the fast seeds below cover them all.
 #[test]
 fn the_generator_covers_every_shape() {
-    let shapes: std::collections::BTreeSet<&str> = (0..FAST).map(|seed| generate(seed).shape).collect();
+    let shapes: std::collections::BTreeSet<&str> =
+        (0..FAST).map(|seed| generate(seed).shape).collect();
     assert_eq!(
         shapes.into_iter().collect::<Vec<_>>(),
-        ["cardinality", "constant <-", "constant =", "interval", "steps"]
+        [
+            "cardinality",
+            "constant <-",
+            "constant =",
+            "interval",
+            "steps"
+        ]
     );
 }
 
@@ -521,6 +538,9 @@ fn print_generated_models() {
     let seeds = std::env::var("BIGINT_SEEDS").unwrap_or_default();
     for seed in seeds.split(',').filter_map(|seed| seed.trim().parse().ok()) {
         let model = generate(seed);
-        eprintln!("== {} ({})\n{}{}", model.name, model.shape, model.module, model.config);
+        eprintln!(
+            "== {} ({})\n{}{}",
+            model.name, model.shape, model.module, model.config
+        );
     }
 }
