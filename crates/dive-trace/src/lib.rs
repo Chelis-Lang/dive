@@ -75,6 +75,7 @@
 //! ```
 #![forbid(unsafe_code)]
 
+mod bfs_level;
 mod candidate_error;
 mod choices;
 mod diagnostic;

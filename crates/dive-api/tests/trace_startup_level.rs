@@ -92,7 +92,7 @@ fn primary_initial_invariant_and_implied_property_failures_are_level_one() {
 }
 
 #[test]
-fn bfs_deadlock_requires_a_known_level_only_when_next_reads_it() {
+fn bfs_deadlock_proves_the_level_only_when_next_reads_it() {
     for compat_tlc in [false, true] {
         let opts = TraceOptions {
             compat_tlc,
@@ -140,15 +140,89 @@ fn bfs_deadlock_requires_a_known_level_only_when_next_reads_it() {
             let initial = doc(&[1], lossy, Ending::Deadlock);
             assert_eq!(first.validate(&initial).validation, Validation::Valid);
             let second = doc(&[1, 2], lossy, Ending::Deadlock);
-            assert!(matches!(
-                later.validate(&second).validation,
-                Validation::Unsupported(reason) if reason.contains("proven BFS discovery level")
-            ));
+            assert_eq!(later.validate(&second).validation, Validation::Valid);
             assert_eq!(state_only.validate(&second).validation, Validation::Valid);
             assert!(matches!(
                 later.validate(&initial).validation,
                 Validation::Invalid(failure) if failure.state == 0 && failure.check == Check::Ending
             ));
+        }
+    }
+}
+
+fn corpus_spec(name: &str) -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../conformance/corpus/bfs-level-deadlock/specifications")
+        .join(name)
+        .join(format!("{name}.tla"))
+}
+
+#[test]
+fn a_longer_path_cannot_claim_a_later_level_deadlock() {
+    let tla = corpus_spec("ShortcutDeadlock");
+    for compat_tlc in [false, true] {
+        let opts = TraceOptions {
+            compat_tlc,
+            ..TraceOptions::default()
+        };
+        let m = SpecModel::load(&tla, &tla.with_extension("cfg"), &opts).expect("model");
+        for lossy in [false, true] {
+            assert_eq!(
+                m.validate(&doc(&[1, 3, 4], lossy, Ending::Deadlock))
+                    .validation,
+                Validation::Valid
+            );
+            // Every step holds at its position's level and Next is disabled
+            // at level 3, but the search discovers 3 at level 2.
+            assert!(matches!(
+                m.validate(&doc(&[1, 2, 3], lossy, Ending::Deadlock)).validation,
+                Validation::Invalid(failure)
+                    if failure.state == 2
+                        && failure.check == Check::Ending
+                        && failure.detail.contains("at level 2")
+            ));
+        }
+    }
+}
+
+#[test]
+fn checked_level_deadlocks_validate_in_both_profiles() {
+    use dive_api::{CheckRequest, check_file};
+    for (name, word) in [("LevelDeadlock", [1, 2].as_slice()), ("ShortcutDeadlock", &[1, 3, 4])] {
+        let tla = corpus_spec(name);
+        for compat_tlc in [false, true] {
+            let opts = TraceOptions {
+                compat_tlc,
+                ..TraceOptions::default()
+            };
+            let m = SpecModel::load(&tla, &tla.with_extension("cfg"), &opts).expect("model");
+            for workers in [1, 4] {
+                let report = check_file(&CheckRequest {
+                    file: tla.clone(),
+                    config: Some(tla.with_extension("cfg")),
+                    compat_tlc,
+                    seed: Some(0),
+                    fp: Some(0),
+                    workers: Some(workers),
+                    ..CheckRequest::default()
+                })
+                .expect("check")
+                .to_json();
+                assert_eq!(report["verdict"], "deadlock", "{name}: {report}");
+                let cx = TraceDoc::from_json(&report["counterexample"]["trace"]).expect("trace");
+                let states: Vec<i64> = cx.to_json()["states"]
+                    .as_array()
+                    .expect("states")
+                    .iter()
+                    .map(|s| s["values"]["x"].as_i64().expect("x"))
+                    .collect();
+                assert_eq!(states, word, "{name}");
+                assert_eq!(
+                    m.try_validate(&cx).expect("validation").validation,
+                    Validation::Valid,
+                    "{name}"
+                );
+            }
         }
     }
 }
