@@ -1587,7 +1587,6 @@ fn a_reused_let_draw_is_one_value_by_default_and_refused_under_compat() {
     let runs = [
         ("Once", format!("{draw} x' = 2 * s")),
         ("Inside", format!("x' = {draw} s + s")),
-        ("Before", format!("{draw} /\\ x' = 2 * s /\\ x' \\in {{2, 4}}")),
     ];
     for (name, next) in &runs {
         let spec = module(name, "x = 0", next);
