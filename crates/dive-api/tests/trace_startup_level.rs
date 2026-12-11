@@ -564,3 +564,28 @@ fn an_action_property_into_a_seen_state_skips_level_invariants() {
         }
     }
 }
+
+#[test]
+fn a_seen_last_state_needs_its_invariants_where_tlc_first_recorded_it() {
+    for name in ["SeenLevelInv", "SeenPureInv"] {
+        let tla = fixture(name);
+        for compat_tlc in [false, true] {
+            let opts = TraceOptions {
+                compat_tlc,
+                ..TraceOptions::default()
+            };
+            let m = SpecModel::load(&tla, &tla.with_extension("cfg"), &opts).expect("model");
+            for lossy in [false, true] {
+                // TLC first records 3 at level 2 and checks Inv there, so
+                // it reports Inv on 0, 3 and never reaches this step.
+                let forged = m
+                    .validate(&doc(&[0, 1, 3], lossy, Ending::Property("Prop".into())))
+                    .validation;
+                assert!(
+                    matches!(&forged, Validation::Invalid(f) if f.state == 2 && f.check == Check::Invariant),
+                    "{name}: {forged:?}"
+                );
+            }
+        }
+    }
+}

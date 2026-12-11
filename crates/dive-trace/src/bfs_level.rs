@@ -49,8 +49,9 @@ pub(crate) enum Levels {
     },
     /// The search could not be regenerated, and why.
     Unproven(String),
-    /// Under [`Last::Seen`]: TLC checked the invariants on the last state,
-    /// which is new at its level or excluded on its step.
+    /// Under [`Last::Seen`]: an invariant is false where TLC checks it on
+    /// the last state, which is new at its level, excluded on its step, or
+    /// was first recorded at a level where an invariant is false.
     Unseen,
 }
 
@@ -71,8 +72,8 @@ pub(crate) enum Last {
     /// states need their levels.
     Successor,
     /// As [`Last::Successor`], and TLC skipped the invariants on it: its
-    /// step stays inside the constraints and it was recorded at a lower
-    /// level.
+    /// step stays inside the constraints, it was recorded at a lower level,
+    /// and every invariant holds on it at that level.
     Seen,
 }
 
@@ -157,7 +158,22 @@ pub(crate) fn prove(
             poll()?;
             match search.admit(state.clone(), Some(source), level + 1, true, true)? {
                 Admit::Unproven(why) => return Ok(Levels::Unproven(why)),
-                Admit::Seen if seen_last => return Ok(Levels::Proven),
+                Admit::Seen if seen_last => {
+                    // TLC checked every invariant where it first recorded
+                    // the state, at that level; they must have held there.
+                    let at = St::state(state.clone());
+                    if let Some(&found) = search.seen.get(state) {
+                        host.set_replay_level(found);
+                    }
+                    for inv in &model.invariants {
+                        match search.truth(inv, &at)? {
+                            Ok(true) => {}
+                            Ok(false) => return Ok(Levels::Unseen),
+                            Err(why) => return Ok(Levels::Unproven(why)),
+                        }
+                    }
+                    return Ok(Levels::Proven);
+                }
                 _ if seen_last => return Ok(Levels::Unseen),
                 _ => {}
             }
@@ -403,7 +419,7 @@ impl Search<'_> {
         match self.model.eval(&c.pred, st) {
             Ok(Value::Bool(b)) => Ok(Ok(b)),
             Ok(v) => Ok(Err(format!(
-                "constraint {} is not a boolean on a searched state: {}",
+                "{} is not a boolean on a searched state: {}",
                 c.name,
                 v.kind_name()
             ))),

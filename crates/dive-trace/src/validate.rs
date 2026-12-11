@@ -742,9 +742,12 @@ impl<'a> Run<'a> {
                     return Ok(None);
                 }
                 (Goal::ImpliedAction(_), true) => {
-                    // TLC checks invariants only on a new successor. When
-                    // one that read the level fails, the breadth-first
-                    // search must show TLC had already recorded the state.
+                    // TLC checks invariants only on a new successor. When one
+                    // fails here on a path that read the level, the
+                    // breadth-first search decides (`Last::Seen`): TLC must
+                    // have recorded the state earlier, with every invariant
+                    // true at that level. Without a level read the invariants
+                    // are the same wherever TLC checked them.
                     for inv in &m.invariants {
                         if self.holds(&inv.pred, &here, k, Check::Invariant)? {
                             self.passed += 1;
@@ -1653,7 +1656,7 @@ impl<'a> Run<'a> {
             Ok(crate::bfs_level::Levels::Unseen) => Err(invalid(
                 last,
                 Check::Invariant,
-                "an invariant is false on this state and TLC checks it: breadth-first search first reaches it at this level, or the constraints exclude its step".to_owned(),
+                "an invariant is false on this state where TLC checks it: breadth-first search first reaches it at this level, the constraints exclude its step, or an invariant is false at the level where it was first reached".to_owned(),
             )),
             Err(error) => Err(self.evaluation_refusal(&error, Some(last), Check::Ending)),
         }
