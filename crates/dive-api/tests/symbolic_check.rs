@@ -584,7 +584,7 @@ fn negative_cfg_integers_follow_the_profile() -> Checked {
     std::fs::write(
         &module,
         "---- MODULE Negative ----\nEXTENDS Integers\nCONSTANT N\nVARIABLE x\n\
-         Init == x = N\nNext == x' = x\nTypeOK == x \\in {-1, 0}\nInv == x # -1\n====\n",
+         Init == x = N\nNext == x' = x\nTypeOK == x \\in {N, 0}\nInv == x >= 0\n====\n",
     )?;
     std::fs::write(
         &config,
