@@ -245,7 +245,7 @@ path = "conformance/corpus/constraint-error-endings"
 license = "MIT"
 layout = "examples-manifest"
 
-# Invariants on a seen state that a level-reading CONSTRAINT excludes (#1594).
+# Invariants on a seen state that a level-reading constraint excludes (#1594).
 [[corpus]]
 id = "level-constraint-check"
 path = "conformance/corpus/level-constraint-check"

@@ -117,6 +117,8 @@ local corpus; they do not enlarge the existing small-tier examples denominator.
 both read `TLCGet("level")`. At level 3, `Next` generates `x = 0` again,
 outside the constraint. Pinned TLC checks the invariant on it and reports a
 violation at `x = 0, 1, 0` (3 generated, 2 distinct, depth 2, exit 12).
+`ActCon` reaches `x = 0` again from both `x = 1` and `x = 2`; only the step
+from 2 leaves its `ACTION_CONSTRAINT`, so TLC reports `x = 0, 2, 0`.
 
 ## Generated ValidationTestSuite coverage
 
