@@ -172,7 +172,11 @@ fn a_receipt_is_bound_to_its_profile() {
     let scratch = Scratch::new("profiles");
     for (written, read) in [(false, true), (true, false)] {
         let file = scratch.0.join(format!("receipt-{written}.json"));
-        let (status, row) = run_in(vec![0, 2], PathReceipt::new(Some(file.clone()), None), written);
+        let (status, row) = run_in(
+            vec![0, 2],
+            PathReceipt::new(Some(file.clone()), None),
+            written,
+        );
         assert_eq!(status, Status::Success, "{row:?}");
         let (status, row) = run_in(vec![0, 2], PathReceipt::new(None, Some(file.clone())), read);
         assert_eq!(status, Status::Unsupported, "{row:?}");
