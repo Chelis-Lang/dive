@@ -165,3 +165,28 @@ fn tuples_under_symmetry_agree_with_core() -> Checked {
     }
     Ok(())
 }
+
+/// A tuple whose action the witness check cannot show symmetric is refused
+/// by name, not counted.
+#[test]
+fn an_unproved_symmetric_tuple_action_is_refused() -> Checked {
+    let dir = folder("asymmetric")?;
+    std::fs::write(
+        dir.0.join("Pairs.tla"),
+        "---- MODULE Pairs ----\nEXTENDS Naturals, TLC\nCONSTANT P\nVARIABLE q\n\
+         Perms == Permutations(P)\nTypeOK == q \\in P \\X {1, 2}\nInit == q \\in P \\X {1, 2}\n\
+         Next == \\E a \\in P : q' = <<a, 3 - q[2]>>\n====\n",
+    )?;
+    std::fs::write(
+        dir.0.join("Pairs.cfg"),
+        "CONSTANT P = {p1, p2, p3}\nINIT Init\nNEXT Next\nINVARIANT TypeOK\n\
+         SYMMETRY Perms\nCHECK_DEADLOCK FALSE\n",
+    )?;
+    let (status, row) = symbolic(&dir.0, Strategy::Symbolic)?;
+    assert_eq!(status, Status::Unsupported, "{row:?}");
+    assert_eq!(
+        field(&row, "reason")?,
+        &Json::from("asymmetric action witnesses")
+    );
+    Ok(())
+}
