@@ -91,10 +91,9 @@ pub(crate) fn prove(
     control: Option<&dyn HostControl>,
 ) -> Result<Levels, EvalError> {
     let (states, last_excluded) = match last {
-        Last::Expanded => (states, false),
+        Last::Expanded | Last::Seen => (states, false),
         Last::Checked => (states, true),
         Last::Successor => (&states[..states.len().saturating_sub(1)], false),
-        Last::Seen => (states, false),
     };
     let seen_last = last == Last::Seen;
     let (inits, next) = match actions(model) {
