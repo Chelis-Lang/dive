@@ -85,8 +85,10 @@ another with `--type-invariant NAME`. The checker verifies that every initial
 state and every successor fits the layout. A bound never silently drops a
 state: a value outside the layout is a named refusal.
 
-Supported state values are integers, strings, model values, records over
-them, subsets and functions with a fixed finite domain. Init may choose from
+Supported state values are integers, strings, model values, records and
+tuples over them, subsets and functions with a fixed finite domain. A tuple
+compared with a function or record that equals it in TLA+, such as
+`<<1>> = [i \in {1} |-> 1]`, is refused by name. Init may choose from
 finite sets, use bounded `\E` and have several branches; each enabled branch
 must assign every variable. `Next` may use bounded choices, disjunction,
 `UNCHANGED`, `IF`, `EXCEPT` through known indices and the usual Boolean,
