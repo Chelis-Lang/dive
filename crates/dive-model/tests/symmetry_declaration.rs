@@ -233,7 +233,7 @@ fn permutation_declaration_uses_the_preparation_work_limit() {
             &cfg,
             Mode::Checked,
             Limits {
-                work: 3,
+                entries: 3,
                 ..Limits::default()
             },
         )
