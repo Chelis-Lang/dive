@@ -222,9 +222,9 @@
       "$TMP/trace.json"
     ],
     "timeout_seconds": 300,
-    "reason": "Pinned TLC verdict for an invariant on a seen successor outside a level-reading ACTION_CONSTRAINT (#1594)",
+    "reason": "Pinned TLC verdicts for invariants on seen successors outside a level-reading constraint (#1594)",
     "generator": "dive-conformance 0.2.0",
-    "generated_at": "2026-12-11T13:50:41Z",
-    "elapsed_ms": 459
+    "generated_at": "2026-12-11T14:13:36Z",
+    "elapsed_ms": 539
   }
 }

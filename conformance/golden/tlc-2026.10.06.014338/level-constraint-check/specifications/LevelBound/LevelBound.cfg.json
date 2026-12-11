@@ -159,7 +159,7 @@
         "version_line": "openjdk version \"17.0.20.1\" 2026-08-18"
       }
     },
-    "corpus_commit": "sha256:e500f18441976859c1143c49604d51baad60a7b3537dfe07c24df8c69ff99b1c",
+    "corpus_commit": "sha256:b39c171220d2dbf00944a4e74e5ed1d28e6affe59bf09bf774b864a927eb5814",
     "command": [
       "$DIVE_CACHE_DIR/jre/0b2b640e3046b64c8ec504de0ab9d91bb5610182bda21fad454681ce54d45a62/jdk-17.0.20.1+1-jre/bin/java",
       "-XX:+UseParallelGC",
@@ -222,9 +222,9 @@
       "$TMP/trace.json"
     ],
     "timeout_seconds": 300,
-    "reason": "Pinned TLC verdict for an invariant on a seen successor outside a level-reading CONSTRAINT (#1594)",
+    "reason": "Pinned TLC verdicts for invariants on seen successors outside a level-reading constraint (#1594)",
     "generator": "dive-conformance 0.2.0",
-    "generated_at": "2026-12-11T13:30:26Z",
-    "elapsed_ms": 434
+    "generated_at": "2026-12-11T14:13:36Z",
+    "elapsed_ms": 576
   }
 }
