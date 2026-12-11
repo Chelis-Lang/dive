@@ -418,7 +418,7 @@ pub fn bindings(
             keys.push(key.clone());
             guards.push(when.clone());
         }
-        let scope = env.with_at(value);
+        let mut scope = env.clone();
         for (slot, key) in slots.iter().zip(&keys) {
             let value = ops::bound_value(cx, key)?;
             scope.locals.insert(*slot, value);
