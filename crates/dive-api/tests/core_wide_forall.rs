@@ -235,3 +235,41 @@ fn a_branching_forall_body_refuses_by_name_past_the_stack_budget() {
     }
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
+
+/// A long `\/` chain under simulation and a temporal check, which ran on
+/// 256 MiB threads with no generation budget before #1654: at 300,000
+/// elements they give main's results, simulation exit 0 and a liveness
+/// violation (exit 13), on the 1 GiB worker stack. Slow in an unoptimized
+/// build; run with `cargo nextest run --release --run-ignored only`.
+#[test]
+#[ignore = "slow: a 300,000-element nested generation"]
+fn a_long_branching_forall_runs_under_simulation_and_temporal_checking() {
+    let dir = std::env::temp_dir().join(format!("dive-wide-forall-live-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("private directory");
+    let spec = dir.join("Live.tla");
+    std::fs::write(
+        &spec,
+        "---- MODULE Live ----\nEXTENDS Naturals, TLC\nVARIABLE x\nInit == x = 0\n\
+         Next == x = 0 /\\ (\\A i \\in 1..300000 : (x = i \\/ x >= 0)) /\\ x' = 1\n\
+         Live == <>(x = 1)\n====\n",
+    )
+    .expect("module");
+    std::fs::write(
+        spec.with_extension("cfg"),
+        "INIT Init\nNEXT Next\nPROPERTY Live\nCHECK_DEADLOCK FALSE\n",
+    )
+    .expect("config");
+    for compat in [false, true] {
+        let mut request = dive_api::SimulateRequest::default();
+        request.file.clone_from(&spec);
+        request.compat_tlc = compat;
+        request.seed = Some(0);
+        request.traces = 3;
+        request.depth = Some(5);
+        let simulated = dive_api::simulate_file(&request).expect("simulation runs");
+        assert_eq!(simulated.exit_code(), 0, "{}", simulated.to_json());
+        let report = run(&spec, compat, 1);
+        assert_eq!(report["exit"], 13, "{report:#}");
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}

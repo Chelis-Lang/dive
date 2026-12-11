@@ -21,16 +21,47 @@ const NONE: u32 = u32::MAX;
 
 /// The stack a thread running successor generation reserves. It is address
 /// space; pages are used only as the stack grows.
-pub const WORKER_STACK: usize = 256 << 20;
+pub const WORKER_STACK: usize = 1 << 30;
 
-/// The stack successor generation may use below its outermost rule, in
-/// bytes. A rule whose continuation runs more than once, such as `\/`, `\E`
-/// or `x' \in S`, nests the rest of the action inside it, so a long chain of
-/// them, as in the body of a conjunct `\A` over a large set, grows the stack
-/// with each element. Past this budget the generator refuses by name instead
-/// of exhausting the stack; the rest of [`WORKER_STACK`] is left for the
-/// evaluation the deepest rule runs and for the frames below generation.
-const GEN_STACK_BUDGET: usize = WORKER_STACK / 4 * 3;
+std::thread_local! {
+    /// The stack size declared for this thread ([`declare_stack`]).
+    static THREAD_STACK: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Declares that the current thread has a stack of `bytes`. Successor
+/// generation on it then refuses by name once it nests through three
+/// quarters of that stack, instead of exhausting it: a rule whose
+/// continuation runs more than once, such as `\/`, `\E` or `x' \in S`,
+/// nests the rest of the action inside it, so a long chain of them, as in
+/// the body of a conjunct `\A` over a large set, grows the stack with each
+/// element. The last quarter is left for the evaluation the deepest rule runs
+/// and for the frames below generation. On a thread that declares nothing,
+/// generation has no budget.
+pub fn declare_stack(bytes: usize) {
+    THREAD_STACK.with(|stack| stack.set(Some(bytes)));
+}
+
+/// The stack successor generation may use on this thread, in bytes.
+fn generation_budget() -> Option<usize> {
+    THREAD_STACK.with(std::cell::Cell::get).map(|bytes| bytes / 4 * 3)
+}
+
+/// Spawns `f` on a scoped thread with a [`WORKER_STACK`] stack, declared
+/// with [`declare_stack`].
+///
+/// # Errors
+/// The thread could not be created.
+pub fn spawn_worker<'scope, T: Send + 'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    f: impl FnOnce() -> T + Send + 'scope,
+) -> std::io::Result<std::thread::ScopedJoinHandle<'scope, T>> {
+    std::thread::Builder::new()
+        .stack_size(WORKER_STACK)
+        .spawn_scoped(scope, move || {
+            declare_stack(WORKER_STACK);
+            f()
+        })
+}
 
 /// A pending item of the continuation list.
 #[derive(Clone, Copy, Debug)]
@@ -562,20 +593,28 @@ impl Machine {
         let here = std::ptr::addr_of!(acts).addr();
         if self.gen_depth == 0 {
             self.gen_base = here;
-        } else if self.gen_base.abs_diff(here) > GEN_STACK_BUDGET {
+            self.gen_budget = generation_budget();
+        } else if let Some(budget) = self.gen_budget
+            && self.gen_base.abs_diff(here) > budget
+        {
             return Err(Error::unsupported(format!(
                 "Core successor-generation stack budget ({} MiB): {} generator rules nest, \
                  each continuing into the rest of the action",
-                GEN_STACK_BUDGET >> 20,
+                budget >> 20,
                 self.gen_depth
             )));
         }
         self.gen_depth += 1;
-        let r = self.gen_node_observed(code, g, acts, sink);
+        let r = if self.debugger.is_some() {
+            self.gen_node_observed(code, g, acts, sink)
+        } else {
+            self.gen_node_inner(code, g, acts, sink)
+        };
         self.gen_depth -= 1;
         r
     }
 
+    #[inline(never)]
     fn gen_node_observed(
         &mut self,
         code: &Code,
@@ -1268,5 +1307,32 @@ fn forall_binds(code: &Code, g: G) -> Result<&[Bind], Error> {
     match code.gnodes.get(g as usize) {
         Some(GNode::Forall { binds, .. }) => Ok(binds),
         _ => Err(Error::internal("continuation of a non-\\A node")),
+    }
+}
+
+#[cfg(test)]
+mod stack_budget_tests {
+    use super::{WORKER_STACK, declare_stack, generation_budget, spawn_worker};
+
+    #[test]
+    fn the_generation_budget_follows_the_declared_thread_stack() {
+        std::thread::scope(|scope| {
+            let undeclared = scope.spawn(generation_budget).join().ok().flatten();
+            assert_eq!(undeclared, None);
+            let declared = scope
+                .spawn(|| {
+                    declare_stack(8 << 20);
+                    generation_budget()
+                })
+                .join()
+                .ok()
+                .flatten();
+            assert_eq!(declared, Some(6 << 20));
+            let worker = spawn_worker(scope, generation_budget)
+                .ok()
+                .and_then(|thread| thread.join().ok())
+                .flatten();
+            assert_eq!(worker, Some(WORKER_STACK / 4 * 3));
+        });
     }
 }

@@ -514,9 +514,7 @@ pub fn simulate_file(req: &SimulateRequest) -> Result<SimulateReport, crate::Api
         crate::core_modes::preflight_report(outcome)
     } else {
         let executed = std::thread::scope(|scope| {
-            std::thread::Builder::new()
-                .stack_size(dive_eval::RECOMMENDED_STACK)
-                .spawn_scoped(scope, || {
+            dive_core::spawn_worker(scope, || {
                     let poll = || run_budget.budget.poll() != Ok(None);
                     if let Some(native) = &mut native {
                         native.simulate(

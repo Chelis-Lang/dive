@@ -514,9 +514,7 @@ impl Native {
         let failed_start = std::thread::scope(|scope| {
             let mut failed = None;
             for _ in 1..workers {
-                let started = std::thread::Builder::new()
-                    .stack_size(dive_eval::RECOMMENDED_STACK)
-                    .spawn_scoped(scope, || {
+                let started = dive_core::spawn_worker(scope, || {
                         let mut machine = worker_machine(&store, cx.plan, opts, budget);
                         if sampling {
                             machine.unbounded = sampler(options).ok().flatten();

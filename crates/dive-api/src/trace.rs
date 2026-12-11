@@ -734,9 +734,7 @@ pub(crate) fn finite_witness(
 
 pub(crate) fn on_big_stack<T: Send>(f: impl FnOnce() -> T + Send) -> Result<T, ApiError> {
     std::thread::scope(|s| {
-        std::thread::Builder::new()
-            .stack_size(dive_eval::RECOMMENDED_STACK)
-            .spawn_scoped(s, f)
+        dive_core::spawn_worker(s, f)
             .ok()
             .and_then(|h| h.join().ok())
     })

@@ -140,9 +140,7 @@ pub(super) fn certify_invariant(
             )
             .with_symmetry_liveness(options.symmetry_liveness);
             let validation = std::thread::scope(|scope| {
-                std::thread::Builder::new()
-                    .stack_size(dive_eval::RECOMMENDED_STACK)
-                    .spawn_scoped(scope, || {
+                dive_core::spawn_worker(scope, || {
                         Session::new(recipe, Some(run_config(options)))
                             .invariant_error_class(&document, Some(control.clone()))
                     })
@@ -248,9 +246,7 @@ fn verify_document(
     .with_symmetry_liveness(options.symmetry_liveness);
     checkpoint(control)?;
     let validation = std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .stack_size(dive_eval::RECOMMENDED_STACK)
-            .spawn_scoped(scope, || {
+        dive_core::spawn_worker(scope, || {
                 Session::new(recipe, Some(run_config(options)))
                     .read_controlled(&document, control.clone())
             })

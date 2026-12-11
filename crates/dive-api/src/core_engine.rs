@@ -1900,9 +1900,7 @@ fn temporal_on_stack(
     run: &mut CoreRun,
 ) -> CoreOutcome {
     let joined = std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .stack_size(dive_eval::RECOMMENDED_STACK)
-            .spawn_scoped(scope, || {
+        dive_core::spawn_worker(scope, || {
                 crate::core_temporal::check(
                     ir,
                     config,
