@@ -280,8 +280,8 @@ current model.
 
 The row has format `dive-finite-induction-report-v1` and reports
 `transition_obligations`, `reused_obligations`, `action_inventory` and
-`freshly_checked`. Finite induction uses the default profile and refuses
-`DIVE_COMPAT=tlc`. It also refuses modules whose operators depend on how
+`freshly_checked`. Finite induction uses the default profile and refuses the
+TLC profile, `--compat=tlc` or `DIVE_COMPAT=tlc`. It also refuses modules whose operators depend on how
 values are represented.
 
 ## Bounded paths and k-induction
@@ -470,7 +470,7 @@ feature:
   Init choice whose duplicates TLC's enumeration would count differently;
 - a configuration the selected strategy does not admit, such as constraints
   for `compiled` or symmetry for `symbolic-path`;
-- `DIVE_COMPAT=tlc` with `--strategy finite-induction`;
+- the TLC profile with `--strategy finite-induction`;
 - option combinations that ask for two different checks, such as
   `--prove-inductive` with `--write-predicate`. A worker count is accepted
   with `symbolic`, `compiled` and `auto`. Invalid combinations print the

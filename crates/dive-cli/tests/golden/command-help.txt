@@ -81,6 +81,7 @@ Finite strategies:
 --trace FILE                 write a validated counterexample
 --max-orbits N               limit occupancy representations
 --workers N                  1..8 workers for symbolic, compiled and auto (default 1)
+--compat tlc|dive            profile, as for Core (finite-induction refuses tlc)
 --time-limit DURATION|none --max-memory BYTES|none (at least 1 MiB)
 Finite checks print JSON lines. Exit statuses are 0 completed, 1 violation,
 2 refused or inconclusive, 3 internal error and 4 stopped or interrupted.
@@ -88,7 +89,7 @@ Finite checks print JSON lines. Exit statuses are 0 completed, 1 violation,
 Core options:
 --strategy bounded-path --path-bound K  check paths through K explicit Next transitions
 --config FILE.cfg       configuration (default FILE.cfg beside the source)
---compat=tlc            select existing TLC-compatible behavior
+--compat tlc|dive       TLC-compatible or default profile (or DIVE_COMPAT)
 --workers N|auto        worker count; --sequential forces sequential search
 --seed N --fp N         replay seed and fingerprint polynomial
 --store fp|exact        fingerprint or exact visited-state keys

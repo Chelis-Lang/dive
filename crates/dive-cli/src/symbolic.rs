@@ -41,6 +41,7 @@ fn parse(args: &[String]) -> Result<CheckRequest, String> {
     let mut recheck = Vec::new();
     let mut time_limit = None;
     let mut max_memory = None;
+    let mut compat = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         let (key, inline) = arg
@@ -111,6 +112,7 @@ fn parse(args: &[String]) -> Result<CheckRequest, String> {
             "--prove-inductive" if inline.is_none() => flags.prove_inductive = true,
             "--refine-domains" if inline.is_none() => flags.refine_domains = true,
             "--output" if value()? == "json" => {}
+            "--compat" => compat = Some(value()?.to_owned()),
             "--time-limit" => match super::time_limit(value()?) {
                 Some(BudgetSetting::Explicit(time)) => time_limit = Some(time),
                 Some(BudgetSetting::Unlimited) => time_limit = None,
@@ -194,10 +196,9 @@ fn parse(args: &[String]) -> Result<CheckRequest, String> {
         None if flags.prove_inductive => Mode::ProveInductive,
         None => Mode::Search,
     };
-    request.compat_tlc = compat_tlc(
-        &request.strategy,
-        std::env::var("DIVE_COMPAT").ok().as_deref(),
-    );
+    let environment =
+        std::env::var_os("DIVE_COMPAT").map(|value| value.to_string_lossy().into_owned());
+    request.compat_tlc = compat_tlc(compat.as_deref(), environment.as_deref())?;
     request.type_invariant = type_invariant;
     request.refine_domains = flags.refine_domains;
     request.write_predicate = write_predicate;
@@ -232,17 +233,18 @@ fn rejected(
     if auto::json_output(args) {
         core.extend(["--output".to_owned(), "json".to_owned()]);
     }
+    core.push(format!(
+        "--compat={}",
+        if request.compat_tlc { "tlc" } else { "dive" }
+    ));
     Some(super::check_command(&core, out, err))
 }
 
-/// Whether the request runs in the TLC profile, from `DIVE_COMPAT`. Finite
-/// induction, as `finite_certificate.py`, takes every value but `dive` for
-/// another profile and refuses it; the other strategies take only `tlc`.
-fn compat_tlc(strategy: &Strategy, profile: Option<&str>) -> bool {
-    match strategy {
-        Strategy::FiniteInduction => profile.is_some_and(|profile| profile != "dive"),
-        _ => profile == Some("tlc"),
-    }
+/// Whether the request runs in the TLC profile, from `--compat` (`flag`)
+/// or `DIVE_COMPAT` (`environment`) by [`dive_api::compat_tlc`], for every
+/// strategy. Finite induction refuses the TLC profile when it runs.
+fn compat_tlc(flag: Option<&str>, environment: Option<&str>) -> Result<bool, String> {
+    dive_api::compat_tlc(flag, environment).map_err(|unknown| unknown.to_string())
 }
 
 /// Print one complete JSON line.
@@ -323,22 +325,32 @@ pub(super) fn run(
 
 #[cfg(test)]
 mod tests {
-    use dive_api::symbolic::Strategy;
-
     use super::compat_tlc;
 
     #[test]
-    fn finite_induction_takes_every_profile_but_dive_for_another() {
-        let finite = Strategy::FiniteInduction;
-        assert!(!compat_tlc(&finite, None));
-        assert!(!compat_tlc(&finite, Some("dive")));
-        for profile in ["tlc", "TLC", "foo", ""] {
-            assert!(compat_tlc(&finite, Some(profile)), "{profile}");
+    fn the_strategies_take_the_shared_profile_rule() {
+        for (flag, environment, tlc) in [
+            (None, None, false),
+            (None, Some(""), false),
+            (None, Some("tlc"), true),
+            (None, Some("dive"), false),
+            (Some("tlc"), None, true),
+            (Some("dive"), None, false),
+            (Some("dive"), Some("tlc"), false),
+            (Some("tlc"), Some("TLC"), true),
+        ] {
+            assert_eq!(
+                compat_tlc(flag, environment),
+                Ok(tlc),
+                "{flag:?} {environment:?}"
+            );
         }
-        let symbolic = Strategy::Symbolic;
-        assert!(compat_tlc(&symbolic, Some("tlc")));
-        for profile in [None, Some("dive"), Some("TLC"), Some("foo")] {
-            assert!(!compat_tlc(&symbolic, profile), "{profile:?}");
+        for (flag, environment) in [
+            (None, Some("TLC")),
+            (None, Some("foo")),
+            (Some("none"), None),
+        ] {
+            assert!(compat_tlc(flag, environment).is_err());
         }
     }
 }

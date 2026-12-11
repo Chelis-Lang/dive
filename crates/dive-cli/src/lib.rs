@@ -450,7 +450,6 @@ fn check_command_mode(
     worker_mode: bool,
 ) -> ExitCode {
     let mut req = dive_api::CheckRequest {
-        compat_tlc: std::env::var("DIVE_COMPAT").is_ok_and(|v| v == "tlc"),
         // Test-only (hidden): chaos scheduling for determinism testing.
         chaos: std::env::var("DIVE_CHAOS")
             .ok()
@@ -486,6 +485,7 @@ fn check_command_mode(
     let mut worker_retries_given = false;
     let mut worker_max_units = None;
     let mut exit_convention = dive_api::ExitConvention::Tlc;
+    let mut compat: Option<String> = None;
     if !worker_mode && let Err(message) = engine_from_env() {
         let _ = writeln!(err, "error: {message}");
         return ExitCode::from(EXIT_USAGE);
@@ -567,10 +567,9 @@ fn check_command_mode(
                 Some("tlc") => exit_convention = dive_api::ExitConvention::Tlc,
                 _ => return usage_error(err, "--exit-codes expects `native` or `tlc`"),
             },
-            "--compat" => match value().as_deref() {
-                Some("tlc") => req.compat_tlc = true,
-                Some("dive" | "none") => req.compat_tlc = false,
-                _ => return usage_error(err, "--compat expects `tlc`"),
+            "--compat" => match value() {
+                Some(profile) => compat = Some(profile),
+                None => return usage_error(err, "--compat expects `tlc` or `dive`"),
             },
             "--config" | "-config" => match value() {
                 Some(c) => req.config = Some(c.into()),
@@ -897,6 +896,10 @@ fn check_command_mode(
                 }
             }
         }
+    }
+    match dive_api::compat_tlc_from_env(compat.as_deref()) {
+        Ok(tlc) => req.compat_tlc = tlc,
+        Err(unknown) => return usage_error(err, &unknown.to_string()),
     }
     let Some(file) = file else {
         let _ = writeln!(err, "error: `dive check` needs a file\n\n{}", usage());
