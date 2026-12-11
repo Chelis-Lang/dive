@@ -363,12 +363,23 @@ fn an_unused_random_helper_does_not_refuse_graph_capture() {
                 Spec == Init /\\ [][Next]_x /\\ WF_x(Next)\n";
     for (name, body, refused) in [
         ("RsUnused", "Prop == []<>(x = 0)\n", false),
-        ("RsInProperty", "Prop == []<>(x \\in RandomSubset(1, {0, 1}))\n", true),
+        (
+            "RsInProperty",
+            "Prop == []<>(x \\in RandomSubset(1, {0, 1}))\n",
+            true,
+        ),
     ] {
         let spec = dir.join(format!("{name}.tla"));
-        std::fs::write(&spec, format!("---- MODULE {name} ----\n{head}{body}====\n")).expect("module");
-        std::fs::write(spec.with_extension("cfg"), "SPECIFICATION Spec\nPROPERTY Prop\n")
-            .expect("config");
+        std::fs::write(
+            &spec,
+            format!("---- MODULE {name} ----\n{head}{body}====\n"),
+        )
+        .expect("module");
+        std::fs::write(
+            spec.with_extension("cfg"),
+            "SPECIFICATION Spec\nPROPERTY Prop\n",
+        )
+        .expect("config");
         for compat in [false, true] {
             let report = run(&spec, compat, 0, 1);
             if refused {

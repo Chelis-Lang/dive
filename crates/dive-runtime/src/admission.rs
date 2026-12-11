@@ -182,10 +182,10 @@ fn uses_random_except(
     let reaches = |out: &[usize]| out.iter().any(|&d| random.get(d).copied().unwrap_or(true));
     let counted: Vec<bool> = match roots {
         Some(roots) => {
-            let Some(reached) = reached_definitions(ir, roots, &owned, &refs) else {
+            let Some(visited) = reached_definitions(ir, roots, &owned, &refs) else {
                 return true;
             };
-            reached
+            visited
         }
         None => defs
             .iter()
