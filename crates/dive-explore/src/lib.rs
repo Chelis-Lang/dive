@@ -779,12 +779,16 @@ impl Explorer<'_> {
                 m.s1[i] = m.heap.intern(m.s1[i])?;
             }
         }
-        if !in_model && (self.plan.symmetry.is_some() || self.plan.view.is_some()) {
+        if !in_model
+            && (self.plan.symmetry.is_some() || self.plan.view.is_some() || self.plan.effects.any || self.plan.effects.level)
+        {
             // TLC checks a state outside the model without looking it up
-            // (`isSeenState` is for states inside it). Without symmetry or a
-            // VIEW a lookup only skips a state already checked; with them,
-            // a seen image or view value may hide a concrete state that is
-            // not.
+            // (`isSeenState` is for states inside it). Without symmetry, a
+            // VIEW or effects, a lookup only skips a state already checked
+            // with the same result. With them, a seen image or view value
+            // may hide a concrete state that is not, and a check that reads
+            // `TLCGet("level")` or a register, or prints, can differ or act
+            // again on the same state.
             return Ok((Probe::New, false, 0));
         }
         let mut identity = Vec::new();

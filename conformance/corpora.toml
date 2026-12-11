@@ -245,6 +245,13 @@ path = "conformance/corpus/constraint-error-endings"
 license = "MIT"
 layout = "examples-manifest"
 
+# Invariants on a seen state that a level-reading CONSTRAINT excludes (#1594).
+[[corpus]]
+id = "level-constraint-check"
+path = "conformance/corpus/level-constraint-check"
+license = "MIT"
+layout = "examples-manifest"
+
 # Primary-first discarded-atom and compiled-bin demand controls (#451).
 # Separate microcorpus; existing small/full populations are unchanged.
 [[corpus]]

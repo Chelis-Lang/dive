@@ -1047,6 +1047,8 @@ impl crate::Explorer<'_> {
                         self.seen_insert(*key, identity, &m.heap, ("Insertion", None))?
                     } else if self.plan.symmetry.is_some()
                         || self.plan.view.is_some()
+                        || self.plan.effects.any
+                        || self.plan.effects.level
                         || !self.seen_contains(
                             *key,
                             identity,
