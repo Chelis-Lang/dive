@@ -1601,9 +1601,7 @@ impl<'a> Run<'a> {
                     ),
                 },
             )),
-            Ok(crate::bfs_level::Levels::Unproven(why)) => {
-                Ok(Some(format!("{PATH_LEVEL}: {why}")))
-            }
+            Ok(crate::bfs_level::Levels::Unproven(why)) => Ok(Some(format!("{PATH_LEVEL}: {why}"))),
             Err(error) => Err(self.evaluation_refusal(&error, Some(last), Check::Ending)),
         }
     }

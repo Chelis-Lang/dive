@@ -47,7 +47,8 @@ reached at its position. A state reached earlier makes the trace `invalid`.
 The claim is `unsupported`, naming the reason, when the search exceeds 100,000
 states, fails, or cannot be repeated from the states alone: under `VIEW` or
 `SYMMETRY`, with a `<-` substitution, or when `Init`, `Next` or a constraint
-prints, draws or reads registers.
+prints, draws or uses registers. `Init` may read registers that `ASSUME`s set
+at start-up.
 
 When Next draws (`RandomElement`, `RandomSubset`), a `dive check` deadlock
 lists what Next drew on the last state under `ending_draws`: one list per

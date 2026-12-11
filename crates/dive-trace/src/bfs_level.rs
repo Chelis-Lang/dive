@@ -17,8 +17,10 @@
 //! by [`STATE_LIMIT`] and declines `VIEW`, `SYMMETRY`, configuration
 //! substitutions, effects (printing, random draws, registers) and strings
 //! created at run time, which make discovery depend on more than the states.
+//! The one effect admitted is Init reading registers that start-up wrote.
 
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 
 use dive_eval::next::{Action, Flow};
 use dive_eval::{ErrorClass, EvalError, HostControl, St};
@@ -75,6 +77,7 @@ pub(crate) fn prove(
     };
     // Init is generated at startup level 0; its states are checked at level 1.
     host.set_replay_level(0);
+    host.startup.store(true, Ordering::Relaxed);
     let mut generated = Vec::new();
     let outcome = model.evaluator.init_states(&inits, &mut |c| {
         if poll().is_err() {
@@ -86,6 +89,7 @@ pub(crate) fn prove(
         );
         Flow::Continue
     });
+    host.startup.store(false, Ordering::Relaxed);
     poll()?;
     if let Err(failure) = outcome {
         return failed(failure.error);
@@ -184,7 +188,14 @@ fn actions(model: &Model) -> Result<Result<(Vec<Action>, Action), &'static str>,
     if redirected {
         return Ok(Err("a configuration substitution (<-)"));
     }
-    if model.init.iter().any(|init| effects(&init.pred))
+    // Init may read the registers the start-up `ASSUME`s wrote, which
+    // replay serves with start-up authority, as it does for the first state.
+    let startup_reads = !model.sequential.is_empty()
+        && model
+            .sequential
+            .iter()
+            .all(|reason| reason.ends_with("(reads a register)"));
+    if model.init.iter().any(|init| effects(&init.pred)) && !startup_reads
         || effects(next)
         || model
             .constraints
