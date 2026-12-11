@@ -212,8 +212,9 @@ pub fn numeric(cx: &mut Cx<'_>, op: StdOp, args: &[Value]) -> Result<Value, Erro
                 return Err(Error::Refusal(operands));
             };
             let (x, y) = (i128::from(*x), i128::from(*y));
-            if matches!(op, StdOp::NaturalsMod | StdOp::IntegersMod) {
-                require(y > 0, "modulus must be a positive integer")?;
+            if matches!(op, StdOp::NaturalsMod | StdOp::IntegersMod) && y <= 0 {
+                ops::partial(cx, &guard, "modulus must be a positive integer")?;
+                continue;
             }
             match kind {
                 Binary::Interval => {
