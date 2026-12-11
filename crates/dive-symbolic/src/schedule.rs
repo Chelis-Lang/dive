@@ -209,20 +209,15 @@ Next == \E i \in 0..4 :
                             assert!(peak <= budget, "peak {peak} over budget {budget}");
                         }
                         retried += usize::from(raw_only);
-                        eprintln!(
-                            "budget {budget} threads {threads}: ok raw_only={raw_only} peak={peak}"
-                        );
                     }
                     Err(Error::Stopped(StopReason::NodeBudget { budget: reported })) => {
                         assert_eq!(reported, budget);
                         stopped += 1;
-                        eprintln!("budget {budget} threads {threads}: stopped");
                     }
                     Err(other) => return Err(format!("budget {budget}: {other:?}").into()),
                 }
             }
         }
-        eprintln!("retried {retried} stopped {stopped}");
         assert!(stopped > 0, "no budget was small enough to stop");
         assert!(retried > 0, "no budget exercised the raw retry");
         Ok(())
