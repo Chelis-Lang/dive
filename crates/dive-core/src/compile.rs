@@ -842,7 +842,6 @@ fn compile_inner(
         effect_thunks: HashMap::new(),
         thunk_origins: HashMap::new(),
         effect_uses: HashMap::new(),
-        call_effect_refusal: None,
         leaf: 0,
         epoch: 0,
         loops: 0,
@@ -888,14 +887,6 @@ fn compile_inner(
         } else {
             c.step_check(r)?
         });
-    }
-    // A reused thunk whose body calls a compiled function, such as a
-    // RECURSIVE operator, may draw again at each use under TLC: refuse it
-    // when the plan has any effect (`Compiler::effect_thunk_use`).
-    if c.effects.any
-        && let Some(error) = c.call_effect_refusal.take()
-    {
-        return Err(error);
     }
     // Check the complete compiled plan: Info::effect deliberately does not
     // follow Node::Call bodies, whereas every compiled effect sets effects.any.
@@ -1090,10 +1081,6 @@ struct Compiler<'a> {
     /// The counted uses of each thunk, by frame and slot, whose body has
     /// an effect and which a generator bound (`Compiler::effect_thunk_use`).
     effect_uses: HashMap<(u32, u32), u32>,
-    /// The refusal of a reuse `Compiler::effect_thunk_use` would make if a
-    /// call in the thunk's body reached an effect; raised once the whole
-    /// plan is compiled and has one.
-    call_effect_refusal: Option<Error>,
     /// The generator expression being compiled (`Compiler::g`).
     leaf: u32,
     /// Bumped at each generator that can yield several successors to the
@@ -2011,36 +1998,34 @@ impl Compiler<'_> {
     /// can yield several successors to it. In the default profile the one
     /// value per binding is the TLA+ meaning (D-050). TLC caches an
     /// operator argument (`argument`), so only a LET definition counts its
-    /// uses. A body that calls a compiled function, whose effects `Info`
-    /// does not follow, is judged the same way, and its refusal is raised
-    /// once the whole plan is known to have an effect.
-    fn effect_thunk_use(&mut self, slot: u32, body: P, argument: bool) -> Result<(), Error> {
-        let Some((effect, calls)) = self.info.get(body as usize).map(|i| (i.effect, i.calls)) else {
+    /// uses. `Info` does not follow a compiled function's body, so under
+    /// TLC's evaluation the source expression's effects (`source`), which
+    /// see through RECURSIVE operators, decide too.
+    fn effect_thunk_use(
+        &mut self,
+        slot: u32,
+        body: P,
+        argument: bool,
+        source: ExprId,
+    ) -> Result<(), Error> {
+        let effect = self.info.get(body as usize).is_some_and(|i| i.effect);
+        let tlc = self.m.heap.store().semantics().tlc_exploration;
+        let impure = tlc
+            && self
+                .ir
+                .node(source)
+                .effects
+                .intersects(dive_ir::Effects::IMPURE);
+        if !effect && !impure {
             return Ok(());
-        };
-        if effect {
-            return self.effect_thunk_check(slot, argument);
         }
-        if calls && self.call_effect_refusal.is_none() {
-            let (thunks, uses) = (self.effect_thunks.clone(), self.effect_uses.clone());
-            if let Err(error) = self.effect_thunk_check(slot, argument) {
-                self.call_effect_refusal = Some(error);
-            }
-            self.effect_thunks = thunks;
-            self.effect_uses = uses;
-        }
-        Ok(())
-    }
-
-    /// `Self::effect_thunk_use` for a body that may have an effect.
-    fn effect_thunk_check(&mut self, slot: u32, argument: bool) -> Result<(), Error> {
         let leaf = self.leaf;
         if *self.effect_thunks.entry(slot).or_insert(leaf) != leaf {
             return Err(Error::unsupported(
                 "a LET-bound definition or operator argument with an effect (Print, PrintT, RandomElement) used in more than one conjunct, which TLC evaluates again in each (M1 core)",
             ));
         }
-        if argument || self.twin > 0 || !self.m.heap.store().semantics().tlc_exploration {
+        if argument || self.twin > 0 || !tlc {
             return Ok(());
         }
         let key = (self.frame, slot);
@@ -3776,7 +3761,7 @@ impl Compiler<'_> {
                     }
                 },
                 (ArgHow::Thunk(slot, body), Mode::Plain) => {
-                    self.effect_thunk_use(slot, body, true)?;
+                    self.effect_thunk_use(slot, body, true, expr)?;
                     self.push(Node::Lazy { slot, body })
                 }
                 (ArgHow::Thunk(..), Mode::Primed) | (ArgHow::ByName, _) => {
@@ -3814,7 +3799,7 @@ impl Compiler<'_> {
                 if self.is_trivial(body) {
                     return Ok(body);
                 }
-                self.effect_thunk_use(slot, body, false)?;
+                self.effect_thunk_use(slot, body, false, self.ir.def(def).body)?;
                 self.push(Node::Lazy { slot, body })
             }
             Sb::RecSelf(..) => Err(Error::unsupported(
@@ -4208,7 +4193,7 @@ impl Compiler<'_> {
                 }
             },
             (ArgHow::Thunk(slot, body), Mode::Plain) => {
-                self.effect_thunk_use(slot, body, true)?;
+                self.effect_thunk_use(slot, body, true, expr)?;
                 self.push(Node::Lazy { slot, body })
             }
             (ArgHow::Thunk(..), Mode::Primed) | (ArgHow::ByName, _) => {
