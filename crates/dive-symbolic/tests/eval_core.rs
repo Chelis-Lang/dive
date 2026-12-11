@@ -256,13 +256,13 @@ F3 == \E t \in {1, 2} \X {3} : t[2] = 1
         Ok(())
     })?;
     refusals(
-        r#"
+        r"
 Component == <<{1}>>
 Position == <<1, 2>>[3]
 Scalar == 1[1]
 Factor == {1} \X 1
 Function == <<1>> = [i \in {1} |-> 1]
-"#,
+",
         &[
             (
                 "Component",
