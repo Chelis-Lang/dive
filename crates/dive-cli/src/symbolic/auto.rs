@@ -2,6 +2,7 @@
 //! the fallback to Core.
 
 use std::process::ExitCode;
+use std::time::Duration;
 
 use dive_api::symbolic::{Replay, Revision, Row};
 
@@ -65,6 +66,35 @@ pub(super) fn ordinary(
     super::super::check_command(args, out, err)
 }
 
+/// `args` with every `--time-limit` set to `remaining`, the part of the
+/// invocation's limit the finite attempt left, in whole milliseconds and at
+/// least one, so that the Core fallback stays within the user's bound. A
+/// spent limit stops Core at once. `None` leaves `args` as they are.
+pub(super) fn with_time_limit(args: &[String], remaining: Option<Duration>) -> Vec<String> {
+    let Some(remaining) = remaining else {
+        return args.to_vec();
+    };
+    let millis = u64::try_from(remaining.as_millis())
+        .unwrap_or(u64::MAX)
+        .max(1);
+    let value = format!("{millis}ms");
+    let mut limited = Vec::with_capacity(args.len());
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        if arg == "--time-limit" {
+            limited.push(arg.clone());
+            if it.next().is_some() {
+                limited.push(value.clone());
+            }
+        } else if arg.starts_with("--time-limit=") {
+            limited.push(format!("--time-limit={value}"));
+        } else {
+            limited.push(arg.clone());
+        }
+    }
+    limited
+}
+
 /// Whether `args` ask Core for a JSON report.
 pub(super) fn json_output(args: &[String]) -> bool {
     let mut json = false;
@@ -79,11 +109,26 @@ pub(super) fn json_output(args: &[String]) -> bool {
     json
 }
 
+/// The counterexample endings `dive-trace` validates in full, whose Core
+/// traces auto replays: a false invariant or action property, a deadlock, a
+/// lasso or stuttering liveness word, and a bad prefix.
+const REPLAYED: [&str; 6] = [
+    "invariant",
+    "property",
+    "deadlock",
+    "lasso",
+    "stuttering",
+    "bad-prefix",
+];
+
 /// The Core check of `args`, the user's arguments without the selector,
 /// after the engine found no finite representation of `revision`: the same
 /// store and output format the user asked for (#1412). A JSON report's
 /// counterexample is replayed independently with Core's seed and stamped
-/// `counterexample.validation`.
+/// `counterexample.validation` when `dive-trace` validates its ending in
+/// full ([`REPLAYED`]). Any other report, such as an evaluation error, an
+/// assertion or an incomplete state, is Core's report unchanged, as plain
+/// `dive check --output json` prints it.
 pub(super) fn use_core(
     args: &[String],
     revision: &Revision,
@@ -105,7 +150,10 @@ pub(super) fn use_core(
         .as_i64()
         .map(|seed| u64::from_ne_bytes(seed.to_ne_bytes()));
     let counterexample = &mut report["counterexample"];
-    if let Some(trace) = counterexample.get("trace").filter(|trace| !trace.is_null()) {
+    if let Some(trace) = counterexample
+        .get("trace")
+        .filter(|trace| REPLAYED.contains(&trace["ending"]["kind"].as_str().unwrap_or_default()))
+    {
         let trace = super::to_json(trace);
         let replayed = dive_api::symbolic::validate_trace(
             revision,
@@ -125,4 +173,34 @@ pub(super) fn use_core(
     }
     let _ = writeln!(out, "{report}");
     status
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::with_time_limit;
+
+    fn args(text: &str) -> Vec<String> {
+        text.split(' ').map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn the_core_fallback_gets_the_remaining_time() {
+        let remaining = Some(Duration::from_micros(2_500_900));
+        assert_eq!(
+            with_time_limit(&args("M.tla --time-limit 10s --output json"), remaining),
+            args("M.tla --time-limit 2500ms --output json")
+        );
+        assert_eq!(
+            with_time_limit(&args("M.tla --time-limit=1m"), remaining),
+            args("M.tla --time-limit=2500ms")
+        );
+        assert_eq!(
+            with_time_limit(&args("M.tla --time-limit 5"), Some(Duration::ZERO)),
+            args("M.tla --time-limit 1ms")
+        );
+        let unlimited = args("M.tla --output json");
+        assert_eq!(with_time_limit(&unlimited, None), unlimited);
+    }
 }
