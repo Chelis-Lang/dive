@@ -728,7 +728,7 @@ pub(crate) fn check_file_in(
     // TLC's Spec constructor parses ModelConfig before creating SpecProcessor
     // (tlaplus 94d0c50). Keep the file API's existing module-first order.
     let config = if config_first {
-        let cfg = crate::parse_config_file(&cfg_path)?;
+        let cfg = crate::config::parse_config_file_in(&cfg_path, profile)?;
         if !cfg.accepted() {
             report.phase = Phase::ConfigRejected(Box::new(cfg));
             return Ok(report);
@@ -758,7 +758,7 @@ pub(crate) fn check_file_in(
     }
     let cfg = match config {
         Some(cfg) => cfg,
-        None => crate::parse_config_file(&cfg_path)?,
+        None => crate::config::parse_config_file_in(&cfg_path, profile)?,
     };
     let Some(model) = cfg.config().cloned() else {
         report.phase = Phase::ConfigRejected(Box::new(cfg));

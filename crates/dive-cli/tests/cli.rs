@@ -357,7 +357,9 @@ fn parse_reads_a_config() {
 
 #[test]
 fn parse_reports_config_errors() {
-    let cfg = temp_file("Bad.cfg", "CONSTANT N = -1\nINIT Init\n");
+    // `- 1` is a model value `-` followed by an entry `1` with no `=`, in
+    // both profiles.
+    let cfg = temp_file("Bad.cfg", "CONSTANT N = - 1\nINIT Init\n");
     let out = dive(&["parse", "--config", &cfg.to_string_lossy()]);
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8_lossy(&out.stderr);
@@ -366,6 +368,39 @@ fn parse_reports_config_errors() {
         err.contains("CFG_EXPECTED_SYMBOL (5006), exit 151, line 2"),
         "{err}"
     );
+}
+
+#[test]
+fn negative_cfg_integers_follow_the_profile() {
+    let tla = temp_file(
+        "Negative.tla",
+        "---- MODULE Negative ----\nEXTENDS Integers\nCONSTANT N\nVARIABLE x\n\
+         Init == x = N\nNext == x' = x\nInv == x # -1\n====\n",
+    );
+    let cfg = temp_file(
+        "Negative.cfg",
+        "CONSTANT N = -1\nINIT Init\nNEXT Next\nINVARIANT Inv\n",
+    );
+    let (tla, cfg) = (tla.to_string_lossy(), cfg.to_string_lossy());
+    // The default profile reads `-1` as the integer, so `Inv` fails in the
+    // initial state (D-052).
+    let dive_run = dive(&["check", &tla, "--config", &cfg, "--output", "json"]);
+    assert_eq!(dive_run.status.code(), Some(12), "{dive_run:?}");
+    let v: serde_json::Value = serde_json::from_slice(&dive_run.stdout).unwrap_or_default();
+    assert_eq!(v["property"], "Inv", "{v}");
+    // TLC rejects the file: `-` is a model value and `1` has no `=`.
+    let tlc = dive(&[
+        "check",
+        &tla,
+        "--config",
+        &cfg,
+        "--compat=tlc",
+        "--output",
+        "json",
+    ]);
+    assert_eq!(tlc.status.code(), Some(151), "{tlc:?}");
+    let text = String::from_utf8_lossy(&tlc.stdout);
+    assert!(text.contains("DIVE-C0013"), "{text}");
 }
 
 #[test]

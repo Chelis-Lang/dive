@@ -78,7 +78,7 @@ fn lower(analysis: &dive_sema::Analysis) -> Result<Arc<Ir>, ExportError> {
 }
 
 fn load(ir: Arc<Ir>, text: &str) -> Result<Model, ExportError> {
-    let cfg = dive_config::parse(text)
+    let cfg = dive_config::parse_with(text, dive_config::Options::dive())
         .into_config()
         .ok_or_else(|| rejected("invalid finite safety configuration"))?;
     let refused = [

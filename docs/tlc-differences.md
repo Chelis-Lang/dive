@@ -2096,3 +2096,26 @@ reports the physical worker count. dive's `num` stays a total rather than a
 per-worker count, so `traces` is the total dive samples, not TLC's
 `workers * num` ([compat gaps](#compat-gaps)).
 
+## D-052: Negative integers in cfg files
+
+**Kind:** different answer. **Status:** default.
+
+```
+CONSTANTS
+  Size = 4
+  NULL = -1
+```
+
+**TLC's behavior.** TLC's cfg reader has no negative literals: `-` becomes a
+model value and `1` starts another entry, so TLC stops with
+`CFG_EXPECTED_SYMBOL` (5006), exit 151. The usual workaround is a definition
+in the module and `NULL <- MinusOne` in the cfg.
+
+**What dive does.** `-1` is the integer -1, in a value or a set element such
+as `{-1, 0}`. The `-` must be followed directly by digits: `- 1` keeps TLC's
+reading and error. The Examples `Disruptor/APDisruptor_*.cfg` files use
+`NULL = -1`.
+
+**TLC's behavior in dive.** `--compat=tlc` rejects the file as TLC does,
+and with `DIVE_COMPAT=tlc` the symbolic strategies refuse it as an invalid
+configuration.

@@ -613,7 +613,7 @@ fn safety_only(ir: &Ir, m: &dive_model::Model, orbits: bool) -> Result<(), Expor
 
 fn bind(ir: &Arc<Ir>, config: &str, format: InputFormat) -> Result<SymbolicInput, ExportError> {
     let orbits = format == InputFormat::OrbitProof;
-    let cfg = dive_config::parse(config)
+    let cfg = dive_config::parse_with(config, dive_config::Options::dive())
         .into_config()
         .ok_or_else(|| rejected("invalid configuration"))?;
     check_config(&cfg, orbits)?;
