@@ -780,7 +780,10 @@ impl Explorer<'_> {
             }
         }
         if !in_model
-            && (self.plan.symmetry.is_some() || self.plan.view.is_some() || self.plan.effects.any || self.plan.effects.level)
+            && (self.plan.symmetry.is_some()
+                || self.plan.view.is_some()
+                || self.plan.effects.any
+                || self.plan.effects.level)
         {
             // TLC checks a state outside the model without looking it up
             // (`isSeenState` is for states inside it). Without symmetry, a
