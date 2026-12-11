@@ -18,7 +18,6 @@
 //! | Python | Refusal |
 //! |---|---|
 //! | `int(x)` of a numeral that is not decimal (`\hFF`) | `number literal outside decimal digits: <text>` |
-//! | an operator passed as an argument (`a["Expr"]`) | `operator argument` |
 //! | a primed variable read before it is assigned | `primed state read before assignment: <name>` |
 //! | a state variable the layout does not hold | `state read outside the layout: <name>` |
 //! | a local slot the environment does not bind | `unbound local` |
