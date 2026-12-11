@@ -393,8 +393,9 @@ the run, and the seed is always reported.
   - a run that writes registers (`TLCSet`) or reads a string key other
     than `"level"`, and does not end in success, because TLC writes and
     reads them again while it rebuilds a trace or replays an error. A run
-    that only reads integer registers reads the values the `ASSUME`s wrote
-    both times, and reports its result;
+    that reads integer registers only in `Init` reads the values the
+    `ASSUME`s wrote both times, as the independent validator does, and
+    reports its result;
   - TLC's call-stack replay after a failing check, in a plan with
     registers or the level;
   - `TLCSet("exit")`, `TLCSet("pause")`, `TLCSet("-D...")`, and `TLCGet`

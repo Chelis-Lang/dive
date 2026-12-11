@@ -1131,14 +1131,15 @@ pub(crate) fn safety_result(
     ) || storage_failed;
     // A reached owned budget publishes observed prefix facts, not a model
     // verdict or an effect/replay parity claim. Preserve that stop and output.
-    if plan.effects.register_changes
+    if (plan.effects.register_changes || store.register_read_after_init())
         && !owned_budget
         && out.verdict != dive_explore::Verdict::Success
     {
         // TLC writes and reads its registers again while it rebuilds a
         // trace or replays an error; the core does not reproduce that yet.
-        // A plan that only reads integer registers, which keep their
-        // start-up values, reads the same values again.
+        // A plan that only reads integer registers in `Init`, which keep
+        // their start-up values, reads the same values again, and the
+        // independent validator reads them too.
         let v = match out.verdict {
             dive_explore::Verdict::Unsupported { feature } => unsupported(feature),
             dive_explore::Verdict::Internal { message } => Verdict::InternalError { message },

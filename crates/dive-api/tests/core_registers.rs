@@ -198,10 +198,12 @@ fn tlc_module_fixtures_match_or_are_refused() {
     }
 }
 
-/// A violation in a run that only reads integer registers the `ASSUME`s
-/// wrote: TLC reads the same values again while it rebuilds the trace, so
-/// Core reports its result (the `P5TLCGetSet` probe: `Inv` fails at depth 4
-/// after 4 distinct states, pinned TLC).
+/// A violation in a run that reads integer registers the `ASSUME`s wrote
+/// only in `Init`: TLC reads the same values again while it rebuilds the
+/// trace, and the independent validator reads them too, so Core reports its
+/// result (the `P5TLCGetSet` probe: `Inv` fails at depth 4 after 4 distinct
+/// states, pinned TLC). A read in `Next` keeps the refusal: the validator
+/// cannot read registers there.
 #[test]
 fn a_violation_reading_start_up_registers_is_reported_and_validated() {
     use dive_api::trace::{SpecModel, TraceDoc, TraceOptions, Validation};
@@ -228,6 +230,25 @@ fn a_violation_reading_start_up_registers_is_reported_and_validated() {
         let trace = TraceDoc::from_json(&report["counterexample"]["trace"]).expect("trace");
         assert_eq!(trace.states.len(), 4, "{report:#}");
         assert_eq!(model.validate(&trace).validation, Validation::Valid);
+    }
+    let later = dir.join("ReadInNext.tla");
+    std::fs::write(
+        &later,
+        source
+            .replace("ReadOnly", "ReadInNext")
+            .replace("% 10\n", "% 10 /\\ TLCGet(1) = 42\n"),
+    )
+    .expect("module");
+    std::fs::write(later.with_extension("cfg"), config).expect("config");
+    for compat in [false, true] {
+        let report = run(&later, compat, 1);
+        assert_eq!(report["verdict"], "unsupported", "{compat}: {report:#}");
+        assert!(
+            report["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("TLCSet or TLCGet in a run that does not end in success")),
+            "{report:#}"
+        );
     }
     std::fs::remove_dir_all(dir).expect("cleanup");
 }

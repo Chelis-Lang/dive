@@ -547,6 +547,9 @@ pub struct Store {
     draws: OnceLock<std::sync::Arc<dyn crate::random::Draws>>,
     /// The run's registers ([`Store::set_registers`]).
     registers: OnceLock<std::sync::Arc<dyn crate::random::Registers>>,
+    /// Whether a register was read outside `Init`
+    /// ([`Store::register_read_after_init`]).
+    register_read_after_init: AtomicBool,
 }
 
 /// The value semantics of a run, fixed for the store's life: the default
@@ -639,6 +642,7 @@ impl Store {
             lazy_sets: AtomicBool::new(false),
             draws: OnceLock::new(),
             registers: OnceLock::new(),
+            register_read_after_init: AtomicBool::new(false),
         }
     }
 
@@ -697,6 +701,20 @@ impl Store {
     #[must_use]
     pub fn registers(&self) -> Option<&std::sync::Arc<dyn crate::random::Registers>> {
         self.registers.get()
+    }
+
+    /// Records that `TLCGet` read a register outside `Init`.
+    pub fn note_register_read_after_init(&self) {
+        self.register_read_after_init.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether `TLCGet` read a register outside `Init` (at a level other
+    /// than 0). The independent trace validator reads registers only while
+    /// it checks the initial state, so such a run's counterexample cannot
+    /// be validated.
+    #[must_use]
+    pub fn register_read_after_init(&self) -> bool {
+        self.register_read_after_init.load(Ordering::Relaxed)
     }
 
     /// The printer, once set.
