@@ -150,18 +150,19 @@ fn a_layout_that_keeps_growing_is_refused_by_name() -> Checked {
     Ok(())
 }
 
-/// A two-house riddle in the shape of the Einstein puzzle: `Init` chooses
-/// among permutations, nothing moves, and the claim is the negated answer.
+/// A two-house riddle in the shape of the Einstein puzzle: `Init` is a
+/// conjunction of memberships, nothing moves, and the claim is the negated
+/// answer.
 const RIDDLE: &str = r#"---- MODULE Model ----
 EXTENDS Naturals
 VARIABLES colors, pets
-Perm(S) == {p \in [1..2 -> S] : p[1] # p[2]}
 Init ==
-    /\ colors \in {p \in Perm({"red", "blue"}) : p[1] = "red"}
-    /\ pets \in Perm({"cat", "dog"})
+    /\ colors \in [1..2 -> {"red", "blue"}]
+    /\ pets \in [1..2 -> {"cat", "dog"}]
 Next == UNCHANGED <<colors, pets>>
 Spec == Init /\ [][Next]_<<colors, pets>>
-Solution == \E i \in 1..2 : colors[i] = "blue" /\ pets[i] = "cat"
+Solution == /\ colors[1] = "red" /\ colors[2] = "blue"
+            /\ pets[2] = "cat" /\ pets[1] # pets[2]
 FindSolution == ~Solution
 ====
 "#;
@@ -175,7 +176,7 @@ fn an_init_of_memberships_is_its_own_layout() -> Checked {
     assert_eq!(depth(&row), Some(0), "a one-state word");
     folder.replay()?;
     // A clue no initial state meets: the claim holds on every state.
-    let changed = RIDDLE.replace(r#"pets[i] = "cat""#, r#"pets[i] = "fish""#);
+    let changed = RIDDLE.replace(r#"pets[2] = "cat""#, r#"pets[2] = "fish""#);
     let (status, row) = folder.check(&changed, cfg, 5)?;
     assert_eq!(status, Status::Success, "{row:?}");
     assert_eq!(text(&row, "verdict"), "bounded-safe");
