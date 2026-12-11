@@ -98,6 +98,19 @@ Regenerate this document with `python3 scripts/symbolic/differential/declared.py
 - `receipt-read`. the receipt is read as json.loads reads bytes (UTF-8, UTF-16 or UTF-32, a UTF-8 BOM, NaN), with exact integers; Python opens it as UTF-8 text, so a UTF-16, UTF-32 or BOM-prefixed file is refused there. A file that is not JSON is "unreadable path receipt: ..." with the reader's position, where Python quotes JSONDecodeError. A file over 16 MiB is refused as "path receipt exceeds the file limit"; Python has no limit.
 - `receipt-equality`. `bound_by` and `same_receipt` compare as Python's == does (true == 1 == 1.0, members in any order).
 
+## [T2](../../scripts/symbolic/differential/normalize/T2.toml)
+
+- `path-inferred-receipt-v2` (probe). Python behaviour — query is dive-symbolic-path-receipt-v1: the digest of the exporter's stdout and of its binary. Rust behaviour — query is dive-symbolic-path-receipt-v2: the canonical digest of the document, no exporter digest.
+
+## [T3](../../scripts/symbolic/differential/normalize/T3.toml)
+
+- `path-init-predicate` (probe). Python behaviour — expands Init into ground witnesses and refuses `Init exceeds 100000 expanded witnesses` past the cap. Rust behaviour — a path query whose Init is one `v \in S` or `v = e` per scalar variable, with constant sets inside the layout, builds the initial states as the conjunction of the memberships; the states and the generated count are the expansion's, and any other Init is expanded as in Python.
+- `function-space-filter` (probe). Python behaviour — refusal: `filter over a non-atomic set` for `{x \in [D -> R] : p}`. Rust behaviour — a constant `[1..n -> R]` with at most 100000 functions is filtered as the set of its tuples, a function on 1..n being its tuple; a larger one is refused naming its size, any other space as in Python.
+- `tuple-scalars` (probe). Python behaviour — refusal: `function application` for `t[i]` of a tuple-valued scalar, and `set map of compound values` for a set map whose element is a function. Rust behaviour — `t[i]` of a scalar whose alternatives are tuples is each tuple's component under its condition; a set map element that is a function on 1..n with ground values is its tuple.
+- `operator-closures` (probe). Python behaviour — refusal: `non-value or recursive LET` for a LET operator with parameters, `operator argument` for an operator passed as an argument, `captured local` for a local of an enclosing frame. Rust behaviour — a LET operator with parameters closes over the frame it is defined in, an operator argument binds a top-level operator, a LET operator, a LAMBDA or an operator parameter, and a local reads the frame it names; recursive operators are refused as in Python.
+- `sub-seq` (probe). Python behaviour — refusal: `IR standard operator SubSeq`. Rust behaviour — `SubSeq(s, m, n)` of a function on 1..k or a ground tuple with ground bounds, `<<>>` when m > n, refused outside the sequence where TLC fails.
+- `layout-rejected-members` (probe). Python behaviour — refusal: `nonconstant domain` for a layout set with candidates that never belong, such as a filter's rejected members. Rust behaviour — the layout keeps the members that always belong when every candidate's membership is constant.
+
 ## [X1](../../scripts/symbolic/differential/normalize/X1.toml)
 
 - `memory-stop-reason` (report row). Both checkers stop with exit 4. Python's reason names whichever allocation failed first under its address-space limit (here the exporter, which cannot start below about 384 MiB); Rust's is `memory exhausted`, when the decision diagrams outgrow their share of the budget or the process outgrows the budget.

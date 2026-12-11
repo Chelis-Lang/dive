@@ -1,0 +1,35 @@
+# Slice T3: the symbolic path's initial-state predicate and the evaluator
+# forms Einstein's riddle needs (#1643). The Rust engine is the product;
+# bounded_path.py and engine.py keep their expansion and their refusals.
+# No corpus entry reaches these: crates/dive-api/tests/symbolic_init_predicate.rs
+# grades each `[[probe]]` below.
+
+[[probe]]
+id = "path-init-predicate"
+python = "expands Init into ground witnesses and refuses `Init exceeds 100000 expanded witnesses` past the cap"
+rust = "a path query whose Init is one `v \\in S` or `v = e` per scalar variable, with constant sets inside the layout, builds the initial states as the conjunction of the memberships; the states and the generated count are the expansion's, and any other Init is expanded as in Python"
+
+[[probe]]
+id = "function-space-filter"
+python = "refusal: `filter over a non-atomic set` for `{x \\in [D -> R] : p}`"
+rust = "a constant `[1..n -> R]` with at most 100000 functions is filtered as the set of its tuples, a function on 1..n being its tuple; a larger one is refused naming its size, any other space as in Python"
+
+[[probe]]
+id = "tuple-scalars"
+python = "refusal: `function application` for `t[i]` of a tuple-valued scalar, and `set map of compound values` for a set map whose element is a function"
+rust = "`t[i]` of a scalar whose alternatives are tuples is each tuple's component under its condition; a set map element that is a function on 1..n with ground values is its tuple"
+
+[[probe]]
+id = "operator-closures"
+python = "refusal: `non-value or recursive LET` for a LET operator with parameters, `operator argument` for an operator passed as an argument, `captured local` for a local of an enclosing frame"
+rust = "a LET operator with parameters closes over the frame it is defined in, an operator argument binds a top-level operator, a LET operator, a LAMBDA or an operator parameter, and a local reads the frame it names; recursive operators are refused as in Python"
+
+[[probe]]
+id = "sub-seq"
+python = "refusal: `IR standard operator SubSeq`"
+rust = "`SubSeq(s, m, n)` of a function on 1..k or a ground tuple with ground bounds, `<<>>` when m > n, refused outside the sequence where TLC fails"
+
+[[probe]]
+id = "layout-rejected-members"
+python = "refusal: `nonconstant domain` for a layout set with candidates that never belong, such as a filter's rejected members"
+rust = "the layout keeps the members that always belong when every candidate's membership is constant"

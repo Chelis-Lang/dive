@@ -298,6 +298,13 @@ a path of length at most N violate an invariant. Each answer is an entry of
 `invariant-violation` with a validated trace and its `path_depth`. Only `Next`
 steps count toward length.
 
+When `Init` is one `x \in S` or `x = e` per variable, with constant sets,
+the initial states are read as one predicate rather than listed, so an
+`Init` of any size is checked. For example, the 199,065,600 initial states
+of the Examples `Einstein.cfg` are checked this way. Any other `Init` is
+listed one state at a time, up to 100000 states. A set may be built by
+filtering a function space `[1..n -> S]` of at most 100000 functions.
+
 `--k-induction K` adds a step check from any K consecutive states that satisfy
 the invariants. When both the base and the step hold, the verdict is
 `inductive-safety` with `model_proved: true`; otherwise
