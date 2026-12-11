@@ -21,6 +21,7 @@ are in git history.
 
 ### Fixed
 
+- In the default profile, `dive check` refuses by name an interval `a..b` whose ends are outside the core's 61-bit integer range, such as `(2^62)..(2^62 + 2)`, where it stopped with the evaluation error `expected an integer`. See [D-004](docs/tlc-differences.md#d-004-integers-are-unbounded).
 - Ctrl-C, `SIGTERM` or `SIGHUP` now stops a Core `dive check` with a `stopped` report (resource `cancelled`, exit 5), as a spent `--time-limit` does; it ended the process with no report. A second signal ends it at once. `--strategy auto` falling back to Core reports the same way. See [checking](docs/user/checking.md).
 - Every `dive check --strategy` reports a module that SANY rejects as `dive check` does: Core's report with the diagnostics, exit 150. The finite strategies refused it as `unsupported` with exit 2, and a syntax error came with an empty diagnostic list. See [exit codes](docs/user/symbolic.md#exit-codes).
 - `dive check --strategy compiled --max-memory SIZE` now stops with `compiled state bitset exceeds available memory` (exit 4) when the packed membership bitset needs more than half of `SIZE`, as the [symbolic guide](docs/user/symbolic.md#budgets) says. It allocated the bitset whatever the budget.
