@@ -779,3 +779,89 @@ INIT Init
 NEXT Next
 INVARIANT Layout
 '''
+
+# An operator parameter applied as an action, as Init and as a guard, and @
+# in a LET operator inside an EXCEPT update.
+[[entry]]
+id = "closure-next"
+kind = "source"
+revisions = [["M.tla", "M.cfg"]]
+[entry.files."M.tla"]
+text = '''
+---- MODULE M ----
+VARIABLE x
+Do(A(_)) == A(0)
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+Next == Do(LAMBDA v : x' = IF x = v THEN 1 ELSE 0)
+====
+'''
+[entry.files."M.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+[[entry]]
+id = "closure-init"
+kind = "source"
+revisions = [["M.tla", "M.cfg"]]
+[entry.files."M.tla"]
+text = '''
+---- MODULE M ----
+VARIABLE x
+Do(A(_)) == A(0)
+TypeInvariant == x \in {0, 1}
+Init == Do(LAMBDA v : x = v)
+Next == x' = IF x = 0 THEN 1 ELSE 0
+====
+'''
+[entry.files."M.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+[[entry]]
+id = "closure-guard"
+kind = "source"
+revisions = [["M.tla", "M.cfg"]]
+[entry.files."M.tla"]
+text = '''
+---- MODULE M ----
+EXTENDS Naturals
+VARIABLE x
+Check(P(_)) == P(0)
+TypeInvariant == x \in {0, 1}
+Init == x = 0
+Next == x' = 1 - x /\ Check(LAMBDA v : x' >= v)
+====
+'''
+[entry.files."M.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''
+
+[[entry]]
+id = "closure-except-at"
+kind = "source"
+revisions = [["M.tla", "M.cfg"]]
+[entry.files."M.tla"]
+text = '''
+---- MODULE M ----
+VARIABLE x
+TypeInvariant == x \in [{1} -> {0, 1}]
+Init == x = [i \in {1} |-> 0]
+Next == x' = [x EXCEPT ![1] = LET g(v) == IF @ = v THEN 1 ELSE 0 IN g(0)]
+====
+'''
+[entry.files."M.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT TypeInvariant
+'''

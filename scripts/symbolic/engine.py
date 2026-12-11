@@ -1127,7 +1127,10 @@ class SourceModel(FiniteRelation):
             self.comparable(out)
             return out
         if tag == "ExceptAt":
-            return env["@"]
+            frame = env
+            while "@" not in frame and PARENT in frame:
+                frame = frame[PARENT]  # @ in a LET operator or LAMBDA within an update
+            return frame["@"]
         if tag == "Except":
             base = sub(x["base"])
             require(len(x["updates"]) == 1, "multiple EXCEPT clauses")
