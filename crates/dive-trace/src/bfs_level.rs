@@ -6,20 +6,24 @@
 //! counterexample follows predecessor pointers, so its state `k` (numbered
 //! from 0) is at level `k + 1`. A trace supplied as data can be longer than
 //! the shortest path to its states, so a check that reads the level cannot
-//! take the position as the level. [`prove`] regenerates the search, with
-//! the shared evaluator's successor generator and TLC's `CONSTRAINT` and
-//! `ACTION_CONSTRAINT` filtering, through the trace's last level, and
-//! compares each state's discovery level with its position.
+//! take the position as the level. [`prove`] regenerates the search through
+//! the trace's last level, with the shared evaluator's successor generator
+//! and TLC's `CONSTRAINT` and `ACTION_CONSTRAINT` filtering, and compares
+//! each state's discovery level with its position.
 //!
-//! The search is bounded by [`STATE_LIMIT`]. It declines `VIEW`, `SYMMETRY`,
-//! effects (printing, random draws, registers) and strings created at run
-//! time, which make discovery depend on more than the states.
+//! A level is a set, so the order in which the search generates states does
+//! not matter: the search expands the unsplit initial predicates and
+//! next-state relation, never the checker's actions or store. It is bounded
+//! by [`STATE_LIMIT`] and declines `VIEW`, `SYMMETRY`, configuration
+//! substitutions, effects (printing, random draws, registers) and strings
+//! created at run time, which make discovery depend on more than the states.
 
 use std::collections::HashMap;
 
+use dive_eval::next::{Action, Flow};
 use dive_eval::{ErrorClass, EvalError, HostControl, St};
-use dive_eval::next::Flow;
-use dive_model::{Model, Named};
+use dive_ir::actions::ActionName;
+use dive_model::{Model, Named, Pred};
 use dive_value::Value;
 
 use crate::State;
@@ -34,11 +38,11 @@ pub(crate) enum Levels {
     /// Every state `k` of the trace is first discovered at level `k + 1`.
     Proven,
     /// State `state` (numbered from 0) is first discovered at `level`, or
-    /// (`None`) at no level up to the trace's last one.
+    /// (`None`) at no level up to its position's.
     Mismatch {
         /// The trace state.
         state: usize,
-        /// Its discovery level, if it is at most the trace's length.
+        /// Its discovery level, if it is at most its position's.
         level: Option<usize>,
     },
     /// The search could not be regenerated, and why.
@@ -57,9 +61,11 @@ pub(crate) fn prove(
     states: &[State],
     control: Option<&dyn HostControl>,
 ) -> Result<Levels, EvalError> {
-    if let Some(why) = declined(model) {
-        return Ok(Levels::Unproven(why.to_owned()));
-    }
+    let (inits, next) = match actions(model) {
+        Ok(Ok(actions)) => actions,
+        Ok(Err(why)) => return Ok(Levels::Unproven(why.to_owned())),
+        Err(error) => return failed(error),
+    };
     let poll = || control.map_or(Ok(()), |c| c.check().map_err(EvalError::interrupted));
     let mut search = Search {
         model,
@@ -70,16 +76,19 @@ pub(crate) fn prove(
     // Init is generated at startup level 0; its states are checked at level 1.
     host.set_replay_level(0);
     let mut generated = Vec::new();
-    let outcome = model.evaluator.init_states(&model.init_actions, &mut |c| {
+    let outcome = model.evaluator.init_states(&inits, &mut |c| {
         if poll().is_err() {
             return Flow::Stop;
         }
-        generated.push(c.complete().then(|| c.state.iter().cloned().collect::<State>()));
+        generated.push(
+            c.complete()
+                .then(|| c.state.iter().cloned().collect::<State>()),
+        );
         Flow::Continue
     });
     poll()?;
     if let Err(failure) = outcome {
-        return search.failed(failure.error);
+        return failed(failure.error);
     }
     let mut frontier = Vec::new();
     for state in generated {
@@ -109,73 +118,96 @@ pub(crate) fn prove(
         if level == states.len() {
             break;
         }
-        let mut next = Vec::new();
+        let mut reached = Vec::new();
         for source in &frontier {
             poll()?;
-            let mut ordinal = 0u64;
-            for action in &model.actions {
-                host.set_replay_level(level);
-                let mut successors = Vec::new();
-                let outcome = model.evaluator.next_states(action, source, ordinal, &mut |c| {
-                    if poll().is_err() {
-                        return Flow::Stop;
-                    }
-                    successors
-                        .push(c.complete().then(|| c.state.iter().cloned().collect::<State>()));
-                    Flow::Continue
-                });
-                poll()?;
-                match outcome {
-                    Ok(o) => ordinal = ordinal.saturating_add(o.emitted),
-                    Err(failure) => return search.failed(failure.error),
+            host.set_replay_level(level);
+            let mut successors = Vec::new();
+            let outcome = model.evaluator.next_states(&next, source, 0, &mut |c| {
+                if poll().is_err() {
+                    return Flow::Stop;
                 }
-                for successor in successors {
-                    let Some(successor) = successor else {
-                        return Ok(Levels::Unproven(
-                            "a successor does not assign every variable".into(),
-                        ));
-                    };
-                    match search.admit(successor, Some(source), level + 1)? {
-                        Admit::New(state) => next.push(state),
-                        Admit::Seen | Admit::Excluded => {}
-                        Admit::Unproven(why) => return Ok(Levels::Unproven(why)),
-                    }
+                successors.push(
+                    c.complete()
+                        .then(|| c.state.iter().cloned().collect::<State>()),
+                );
+                Flow::Continue
+            });
+            poll()?;
+            if let Err(failure) = outcome {
+                return failed(failure.error);
+            }
+            for successor in successors {
+                let Some(successor) = successor else {
+                    return Ok(Levels::Unproven(
+                        "a successor does not assign every variable".into(),
+                    ));
+                };
+                match search.admit(successor, Some(source), level + 1)? {
+                    Admit::New(state) => reached.push(state),
+                    Admit::Seen | Admit::Excluded => {}
+                    Admit::Unproven(why) => return Ok(Levels::Unproven(why)),
                 }
             }
         }
-        frontier = next;
+        frontier = reached;
     }
     Ok(Levels::Proven)
 }
 
-/// Why the search cannot be regenerated from the states alone, if it cannot.
-fn declined(model: &Model) -> Option<&'static str> {
-    let impure = |expr| {
+/// The initial predicates and the next-state relation as generator actions,
+/// or why the search cannot be regenerated from the states alone.
+fn actions(model: &Model) -> Result<Result<(Vec<Action>, Action), &'static str>, EvalError> {
+    let effects = |pred: &Pred| {
         model
             .ir
-            .node(expr)
+            .node(pred.expr)
             .effects
             .intersects(dive_ir::Effects::IMPURE.union(dive_ir::Effects::LIVE_TLCGET))
+            || model.evaluator.scope_has_effects(&pred.scope)
     };
-    let filters = model.constraints.iter().chain(&model.action_constraints);
+    let Some(next) = &model.next else {
+        return Ok(Err("the model has no next-state relation"));
+    };
     if model.view.is_some() || model.symmetry.is_some() || model.symmetry_reduction.is_some() {
-        Some("VIEW or SYMMETRY merges states")
-    } else if model.has_runtime_names() {
-        Some(crate::RUNTIME_NAMES_UNSUPPORTED)
-    } else if model.actions.is_empty() || model.init_actions.is_empty() {
-        Some("the successor generator's actions are unavailable")
-    } else if model
-        .init_actions
-        .iter()
-        .chain(&model.actions)
-        .any(|a| impure(a.expr()) || model.evaluator.action_shares_side_effects(a))
-        || filters.clone().any(|c| impure(c.pred.expr))
-        || filters.clone().any(|c| model.evaluator.scope_has_effects(&c.pred.scope))
-    {
-        Some("the search has effects")
-    } else {
-        None
+        return Ok(Err("VIEW or SYMMETRY merges states"));
     }
+    if model.has_runtime_names() {
+        return Ok(Err(crate::RUNTIME_NAMES_UNSUPPORTED));
+    }
+    let redirected = (0..model.ir.defs().len()).any(|index| {
+        u32::try_from(index).map_or(true, |index| {
+            let id = dive_ir::DefId(index);
+            model.evaluator.redirected(id) != id
+        })
+    });
+    if redirected {
+        return Ok(Err("a configuration substitution (<-)"));
+    }
+    if model.init.iter().any(|init| effects(&init.pred))
+        || effects(next)
+        || model
+            .constraints
+            .iter()
+            .chain(&model.action_constraints)
+            .any(|c| effects(&c.pred))
+    {
+        return Ok(Err("the search has effects"));
+    }
+    let mut inits = Vec::new();
+    for (index, init) in model.init.iter().enumerate() {
+        inits.push(model.evaluator.predicate_in(
+            &init.pred.scope,
+            init.pred.expr,
+            ActionName::Unnamed,
+            index,
+        )?);
+    }
+    let next =
+        model
+            .evaluator
+            .predicate_in(&next.scope, next.expr, ActionName::Unnamed, inits.len())?;
+    Ok(Ok((inits, next)))
 }
 
 enum Admit {
@@ -247,10 +279,10 @@ impl Search<'_> {
             Err(e) => passed_on(e).map(Err),
         }
     }
+}
 
-    fn failed(&self, error: EvalError) -> Result<Levels, EvalError> {
-        passed_on(error).map(|why| Levels::Unproven(format!("the search fails: {why}")))
-    }
+fn failed(error: EvalError) -> Result<Levels, EvalError> {
+    passed_on(error).map(|why| Levels::Unproven(format!("the search fails: {why}")))
 }
 
 /// An ordinary error or refusal, described; any other is passed on.

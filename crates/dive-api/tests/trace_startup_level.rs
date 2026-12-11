@@ -168,8 +168,7 @@ fn a_longer_path_cannot_claim_a_later_level_deadlock() {
         let m = SpecModel::load(&tla, &tla.with_extension("cfg"), &opts).expect("model");
         for lossy in [false, true] {
             assert_eq!(
-                m.validate(&doc(&[1, 3, 4], lossy, Ending::Deadlock))
-                    .validation,
+                m.validate(&doc(&[1, 3, 4], lossy, Ending::Deadlock)).validation,
                 Validation::Valid
             );
             // Every step holds at its position's level and Next is disabled
@@ -188,7 +187,10 @@ fn a_longer_path_cannot_claim_a_later_level_deadlock() {
 #[test]
 fn checked_level_deadlocks_validate_in_both_profiles() {
     use dive_api::{CheckRequest, check_file};
-    for (name, word) in [("LevelDeadlock", [1, 2].as_slice()), ("ShortcutDeadlock", &[1, 3, 4])] {
+    for (name, word) in [
+        ("LevelDeadlock", [1, 2].as_slice()),
+        ("ShortcutDeadlock", &[1, 3, 4]),
+    ] {
         let tla = corpus_spec(name);
         for compat_tlc in [false, true] {
             let opts = TraceOptions {

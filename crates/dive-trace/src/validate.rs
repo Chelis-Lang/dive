@@ -805,7 +805,8 @@ impl<'a> Run<'a> {
                 // A path can be longer than the shortest path to its last
                 // state. When the successor search reads the level, the
                 // position is proved to be the BFS discovery level below.
-                let level = (bfs_deadlock && last > 0).then(|| LevelWatch::new(Arc::clone(&self.host)));
+                let level =
+                    (bfs_deadlock && last > 0).then(|| LevelWatch::new(Arc::clone(&self.host)));
                 let drawn = match &m.next {
                     Some(next) => self.drawn_ending(next, &trace.states[last], last, what)?,
                     None => DrawnEnding::Declined,
