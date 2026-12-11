@@ -376,11 +376,12 @@ fn a_next_error_on_an_initial_state_keeps_tlcs_result_when_no_tableau_predicate_
             );
             assert_eq!(statistics["depth"], counts["depth"], "{name}");
             let result = validation(&file, tlc, &one["trace"]);
+            assert_eq!(result, "valid", "{name}");
             if name == "ConstraintFirstInitNext" {
-                // The validator does not replay a constrained temporal model.
-                assert!(result.starts_with("unsupported"), "{name}: {result}");
-            } else {
-                assert_eq!(result, "valid", "{name}");
+                assert_eq!(one["trace"]["states"][0]["values"]["x"], 1);
+                let mut outside = one["trace"].clone();
+                outside["states"][0]["values"]["x"] = json!(0);
+                assert_ne!(validation(&file, tlc, &outside), "valid");
             }
         }
     }
