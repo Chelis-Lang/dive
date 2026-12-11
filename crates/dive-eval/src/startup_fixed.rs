@@ -11,6 +11,7 @@
 //! question with the fixed definitions as values, and is conservative in
 //! every case it does not resolve.
 
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use dive_ir::{Arg, DefId, DefScope, Effects, Expr, ExprId, OpRef, SlotKind, StdOp};
@@ -167,10 +168,13 @@ impl Evaluator {
     /// of a bound variable is a value. A read of a definition's own parameter
     /// is a value when the walk reaches the definition only as the callee of
     /// calls it visits, so that it also visits every argument the parameter
-    /// can be bound to. Every source the walk does not resolve (operator
-    /// parameters passed on, instance substitutions, `LET` reads, a parameter
-    /// of a definition passed as an operator argument or of an enclosing
-    /// frame, an unknown node) counts as impure.
+    /// can be bound to. A read of an instance declaration runs one of the
+    /// expressions some `INSTANCE` substitutes for it, so it is a value when
+    /// every such expression is, walked without a known frame. Every source
+    /// the walk does not resolve (operator parameters and operator
+    /// substitutions, `LET` reads, a parameter of a definition passed as an
+    /// operator argument or of an unknown frame, an unknown node) counts as
+    /// impure.
     ///
     /// ```
     /// # fn example(ev: &dive_eval::Evaluator, e: dive_ir::ExprId) {
@@ -187,8 +191,8 @@ impl Evaluator {
     /// [`Self::impure_after_startup`] for `expr` evaluated in `scope`: a
     /// read of a parameter of a frame in `scope` is a value when the slot
     /// holds a value, and otherwise runs its argument, which the walk
-    /// follows in the argument's own scope. `LET` reads and substitutions
-    /// still count as impure. The caller still checks
+    /// follows in the argument's own scope. `LET` reads still count as
+    /// impure. The caller still checks
     /// [`Self::scope_shares_side_effects`].
     ///
     /// ```
@@ -343,7 +347,29 @@ impl Evaluator {
                     }
                     continue;
                 }
-                Expr::Local(_) | Expr::SubstRef { .. } | Expr::Subst { .. } => return true,
+                // TLA+ substitution replaces the declaration by an
+                // expression, so a read of it runs one of the substituted
+                // expressions in its instantiating context, whose frame the
+                // walk does not know.
+                Expr::SubstRef { decl, .. } => {
+                    let Some(Some(values)) = self.subst_bindings().get(decl) else {
+                        return true;
+                    };
+                    work.extend(values.iter().map(|&v| (v, Ctx::Unknown)));
+                    continue;
+                }
+                Expr::Local(_) => return true,
+                // The substituted expressions are children; an operator
+                // substitution is passed on like an operator argument.
+                Expr::Subst { bindings, .. } => {
+                    for b in bindings {
+                        if let Arg::Op { op, .. } = &b.value
+                            && opref_impure(op, None, &mut work, &mut |d, work| reach(d, true, work))
+                        {
+                            return true;
+                        }
+                    }
+                }
                 Expr::Apply { callee, args } => {
                     let key = args.first().and_then(|a| match a {
                         Arg::Expr { expr, .. } => Some(ir.expr(*expr)),
@@ -385,6 +411,29 @@ impl Evaluator {
         param_reads
             .iter()
             .any(|d| passed.get(d.index()).is_none_or(|&p| p))
+    }
+}
+
+impl Evaluator {
+    /// Each instance declaration's substituted expressions across the IR, or
+    /// `None` when some substitution passes it an operator.
+    fn subst_bindings(&self) -> &HashMap<dive_ir::DeclId, Option<Vec<ExprId>>> {
+        self.core.subst_bindings.get_or_init(|| {
+            let mut out: HashMap<dive_ir::DeclId, Option<Vec<ExprId>>> = HashMap::new();
+            for node in self.ir().nodes() {
+                if let Expr::Subst { bindings, .. } = &node.expr {
+                    for b in bindings {
+                        let entry = out.entry(b.decl).or_insert_with(|| Some(Vec::new()));
+                        match (&b.value, entry.as_mut()) {
+                            (Arg::Expr { expr, .. }, Some(values)) => values.push(*expr),
+                            (Arg::Op { .. }, _) => *entry = None,
+                            (Arg::Expr { .. }, None) => {}
+                        }
+                    }
+                }
+            }
+            out
+        })
     }
 }
 

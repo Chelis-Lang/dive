@@ -540,3 +540,64 @@ fn a_drawing_redirect_admits_fairness_over_bound_variables() -> Result {
     }
     Ok(())
 }
+
+/// Under the same drawing redirect, a fairness action that reads an instance
+/// declaration runs the substituted expression: a pure one is sampled, and a
+/// drawing one keeps the refusal.
+#[test]
+fn a_drawing_redirect_admits_fairness_over_pure_substitutions() -> Result {
+    let cases = [
+        ("SubstPure", "{0, 1}", true),
+        ("SubstDraw", "{RandomElement({0, 1})}", false),
+    ];
+    for (name, values, sampled) in cases {
+        let directory =
+            std::env::temp_dir().join(format!("dive-sim-subst-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&directory)?;
+        let _scratch = Scratch(directory.clone());
+        std::fs::write(
+            directory.join("Inner.tla"),
+            "---- MODULE Inner ----\nCONSTANT S\nVARIABLE y\nStep == \\E v \\in S : y' = v\n====\n",
+        )?;
+        let file = directory.join(format!("{name}.tla"));
+        std::fs::write(
+            &file,
+            format!(
+                "---- MODULE {name} ----\nEXTENDS Naturals, Randomization, TLC\nVARIABLE x\n\
+                 Init0 == x = 0\nRInit == x \\in RandomSubset(1, {{0, 1}})\n\
+                 I == INSTANCE Inner WITH S <- {values}, y <- x\nNext == I!Step\n\
+                 Spec == Init0 /\\ [][Next]_x /\\ WF_x(Next)\nProp == []<>(x = 0 \\/ x = 1)\n====\n"
+            ),
+        )?;
+        std::fs::write(
+            file.with_extension("cfg"),
+            "CONSTANT Init0 <- RInit\nSPECIFICATION Spec\nPROPERTY Prop\n",
+        )?;
+        for compat_tlc in [false, true] {
+            let mut request = SimulateRequest::default();
+            request.file = file.clone();
+            request.compat_tlc = compat_tlc;
+            request.seed = Some(3);
+            request.traces = 5;
+            request.depth = Some(6);
+            let report = run(&request)?;
+            if sampled {
+                assert_eq!(report["result"], "sampled", "{name} {compat_tlc}: {report}");
+                assert_eq!(report["statistics"]["traces_started"], 5, "{report}");
+                assert_eq!(run(&request)?["traces"], report["traces"], "{name}");
+            } else {
+                assert_eq!(
+                    report["result"], "unsupported",
+                    "{name} {compat_tlc}: {report}"
+                );
+                assert!(
+                    report["message"]
+                        .as_str()
+                        .is_some_and(|m| m.contains("unsupported liveness planning")),
+                    "{report}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
