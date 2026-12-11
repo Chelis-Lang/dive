@@ -18,7 +18,7 @@ use crate::error::{Error, require};
 use crate::eval;
 use crate::eval::core::call;
 use crate::model::{Assigned, Cx, Env, Types};
-use crate::value::Value;
+use crate::value::{Members, Value};
 
 /// The body of the configured invariant named `name`. Base body of the
 /// [`layout_expression`](crate::dialect::Dialect::layout_expression) hook.
@@ -124,6 +124,7 @@ fn visit(cx: &mut Cx<'_>, expr: ExprId, found: &mut Types) -> Result<(), Error> 
                     &format!("duplicate type declaration {name}"),
                 )?;
                 let bound = eval::eval(cx, rhs, &Env::default(), &Assigned::new())?;
+                let bound = without_absent(cx, bound);
                 let bound = if *op == BuiltinOp::Subseteq {
                     Value::powerset(bound)
                 } else {
@@ -135,6 +136,27 @@ fn visit(cx: &mut Cx<'_>, expr: ExprId, found: &mut Types) -> Result<(), Error> 
             _ => Err(Error::refusal("expected a finite type declaration")),
         }
     })
+}
+
+/// A constant set without the candidates that never belong, such as the
+/// members a filter rejects. Any other value is returned as it is.
+fn without_absent(cx: &Cx<'_>, bound: Value) -> Value {
+    let Value::Members(members) = &bound else {
+        return bound;
+    };
+    let constant = members
+        .items
+        .values()
+        .all(|when| cx.manager.is_true(when) || cx.manager.is_false(when));
+    if !constant || members.items.values().all(|when| cx.manager.is_true(when)) {
+        return bound;
+    }
+    let present = members
+        .items
+        .iter()
+        .filter(|(_, when)| cx.manager.is_true(when))
+        .map(|(key, when)| (key.clone(), when.clone()));
+    Members::new(present, members.enumeration).into()
 }
 
 /// Requires one bound for every state variable. Base body of the

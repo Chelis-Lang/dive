@@ -175,7 +175,7 @@ FunAsSeq(__fn, __len, __capacity) ==
 
 /// The Examples `EinsteinRiddle/Einstein.tla`, comments removed and the
 /// module renamed. Its `Init` has 199,065,600 states.
-const EINSTEIN: &str = r##"---- MODULE Model ----
+const EINSTEIN: &str = r#"---- MODULE Model ----
 EXTENDS Naturals, FiniteSets, Apalache
 House == 1..5
 Permutation(S) == {
@@ -252,7 +252,7 @@ Solution ==
     /\ BlendSmokerHasWaterDrinkingNeighbor
 FindSolution == ~Solution
 ============================================================
-"##;
+"#;
 
 /// The one state a run reports, by variable, as the trace writes it.
 fn solution(folder: &Folder) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
