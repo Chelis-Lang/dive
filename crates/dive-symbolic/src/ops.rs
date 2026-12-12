@@ -173,7 +173,8 @@ pub fn narrowed<'a, T>(
 /// A refusal of a value that is not a scalar, and of a scalar that is not
 /// one alternative under every state.
 pub fn key(cx: &mut Cx<'_>, value: &Value) -> Result<Key, Error> {
-    let Value::Atom(atom) = value else {
+    let whole = structural::whole(cx, value)?;
+    let Value::Atom(atom) = &whole else {
         return Err(Error::refusal("expected a ground model value"));
     };
     let mut live = atom.0.iter().filter(|(_, when)| !cx.manager.is_false(when));
@@ -540,7 +541,8 @@ pub fn contains(cx: &mut Cx<'_>, value: &Value, space: &Value) -> Result<Bdd, Er
         }
         Value::PowerSet(subsets) => subset(cx, value, &subsets.domain),
         _ => {
-            let (Value::Members(set), Value::Atom(atom)) = (space, value) else {
+            let value = structural::whole(cx, value)?;
+            let (Value::Members(set), Value::Atom(atom)) = (space, &value) else {
                 return Err(Error::refusal("membership kind"));
             };
             comparable([atom.0.keys(), set.items.keys()])?;

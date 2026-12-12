@@ -41,6 +41,12 @@ class PathModel(SourceModel):
     value_layout = PropertyModel.value_layout
     join_layout = PropertyModel.join_layout
     grow_layout = PropertyModel.grow_layout
+    sequence_space = PropertyModel.sequence_space
+    as_space = PropertyModel.as_space
+
+    @property
+    def structural_sequences(self):
+        return self.infer_layout
 
     def layout_types(self, name):
         if not self.infer_layout:
@@ -87,6 +93,7 @@ def induction_step(model, length):
     legal = model.conjunction(~model.encoding(bits, index)
                               for bits, choices in model.layout.values() if choices
                               for index, key in enumerate(choices) if model.padding(key))
+    legal &= model.canonical_sequences()
     frontier = legal & safe
     for depth in range(1, length + 1):
         frontier = image(model, frontier)

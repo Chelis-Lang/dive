@@ -512,6 +512,7 @@ pub fn set_enum(
     let mut out: OrderedMap<Key, Bdd> = OrderedMap::new();
     for &item in items {
         let mut member = eval::eval(cx, item, env, assigned)?;
+        member = super::structural::whole(cx, &member)?;
         if let Value::Bool(function) = &member {
             member = ops::boolean_atom(cx, function)?;
         }

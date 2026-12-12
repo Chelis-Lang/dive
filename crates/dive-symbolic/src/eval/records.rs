@@ -37,6 +37,10 @@ pub fn record(
     assigned: &Assigned,
 ) -> Result<Value, Error> {
     let (names, values) = fields_of(cx, fields, env, assigned)?;
+    let values = values
+        .iter()
+        .map(|value| super::structural::whole(cx, value))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut factors = Vec::with_capacity(values.len());
     for value in &values {
         match value {
@@ -157,7 +161,7 @@ pub fn tuple(
         if let Value::Bool(function) = &value {
             value = ops::boolean_atom(cx, function)?;
         }
-        values.push(value);
+        values.push(super::structural::whole(cx, &value)?);
     }
     let mut factors = Vec::with_capacity(values.len());
     for value in &values {

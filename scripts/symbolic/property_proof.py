@@ -9,7 +9,8 @@ from pathlib import Path
 import time
 
 from dd import cudd
-from engine import Atom, Enumeration, Function, FunctionSpace, Members, PowerSet, SourceModel, Unsupported, exact_integer, require
+from engine import (Atom, Enumeration, Function, FunctionSpace, Members, PowerSet, SeqSpace, Sequence, SourceModel,
+                    Unsupported, exact_integer, require)
 import induction
 import obligation_receipt
 from worker_process import profiled, run_helper
@@ -77,7 +78,11 @@ class PropertyModel(SourceModel):
             require(all(present in (self.b.true, self.b.false) for present in value.values()),
                     "nonground value in inferred Init layout")
             domain = Members((k, present) for k, present in value.items() if present == self.b.true)
-            return PowerSet(domain) if isinstance(value, Members) else domain
+            if isinstance(value, Members):
+                return PowerSet(domain)
+            if self.structural_sequences:
+                return self.sequence_space(domain) or domain
+            return domain
         if isinstance(value, Function):
             codomain = None
             for member in value.values():
@@ -86,7 +91,50 @@ class PropertyModel(SourceModel):
             return FunctionSpace(Members((k, self.b.true) for k in value), codomain or Members())
         raise ValueError("unsupported value in inferred Init layout")
 
+    # An inferred layout keeps a field of sequences as its length and
+    # positions (SeqSpace) under a dialect that sets this, rather than as
+    # whole tuple alternatives.
+    structural_sequences = False
+
+    def sequence_space(self, domain):
+        # Every alternative a sequence and the elements of one kind: lengths
+        # up to the longest, each position over the elements in first-seen
+        # order. None otherwise, and for no alternatives.
+        if not domain:
+            return None
+        capacity, element = 0, Members()
+        for key in domain:
+            if not (isinstance(key, tuple) and key[0] == "tuple"):
+                return None
+            capacity = max(capacity, len(key[1]))
+            for item in key[1]:
+                element.setdefault(item, next(iter(domain.values())))
+        try:
+            self.comparable(element)
+        except Unsupported:
+            return None
+        return SeqSpace(capacity, element)
+
+    def as_space(self, value):
+        if isinstance(value, SeqSpace):
+            return value.capacity, value.element
+        if isinstance(value, Members) and not value:
+            return 0, Members()
+        if isinstance(value, Members):
+            space = self.sequence_space(value)
+            return (space.capacity, space.element) if space is not None else None
+        return None
+
     def join_layout(self, left, right):
+        if isinstance(left, SeqSpace) or isinstance(right, SeqSpace):
+            a, b = self.as_space(left), self.as_space(right)
+            require(a is not None and b is not None, "inconsistent shapes in inferred layout")
+            element = self.join_layout(a[1], b[1])
+            try:
+                self.comparable(element)
+            except Unsupported:
+                raise Unsupported("inconsistent shapes in inferred layout") from None
+            return SeqSpace(max(a[0], b[0]), element)
         require(type(left) is type(right), "inconsistent shapes in inferred layout")
         if isinstance(left, FunctionSpace):
             require(left.domain == right.domain, "changing function domain in inferred layout")
@@ -109,7 +157,7 @@ class PropertyModel(SourceModel):
                 ~self.encoding(fields, index)
                 for fields, choices in self.layout.values() if choices
                 for index, key in enumerate(choices) if self.padding(key)
-            )
+            ) & self.canonical_sequences()
         active = guard & self.layout_domain
         for key, predicate in outside.items():
             bad = active & predicate
@@ -122,6 +170,11 @@ class PropertyModel(SourceModel):
             if isinstance(bound, FunctionSpace):
                 return FunctionSpace(bound.domain, grow(bound.codomain, keys))
             domain = Members((key, self.b.true) for key in keys)
+            if isinstance(bound, SeqSpace):
+                learned = self.join_layout(bound, domain)
+                require(len(learned.element) <= 256, "inferred layout exceeds 256 alternatives at one field")
+                require(learned.capacity <= 16, "inferred sequence layout exceeds 16 elements")
+                return learned
             extra = PowerSet(domain) if isinstance(bound, PowerSet) else domain
             learned = self.join_layout(bound, extra)
             domain = learned.domain if isinstance(learned, PowerSet) else learned
