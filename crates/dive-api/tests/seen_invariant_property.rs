@@ -16,7 +16,7 @@ fn conformance() -> PathBuf {
 }
 
 fn spec() -> PathBuf {
-    conformance().join("corpus/level-constraint-check/specifications/SeenInvProp/SeenInvProp.tla")
+    conformance().join("corpus/seen-state-property/specifications/SeenInvProp/SeenInvProp.tla")
 }
 
 fn options(compat_tlc: bool) -> TraceOptions {
@@ -61,7 +61,7 @@ fn the_pinned_trace_into_a_recorded_state_validates_and_core_agrees() {
     let file = spec();
     let golden: Value = serde_json::from_str(
         &std::fs::read_to_string(conformance().join(
-            "golden/tlc-2026.10.06.014338/level-constraint-check/specifications/SeenInvProp/SeenInvProp.cfg.json",
+            "golden/tlc-2026.10.06.014338/seen-state-property/specifications/SeenInvProp/SeenInvProp.cfg.json",
         ))
         .expect("golden"),
     )
@@ -76,8 +76,8 @@ fn the_pinned_trace_into_a_recorded_state_validates_and_core_agrees() {
         .collect();
     assert_eq!(pinned_word, [json!(0), json!(1), json!(2), json!(1)]);
     for compat_tlc in [false, true] {
-        let model =
-            SpecModel::load(&file, &file.with_extension("cfg"), &options(compat_tlc)).expect("model");
+        let model = SpecModel::load(&file, &file.with_extension("cfg"), &options(compat_tlc))
+            .expect("model");
         for lossy in [false, true] {
             assert_eq!(
                 model.validate(&claim(&[0, 1, 2, 1], lossy)).validation,
@@ -124,13 +124,15 @@ fn the_pinned_trace_into_a_recorded_state_validates_and_core_agrees() {
 fn a_longer_path_into_the_recorded_state_is_rejected() {
     let file = spec();
     for compat_tlc in [false, true] {
-        let model =
-            SpecModel::load(&file, &file.with_extension("cfg"), &options(compat_tlc)).expect("model");
+        let model = SpecModel::load(&file, &file.with_extension("cfg"), &options(compat_tlc))
+            .expect("model");
         for lossy in [false, true] {
             // Inv is false on state 3 at its position's level 4, and the
             // search would have stopped there before the step that violates
             // Prop again; only the last state can be a recorded one.
-            let validation = model.validate(&claim(&[0, 1, 2, 1, 2, 1], lossy)).validation;
+            let validation = model
+                .validate(&claim(&[0, 1, 2, 1, 2, 1], lossy))
+                .validation;
             let (state, check, _) = invalid_at(&validation).expect("invalid");
             assert_eq!((state, check), (3, Check::Invariant), "{validation:?}");
         }

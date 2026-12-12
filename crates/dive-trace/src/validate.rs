@@ -765,7 +765,10 @@ impl<'a> Run<'a> {
                             return Err(invalid(
                                 k,
                                 Check::Invariant,
-                                format!("invariant {} is false here, so the search would have stopped at this state", inv.name),
+                                format!(
+                                    "invariant {} is false here, so the search would have stopped at this state",
+                                    inv.name
+                                ),
                             ));
                         }
                     }

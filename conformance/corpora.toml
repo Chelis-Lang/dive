@@ -260,6 +260,14 @@ path = "conformance/corpus/level-constraint-check"
 license = "MIT"
 layout = "examples-manifest"
 
+# An action-property trace into a recorded state that a level-reading
+# invariant would fail at the trace's level (#1621).
+[[corpus]]
+id = "seen-state-property"
+path = "conformance/corpus/seen-state-property"
+license = "MIT"
+layout = "examples-manifest"
+
 # Primary-first discarded-atom and compiled-bin demand controls (#451).
 # Separate microcorpus; existing small/full populations are unchanged.
 [[corpus]]

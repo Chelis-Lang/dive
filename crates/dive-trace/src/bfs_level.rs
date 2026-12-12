@@ -106,7 +106,9 @@ pub(crate) fn prove(
     let full = states;
     let seen_mode = last == Last::Seen;
     if seen_mode && full.len() < 2 {
-        return Ok(Levels::Unproven("an action property needs a step".to_owned()));
+        return Ok(Levels::Unproven(
+            "an action property needs a step".to_owned(),
+        ));
     }
     let (states, last_excluded) = match last {
         Last::Expanded => (states, false),
@@ -203,22 +205,8 @@ pub(crate) fn prove(
         frontier = reached;
     }
     if seen_mode {
-        // Every state at the source's level or below is known, so the last
-        // state was recorded before this step exactly when the search has
-        // it. TLC records nothing at the successor's level before checking.
-        let (source, target) = (&full[states.len() - 1], &full[states.len()]);
-        let Some(&level) = search.seen.get(target) else {
-            return Ok(Levels::New);
-        };
-        poll()?;
-        return Ok(
-            match search.admit(target.clone(), Some(source), states.len() + 1, false, false)? {
-                Admit::Seen => Levels::Seen { level },
-                Admit::Excluded => Levels::Excluded,
-                Admit::Unproven(why) => Levels::Unproven(why),
-                Admit::New(_) => Levels::Unproven("the search lost a recorded state".to_owned()),
-            },
-        );
+        // Every state at the source's level or below is known.
+        return search.recorded(&full[states.len() - 1], &full[states.len()], states.len() + 1);
     }
     Ok(Levels::Proven)
 }
@@ -433,6 +421,30 @@ impl Search<'_> {
         }
         self.seen.insert(state.clone(), level);
         Ok(Admit::New(state))
+    }
+
+    /// [`Last::Seen`]'s answer for the step from `source` to `target` at
+    /// `level`, once every state below `level` is known: `target` counts as
+    /// recorded when the search has it below `level`. One first reached at
+    /// `level` itself is not accepted, since whether TLC recorded it before
+    /// this step depends on its queue order.
+    fn recorded(
+        &mut self,
+        source: &State,
+        target: &State,
+        level: usize,
+    ) -> Result<Levels, EvalError> {
+        let Some(&found) = self.seen.get(target) else {
+            return Ok(Levels::New);
+        };
+        Ok(
+            match self.admit(target.clone(), Some(source), level, false, false)? {
+                Admit::Seen => Levels::Seen { level: found },
+                Admit::Excluded => Levels::Excluded,
+                Admit::Unproven(why) => Levels::Unproven(why),
+                Admit::New(_) => Levels::Unproven("the search lost a recorded state".to_owned()),
+            },
+        )
     }
 
     fn truth(&self, c: &Named, st: &St) -> Result<Result<bool, String>, EvalError> {

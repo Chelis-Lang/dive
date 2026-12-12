@@ -130,6 +130,17 @@ violation at `x = 0, 1, 0` (3 generated, 2 distinct, depth 2, exit 12).
 `ActCon` reaches `x = 0` again from both `x = 1` and `x = 2`; only the step
 from 2 leaves its `ACTION_CONSTRAINT`, so TLC reports `x = 0, 2, 0`.
 
+## Action properties into a recorded state
+
+`seen-state-property` holds `SeenInvProp`, whose invariant `Inv` reads
+`TLCGet("level")` and fails on `x = 1` past level 2. TLC records `x = 1` at
+level 2, and the step from `x = 2` back to it violates the action property
+`Prop`. TLC does not check invariants on a state it has recorded, so pinned
+TLC reports `Prop` at `x = 0, 1, 2, 1` (4 generated, 3 distinct, depth 3,
+exit 13), although `Inv` is false there at level 4. `dive validate-trace`
+accepts that trace only after its breadth-first search shows `x = 1` was
+recorded at level 2 and `Inv` held there.
+
 ## Generated ValidationTestSuite coverage
 
 ValidationTestSuite at `fe99cff1ca48535bdbfc99fd95bd2706f056c12f` is a Python
