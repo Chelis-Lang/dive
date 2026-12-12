@@ -598,6 +598,9 @@ impl<'a> Run<'a> {
                     | Goal::NextStateError
             ))
         .then(|| LevelWatch::new(Arc::clone(&self.host)));
+        // The invariants, by index, that read the level and are false on the
+        // last state of an action-property trace.
+        let mut seen_invariants: Vec<usize> = Vec::new();
         for k in 0..=last {
             if k.is_multiple_of(1024) {
                 self.poll(Some(k), None)?;
@@ -738,6 +741,43 @@ impl<'a> Run<'a> {
                     }
                     return Ok(None);
                 }
+                (Goal::ImpliedAction(_), true) if path_level.is_some() => {
+                    // TLC checks invariants only on a successor it has not
+                    // recorded. One that reads the level and fails here
+                    // (false, not a Boolean, or an evaluation error) leaves
+                    // the trace standing only if this state was recorded
+                    // already, which the search proves below, and the
+                    // invariant holds at its discovery level.
+                    for (index, inv) in m.invariants.iter().enumerate() {
+                        let watch = path_level.as_ref();
+                        let before = watch.is_some_and(LevelWatch::read);
+                        if let Some(watch) = watch {
+                            watch.reset();
+                        }
+                        let holds = self.holds(&inv.pred, &here, k, Check::Invariant);
+                        let read = watch.is_some_and(LevelWatch::read);
+                        if let Some(watch) = watch.filter(|_| before) {
+                            watch.mark();
+                        }
+                        match holds {
+                            Ok(true) => self.passed += 1,
+                            Ok(false) | Err(Stop::Invalid(_)) if read => {
+                                seen_invariants.push(index);
+                            }
+                            Err(other) => return Err(other),
+                            Ok(false) => {
+                                return Err(invalid(
+                                    k,
+                                    Check::Invariant,
+                                    format!(
+                                        "invariant {} is false here, so the search would have stopped at this state",
+                                        inv.name
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                }
                 _ => {
                     for inv in &m.invariants {
                         self.require(&inv.pred, &here, k, Check::Invariant, || {
@@ -790,6 +830,9 @@ impl<'a> Run<'a> {
         }
         let path_read = path_level.as_ref().is_some_and(LevelWatch::read);
         drop(path_level);
+        if !seen_invariants.is_empty() {
+            return self.seen_last(trace, last, &seen_invariants);
+        }
         let mode = match &goal {
             Goal::Invariant(_) => Some(Last::Checked),
             Goal::ImpliedAction(_) => Some(Last::Successor),
@@ -1606,8 +1649,24 @@ impl<'a> Run<'a> {
             self.control.as_deref(),
         );
         self.host.set_replay_level(last + 1);
+        self.bfs_outcome(proof, last)
+    }
+
+    /// What a level proof's result means for the trace.
+    fn bfs_outcome(
+        &mut self,
+        proof: Result<crate::bfs_level::Levels, EvalError>,
+        last: usize,
+    ) -> Result<Option<String>, Stop> {
         match proof {
             Ok(crate::bfs_level::Levels::Proven) => Ok(None),
+            Ok(
+                crate::bfs_level::Levels::Seen { .. }
+                | crate::bfs_level::Levels::New
+                | crate::bfs_level::Levels::Excluded,
+            ) => Ok(Some(format!(
+                "{PATH_LEVEL}: a seen-state proof answered a level proof"
+            ))),
             Ok(crate::bfs_level::Levels::Mismatch { state, level }) => Err(invalid(
                 state,
                 Check::Ending,
@@ -1625,6 +1684,96 @@ impl<'a> Run<'a> {
             Ok(crate::bfs_level::Levels::Unproven(why)) => Ok(Some(format!("{PATH_LEVEL}: {why}"))),
             Err(error) => Err(self.evaluation_refusal(&error, Some(last), Check::Ending)),
         }
+    }
+
+    /// An action-property trace whose last state falsifies the invariants
+    /// `falsified` (indices), each of which reads `TLCGet("level")`. TLC
+    /// checks invariants only on a successor it has not recorded, so the
+    /// trace stands only if breadth-first search recorded the last state no
+    /// later than its source's level, through a step the constraints admit,
+    /// and every invariant holds on it at that discovery level, where TLC
+    /// checked them. A state the search first reaches at the successor's
+    /// own level is not accepted: whether TLC recorded it before this step
+    /// depends on its queue order. `None` when the trace stands.
+    fn seen_last(
+        &mut self,
+        trace: &Trace,
+        last: usize,
+        falsified: &[usize],
+    ) -> Result<Option<String>, Stop> {
+        let m = self.model;
+        let names = || {
+            falsified
+                .iter()
+                .map(|&index| m.invariants[index].name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        self.poll(Some(last), Some(Check::Ending))?;
+        self.host.set_witnesses(None);
+        let proof = crate::bfs_level::prove(
+            m,
+            &self.host,
+            &trace.states[..=last],
+            Last::Seen,
+            self.control.as_deref(),
+        );
+        self.host.set_replay_level(last + 1);
+        let level = match proof {
+            Ok(crate::bfs_level::Levels::Seen { level }) => level,
+            Ok(crate::bfs_level::Levels::New) => {
+                return Err(invalid(
+                    last,
+                    Check::Invariant,
+                    format!(
+                        "invariant {} fails here, and breadth-first search does not record this state before level {}, so TLC would check it and stop at this state",
+                        names(),
+                        last + 1
+                    ),
+                ));
+            }
+            Ok(crate::bfs_level::Levels::Excluded) => {
+                return Err(invalid(
+                    last,
+                    Check::Invariant,
+                    format!(
+                        "invariant {} fails here, and the constraints exclude the step into this state, so TLC would check it and stop at this state",
+                        names()
+                    ),
+                ));
+            }
+            Ok(crate::bfs_level::Levels::Proven) => {
+                return Ok(Some(format!(
+                    "{PATH_LEVEL}: the seen-state proof did not decide"
+                )));
+            }
+            other => return self.bfs_outcome(other, last),
+        };
+        // TLC checked every invariant when it first recorded the state.
+        let here = St::state(trace.states[last].clone());
+        for inv in &m.invariants {
+            self.host.set_replay_level(level);
+            let holds = match m.eval(&inv.pred, &here) {
+                Ok(Value::Bool(b)) => b,
+                Ok(_) => false,
+                Err(e) if e.class() == ErrorClass::Eval => false,
+                Err(e) => return Err(self.evaluation_refusal(&e, Some(last), Check::Invariant)),
+            };
+            if !holds {
+                self.host.set_replay_level(last + 1);
+                return Err(invalid(
+                    last,
+                    Check::Invariant,
+                    format!(
+                        "invariant {} does not hold on this state at level {level}, where breadth-first search first records it, so the search would have stopped there",
+                        inv.name
+                    ),
+                ));
+            }
+            self.passed += 1;
+        }
+        self.host.set_replay_level(last + 1);
+        Ok(None)
     }
 
     /// A simulation deadlock. TLC's simulator keeps only the successors that
@@ -1949,6 +2098,12 @@ impl LevelWatch {
 
     fn reset(&self) {
         self.0.level_read.store(false, Ordering::Relaxed);
+    }
+
+    /// Records a read seen before a [`Self::reset`] that only measured one
+    /// check.
+    fn mark(&self) {
+        self.0.level_read.store(true, Ordering::Relaxed);
     }
 }
 
