@@ -423,7 +423,11 @@ impl Session {
     ///
     /// # Errors
     /// A value that cannot be rebuilt.
-    pub fn mask(&self, state: &[Value], paths: &[(usize, Vec<Value>)]) -> Result<Masked, EvalError> {
+    pub fn mask(
+        &self,
+        state: &[Value],
+        paths: &[(usize, Vec<Value>)],
+    ) -> Result<Masked, EvalError> {
         let mut out: Vec<Option<Abs>> = state.iter().map(|v| Some(Abs::Known(v.clone()))).collect();
         for (var, path) in paths {
             if let Some(Some(v)) = out.get_mut(*var) {
@@ -606,7 +610,11 @@ impl Session {
                             what: "a doubly primed variable",
                         });
                     }
-                    if st.primed { st.s0.as_ref() } else { st.s1.as_ref() }
+                    if st.primed {
+                        st.s0.as_ref()
+                    } else {
+                        st.s1.as_ref()
+                    }
                 } else {
                     st.s0.as_ref()
                 };
@@ -645,12 +653,22 @@ impl Session {
                 }
                 Ok(Abs::Known(Value::Bool(*kind == JunctionKind::And)))
             }
-            Expr::Not(a) => Ok(Abs::Known(Value::Bool(!self.decide(env, st, *a, "a negation")?))),
+            Expr::Not(a) => Ok(Abs::Known(Value::Bool(!self.decide(
+                env,
+                st,
+                *a,
+                "a negation",
+            )?))),
             Expr::Implies(a, b) => {
                 if !self.decide(env, st, *a, "an implication")? {
                     return Ok(Abs::Known(Value::TRUE));
                 }
-                Ok(Abs::Known(Value::Bool(self.decide(env, st, *b, "an implication")?)))
+                Ok(Abs::Known(Value::Bool(self.decide(
+                    env,
+                    st,
+                    *b,
+                    "an implication",
+                )?)))
             }
             Expr::Equiv(a, b) => {
                 let x = self.decide(env, st, *a, "an equivalence")?;
@@ -872,7 +890,9 @@ impl Session {
                             st: st.clone(),
                             value: OnceLock::new(),
                         })),
-                        Arg::Op { op: OpRef::Def(d), .. } => ASlot::Op {
+                        Arg::Op {
+                            op: OpRef::Def(d), ..
+                        } => ASlot::Op {
                             def: *d,
                             parent: None,
                             dynamic: outer.dynamic.clone(),
@@ -906,13 +926,17 @@ impl Session {
                 let d = ir.decl(*decl);
                 match d.var {
                     Some(var) => {
-                        let s = if *primed { st.s1.as_ref() } else { st.s0.as_ref() };
-                        s.and_then(|s| s.get(var.index()).cloned())
-                            .flatten()
-                            .ok_or(Fail::Unsupported {
+                        let s = if *primed {
+                            st.s1.as_ref()
+                        } else {
+                            st.s0.as_ref()
+                        };
+                        s.and_then(|s| s.get(var.index()).cloned()).flatten().ok_or(
+                            Fail::Unsupported {
                                 expr: e,
                                 what: "a variable without a value",
-                            })
+                            },
+                        )
                     }
                     None => Err(Fail::Unsupported {
                         expr: e,
@@ -1139,7 +1163,11 @@ impl Session {
                 .value
                 .get_or_init(|| self.eval_in(&mut t.env.clone(), &t.st, t.expr))
                 .clone(),
-            ASlot::Op { def, parent, dynamic } => {
+            ASlot::Op {
+                def,
+                parent,
+                dynamic,
+            } => {
                 let mut callee = AEnv {
                     frame: Arc::new(AFrame {
                         def: *def,
@@ -1174,7 +1202,9 @@ impl Session {
         let mut env = rec.env.clone();
         env.bind(rec.name.index(), ASlot::Rec(rec.clone()));
         let Some(b) = rec.bounds.first() else {
-            return Err(Fail::Eval(EvalError::bug("a recursive function with no bound")));
+            return Err(Fail::Eval(EvalError::bug(
+                "a recursive function with no bound",
+            )));
         };
         for v in &*b.vars {
             env.bind(v.index(), ASlot::Sv(Sv::Val(key.clone())));
@@ -1328,9 +1358,20 @@ impl Session {
         }
     }
 
-    fn apply_slot(&self, env: &mut AEnv, st: &ASt, slot: &ASlot, args: &[Arg], e: ExprId) -> R<Abs> {
+    fn apply_slot(
+        &self,
+        env: &mut AEnv,
+        st: &ASt,
+        slot: &ASlot,
+        args: &[Arg],
+        e: ExprId,
+    ) -> R<Abs> {
         match slot {
-            ASlot::Op { def, parent, dynamic } => {
+            ASlot::Op {
+                def,
+                parent,
+                dynamic,
+            } => {
                 let mut caller = env.clone();
                 let saved = std::mem::replace(&mut caller.dynamic, dynamic.clone());
                 let r = self.call(&mut caller, st, *def, parent.clone(), args, e);
@@ -1354,8 +1395,20 @@ impl Session {
 
     /// Applies an operator argument to abstract values (a `SelectSeq`
     /// predicate).
-    fn apply_op_abs(&self, env: &AEnv, st: &ASt, slot: &ASlot, vals: Vec<Abs>, e: ExprId) -> R<Abs> {
-        let ASlot::Op { def, parent, dynamic } = slot else {
+    fn apply_op_abs(
+        &self,
+        env: &AEnv,
+        st: &ASt,
+        slot: &ASlot,
+        vals: Vec<Abs>,
+        e: ExprId,
+    ) -> R<Abs> {
+        let ASlot::Op {
+            def,
+            parent,
+            dynamic,
+        } = slot
+        else {
             return Err(Fail::Unsupported {
                 expr: e,
                 what: "an operator argument",
@@ -1395,7 +1448,10 @@ impl Session {
             }
         }
         if ops.is_empty() && vals.iter().all(Abs::is_known) {
-            let known: Vec<Value> = vals.into_iter().filter_map(|v| v.known().cloned()).collect();
+            let known: Vec<Value> = vals
+                .into_iter()
+                .filter_map(|v| v.known().cloned())
+                .collect();
             let mut cenv = Self::concrete_env(env);
             let cst = Self::concrete_st(st);
             let (r, missing) = watched(|| {
@@ -1525,9 +1581,10 @@ impl Session {
                 let m = self.core.member(x, set)?;
                 Ok(Abs::Known(Value::Bool(m == (op == BuiltinOp::In))))
             }
-            (BuiltinOp::Cup | BuiltinOp::Cap | BuiltinOp::SetMinus, [Abs::Known(a), Abs::Known(b)]) => {
-                Ok(Abs::Known(self.core.set_op(op, a.clone(), b.clone())?))
-            }
+            (
+                BuiltinOp::Cup | BuiltinOp::Cap | BuiltinOp::SetMinus,
+                [Abs::Known(a), Abs::Known(b)],
+            ) => Ok(Abs::Known(self.core.set_op(op, a.clone(), b.clone())?)),
             (BuiltinOp::In | BuiltinOp::NotIn, [x, Abs::Known(Value::Set(s))]) => {
                 let mut any = false;
                 for y in s.elements(self.core.ctx).map_err(EvalError::from)?.iter() {
@@ -1544,8 +1601,11 @@ impl Session {
             }
             (BuiltinOp::Domain, [f]) => match f.entries() {
                 Some(p) => Ok(Abs::Known(
-                    Value::set(p.entries.into_iter().map(|(k, _)| k).collect(), self.core.ctx)
-                        .map_err(EvalError::from)?,
+                    Value::set(
+                        p.entries.into_iter().map(|(k, _)| k).collect(),
+                        self.core.ctx,
+                    )
+                    .map_err(EvalError::from)?,
                 )),
                 None => Ok(Abs::Hidden),
             },
@@ -1612,14 +1672,7 @@ impl Session {
     }
 
     /// `[value EXCEPT !path = new]`, with `@` the value at `path`.
-    fn except(
-        &self,
-        env: &mut AEnv,
-        st: &ASt,
-        value: &Abs,
-        path: &[Value],
-        new: ExprId,
-    ) -> R<Abs> {
+    fn except(&self, env: &mut AEnv, st: &ASt, value: &Abs, path: &[Value], new: ExprId) -> R<Abs> {
         let Some((first, rest)) = path.split_first() else {
             let mut inner = env.clone();
             inner.dynamic.at = Some(value.clone());
@@ -1821,7 +1874,10 @@ impl Session {
             Expr::Var { var, primed: true } => var.index(),
             Expr::Prime(a) => match &ir.node(*a).expr {
                 Expr::Var { var, primed: false } => var.index(),
-                Expr::SubstRef { decl, primed: false } => {
+                Expr::SubstRef {
+                    decl,
+                    primed: false,
+                } => {
                     if env.dynamic.subst.iter().any(|(d, _)| d == decl) {
                         return None;
                     }
@@ -1843,7 +1899,14 @@ impl Session {
     }
 
     /// `UNCHANGED a`: assigns each unassigned variable of `a` its value.
-    fn unchanged(&self, env: &mut AEnv, s0: &Masked, s1: Branch, a: ExprId, e: ExprId) -> R<Vec<Branch>> {
+    fn unchanged(
+        &self,
+        env: &mut AEnv,
+        s0: &Masked,
+        s1: Branch,
+        a: ExprId,
+        e: ExprId,
+    ) -> R<Vec<Branch>> {
         let ir = self.core.ir.clone();
         let mut vars = Vec::new();
         if !self.unchanged_vars(&ir, a, &mut vars) {
@@ -1904,7 +1967,11 @@ fn index_key(i: usize) -> Value {
 
 /// A tuple when the keys are `1..n`.
 fn tuple_shape(entries: &[(Value, Abs)]) -> Shape {
-    if entries.iter().enumerate().all(|(i, (k, _))| *k == index_key(i)) {
+    if entries
+        .iter()
+        .enumerate()
+        .all(|(i, (k, _))| *k == index_key(i))
+    {
         Shape::Tuple
     } else {
         Shape::Function

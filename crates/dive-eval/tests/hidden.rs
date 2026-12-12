@@ -56,7 +56,12 @@ fn concrete_successors(b: &Bound, s0: &StateVals) -> Vec<Vec<Value>> {
     let mut out = Vec::new();
     for a in &b.actions {
         b.ev.next_states(a, s0, 0, &mut |s: &Successor<'_>| {
-            out.push(s.state.iter().map(|v| v.clone().expect("complete")).collect());
+            out.push(
+                s.state
+                    .iter()
+                    .map(|v| v.clone().expect("complete"))
+                    .collect(),
+            );
             Flow::Continue
         })
         .expect("next");
@@ -217,11 +222,7 @@ fn mail_mask(b: &Bound, s0: &[Value]) -> Vec<(usize, Vec<Value>)> {
 #[test]
 fn record_fields_the_view_drops_stay_hidden_and_known_fields_decide() {
     on_big_stack(|| {
-        let m = model(
-            "Mail",
-            MAIL,
-            "INIT Init\nNEXT Next\nVIEW View\n",
-        );
+        let m = model("Mail", MAIL, "INIT Init\nNEXT Next\nVIEW View\n");
         let b = &m.b;
         let session = b.ev.hidden_session();
         let s0 = &init(b)[0];
@@ -349,7 +350,10 @@ fn a_state_with_nothing_hidden_has_the_concrete_successors() {
         let s0 = &init(b)[0];
         let masked = session.mask(&values(s0), &[]).expect("mask");
         let next = masked_successors(b, &session, &masked).expect("decided");
-        assert!(next.iter().all(|t| t.iter().all(|v| v.as_ref().is_some_and(Abs::is_known))));
+        assert!(
+            next.iter()
+                .all(|t| t.iter().all(|v| v.as_ref().is_some_and(Abs::is_known)))
+        );
         assert_covers(b, &next, &concrete_successors(b, s0));
     })
     .expect("the test thread");
