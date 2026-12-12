@@ -1064,6 +1064,16 @@ impl Session {
                     }
                     return self.force(env, st, &s, e);
                 }
+                if let Some(Sv::Thunk(t)) = env.dynamic.base.lookup(*decl) {
+                    // A substitution of the scope evaluation started in: its
+                    // expression, in its own context.
+                    let t = t.clone();
+                    let st1 = if *primed { prime(st) } else { st.clone() };
+                    return self.eval_in(&mut AEnv::from_env(&t.env), &st1, t.expr);
+                }
+                if let Some(Sv::Val(v)) = env.dynamic.base.lookup(*decl) {
+                    return Ok(Abs::Known(v.clone()));
+                }
                 let d = ir.decl(*decl);
                 match d.var {
                     Some(var) => {
@@ -1292,6 +1302,12 @@ impl Session {
                         .and_then(|ev| self.core.embed(ev))
                 });
                 if missing {
+                    if let Sv::Thunk(t) = &sv {
+                        // A lazy value of the scope evaluation started in,
+                        // which reads hidden data: its expression, in its
+                        // own context.
+                        return self.eval_in(&mut AEnv::from_env(&t.env), st, t.expr);
+                    }
                     return Err(Fail::Unsupported {
                         expr: e,
                         what: "a definition evaluated outside this module",
