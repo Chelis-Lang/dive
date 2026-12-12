@@ -285,7 +285,7 @@ pub fn tail(cx: &mut Cx<'_>, sequence: &Sequence, name: &str) -> Result<Value, E
 /// The refusal `structural sequence element that is not a scalar`, or a
 /// stop.
 pub fn append(cx: &mut Cx<'_>, sequence: &Sequence, element: &Value) -> Result<Value, Error> {
-    let element: Value = scalar(cx, element)?.into();
+    let element = Value::Atom(scalar(cx, element)?);
     let mut len = OrderedMap::new();
     let mut at = OrderedMap::new();
     for (length, guard) in lengths(cx, sequence)? {

@@ -564,7 +564,7 @@ fn replace(
         };
         let replaced = replace(cx, member.clone(), rest, update, env, assigned)?;
         let mut copy = (**sequence).clone();
-        copy.slots[position] = super::structural::scalar(cx, &replaced)?.into();
+        copy.slots[position] = Value::Atom(super::structural::scalar(cx, &replaced)?);
         return Ok(copy.into());
     }
     let Value::Function(function) = value else {
