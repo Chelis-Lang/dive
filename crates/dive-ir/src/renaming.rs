@@ -68,8 +68,7 @@ fn same_closed(ir: &Ir, left: ExprId, right: ExprId) -> bool {
     if left == right {
         return true;
     }
-    let (Some(one), Some(other)) = (ir.exprs.get(left.index()), ir.exprs.get(right.index()))
-    else {
+    let (Some(one), Some(other)) = (ir.exprs.get(left.index()), ir.exprs.get(right.index())) else {
         return false;
     };
     let all = |mine: &[ExprId], yours: &[ExprId]| {
@@ -92,19 +91,22 @@ fn same_closed(ir: &Ir, left: ExprId, right: ExprId) -> bool {
         ) => {
             callee_one == callee_other
                 && args_one.len() == args_other.len()
-                && args_one.iter().zip(args_other.iter()).all(|pair| match pair {
-                    (
-                        Arg::Expr {
-                            expr: this,
-                            pass: pass_this,
-                        },
-                        Arg::Expr {
-                            expr: that,
-                            pass: pass_that,
-                        },
-                    ) => pass_this == pass_that && same_closed(ir, *this, *that),
-                    _ => false,
-                })
+                && args_one
+                    .iter()
+                    .zip(args_other.iter())
+                    .all(|pair| match pair {
+                        (
+                            Arg::Expr {
+                                expr: this,
+                                pass: pass_this,
+                            },
+                            Arg::Expr {
+                                expr: that,
+                                pass: pass_that,
+                            },
+                        ) => pass_this == pass_that && same_closed(ir, *this, *that),
+                        _ => false,
+                    })
         }
         (
             Expr::Builtin {
