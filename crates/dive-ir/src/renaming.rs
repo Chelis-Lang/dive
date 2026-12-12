@@ -64,30 +64,62 @@ fn closed(ir: &Ir, e: ExprId, depth: usize) -> bool {
 }
 
 /// Whether the closed expressions `a` and `b` are written alike.
-fn same_closed(ir: &Ir, a: ExprId, b: ExprId) -> bool {
-    if a == b {
+fn same_closed(ir: &Ir, left: ExprId, right: ExprId) -> bool {
+    if left == right {
         return true;
     }
-    let (Some(x), Some(y)) = (ir.exprs.get(a.index()), ir.exprs.get(b.index())) else {
+    let (Some(one), Some(other)) = (ir.exprs.get(left.index()), ir.exprs.get(right.index()))
+    else {
         return false;
     };
-    let all = |p: &[ExprId], q: &[ExprId]| {
-        p.len() == q.len() && p.iter().zip(q).all(|(&i, &j)| same_closed(ir, i, j))
+    let all = |these: &[ExprId], those: &[ExprId]| {
+        these.len() == those.len()
+            && these
+                .iter()
+                .zip(those)
+                .all(|(&this, &that)| same_closed(ir, this, that))
     };
-    match (&x.expr, &y.expr) {
-        (Expr::Apply { callee: f, args: p }, Expr::Apply { callee: g, args: q }) => {
-            f == g
-                && p.len() == q.len()
-                && p.iter().zip(q.iter()).all(|pair| match pair {
-                    (Arg::Expr { expr: i, pass: m }, Arg::Expr { expr: j, pass: n }) => {
-                        m == n && same_closed(ir, *i, *j)
-                    }
+    match (&one.expr, &other.expr) {
+        (
+            Expr::Apply {
+                callee: callee_one,
+                args: args_one,
+            },
+            Expr::Apply {
+                callee: callee_other,
+                args: args_other,
+            },
+        ) => {
+            callee_one == callee_other
+                && args_one.len() == args_other.len()
+                && args_one.iter().zip(args_other.iter()).all(|pair| match pair {
+                    (
+                        Arg::Expr {
+                            expr: this,
+                            pass: pass_this,
+                        },
+                        Arg::Expr {
+                            expr: that,
+                            pass: pass_that,
+                        },
+                    ) => pass_this == pass_that && same_closed(ir, *this, *that),
                     _ => false,
                 })
         }
-        (Expr::Builtin { op: f, args: p }, Expr::Builtin { op: g, args: q }) => f == g && all(p, q),
-        (Expr::SetEnum(p), Expr::SetEnum(q)) | (Expr::Tuple(p), Expr::Tuple(q)) => all(p, q),
-        (Expr::Bool(_) | Expr::Num(_) | Expr::Str(_) | Expr::Const(_), _) => x.expr == y.expr,
+        (
+            Expr::Builtin {
+                op: op_one,
+                args: args_one,
+            },
+            Expr::Builtin {
+                op: op_other,
+                args: args_other,
+            },
+        ) => op_one == op_other && all(args_one, args_other),
+        (Expr::SetEnum(these), Expr::SetEnum(those)) | (Expr::Tuple(these), Expr::Tuple(those)) => {
+            all(these, those)
+        }
+        (Expr::Bool(_) | Expr::Num(_) | Expr::Str(_) | Expr::Const(_), _) => one.expr == other.expr,
         _ => false,
     }
 }
