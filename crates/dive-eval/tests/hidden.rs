@@ -146,7 +146,7 @@ fn a_counter_the_view_drops_stays_hidden() {
         let masked = session.mask(&values(s0), &[(h, Vec::new())]).expect("mask");
         let next = masked_successors(b, &session, &masked).expect("decided");
         assert_eq!(next.len(), 1);
-        assert!(matches!(next[0][h], Some(Abs::Hidden)));
+        assert!(matches!(next[0][h], Some(Abs::Hidden(_))));
         assert!(matches!(&next[0][x], Some(Abs::Known(Value::Int(1)))));
         assert_covers(b, &next, &concrete_successors(b, s0));
     })
@@ -243,7 +243,7 @@ fn record_fields_the_view_drops_stay_hidden_and_known_fields_decide() {
             for p in t[inbox].as_ref().expect("assigned").hidden_paths() {
                 assert_eq!(p.last(), Some(&vc), "{p:?}");
             }
-            assert!(matches!(t[var(b, "clock")], Some(Abs::Hidden)));
+            assert!(matches!(t[var(b, "clock")], Some(Abs::Hidden(_))));
         }
     })
     .expect("the test thread");
@@ -260,7 +260,7 @@ fn a_predicate_reading_a_dropped_field_is_undecided() {
         let masked = session.mask(&v0, &mail_mask(b, &v0)).expect("mask");
         let peek = &b.invariants[0].pred;
         let r = session.eval(&peek.scope(), peek.expr(), &masked, None);
-        let Ok(Abs::Hidden) = r else {
+        let Ok(Abs::Hidden(_)) = r else {
             panic!("a comparison with a dropped field is hidden: {r:?}");
         };
     })
@@ -305,7 +305,71 @@ fn a_step_is_decided_by_the_known_parts_of_its_subscript() {
         assert!(matches!(r, Ok(Abs::Known(Value::Bool(true)))), "{r:?}");
         // The Tick step changes only h: whether vars changed depends on it.
         let r = session.eval(&changed.scope(), changed.expr(), &masked, Some(tick));
-        assert!(matches!(r, Ok(Abs::Hidden)), "{r:?}");
+        assert!(matches!(r, Ok(Abs::Hidden(_))), "{r:?}");
+    })
+    .expect("the test thread");
+}
+
+#[test]
+fn an_action_holds_on_the_steps_it_takes() {
+    on_big_stack(|| {
+        let m = model(
+            "Steps",
+            STEP,
+            "INIT Init\nNEXT Next\nACTION_CONSTRAINT Move\nACTION_CONSTRAINT Tick\n",
+        );
+        let b = &m.b;
+        let session = b.ev.hidden_session();
+        let s0 = &init(b)[0];
+        let masked = session
+            .mask(&values(s0), &[(var(b, "h"), Vec::new())])
+            .expect("mask");
+        let next = masked_successors(b, &session, &masked).expect("decided");
+        let x = var(b, "x");
+        let moves = |t: &Masked| matches!(&t[x], Some(Abs::Known(Value::Int(1))));
+        let mv = next.iter().find(|t| moves(t)).expect("a Move step");
+        let tick = next.iter().find(|t| !moves(t)).expect("a Tick step");
+        let holds = |i: usize, t: &Masked| {
+            let a = &b.action_constraints[i].pred;
+            session.eval(&a.scope(), a.expr(), &masked, Some(t))
+        };
+        // `h' = h + 1` holds on both steps, whatever h is; x decides.
+        for (i, t, want) in [(0, mv, true), (0, tick, false), (1, mv, false), (1, tick, true)] {
+            let r = holds(i, t);
+            assert!(
+                matches!(r, Ok(Abs::Known(Value::Bool(v))) if v == want),
+                "{i} {want}: {r:?}"
+            );
+        }
+    })
+    .expect("the test thread");
+}
+
+const WRAP: &str = "---- MODULE Wrap ----
+EXTENDS Integers
+VARIABLES x, h
+Init == x = 0 /\\ h = 0
+Next == x' = 1 - x /\\ h' = IF h > 3 THEN 0 ELSE h + 1
+Same == h' = IF h > 3 THEN 0 ELSE h + 1
+====
+";
+
+#[test]
+fn a_value_chosen_by_hidden_data_is_hidden_and_recomputable() {
+    on_big_stack(|| {
+        let m = model("Wrap", WRAP, "INIT Init\nNEXT Next\nACTION_CONSTRAINT Same\n");
+        let b = &m.b;
+        let session = b.ev.hidden_session();
+        let s0 = &init(b)[0];
+        let h = var(b, "h");
+        let masked = session.mask(&values(s0), &[(h, Vec::new())]).expect("mask");
+        let next = masked_successors(b, &session, &masked).expect("decided");
+        assert_eq!(next.len(), 1);
+        assert!(matches!(next[0][h], Some(Abs::Hidden(_))));
+        assert_covers(b, &next, &concrete_successors(b, s0));
+        let same = &b.action_constraints[0].pred;
+        let r = session.eval(&same.scope(), same.expr(), &masked, Some(&next[0]));
+        assert!(matches!(r, Ok(Abs::Known(Value::Bool(true)))), "{r:?}");
     })
     .expect("the test thread");
 }

@@ -7,10 +7,14 @@
 //! for every substitution of the hidden parts, or the evaluation fails with
 //! [`Fail::Undecided`]:
 //!
-//! - a value computed from hidden data is itself hidden;
-//! - a decision that depends on hidden data (an `IF` or `CASE` test, a
-//!   junction's operand, a quantifier's domain, a set element, a function
-//!   argument, an equality whose known parts agree) is undecided;
+//! - a value computed from hidden data is itself hidden, as a [`Term`]:
+//!   values computed alike are equal, so `h' = h + 1` holds on a step that
+//!   set `h` to `h + 1` whatever `h` is;
+//! - an `IF` whose test depends on hidden data has a hidden value;
+//! - a decision that depends on hidden data (an action's `IF` or a `CASE`
+//!   test, a quantifier's domain, a function argument, an equality whose
+//!   known parts agree and whose terms differ) is undecided, and so is a
+//!   junction or a quantifier unless another operand decides it;
 //! - records, tuples, functions, `EXCEPT`, field selection, application at a
 //!   known argument and the sequence operators keep known parts known.
 //!
@@ -34,6 +38,7 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use dive_ir::{
@@ -78,11 +83,102 @@ fn watched<T>(f: impl FnOnce() -> T) -> (T, bool) {
 pub enum Abs {
     /// A value that does not depend on hidden data.
     Known(Value),
-    /// Some value, which may depend on hidden data.
-    Hidden,
+    /// Some value, which may depend on hidden data, computed as the term.
+    Hidden(Term),
     /// A function (a record, a tuple or a sequence included) with a known
     /// domain, at least one of whose values is not known.
     Fcn(Arc<Partial>),
+}
+
+/// How a hidden value is computed. Two values with the same term are equal
+/// for every value of the hidden data: a term is a part of one masked state
+/// or a deterministic operator applied to values.
+#[derive(Clone, Debug)]
+pub struct Term(Arc<Node>);
+
+#[derive(Debug)]
+enum Node {
+    /// The part at `path` of variable `var` in the masked state `mask`.
+    Leaf {
+        mask: u64,
+        var: usize,
+        path: Vec<Value>,
+    },
+    /// A deterministic operator applied to values.
+    Op { op: TermOp, args: Vec<Abs> },
+    /// A value about which nothing is known, the same only as itself.
+    Fresh(u64),
+}
+
+/// The operators of [`Node::Op`]: each is a function of its arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TermOp {
+    Builtin(BuiltinOp),
+    Std(StdOp),
+    /// `f[x]`.
+    Apply,
+    /// `IF c THEN a ELSE b`.
+    Cond,
+    /// `[f EXCEPT ![p] = v]`, the path `p` a tuple.
+    Except,
+    /// A set of the arguments.
+    Set,
+}
+
+/// The next mask or fresh term number.
+static NEXT_TERM: AtomicU64 = AtomicU64::new(0);
+
+impl Term {
+    fn fresh() -> Self {
+        Self(Arc::new(Node::Fresh(NEXT_TERM.fetch_add(1, Ordering::Relaxed))))
+    }
+
+    fn op(op: TermOp, args: Vec<Abs>) -> Abs {
+        Abs::Hidden(Self(Arc::new(Node::Op { op, args })))
+    }
+}
+
+/// Whether a built-in operator is a function of its operands' values.
+const fn pure_builtin(op: BuiltinOp) -> bool {
+    use BuiltinOp as B;
+    matches!(
+        op,
+        B::Eq
+            | B::Neq
+            | B::In
+            | B::NotIn
+            | B::Subseteq
+            | B::Cup
+            | B::Cap
+            | B::SetMinus
+            | B::PowerSet
+            | B::BigUnion
+            | B::Domain
+            | B::Times
+            | B::Not
+            | B::And
+            | B::Or
+            | B::Implies
+            | B::Equiv
+    )
+}
+
+/// A built-in operator applied to values, hidden.
+fn builtin_term(op: BuiltinOp, args: &[Abs]) -> Abs {
+    if pure_builtin(op) {
+        Term::op(TermOp::Builtin(op), args.to_vec())
+    } else {
+        Abs::Hidden(Term::fresh())
+    }
+}
+
+/// A standard-module operator applied to values, hidden.
+fn std_term(op: StdOp, args: &[Abs]) -> Abs {
+    if !op.impure() && op.support() == dive_ir::StdSupport::Core {
+        Term::op(TermOp::Std(op), args.to_vec())
+    } else {
+        Abs::Hidden(Term::fresh())
+    }
 }
 
 /// The entries of a function with hidden values.
@@ -127,8 +223,13 @@ impl Abs {
     /// # Errors
     /// A value that cannot be rebuilt.
     pub fn hide(&self, path: &[Value], ctx: Ctx) -> Result<Self, EvalError> {
+        self.hide_as(path, ctx, &Term::fresh())
+    }
+
+    /// `value` with the part at `path` hidden as `leaf`.
+    fn hide_as(&self, path: &[Value], ctx: Ctx, leaf: &Term) -> Result<Self, EvalError> {
         let Some((first, rest)) = path.split_first() else {
-            return Ok(Self::Hidden);
+            return Ok(Self::Hidden(leaf.clone()));
         };
         let Some(partial) = self.entries() else {
             return Ok(self.clone());
@@ -136,7 +237,7 @@ impl Abs {
         let mut partial = partial;
         for (key, value) in &mut partial.entries {
             if key == first {
-                *value = value.hide(rest, ctx)?;
+                *value = value.hide_as(rest, ctx, leaf)?;
             }
         }
         close(partial.shape, partial.entries, ctx)
@@ -175,7 +276,7 @@ impl Abs {
     fn collect_hidden(&self, at: &mut Vec<Value>, out: &mut Vec<Vec<Value>>) {
         match self {
             Self::Known(_) => {}
-            Self::Hidden => out.push(at.clone()),
+            Self::Hidden(_) => out.push(at.clone()),
             Self::Fcn(p) => {
                 for (k, v) in &p.entries {
                     at.push(k.clone());
@@ -192,7 +293,7 @@ impl Abs {
     /// An evaluation error comparing two known parts.
     pub fn covers(&self, concrete: &Value, ev: &Evaluator) -> Result<bool, EvalError> {
         match self {
-            Self::Hidden => Ok(true),
+            Self::Hidden(_) => Ok(true),
             Self::Known(v) => ev.equal_values(v, concrete),
             Self::Fcn(p) => {
                 let Value::Fcn(f) = concrete else {
@@ -429,9 +530,15 @@ impl Session {
         paths: &[(usize, Vec<Value>)],
     ) -> Result<Masked, EvalError> {
         let mut out: Vec<Option<Abs>> = state.iter().map(|v| Some(Abs::Known(v.clone()))).collect();
+        let mask = NEXT_TERM.fetch_add(1, Ordering::Relaxed);
         for (var, path) in paths {
             if let Some(Some(v)) = out.get_mut(*var) {
-                *v = v.hide(path, self.core.ctx)?;
+                let leaf = Term(Arc::new(Node::Leaf {
+                    mask,
+                    var: *var,
+                    path: path.clone(),
+                }));
+                *v = v.hide_as(path, self.core.ctx, &leaf)?;
             }
         }
         Ok(out.into())
@@ -474,12 +581,38 @@ impl Session {
             .collect()
     }
 
-    /// Whether the action `expr` in `scope` is enabled at `s0`.
+    /// Whether the action `expr` in `scope` is enabled at `s0`: with `sub`,
+    /// whether it has a step that changes `sub` (`ENABLED <<A>>_sub`).
     ///
     /// # Errors
     /// [`Fail`].
-    pub fn enabled(&self, scope: &Scope, expr: ExprId, s0: &Masked) -> R<bool> {
-        Ok(!self.successors(scope, expr, s0)?.is_empty())
+    pub fn enabled(
+        &self,
+        scope: &Scope,
+        expr: ExprId,
+        sub: Option<ExprId>,
+        s0: &Masked,
+    ) -> R<bool> {
+        let next = self.successors(scope, expr, s0)?;
+        let Some(sub) = sub else {
+            return Ok(!next.is_empty());
+        };
+        let before = self.eval(scope, sub, s0, None)?;
+        let mut pending = Pending::default();
+        for t in &next {
+            let after = self.eval(scope, sub, t, None)?;
+            let changes = match self.equal(&before, &after)? {
+                Some(same) => Ok(!same),
+                None => Err(Fail::Undecided {
+                    expr: sub,
+                    what: "a step's subscript",
+                }),
+            };
+            if pending.decides(changes, true)? {
+                return Ok(true);
+            }
+        }
+        pending.finish(Abs::Known(Value::FALSE)).map(|_| false)
     }
 
     // ---------------------------------------------------------------------
@@ -643,15 +776,18 @@ impl Session {
                 self.builtin(*op, &vals, e)
             }
             Expr::Junction { kind, items, .. } => {
+                // An operand that depends on hidden data does not matter when
+                // another decides the junction: in either evaluation order
+                // the junction has that operand's value.
+                let decides = *kind == JunctionKind::Or;
+                let mut pending = Pending::default();
                 for item in items {
-                    let b = self.decide(env, st, *item, "a junction operand")?;
-                    match kind {
-                        JunctionKind::And if !b => return Ok(Abs::Known(Value::FALSE)),
-                        JunctionKind::Or if b => return Ok(Abs::Known(Value::TRUE)),
-                        _ => {}
+                    let r = self.decide(env, st, *item, "a junction operand");
+                    if pending.decides(r, decides)? {
+                        return Ok(Abs::Known(Value::Bool(decides)));
                     }
                 }
-                Ok(Abs::Known(Value::Bool(*kind == JunctionKind::And)))
+                pending.finish(Abs::Known(Value::Bool(!decides)))
             }
             Expr::Not(a) => Ok(Abs::Known(Value::Bool(!self.decide(
                 env,
@@ -675,13 +811,25 @@ impl Session {
                 let y = self.decide(env, st, *b, "an equivalence")?;
                 Ok(Abs::Known(Value::Bool(x == y)))
             }
-            Expr::If { cond, then, other } => {
-                if self.decide(env, st, *cond, "an IF test")? {
-                    self.eval_in(env, st, *then)
-                } else {
-                    self.eval_in(env, st, *other)
+            Expr::If { cond, then, other } => match self.eval_in(env, st, *cond)? {
+                Abs::Known(Value::Bool(true)) => self.eval_in(env, st, *then),
+                Abs::Known(Value::Bool(false)) => self.eval_in(env, st, *other),
+                Abs::Known(_) => Err(Fail::Eval(EvalError::general("an IF test is not a Boolean"))),
+                c => {
+                    // A value chosen by hidden data: both branches, each of
+                    // which must evaluate for every value of that data.
+                    let undecided = |_| Fail::Undecided {
+                        expr: e,
+                        what: "an IF test",
+                    };
+                    let a = self.eval_in(env, st, *then).map_err(undecided)?;
+                    let b = self.eval_in(env, st, *other).map_err(undecided)?;
+                    if self.same(&a, &b)? {
+                        return Ok(a);
+                    }
+                    Ok(Term::op(TermOp::Cond, vec![c, a, b]))
                 }
-            }
+            },
             Expr::Case { arms, other } => {
                 for arm in arms {
                     if self.decide(env, st, arm.guard, "a CASE guard")? {
@@ -698,22 +846,22 @@ impl Session {
             Expr::Quant { kind, bounds, body } => {
                 let mut found = None;
                 let mut result = *kind == QuantKind::Forall;
+                let mut pending = Pending::default();
                 self.for_each_binding(env, st, bounds, e, &mut |this, env| {
-                    let b = this.decide(env, st, *body, "a quantifier body")?;
-                    match kind {
-                        QuantKind::Exists if b => {
-                            result = true;
+                    if *kind != QuantKind::Choose {
+                        // As for a junction: a body that depends on hidden
+                        // data does not matter once another decides.
+                        let decides = *kind == QuantKind::Exists;
+                        let r = this.decide(env, st, *body, "a quantifier body");
+                        if pending.decides(r, decides)? {
+                            result = decides;
                             return Ok(false);
                         }
-                        QuantKind::Forall if !b => {
-                            result = false;
-                            return Ok(false);
-                        }
-                        QuantKind::Choose if b => {
-                            found = Some(Self::bound_value(env, bounds)?);
-                            return Ok(false);
-                        }
-                        _ => {}
+                        return Ok(true);
+                    }
+                    if this.decide(env, st, *body, "a quantifier body")? {
+                        found = Some(Self::bound_value(env, bounds)?);
+                        return Ok(false);
                     }
                     Ok(true)
                 })?;
@@ -724,7 +872,10 @@ impl Session {
                         ))
                     });
                 }
-                Ok(Abs::Known(Value::Bool(result)))
+                if result != (*kind == QuantKind::Forall) {
+                    return Ok(Abs::Known(Value::Bool(result)));
+                }
+                pending.finish(Abs::Known(Value::Bool(result)))
             }
             Expr::SetFilter { bound, pred } => {
                 let mut kept = Vec::new();
@@ -739,18 +890,11 @@ impl Session {
             }
             Expr::SetMap { expr, bounds } => {
                 let mut out = Vec::new();
-                let mut hidden = false;
                 self.for_each_binding(env, st, bounds, e, &mut |this, env| {
-                    match this.eval_in(env, st, *expr)? {
-                        Abs::Known(v) => out.push(v),
-                        _ => hidden = true,
-                    }
+                    out.push(this.eval_in(env, st, *expr)?);
                     Ok(true)
                 })?;
-                if hidden {
-                    return Ok(Abs::Hidden);
-                }
-                Ok(Abs::Known(Value::set(out, ctx).map_err(EvalError::from)?))
+                Ok(set_of(out, ctx)?)
             }
             Expr::FcnCons { bounds, body } => {
                 let mut entries = Vec::new();
@@ -805,12 +949,9 @@ impl Session {
             Expr::SetEnum(items) => {
                 let mut out = Vec::with_capacity(items.len());
                 for i in items {
-                    match self.eval_in(env, st, *i)? {
-                        Abs::Known(v) => out.push(v),
-                        _ => return Ok(Abs::Hidden),
-                    }
+                    out.push(self.eval_in(env, st, *i)?);
                 }
-                Ok(Abs::Known(Value::set(out, ctx).map_err(EvalError::from)?))
+                Ok(set_of(out, ctx)?)
             }
             Expr::Tuple(items) => {
                 let mut entries = Vec::with_capacity(items.len());
@@ -850,7 +991,7 @@ impl Session {
                     for p in &*u.path {
                         match self.eval_in(env, st, *p)? {
                             Abs::Known(k) => path.push(k),
-                            _ => return Ok(Abs::Hidden),
+                            _ => return Ok(Abs::Hidden(Term::fresh())),
                         }
                     }
                     value = self.except(env, st, &value, &path, u.value)?;
@@ -1459,10 +1600,11 @@ impl Session {
                     .apply_op_values(&mut cenv, &cst, &OpVal::Std(s), &known, e)
             });
             if missing {
-                return Ok(Abs::Hidden);
+                return Ok(Abs::Hidden(Term::fresh()));
             }
             return Ok(Abs::Known(r?));
         }
+        let opaque = || Ok(std_term(s, &vals));
         let seq = |v: &Abs| -> Option<Vec<Abs>> {
             let p = v.entries()?;
             if p.shape != Shape::Tuple && !p.entries.is_empty() {
@@ -1484,35 +1626,35 @@ impl Session {
                 Some(items) => Ok(Abs::Known(Value::Int(
                     i64::try_from(items.len()).map_err(|_| EvalError::bug("length"))?,
                 ))),
-                None => Ok(Abs::Hidden),
+                None => opaque(),
             },
             (StdOp::SequencesAppend, [a, x]) => match seq(a) {
                 Some(mut items) => {
                     items.push(x.clone());
                     rebuild(items)
                 }
-                None => Ok(Abs::Hidden),
+                None => opaque(),
             },
             (StdOp::SequencesConcat, [a, b]) => match (seq(a), seq(b)) {
                 (Some(mut x), Some(y)) => {
                     x.extend(y);
                     rebuild(x)
                 }
-                _ => Ok(Abs::Hidden),
+                _ => opaque(),
             },
             (StdOp::SequencesHead, [a]) => match seq(a) {
                 Some(items) if !items.is_empty() => Ok(items[0].clone()),
                 Some(_) => Err(Fail::Eval(EvalError::general(
                     "Attempted to apply Head to the empty sequence.",
                 ))),
-                None => Ok(Abs::Hidden),
+                None => opaque(),
             },
             (StdOp::SequencesTail, [a]) => match seq(a) {
                 Some(items) if !items.is_empty() => rebuild(items[1..].to_vec()),
                 Some(_) => Err(Fail::Eval(EvalError::general(
                     "Attempted to apply Tail to the empty sequence.",
                 ))),
-                None => Ok(Abs::Hidden),
+                None => opaque(),
             },
             (StdOp::SequencesSubSeq, [a, m, n]) => match (seq(a), int(m), int(n)) {
                 (Some(items), Some(m), Some(n)) => {
@@ -1535,11 +1677,11 @@ impl Session {
                     expr: e,
                     what: "SubSeq's bounds",
                 }),
-                _ => Ok(Abs::Hidden),
+                _ => opaque(),
             },
             (StdOp::SequencesSelectSeq, [a]) => {
                 let Some(items) = seq(a) else {
-                    return Ok(Abs::Hidden);
+                    return Ok(Abs::Hidden(Term::fresh()));
                 };
                 let Some(test) = ops.first() else {
                     return Err(Fail::Unsupported {
@@ -1562,7 +1704,7 @@ impl Session {
                 }
                 rebuild(kept)
             }
-            _ if ops.is_empty() => Ok(Abs::Hidden),
+            _ if ops.is_empty() => opaque(),
             _ => Err(Fail::Unsupported {
                 expr: e,
                 what: "an overridden operator over data the VIEW drops",
@@ -1575,7 +1717,7 @@ impl Session {
         match (op, vals) {
             (BuiltinOp::Eq | BuiltinOp::Neq, [a, b]) => match self.equal(a, b)? {
                 Some(eq) => Ok(Abs::Known(Value::Bool(eq == (op == BuiltinOp::Eq)))),
-                None => Ok(Abs::Hidden),
+                None => Ok(builtin_term(op, vals)),
             },
             (BuiltinOp::In | BuiltinOp::NotIn, [Abs::Known(x), Abs::Known(set)]) => {
                 let m = self.core.member(x, set)?;
@@ -1594,7 +1736,7 @@ impl Session {
                             break;
                         }
                         Some(false) => {}
-                        None => return Ok(Abs::Hidden),
+                        None => return Ok(builtin_term(op, vals)),
                     }
                 }
                 Ok(Abs::Known(Value::Bool(any == (op == BuiltinOp::In))))
@@ -1607,22 +1749,26 @@ impl Session {
                     )
                     .map_err(EvalError::from)?,
                 )),
-                None => Ok(Abs::Hidden),
+                None => Ok(builtin_term(op, vals)),
             },
             _ if vals.iter().all(Abs::is_known) => Err(Fail::Unsupported {
                 expr: e,
                 what: "a built-in operator over values computed from hidden data",
             }),
-            _ => Ok(Abs::Hidden),
+            _ => Ok(builtin_term(op, vals)),
         }
     }
 
     /// Equality: `Some` when it holds or fails for every value of the hidden
     /// parts, `None` otherwise.
-    fn equal(&self, a: &Abs, b: &Abs) -> R<Option<bool>> {
+    ///
+    /// # Errors
+    /// An evaluation error comparing two known parts.
+    pub fn equal(&self, a: &Abs, b: &Abs) -> R<Option<bool>> {
         match (a, b) {
             (Abs::Known(x), Abs::Known(y)) => Ok(Some(self.core.equals(x, y)?)),
-            (Abs::Hidden, _) | (_, Abs::Hidden) => Ok(None),
+            _ if self.same(a, b)? => Ok(Some(true)),
+            (Abs::Hidden(_), _) | (_, Abs::Hidden(_)) => Ok(None),
             _ => {
                 let (Some(p), Some(q)) = (a.entries(), b.entries()) else {
                     return Ok(None);
@@ -1646,10 +1792,60 @@ impl Session {
         }
     }
 
+    /// Whether `a` and `b` are computed alike: the same known values and the
+    /// same terms, so equal for every value of the hidden data.
+    fn same(&self, a: &Abs, b: &Abs) -> R<bool> {
+        match (a, b) {
+            (Abs::Known(x), Abs::Known(y)) => Ok(self.core.equals(x, y)?),
+            (Abs::Hidden(s), Abs::Hidden(t)) => self.same_term(s, t),
+            (Abs::Fcn(p), Abs::Fcn(q)) => {
+                if p.entries.len() != q.entries.len() {
+                    return Ok(false);
+                }
+                for ((j, v), (k, w)) in p.entries.iter().zip(&q.entries) {
+                    if j != k || !self.same(v, w)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn same_term(&self, s: &Term, t: &Term) -> R<bool> {
+        if Arc::ptr_eq(&s.0, &t.0) {
+            return Ok(true);
+        }
+        match (&*s.0, &*t.0) {
+            (
+                Node::Leaf { mask, var, path },
+                Node::Leaf {
+                    mask: m,
+                    var: v,
+                    path: p,
+                },
+            ) => Ok(mask == m && var == v && path == p),
+            (Node::Op { op, args }, Node::Op { op: o, args: a }) => {
+                if op != o || args.len() != a.len() {
+                    return Ok(false);
+                }
+                for (x, y) in args.iter().zip(a) {
+                    if !self.same(x, y)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            (Node::Fresh(i), Node::Fresh(j)) => Ok(i == j),
+            _ => Ok(false),
+        }
+    }
+
     /// `f[a]` for abstract `f` and `a`.
     fn apply_value(&self, f: &Abs, a: &Abs, e: ExprId) -> R<Abs> {
         let Abs::Known(key) = a else {
-            return Ok(Abs::Hidden);
+            return Ok(Term::op(TermOp::Apply, vec![f.clone(), a.clone()]));
         };
         match f {
             Abs::Known(Value::Fcn(fcn)) => Ok(Abs::Known(self.core.apply_fcn(fcn, key)?)),
@@ -1657,7 +1853,7 @@ impl Session {
                 expr: e,
                 what: "application of a non-function",
             }),
-            Abs::Hidden => Ok(Abs::Hidden),
+            Abs::Hidden(_) => Ok(Term::op(TermOp::Apply, vec![f.clone(), a.clone()])),
             Abs::Fcn(p) => p
                 .entries
                 .iter()
@@ -1679,7 +1875,17 @@ impl Session {
             return self.eval_in(&mut inner, st, new);
         };
         let Some(mut p) = value.entries() else {
-            return Ok(Abs::Hidden);
+            // A hidden function: the update of its value at `path`.
+            let at = path.iter().fold(value.clone(), |f, k| {
+                Term::op(TermOp::Apply, vec![f, Abs::Known(k.clone())])
+            });
+            let mut inner = env.clone();
+            inner.dynamic.at = Some(at);
+            let v = self.eval_in(&mut inner, st, new)?;
+            return Ok(Term::op(
+                TermOp::Except,
+                vec![value.clone(), Abs::Known(Value::tuple(path.to_vec())), v],
+            ));
         };
         let mut found = false;
         for (k, v) in &mut p.entries {
@@ -1960,6 +2166,35 @@ impl Session {
     }
 }
 
+/// The first operand of a junction or a quantifier that depends on hidden
+/// data, while no other operand has decided it.
+#[derive(Default)]
+struct Pending(Option<Fail>);
+
+impl Pending {
+    /// Whether the operand `r` decides the junction, whose deciding value is
+    /// `decides`. An undecided operand is kept; any other failure fails the
+    /// junction, as undecided if an operand before it was.
+    fn decides(&mut self, r: R<bool>, decides: bool) -> R<bool> {
+        match r {
+            Ok(b) => Ok(b == decides),
+            Err(f @ Fail::Undecided { .. }) => {
+                self.0.get_or_insert(f);
+                Ok(false)
+            }
+            Err(f) => Err(self.0.take().unwrap_or(f)),
+        }
+    }
+
+    /// The junction's value when no operand decided it.
+    fn finish(self, value: Abs) -> R<Abs> {
+        match self.0 {
+            Some(f) => Err(f),
+            None => Ok(value),
+        }
+    }
+}
+
 /// The key of the `i`-th element of a tuple.
 fn index_key(i: usize) -> Value {
     Value::Int(i64::try_from(i).map_or(i64::MAX, |i| i + 1))
@@ -1976,6 +2211,18 @@ fn tuple_shape(entries: &[(Value, Abs)]) -> Shape {
     } else {
         Shape::Function
     }
+}
+
+/// The set of `items`: known when every item is.
+fn set_of(items: Vec<Abs>, ctx: Ctx) -> Result<Abs, EvalError> {
+    if items.iter().all(Abs::is_known) {
+        let known = items.into_iter().filter_map(|v| match v {
+            Abs::Known(v) => Some(v),
+            _ => None,
+        });
+        return Ok(Abs::Known(Value::set(known.collect(), ctx)?));
+    }
+    Ok(Term::op(TermOp::Set, items))
 }
 
 fn abs_slot(a: Abs) -> ASlot {
