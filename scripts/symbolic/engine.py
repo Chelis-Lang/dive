@@ -1045,6 +1045,17 @@ class SourceModel(FiniteRelation):
             return Enumeration.UNIQUE
         return Enumeration.UNPROVED
 
+    def false_arm(self, formula, env, assigned):
+        """Whether an IF or CASE arm is FALSE, through at most 64 argument-free definitions."""
+        for _ in range(64):
+            tag, x = self.node(formula)
+            if (tag, x) == ("Bool", False):
+                return True
+            if tag != "Def" or x in self.overrides:
+                return False
+            formula, _ = self.call(tag, x, env, assigned)
+        return False
+
     def branches(self, i, env, init, guard, assigned, *, action_conjunct=False):
         if guard == self.b.false:
             return
@@ -1102,6 +1113,30 @@ class SourceModel(FiniteRelation):
         elif tag == "Quant" and x["kind"] == "Exists":
             for _, g, scope in self.bindings(x, env, assigned, multiple=True):
                 yield from self.action_alternatives(x["body"], scope, init, guard & g, assigned)
+        elif tag in ("If", "Case"):
+            # TLC walks only the first arm whose condition holds in the state.
+            if tag == "If":
+                arms, other = [(x["cond"], x["then"])], x["other"]
+            else:
+                arms, other = [(arm["guard"], arm["value"]) for arm in x["arms"]], x["other"]
+            rest = guard
+            for condition, formula in arms:
+                if rest == self.b.false:
+                    return
+                holds = self.boolean(self.eval(condition, env, assigned))
+                if not self.false_arm(formula, env, assigned):
+                    yield from self.branches(formula, env, init, rest & holds, assigned)
+                rest &= ~holds
+            if other is not None:
+                # A FALSE arm takes no step, so it is not walked.
+                if not self.false_arm(other, env, assigned):
+                    yield from self.branches(other, env, init, rest, assigned)
+            else:
+                if rest != self.b.false:
+                    rest &= self.conjunction(~self.encoding(fields, index)
+                                             for fields, choices in self.layout.values() if choices
+                                             for index, key in enumerate(choices) if self.padding(key))
+                require(rest == self.b.false, "CASE with no conditions true")
         elif tag == "Unchanged":
             require(not init, "UNCHANGED in Init")
             kind, items = self.node(x)

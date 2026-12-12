@@ -89,9 +89,9 @@ Supported state values are integers, strings, model values, records over
 them, subsets and functions with a fixed finite domain. Init may choose from
 finite sets, use bounded `\E` and have several branches; each enabled branch
 must assign every variable. `Next` may use bounded choices, disjunction,
-`UNCHANGED`, `IF`, `EXCEPT` through known indices and the usual Boolean,
-set and arithmetic operators. A primed variable must be assigned before it is
-read.
+`UNCHANGED`, `IF`, `CASE` around actions, `EXCEPT` through known indices and the
+usual Boolean, set and arithmetic operators. A primed variable must be assigned
+before it is read.
 
 `INIT` and `NEXT`, or a `SPECIFICATION` of the form `Init /\ [][Next]_vars`
 covering every variable, are accepted. A `CONSTRAINT` limits which states are
@@ -484,7 +484,8 @@ feature:
   Module-scoped bindings (`C <- [M] D`), constant operators and
   `Op <- Other` for a definition are refused;
 - a state value outside the declared layout, an unbounded set in Init, and an
-  Init choice whose duplicates TLC's enumeration would count differently;
+  Init choice whose duplicates TLC's enumeration would count differently, and
+  a `CASE` action without `OTHER` whose conditions can all be false;
 - a configuration the selected strategy does not admit, such as constraints
   for `compiled` or symmetry for `symbolic-path`;
 - the TLC profile with `--strategy finite-induction`;
