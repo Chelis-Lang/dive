@@ -26,6 +26,12 @@
 //! this: a class representative whose dropped parts are hidden has, for
 //! every value of those parts, the same successors and the same atoms.
 
+#![allow(
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    reason = "short names follow the evaluator's, whose arms these mirror"
+)]
+
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -37,7 +43,7 @@ use dive_ir::{
 use dive_value::{Ctx, Value};
 
 use crate::core::Core;
-use crate::env::{Dyn, Env, Ev, Frame, OpVal, StateRef, Sv, control};
+use crate::env::{Dyn, Env, Frame, OpVal, StateRef, Sv, control};
 use crate::error::EvalError;
 use crate::{Evaluator, Scope, St};
 
@@ -632,12 +638,12 @@ impl Session {
                 for item in items.iter() {
                     let b = self.decide(env, st, *item, "a junction operand")?;
                     match kind {
-                        JunctionKind::Conj if !b => return Ok(Abs::Known(Value::FALSE)),
-                        JunctionKind::Disj if b => return Ok(Abs::Known(Value::TRUE)),
+                        JunctionKind::And if !b => return Ok(Abs::Known(Value::FALSE)),
+                        JunctionKind::Or if b => return Ok(Abs::Known(Value::TRUE)),
                         _ => {}
                     }
                 }
-                Ok(Abs::Known(Value::Bool(*kind == JunctionKind::Conj)))
+                Ok(Abs::Known(Value::Bool(*kind == JunctionKind::And)))
             }
             Expr::Not(a) => Ok(Abs::Known(Value::Bool(!self.decide(env, st, *a, "a negation")?))),
             Expr::Implies(a, b) => {
@@ -1650,7 +1656,7 @@ impl Session {
         };
         match &ir.node(e).expr {
             Expr::Junction { kind, items, .. } => match kind {
-                JunctionKind::Conj => {
+                JunctionKind::And => {
                     let mut branches = vec![s1];
                     for item in items.iter() {
                         let mut next = Vec::new();
@@ -1664,7 +1670,7 @@ impl Session {
                     }
                     Ok(branches)
                 }
-                JunctionKind::Disj => {
+                JunctionKind::Or => {
                     let mut out = Vec::new();
                     for item in items.iter() {
                         out.extend(self.act(env, s0, s1.clone(), *item)?);
