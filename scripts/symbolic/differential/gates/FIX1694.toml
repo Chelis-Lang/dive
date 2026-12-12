@@ -1,0 +1,5 @@
+# Records of functions and sets: both engines agree on the whole stream,
+# including the refusals.
+[[gate]]
+entries = ["record-functions-*"]
+through = "end"

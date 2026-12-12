@@ -107,6 +107,16 @@ class PowerSet:
     domain: Members
 
 
+@dataclass
+class RecordSpace:
+    """`[f : S, ...]` with a field set of functions, sets or such records.
+
+    Its members are records whose fields are not all scalars: functions on
+    their field names, `("string", f)` keys in field-name order.
+    """
+    fields: list
+
+
 def merged_keys(a, b):
     """Keys of both mappings in a defined order: those of a, then the new ones of b."""
     return [*a, *(k for k in b if k not in a)]
@@ -146,6 +156,7 @@ class SourceModel(FiniteRelation):
         self.names = [self.ir["decls"][d]["name"] for d in self.ir["vars"]]
         require(len(set(self.names)) == len(self.names), "ambiguous state variable names")
         self.state = {}
+        self.record_paths = set()
         self.reading_init = True
         for index, (name, expr) in enumerate(doc["assumptions"], 1):
             # Only ground operators implemented by this interpreter can discharge
@@ -374,6 +385,11 @@ class SourceModel(FiniteRelation):
                 for k in keys:
                     describe(bound.codomain, (*path, k), tuple(keys))
                 return
+            if isinstance(bound, RecordSpace):
+                keys = tuple(k for k, _ in bound.fields)
+                for k, field in bound.fields:
+                    describe(field, (*path, k), keys)
+                return
             if isinstance(bound, PowerSet):
                 keys = indices(bound.domain)
                 planned_bits += len(keys)
@@ -489,9 +505,15 @@ class SourceModel(FiniteRelation):
                 require(fields.keys() == set(slots), "asymmetric finite layout")
                 self.roles.append([fields[k] for k in slots])
 
+        # The paths of record-valued fields, which a witness writes as records.
+        self.record_paths = set()
+
         def build(bound, path):
             if isinstance(bound, FunctionSpace):
                 return Function((k, build(bound.codomain, (*path, k))) for k in self.static_set(bound.domain))
+            if isinstance(bound, RecordSpace):
+                self.record_paths.add(path)
+                return Function((k, build(field, (*path, k))) for k, field in bound.fields)
             if isinstance(bound, PowerSet):
                 return Members((k, self.layout[(*path, k)][0][0]) for k in self.static_set(bound.domain))
             fields, choices = self.layout[path]
@@ -643,6 +665,14 @@ class SourceModel(FiniteRelation):
             return self.same(domain, space.domain) & self.conjunction(
                 self.contains(v, space.codomain) for v in value.values()
             )
+        if isinstance(space, RecordSpace):
+            # A record is the function on its field names.
+            require(isinstance(value, Function), "record-set element kind")
+            domain = self.same(Members((k, self.b.true) for k in value),
+                               Members((k, self.b.true) for k, _ in space.fields))
+            if domain == self.b.false:
+                return domain
+            return domain & self.conjunction(self.contains(value[k], field) for k, field in space.fields)
         if isinstance(space, PowerSet):
             return self.subset(value, space.domain)
         require(isinstance(space, Members) and isinstance(value, Atom), "membership kind")
@@ -927,7 +957,16 @@ class SourceModel(FiniteRelation):
             require(len(names) == len(set(names)), "duplicate record field")
             values = [sub(f["value"]) for f in fields]
             kind = Atom if tag == "Record" else Members
-            require(all(isinstance(v, kind) for v in values), "record fields must have finite scalar values")
+            if not all(isinstance(v, kind) for v in values):
+                # A record with a function or set field is the function on
+                # its field names; a record set with a set of such values
+                # for a field is a RecordSpace.
+                compound = (Members, Function) if tag == "Record" else (FunctionSpace, PowerSet, RecordSpace)
+                allowed = (Atom, cudd.Function, *compound) if tag == "Record" else (Members, *compound)
+                require(any(isinstance(v, compound) for v in values) and all(isinstance(v, allowed) for v in values),
+                        "record fields must have finite scalar values")
+                keyed = [(("string", n), v) for n, v in zip(names, values)]
+                return Function(keyed) if tag == "Record" else RecordSpace(keyed)
             total = math.prod(len(v) for v in values)
             require(total <= 16384, "record domain exceeds 16384 alternatives")
             result = kind()
@@ -941,6 +980,10 @@ class SourceModel(FiniteRelation):
             return result
         if tag == "RecordSelect":
             records = sub(x["record"])
+            if isinstance(records, Function):
+                key = ("string", x["field"])
+                require(key in records, "record lacks field " + x["field"])
+                return records[key]
             require(isinstance(records, Atom), "field selection on a non-record")
             result = Atom()
             for record, guard in records.items():
@@ -1271,6 +1314,8 @@ class SourceModel(FiniteRelation):
             return exact_integer(key[1]) if key[0] == "int" else key[1]
 
         def read(schema, path):
+            if isinstance(schema, Function) and path in self.record_paths:
+                return {"record": {k[1]: read(v, (*path, k)) for k, v in schema.items()}}
             if isinstance(schema, Function):
                 return {"fcn": [[scalar(k), read(v, (*path, k))] for k, v in schema.items()]}
             if isinstance(schema, Members):
