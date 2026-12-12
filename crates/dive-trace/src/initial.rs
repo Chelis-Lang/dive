@@ -524,13 +524,15 @@ impl Initial<'_> {
                 }
                 _ => None,
             },
+            // `z'` with `z <- e` is `e'`: the substituted expression names
+            // the variable unprimed, as `(x)'` does.
             Expr::SubstRef {
                 decl,
                 primed: actual,
             } if *actual == primed => match self.model.evaluator.scope_subst_slot(scope, *decl) {
                 SlotView::Unset => self.model.ir.decl(*decl).var,
                 SlotView::Lazy(expr, scope) => {
-                    return self.variable_side(&scope, expr, primed, depth + 1);
+                    return self.variable_side(&scope, expr, false, depth + 1);
                 }
                 _ => None,
             },

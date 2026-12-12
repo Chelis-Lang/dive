@@ -418,3 +418,50 @@ fn validation_decides_subset_steps_from_the_set_alone() {
         );
     }
 }
+
+/// With `Randomization` extended, a step is replayed by constructing its
+/// successor from the action. An action that assigns an instance's variable
+/// through a substitution (`z' = T` with `z <- x`, or the implicit `x <- x`)
+/// assigns `x'`, so the sampled traces validate.
+#[test]
+fn a_substituted_variable_assignment_validates() {
+    for (inner, with) in [("z", ", z <- x"), ("x", "")] {
+        let dir = tempdir::Dir::new("subst-assign");
+        std::fs::write(
+            dir.0.join("Inner.tla"),
+            format!(
+                "---- MODULE Inner ----\nCONSTANT T\nVARIABLE {inner}\nStep == {inner}' = T\n====\n"
+            ),
+        )
+        .expect("instantiated module");
+        let file = dir.0.join("SubstAssign.tla");
+        std::fs::write(
+            &file,
+            format!(
+                "---- MODULE SubstAssign ----\nEXTENDS Randomization\nVARIABLE x\nInit0 == x = 0\n\
+                 I == INSTANCE Inner WITH T <- 1{with}\nNext == I!Step \\/ x' = 0\n\
+                 Spec == Init0 /\\ [][Next]_x\n====\n"
+            ),
+        )
+        .expect("module");
+        std::fs::write(file.with_extension("cfg"), "SPECIFICATION Spec\n").expect("configuration");
+        for compat_tlc in [false, true] {
+            let mut request = SimulateRequest::default();
+            request.file = file.clone();
+            request.compat_tlc = compat_tlc;
+            request.seed = Some(1);
+            request.traces = 3;
+            request.depth = Some(6);
+            let report = run(&request);
+            assert_eq!(
+                report["result"], "sampled",
+                "{inner} {compat_tlc}: {report}"
+            );
+            assert_eq!(
+                report["traces"].as_array().map(Vec::len),
+                Some(3),
+                "{report}"
+            );
+        }
+    }
+}

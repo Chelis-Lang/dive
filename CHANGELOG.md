@@ -25,6 +25,7 @@ are in git history.
 
 ### Fixed
 
+- `dive simulate` and `dive validate-trace` now validate a trace of a module that extends `Randomization` when an action assigns an instance's variable through a substitution, such as `z' = T` with `INSTANCE Inner WITH z <- x`. Validation failed with an internal evaluator error saying `x` is undefined.
 - Under `--compat=tlc`, `dive check --output json` names TLC's class of a rejected `.cfg` file in its top-level `tlc` object, as it does for a rejected spec, for example `CFG_EXPECTED_SYMBOL` (5006) for `CONSTANT N = -1` under `--compat=tlc`. The object was missing, so the class appeared only in the diagnostic.
 - `dive check` now builds the behavior graph for a temporal property when the module defines a `RandomElement`, `RandomSubset` or other random helper that no role of the model uses. It refused graph capture whenever any definition reached a random operator; a helper reachable from `Init`, `Next`, a property, a constraint or another configured role still refuses by name.
 - `dive check --strategy auto --type-invariant NAME` uses `NAME` for the finite layout and runs Core without it when no finite strategy admits the model. It went to Core with the option and stopped with ``unknown option `--type-invariant` ``. The options only another strategy reads, such as `--trace` or `--max-orbits`, are refused by name (exit 2) instead of reaching Core. See the [symbolic guide](docs/user/symbolic.md#choose-a-strategy-automatically).
