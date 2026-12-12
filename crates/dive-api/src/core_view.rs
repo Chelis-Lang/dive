@@ -78,9 +78,9 @@ impl Quotient for NativeQuotient<'_, '_> {
 
 /// Why temporal checking on Core's complete `VIEW` quotient is not exact,
 /// or `Ok` when every class is certified. A stop is the run budget's.
-pub(crate) fn certify(
+pub(crate) fn certify<'a>(
     model: &dive_model::Model,
-    atoms: impl IntoIterator<Item = &'_ dive_liveness::plan::PredicateAtom>,
+    atoms: impl IntoIterator<Item = &'a dive_liveness::plan::PredicateAtom>,
     graph: &NativeGraph,
     values: &mut NativeValues<'_>,
     options: &CheckOptions,

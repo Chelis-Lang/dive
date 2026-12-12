@@ -232,7 +232,7 @@ impl Certifier<'_> {
         if let Value::Fcn(f) = value {
             for (k, v) in f.iter() {
                 at.push(k);
-                self.hide_subtree(rep, paths, var, at, &v)?;
+                self.hide_subtree(rep, paths, var, at, v)?;
                 at.pop();
             }
         }
@@ -362,7 +362,7 @@ impl Certifier<'_> {
         let ir = self.model.evaluator.ir();
         ir.vars()
             .get(var)
-            .map_or_else(|| format!("variable {var}"), |d| ir.decl(*d).name.to_string())
+            .map_or_else(|| format!("variable {var}"), |d| ir.decl(*d).name.clone())
     }
 
     fn differs(&self, v: usize, var: usize) -> Uncertified {
@@ -567,7 +567,7 @@ fn scalar_paths(value: &Value, at: &mut Vec<Value>, out: &mut Vec<Vec<Value>>) {
         Value::Fcn(f) => {
             for (k, v) in f.iter() {
                 at.push(k);
-                scalar_paths(&v, at, out);
+                scalar_paths(v, at, out);
                 at.pop();
             }
         }
