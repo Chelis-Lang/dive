@@ -471,3 +471,133 @@ fn a_counterexample_through_drawn_members_refuses() -> Result {
     drop(scratch);
     Ok(())
 }
+
+/// A configured `Init0 <- RInit` whose target draws makes the start-up
+/// effect walk distrust the IR's effect flags. A fairness action that only
+/// reads bound variables (`\E i \in S : x' = i`) is still pure, so its
+/// property is planned and sampled, and so is one that reads an operator's
+/// parameter bound to a pure argument (`\E i \in S : Step(i)`, the
+/// `SmokeEWD998` shape). An argument that draws keeps the refusal.
+#[test]
+fn a_drawing_redirect_admits_fairness_over_bound_variables() -> Result {
+    let module = |name: &str, next: &str| {
+        format!(
+            "---- MODULE {name} ----\nEXTENDS Naturals, Randomization, TLC\nVARIABLE x\n\
+             Init0 == x = 0\nRInit == x \\in RandomSubset(1, {{0, 1}})\n{next}\n\
+             Spec == Init0 /\\ [][Next]_x /\\ WF_x(Next)\nProp == []<>(x = 0 \\/ x = 1)\n====\n"
+        )
+    };
+    let cases = [
+        ("RedirBound", "Next == \\E i \\in {0, 1} : x' = i", true),
+        (
+            "RedirCall",
+            "Step(n) == x' = n\nNext == \\E i \\in {0, 1} : Step(i)",
+            true,
+        ),
+        (
+            "RedirParam",
+            "Step(n) == x' = n\nNext == Step(RandomElement({0, 1}))",
+            false,
+        ),
+    ];
+    for (name, next, sampled) in cases {
+        let directory =
+            std::env::temp_dir().join(format!("dive-sim-redirect-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&directory)?;
+        let _scratch = Scratch(directory.clone());
+        let file = directory.join(format!("{name}.tla"));
+        std::fs::write(&file, module(name, next))?;
+        std::fs::write(
+            file.with_extension("cfg"),
+            "CONSTANT Init0 <- RInit\nSPECIFICATION Spec\nPROPERTY Prop\n",
+        )?;
+        for compat_tlc in [false, true] {
+            let mut request = SimulateRequest::default();
+            request.file = file.clone();
+            request.compat_tlc = compat_tlc;
+            request.seed = Some(3);
+            request.traces = 5;
+            request.depth = Some(6);
+            let report = run(&request)?;
+            if sampled {
+                assert_eq!(report["result"], "sampled", "{name} {compat_tlc}: {report}");
+                assert_eq!(report["statistics"]["traces_started"], 5, "{report}");
+                // The same seed gives the same traces.
+                assert_eq!(run(&request)?["traces"], report["traces"], "{name}");
+            } else {
+                assert_eq!(
+                    report["result"], "unsupported",
+                    "{name} {compat_tlc}: {report}"
+                );
+                assert!(
+                    report["message"].as_str().is_some_and(
+                        |m| m.contains("effects or dynamic bindings in temporal planning")
+                    ),
+                    "{report}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Under the same drawing redirect, a fairness action that reads an instance
+/// declaration runs the substituted expression: a pure one is sampled, and a
+/// drawing one keeps the refusal.
+#[test]
+fn a_drawing_redirect_admits_fairness_over_pure_substitutions() -> Result {
+    let cases = [
+        ("SubstPure", "{0, 1}", true),
+        ("SubstDraw", "{RandomElement({0, 1})}", false),
+    ];
+    for (name, values, sampled) in cases {
+        let directory =
+            std::env::temp_dir().join(format!("dive-sim-subst-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&directory)?;
+        let _scratch = Scratch(directory.clone());
+        std::fs::write(
+            directory.join("Inner.tla"),
+            "---- MODULE Inner ----\nCONSTANT S\nVARIABLE y\nStep == \\E v \\in S : y' = v\n====\n",
+        )?;
+        let file = directory.join(format!("{name}.tla"));
+        std::fs::write(
+            &file,
+            format!(
+                "---- MODULE {name} ----\nEXTENDS Naturals, Randomization, TLC\nVARIABLE x\n\
+                 Init0 == x = 0\nRInit == x \\in RandomSubset(1, {{0, 1}})\n\
+                 I == INSTANCE Inner WITH S <- {values}, y <- x\nNext == I!Step\n\
+                 Spec == Init0 /\\ [][Next]_x /\\ WF_x(Next)\nProp == []<>(x = 0 \\/ x = 1)\n====\n"
+            ),
+        )?;
+        std::fs::write(
+            file.with_extension("cfg"),
+            "CONSTANT Init0 <- RInit\nSPECIFICATION Spec\nPROPERTY Prop\n",
+        )?;
+        for compat_tlc in [false, true] {
+            let mut request = SimulateRequest::default();
+            request.file = file.clone();
+            request.compat_tlc = compat_tlc;
+            request.seed = Some(3);
+            request.traces = 5;
+            request.depth = Some(6);
+            let report = run(&request)?;
+            if sampled {
+                assert_eq!(report["result"], "sampled", "{name} {compat_tlc}: {report}");
+                assert_eq!(report["statistics"]["traces_started"], 5, "{report}");
+                assert_eq!(run(&request)?["traces"], report["traces"], "{name}");
+            } else {
+                assert_eq!(
+                    report["result"], "unsupported",
+                    "{name} {compat_tlc}: {report}"
+                );
+                assert!(
+                    report["message"]
+                        .as_str()
+                        .is_some_and(|m| m.contains("unsupported liveness planning")),
+                    "{report}"
+                );
+            }
+        }
+    }
+    Ok(())
+}

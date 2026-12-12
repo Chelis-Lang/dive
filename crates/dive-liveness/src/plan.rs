@@ -756,7 +756,7 @@ impl Lower<'_> {
                 self.refused(self.root_expr, "missing forwarded temporal expression")
             })?;
             if n.effects.intersects(Effects::LIVE_TLCGET)
-                || ev.impure_after_startup(e)
+                || ev.impure_after_startup_in(e, &sc)
                 || ev.scope_shares_side_effects(&sc)
             {
                 return Err(self.refused(e, "effectful forwarded temporal context"));
@@ -1353,7 +1353,7 @@ impl Lower<'_> {
                 .get(e.index())
                 .ok_or_else(|| self.refused(e, "missing scoped expression"))?;
             if n.effects.intersects(Effects::TEMPORAL)
-                || ev.impure_after_startup(e)
+                || ev.impure_after_startup_in(e, &scope)
                 || ev.scope_shares_side_effects(&scope)
             {
                 return Err(self.refused(
@@ -1737,7 +1737,7 @@ impl Lower<'_> {
             .get(expr.index())
             .ok_or_else(|| self.refused(expr, "missing scoped expression"))?;
         // A start-up-fixed definition is a value here (`impure_after_startup`).
-        if ev.impure_after_startup(expr) || ev.scope_shares_side_effects(scope) {
+        if ev.impure_after_startup_in(expr, scope) || ev.scope_shares_side_effects(scope) {
             return Err(self.refused(expr, "effects or dynamic bindings in temporal planning"));
         }
         if let Expr::Subst { body, .. } = &node.expr {

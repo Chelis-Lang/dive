@@ -72,6 +72,10 @@ pub(crate) struct Core {
     pub(crate) redirects: HashMap<DefId, DefId>,
     pub(crate) def_values: HashMap<DefId, Value>,
     pub(crate) configured_effects: OnceLock<Option<Vec<dive_ir::Effects>>>,
+    /// Each instance declaration's substituted expressions across the IR,
+    /// or `None` when some substitution passes it an operator; built on first
+    /// use by the start-up effect walk.
+    pub(crate) subst_bindings: OnceLock<HashMap<dive_ir::DeclId, Option<Vec<dive_ir::ExprId>>>>,
     /// Configuration overrides of definitions TLC implements in Java
     /// (`Nat <- NatOverride`): the override replaces the Java method.
     pub(crate) std_redirects: HashMap<dive_ir::StdOp, DefId>,
@@ -258,6 +262,7 @@ impl Core {
             startup,
             startup_eager,
             configured_effects: OnceLock::new(),
+            subst_bindings: OnceLock::new(),
             sink,
             printed: std::sync::atomic::AtomicBool::new(false),
             startup_names: std::sync::atomic::AtomicUsize::new(0),
