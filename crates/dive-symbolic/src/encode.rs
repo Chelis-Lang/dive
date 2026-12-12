@@ -237,7 +237,8 @@ fn first_bit(cx: &Cx<'_>, path: &Path) -> Result<Bit, Error> {
 ///
 /// # Errors
 ///
-/// The refusal `reason` when an alternative outside the layout can hold, or
+/// The refusal `reason` when an alternative outside the layout can hold (in
+/// an action, where its guard holds), or
 /// a stop.
 pub fn layout_escape(
     cx: &mut Cx<'_>,
@@ -257,7 +258,15 @@ pub fn layout_escape(
             cx.model.invalid_sources = cx.manager.or(&cx.model.invalid_sources, &emitted)?;
             Ok(())
         }
-        _ => require(cx.manager.is_false(&invalid), reason),
+        // In an action, an alternative outside the layout matters only
+        // where the witness's guard holds: elsewhere TLC and Core never
+        // take the step, as in `count < 2 /\ count' = count + 1` at the
+        // bound.
+        Some(guard) => {
+            let emitted = cx.manager.and(guard, &invalid)?;
+            require(cx.manager.is_false(&emitted), reason)
+        }
+        None => require(cx.manager.is_false(&invalid), reason),
     }
 }
 
