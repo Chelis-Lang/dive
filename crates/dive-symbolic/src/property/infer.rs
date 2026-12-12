@@ -235,7 +235,11 @@ pub fn join_layout(cx: &mut Cx<'_>, left: &Value, right: &Value) -> Result<Value
         (Value::RecordSpace(left), Value::RecordSpace(right)) => {
             require(
                 left.0.len() == right.0.len()
-                    && left.0.iter().zip(&right.0).all(|((mine, _), (yours, _))| mine == yours),
+                    && left
+                        .0
+                        .iter()
+                        .zip(&right.0)
+                        .all(|((mine, _), (yours, _))| mine == yours),
                 "changing record fields in inferred layout",
             )?;
             let mut fields = Vec::with_capacity(left.0.len());

@@ -169,7 +169,10 @@ fn a_bounded_path_infers_the_record_layout_field_by_field() -> Checked {
     // No layout invariant: the path reads the layout from `Init` and grows
     // each field by what the actions assign it.
     std::fs::write(dir.0.join("M.tla"), RING.replace("TypeOK ==", "Shape =="))?;
-    std::fs::write(dir.0.join("M.cfg"), "INIT Init\nNEXT Next\nINVARIANT NoRace\n")?;
+    std::fs::write(
+        dir.0.join("M.cfg"),
+        "INIT Init\nNEXT Next\nINVARIANT NoRace\n",
+    )?;
     let core = core(&dir.0)?;
     assert_eq!(core["verdict"], "invariant-violation", "{core}");
     let mut request = CheckRequest::new(
@@ -186,7 +189,11 @@ fn a_bounded_path_infers_the_record_layout_field_by_field() -> Checked {
     };
     let row = rows.pop().ok_or("no row")?;
     assert_eq!(status, Status::Violation, "{row:?}");
-    assert_eq!(field(&row, "trace_validated")?, &Json::from(true), "{row:?}");
+    assert_eq!(
+        field(&row, "trace_validated")?,
+        &Json::from(true),
+        "{row:?}"
+    );
     let word: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(dir.0.join("word.json"))?)?;
     assert!(has_record_with(&word, "readers"), "{word}");
