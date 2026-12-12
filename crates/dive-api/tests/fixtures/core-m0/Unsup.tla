@@ -1,10 +1,10 @@
 ---- MODULE Unsup ----
-\* A temporal property with a VIEW: refused by the core, as by graph capture.
+\* A temporal property that reads data its VIEW drops: refused by the core.
 EXTENDS Naturals
-VARIABLE x
-Init == x = 0
-Next == x' = (x + 1) % 3
-Live == <>(x = 2)
+VARIABLES x, h
+Init == x = 0 /\ h = 0
+Next == x' = (x + 1) % 3 /\ h' = 1 - h
+Live == <>(h = 1)
 View == x
-Spec == Init /\ [][Next]_x /\ WF_x(Next)
+Spec == Init /\ [][Next]_<<x, h>> /\ WF_<<x, h>>(Next)
 ====

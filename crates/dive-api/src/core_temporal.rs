@@ -750,7 +750,17 @@ fn check_configured_inner(
             );
         }
     };
-    if model.view.is_some() && analysis.is_err() {
+    // Under a VIEW only a holding result is reported: a candidate word closes
+    // its cycle up to the VIEW, which independent replay does not accept yet.
+    if model.view.is_some()
+        && !matches!(
+            analysis,
+            Ok((
+                NativeAnalysis::Final(dive_liveness::analyze::periodic::external::NativeFinal::Holds(_)),
+                _
+            ))
+        )
+    {
         return refused(VIEW_FAILURE, options, ir);
     }
     if analysis.as_ref().is_err_and(|failure| {
