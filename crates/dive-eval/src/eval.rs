@@ -583,13 +583,14 @@ impl Core {
                 self.select_field(r, &name, e, st.control)
             }
             Expr::Except { base, updates } => self.eval_except(env, st, *base, updates, e),
-            Expr::ExceptAt => match &env.dynamic.at {
-                Some(v) => Ok(Ev::V(v.clone())),
-                None => {
+            Expr::ExceptAt => {
+                if let Some(v) = &env.dynamic.at {
+                    Ok(Ev::V(v.clone()))
+                } else {
                     crate::hidden::note_missing();
                     Err(EvalError::bug("@ outside EXCEPT"))
                 }
-            },
+            }
             Expr::Let { defs, body } => {
                 // Tool.evalImplLetInKind: each zero-arity definition becomes a
                 // fresh LazyValue over the context that includes the previous ones.

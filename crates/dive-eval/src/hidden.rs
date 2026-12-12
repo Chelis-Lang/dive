@@ -629,13 +629,13 @@ impl Session {
             Expr::Apply { callee, args } => self.apply(env, st, callee, args, e),
             Expr::Builtin { op, args } => {
                 let mut vals = Vec::with_capacity(args.len());
-                for a in args.iter() {
+                for a in &*args {
                     vals.push(self.eval_in(env, st, *a)?);
                 }
-                self.builtin(*op, vals, e)
+                self.builtin(*op, &vals, e)
             }
             Expr::Junction { kind, items, .. } => {
-                for item in items.iter() {
+                for item in &*items {
                     let b = self.decide(env, st, *item, "a junction operand")?;
                     match kind {
                         JunctionKind::And if !b => return Ok(Abs::Known(Value::FALSE)),
@@ -665,7 +665,7 @@ impl Session {
                 }
             }
             Expr::Case { arms, other } => {
-                for arm in arms.iter() {
+                for arm in &*arms {
                     if self.decide(env, st, arm.guard, "a CASE guard")? {
                         return self.eval_in(env, st, arm.value);
                     }
@@ -692,7 +692,7 @@ impl Session {
                             return Ok(false);
                         }
                         QuantKind::Choose if b => {
-                            found = Some(this.bound_value(env, bounds, ctx)?);
+                            found = Some(Self::bound_value(env, bounds)?);
                             return Ok(false);
                         }
                         _ => {}
@@ -713,7 +713,7 @@ impl Session {
                 let bounds = std::slice::from_ref(bound);
                 self.for_each_binding(env, st, bounds, e, &mut |this, env| {
                     if this.decide(env, st, *pred, "a set filter")? {
-                        kept.push(this.bound_value(env, bounds, ctx)?);
+                        kept.push(Self::bound_value(env, bounds)?);
                     }
                     Ok(true)
                 })?;
@@ -737,7 +737,7 @@ impl Session {
             Expr::FcnCons { bounds, body } => {
                 let mut entries = Vec::new();
                 self.for_each_binding(env, st, bounds, e, &mut |this, env| {
-                    let key = this.bound_value(env, bounds, ctx)?;
+                    let key = Self::bound_value(env, bounds)?;
                     entries.push((key, this.eval_in(env, st, *body)?));
                     Ok(true)
                 })?;
@@ -786,7 +786,7 @@ impl Session {
             }
             Expr::SetEnum(items) => {
                 let mut out = Vec::with_capacity(items.len());
-                for i in items.iter() {
+                for i in &*items {
                     match self.eval_in(env, st, *i)? {
                         Abs::Known(v) => out.push(v),
                         _ => return Ok(Abs::Hidden),
@@ -827,15 +827,15 @@ impl Session {
             }
             Expr::Except { base, updates } => {
                 let mut value = self.eval_in(env, st, *base)?;
-                for u in updates.iter() {
+                for u in &*updates {
                     let mut path = Vec::with_capacity(u.path.len());
-                    for p in u.path.iter() {
+                    for p in &*u.path {
                         match self.eval_in(env, st, *p)? {
                             Abs::Known(k) => path.push(k),
                             _ => return Ok(Abs::Hidden),
                         }
                     }
-                    value = self.except(env, st, &value, &path, u.value, e)?;
+                    value = self.except(env, st, &value, &path, u.value)?;
                 }
                 Ok(value)
             }
@@ -844,7 +844,7 @@ impl Session {
                 what: "@ outside EXCEPT",
             }),
             Expr::Let { defs, body } => {
-                for &d in defs.iter() {
+                for &d in &*defs {
                     let def = ir.def(d);
                     if let DefScope::LetValue { slot, pass, .. } = def.scope {
                         let s = match pass {
@@ -864,7 +864,7 @@ impl Session {
             Expr::Subst { bindings, body } => {
                 let outer = env.clone();
                 let mut inner = env.clone();
-                for b in bindings.iter() {
+                for b in &*bindings {
                     let s = match &b.value {
                         Arg::Expr { expr, .. } => ASlot::Thunk(Arc::new(AThunk {
                             expr: *expr,
@@ -996,11 +996,11 @@ impl Session {
 
     /// The value a quantifier's bound variables currently hold, as one value
     /// (a tuple for several).
-    fn bound_value(&self, env: &AEnv, bounds: &[Bound], _ctx: Ctx) -> R<Value> {
+    fn bound_value(env: &AEnv, bounds: &[Bound]) -> R<Value> {
         let mut vals = Vec::new();
         for b in bounds {
             let mut group = Vec::new();
-            for v in b.vars.iter() {
+            for v in &*b.vars {
                 match env.frame.slots.get(v.index()) {
                     Some(ASlot::Sv(Sv::Val(x))) => group.push(x.clone()),
                     _ => return Err(Fail::Eval(EvalError::bug("unbound quantifier variable"))),
@@ -1062,7 +1062,7 @@ impl Session {
                     return Ok(false);
                 }
             } else {
-                for v in b.vars.iter() {
+                for v in &*b.vars {
                     env.bind(v.index(), ASlot::Sv(Sv::Val(x.clone())));
                 }
                 if !self.for_each_binding(env, st, rest, e, body)? {
@@ -1176,7 +1176,7 @@ impl Session {
         let Some(b) = rec.bounds.first() else {
             return Err(Fail::Eval(EvalError::bug("a recursive function with no bound")));
         };
-        for v in b.vars.iter() {
+        for v in &*b.vars {
             env.bind(v.index(), ASlot::Sv(Sv::Val(key.clone())));
         }
         let v = self.eval_in(&mut env, &rec.st, rec.body)?;
@@ -1319,7 +1319,7 @@ impl Session {
                     };
                     vals.push(self.eval_in(env, st, *expr)?);
                 }
-                self.builtin(*b, vals, e)
+                self.builtin(*b, &vals, e)
             }
             _ => Err(Fail::Unsupported {
                 expr: e,
@@ -1383,6 +1383,7 @@ impl Session {
     }
 
     /// A Java-overridden operator: the sequence operators over hidden data.
+    #[allow(clippy::too_many_lines, reason = "one arm per sequence operator")]
     fn std(&self, env: &mut AEnv, st: &ASt, s: StdOp, args: &[Arg], e: ExprId) -> R<Abs> {
         let ctx = self.core.ctx;
         let mut vals = Vec::with_capacity(args.len());
@@ -1514,8 +1515,8 @@ impl Session {
     }
 
     /// A built-in operator applied to abstract operands.
-    fn builtin(&self, op: BuiltinOp, vals: Vec<Abs>, e: ExprId) -> R<Abs> {
-        match (op, vals.as_slice()) {
+    fn builtin(&self, op: BuiltinOp, vals: &[Abs], e: ExprId) -> R<Abs> {
+        match (op, vals) {
             (BuiltinOp::Eq | BuiltinOp::Neq, [a, b]) => match self.equal(a, b)? {
                 Some(eq) => Ok(Abs::Known(Value::Bool(eq == (op == BuiltinOp::Eq)))),
                 None => Ok(Abs::Hidden),
@@ -1618,7 +1619,6 @@ impl Session {
         value: &Abs,
         path: &[Value],
         new: ExprId,
-        e: ExprId,
     ) -> R<Abs> {
         let Some((first, rest)) = path.split_first() else {
             let mut inner = env.clone();
@@ -1631,7 +1631,7 @@ impl Session {
         let mut found = false;
         for (k, v) in &mut p.entries {
             if k == first {
-                *v = self.except(env, st, v, rest, new, e)?;
+                *v = self.except(env, st, v, rest, new)?;
                 found = true;
             }
         }
@@ -1647,6 +1647,7 @@ impl Session {
     // ---------------------------------------------------------------------
 
     /// The branches of the action `e` from `s0`, extending `s1`.
+    #[allow(clippy::too_many_lines, reason = "one arm per action construct")]
     fn act(&self, env: &mut AEnv, s0: &Masked, s1: Branch, e: ExprId) -> R<Vec<Branch>> {
         let ir = self.core.ir.clone();
         let st = ASt {
@@ -1658,7 +1659,7 @@ impl Session {
             Expr::Junction { kind, items, .. } => match kind {
                 JunctionKind::And => {
                     let mut branches = vec![s1];
-                    for item in items.iter() {
+                    for item in &*items {
                         let mut next = Vec::new();
                         for b in branches {
                             next.extend(self.act(env, s0, b, *item)?);
@@ -1672,7 +1673,7 @@ impl Session {
                 }
                 JunctionKind::Or => {
                     let mut out = Vec::new();
-                    for item in items.iter() {
+                    for item in &*items {
                         out.extend(self.act(env, s0, s1.clone(), *item)?);
                     }
                     Ok(out)
@@ -1728,7 +1729,7 @@ impl Session {
                 }
             }
             Expr::Case { arms, other } => {
-                for arm in arms.iter() {
+                for arm in &*arms {
                     if self.decide(env, &st, arm.guard, "a CASE guard")? {
                         return self.act(env, s0, s1, arm.value);
                     }
@@ -1741,7 +1742,7 @@ impl Session {
             Expr::Label { body, .. } | Expr::Selected(body) => self.act(env, s0, s1, *body),
             Expr::Let { defs, body } => {
                 let mut inner = env.clone();
-                for &d in defs.iter() {
+                for &d in &*defs {
                     let def = ir.def(d);
                     if let DefScope::LetValue { slot, .. } = def.scope {
                         inner.bind(
@@ -1781,7 +1782,7 @@ impl Session {
             Expr::Subst { bindings, body } => {
                 let outer = env.clone();
                 let mut inner = env.clone();
-                for b in bindings.iter() {
+                for b in &*bindings {
                     let s = match &b.value {
                         Arg::Expr { expr, .. } => ASlot::Thunk(Arc::new(AThunk {
                             expr: *expr,
@@ -1856,7 +1857,7 @@ impl Session {
         let mut b = s1;
         for var in vars {
             match &b[var] {
-                None => b[var] = s0[var].clone(),
+                None => b[var].clone_from(&s0[var]),
                 Some(v) => {
                     let old = s0[var].clone().ok_or(Fail::Unsupported {
                         expr: e,
