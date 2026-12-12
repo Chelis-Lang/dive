@@ -30,12 +30,15 @@
 //!
 //! No exporter writes either shape.
 
+use std::cmp::Ordering;
+
 use dive_ir::{Arg, Expr, ExprId, OpRef, StdOp};
-use num_bigint::BigInt;
+use num_bigint::{BigInt, Sign};
 
 use crate::bdd::Bdd;
 use crate::error::{Error, require};
 use crate::eval;
+use crate::input::Profile;
 use crate::model::{Assigned, Cx, Env};
 use crate::ops;
 use crate::pyrepr::Key;
@@ -43,6 +46,10 @@ use crate::value::{Atom, Enumeration, Members, Value};
 
 /// The widest interval `x..y` evaluates: `y - x` must stay below this.
 pub const INTERVAL_LIMIT: i128 = 16_384;
+
+/// The interval ends Core holds inline, `-2^60 .. 2^60 - 1`; it refuses
+/// others by name, so the symbolic engine does too.
+pub const CORE_INTERVAL: std::ops::RangeInclusive<i128> = -(1 << 60)..=(1 << 60) - 1;
 
 /// The expression of an operand.
 fn operand(arg: &Arg) -> Result<ExprId, Error> {
@@ -109,7 +116,9 @@ pub fn apply_std(
 }
 
 /// The integer a scalar is under every state, if it is one alternative
-/// that is an integer.
+/// that is an integer. A bound outside `i64` becomes the `i64` end of its
+/// sign. No finite set's size reaches either end, so [`cardinality_bound`]
+/// answers it as `engine.py` answers the exact bound.
 fn ground_int(cx: &Cx<'_>, value: &Value) -> Option<i64> {
     let Value::Atom(atom) = value else {
         return None;
@@ -117,6 +126,13 @@ fn ground_int(cx: &Cx<'_>, value: &Value) -> Option<i64> {
     let mut entries = atom.0.iter();
     match (entries.next(), entries.next()) {
         (Some((Key::Int(bound), guard)), None) if cx.manager.is_true(guard) => Some(*bound),
+        (Some((Key::BigInt(bound), guard)), None) if cx.manager.is_true(guard) => {
+            Some(if bound.sign() == Sign::Minus {
+                i64::MIN
+            } else {
+                i64::MAX
+            })
+        }
         _ => None,
     }
 }
@@ -128,27 +144,142 @@ fn arity(op: StdOp) -> Error {
 /// How a binary operator combines one pair of integers.
 #[derive(Clone, Copy)]
 enum Binary {
-    Arithmetic(fn(i128, i128) -> i128),
-    Compare(fn(&i128, &i128) -> bool),
+    Arithmetic(Arithmetic),
+    Compare(fn(Ordering) -> bool),
     Interval,
 }
 
-fn binary(op: StdOp) -> Option<Binary> {
+/// An arithmetic operator, on 64-bit operands in `i128`, which no result
+/// overflows, or on wider ones as [`BigInt`].
+#[derive(Clone, Copy)]
+enum Arithmetic {
+    Plus,
+    Minus,
+    Times,
+    /// Python's `%`, floor modulo; the divisor is positive here.
+    Mod,
+    /// `\div`, floor division (Python's `//`); the divisor is not zero here.
+    Div,
+    /// `Naturals.Divide` on TLC's 32-bit integers: Java's truncating
+    /// division, decremented only when the quotient is negative and inexact,
+    /// and wrapping on `-2^31 \div -1`. Core uses it in the TLC profile for a
+    /// specification that loads `Naturals` but not `Integers`.
+    DivNaturalsTlc,
+}
+
+impl Arithmetic {
+    fn small(self, x: i128, y: i128) -> i128 {
+        match self {
+            Self::Plus => x + y,
+            Self::Minus => x - y,
+            Self::Times => x * y,
+            Self::Mod => x.rem_euclid(y),
+            Self::Div => {
+                let quotient = x / y;
+                if x % y != 0 && (x < 0) != (y < 0) {
+                    quotient - 1
+                } else {
+                    quotient
+                }
+            }
+            Self::DivNaturalsTlc => {
+                // The operands are TLC profile keys, inside 32 bits.
+                let mut quotient = x / y;
+                if quotient < 0 && quotient * y != x {
+                    quotient -= 1;
+                }
+                if quotient == 1 << 31 {
+                    quotient = -(1 << 31);
+                }
+                quotient
+            }
+        }
+    }
+
+    fn big(self, x: &BigInt, y: &BigInt) -> BigInt {
+        match self {
+            Self::Plus => x + y,
+            Self::Minus => x - y,
+            Self::Times => x * y,
+            // `%` truncates; with `y > 0` this is the floor remainder.
+            Self::Mod => ((x % y) + y) % y,
+            // `/` truncates; step down when the quotient is inexact and
+            // negative. TLC profile operands are never big.
+            Self::Div | Self::DivNaturalsTlc => {
+                let quotient = x / y;
+                if (x % y).sign() != Sign::NoSign
+                    && (x.sign() == Sign::Minus) != (y.sign() == Sign::Minus)
+                {
+                    quotient - 1
+                } else {
+                    quotient
+                }
+            }
+        }
+    }
+}
+
+/// The integers of one pair of alternatives: both in 64 bits, or not.
+enum Pair {
+    Small(i128, i128),
+    Big(BigInt, BigInt),
+}
+
+impl Pair {
+    fn of(left: &Key, right: &Key) -> Option<Self> {
+        match (left, right) {
+            (Key::Int(x), Key::Int(y)) => Some(Self::Small(i128::from(*x), i128::from(*y))),
+            _ => Some(Self::Big(left.as_integer()?, right.as_integer()?)),
+        }
+    }
+
+    fn divisor_positive(&self) -> bool {
+        match self {
+            Self::Small(_, y) => *y > 0,
+            Self::Big(_, y) => y.sign() == Sign::Plus,
+        }
+    }
+
+    fn divisor_zero(&self) -> bool {
+        match self {
+            Self::Small(_, y) => *y == 0,
+            Self::Big(_, y) => y.sign() == Sign::NoSign,
+        }
+    }
+
+    fn order(&self) -> Ordering {
+        match self {
+            Self::Small(x, y) => x.cmp(y),
+            Self::Big(x, y) => x.cmp(y),
+        }
+    }
+
+    fn apply(&self, op: Arithmetic) -> BigInt {
+        match self {
+            Self::Small(x, y) => BigInt::from(op.small(*x, *y)),
+            Self::Big(x, y) => op.big(x, y),
+        }
+    }
+}
+
+fn binary(op: StdOp, profile: Profile) -> Option<Binary> {
     use StdOp::{
-        IntegersDotDot, IntegersGeq, IntegersGt, IntegersLeq, IntegersLt, IntegersMinus,
-        IntegersMod, IntegersPlus, IntegersTimes, NaturalsDotDot, NaturalsGeq, NaturalsGt,
-        NaturalsLeq, NaturalsLt, NaturalsMinus, NaturalsMod, NaturalsPlus, NaturalsTimes,
+        IntegersDiv, IntegersDotDot, IntegersGeq, IntegersGt, IntegersLeq, IntegersLt,
+        IntegersMinus, IntegersMod, IntegersPlus, IntegersTimes, NaturalsDiv, NaturalsDotDot,
+        NaturalsGeq, NaturalsGt, NaturalsLeq, NaturalsLt, NaturalsMinus, NaturalsMod, NaturalsPlus,
+        NaturalsTimes,
     };
     Some(match op {
-        NaturalsPlus | IntegersPlus => Binary::Arithmetic(|x, y| x + y),
-        NaturalsMinus | IntegersMinus => Binary::Arithmetic(|x, y| x - y),
-        NaturalsTimes | IntegersTimes => Binary::Arithmetic(|x, y| x * y),
-        // Python's `%`, floor modulo; the divisor is positive here.
-        NaturalsMod | IntegersMod => Binary::Arithmetic(i128::rem_euclid),
-        NaturalsLeq | IntegersLeq => Binary::Compare(i128::le),
-        NaturalsGeq | IntegersGeq => Binary::Compare(i128::ge),
-        NaturalsLt | IntegersLt => Binary::Compare(i128::lt),
-        NaturalsGt | IntegersGt => Binary::Compare(i128::gt),
+        NaturalsDiv if profile == Profile::Tlc => Binary::Arithmetic(Arithmetic::DivNaturalsTlc),
+        NaturalsDiv | IntegersDiv => Binary::Arithmetic(Arithmetic::Div),
+        NaturalsPlus | IntegersPlus => Binary::Arithmetic(Arithmetic::Plus),
+        NaturalsMinus | IntegersMinus => Binary::Arithmetic(Arithmetic::Minus),
+        NaturalsTimes | IntegersTimes => Binary::Arithmetic(Arithmetic::Times),
+        NaturalsMod | IntegersMod => Binary::Arithmetic(Arithmetic::Mod),
+        NaturalsLeq | IntegersLeq => Binary::Compare(Ordering::is_le),
+        NaturalsGeq | IntegersGeq => Binary::Compare(Ordering::is_ge),
+        NaturalsLt | IntegersLt => Binary::Compare(Ordering::is_lt),
+        NaturalsGt | IntegersGt => Binary::Compare(Ordering::is_gt),
         NaturalsDotDot | IntegersDotDot => Binary::Interval,
         _ => return None,
     })
@@ -167,9 +298,10 @@ fn binary(op: StdOp) -> Option<Binary> {
 ///
 /// A refusal of `Cardinality` of a value that is not a finite set, of an
 /// operator outside the fragment, of operands that are not integers, of a
-/// modulus that is not positive, of an interval that is not constant or has
-/// 16384 or more members beyond its first, and of a result outside the
-/// nominal TLC range.
+/// modulus that is not positive, of a `\div` divisor that can be zero, of an interval that is not constant or has
+/// 16384 or more members beyond its first or an end outside Core's
+/// [`CORE_INTERVAL`], and of a result outside the
+/// profile's range ([`ops::integer`]).
 pub fn numeric(cx: &mut Cx<'_>, op: StdOp, args: &[Value]) -> Result<Value, Error> {
     if op == StdOp::FiniteSetsCardinality {
         let [members] = args else {
@@ -178,7 +310,13 @@ pub fn numeric(cx: &mut Cx<'_>, op: StdOp, args: &[Value]) -> Result<Value, Erro
         return cardinality(cx, members);
     }
     let name = python_name(op);
-    let Some(kind) = binary(op) else {
+    if op == StdOp::IntegersNeg {
+        let [value] = args else {
+            return Err(arity(op));
+        };
+        return negation(cx, value, &name);
+    }
+    let Some(kind) = binary(op, cx.model.doc.profile) else {
         return Err(Error::refusal(format!("IR standard operator {name}")));
     };
     let [a, b] = args else {
@@ -201,28 +339,54 @@ pub fn numeric(cx: &mut Cx<'_>, op: StdOp, args: &[Value]) -> Result<Value, Erro
             if left.is_padding() || right.is_padding() {
                 continue;
             }
-            let (Key::Int(x), Key::Int(y)) = (left, right) else {
+            let Some(pair) = Pair::of(left, right) else {
                 return Err(Error::Refusal(operands));
             };
-            let (x, y) = (i128::from(*x), i128::from(*y));
             if matches!(op, StdOp::NaturalsMod | StdOp::IntegersMod) {
-                require(y > 0, "modulus must be a positive integer")?;
+                require(
+                    pair.divisor_positive(),
+                    "modulus must be a positive integer",
+                )?;
+            }
+            if matches!(op, StdOp::NaturalsDiv | StdOp::IntegersDiv) {
+                // Core stops with an error here; the engine never answers.
+                require(!pair.divisor_zero(), "division by zero")?;
             }
             match kind {
                 Binary::Interval => {
+                    let narrow = match &pair {
+                        Pair::Small(x, y) => y - x < INTERVAL_LIMIT,
+                        Pair::Big(x, y) => y - x < BigInt::from(INTERVAL_LIMIT),
+                    };
                     require(
-                        cx.manager.is_true(&guard) && y - x < INTERVAL_LIMIT,
+                        cx.manager.is_true(&guard) && narrow,
                         "nonconstant or oversized integer interval",
                     )?;
+                    // Core holds interval ends inline, in 61 bits, and
+                    // refuses others; nothing independent would check such
+                    // a set. An end outside 64 bits is outside that range.
+                    let ends = match pair {
+                        Pair::Small(x, y)
+                            if CORE_INTERVAL.contains(&x) && CORE_INTERVAL.contains(&y) =>
+                        {
+                            Some((x, y))
+                        }
+                        _ => None,
+                    };
+                    let Some((x, y)) = ends else {
+                        return Err(Error::refusal(
+                            "integer interval bound outside the core's 61-bit range",
+                        ));
+                    };
                     return interval(cx, x, y);
                 }
                 Binary::Compare(holds) => {
-                    if holds(&x, &y) {
+                    if holds(pair.order()) {
                         truth = cx.manager.or(&truth, &guard)?;
                     }
                 }
-                Binary::Arithmetic(apply) => {
-                    let key = ops::integer(&BigInt::from(apply(x, y)))?;
+                Binary::Arithmetic(arithmetic) => {
+                    let key = ops::integer(&pair.apply(arithmetic), cx.model.doc.profile)?;
                     let before = match result.0.get(&key) {
                         Some(before) => before.clone(),
                         None => cx.manager.constant(false),
@@ -239,13 +403,41 @@ pub fn numeric(cx: &mut Cx<'_>, op: StdOp, args: &[Value]) -> Result<Value, Erro
     })
 }
 
+/// `-x` of each alternative of a scalar, spare bit patterns left out.
+fn negation(cx: &mut Cx<'_>, value: &Value, name: &str) -> Result<Value, Error> {
+    let operands = format!("integer operands for {name}");
+    let Value::Atom(atom) = value else {
+        return Err(Error::Refusal(operands));
+    };
+    let mut result = Atom::default();
+    for (key, guard) in atom.0.iter() {
+        if cx.manager.is_false(guard) || key.is_padding() {
+            continue;
+        }
+        let Some(x) = key.as_integer() else {
+            return Err(Error::Refusal(operands));
+        };
+        let key = ops::integer(&-x, cx.model.doc.profile)?;
+        let before = match result.0.get(&key) {
+            Some(before) => before.clone(),
+            None => cx.manager.constant(false),
+        };
+        let after = cx.manager.or(&before, guard)?;
+        result.0.insert(key, after);
+    }
+    Ok(result.into())
+}
+
 /// `x..y` with constant ends: the reducible set of its integers.
 fn interval(cx: &mut Cx<'_>, x: i128, y: i128) -> Result<Value, Error> {
     let truth = cx.manager.constant(true);
     let mut items = Vec::new();
     let mut n = x;
     while n <= y {
-        items.push((ops::integer(&BigInt::from(n))?, truth.clone()));
+        items.push((
+            ops::integer(&BigInt::from(n), cx.model.doc.profile)?,
+            truth.clone(),
+        ));
         n += 1;
     }
     Ok(Members::new(items, Enumeration::Reducible).into())
@@ -276,7 +468,10 @@ fn cardinality(cx: &mut Cx<'_>, members: &Value) -> Result<Value, Error> {
     let mut atom = Atom::default();
     for (n, possible) in counts.into_iter().enumerate() {
         if !cx.manager.is_false(&possible) {
-            atom.0.insert(ops::integer(&BigInt::from(n))?, possible);
+            atom.0.insert(
+                ops::integer(&BigInt::from(n), cx.model.doc.profile)?,
+                possible,
+            );
         }
     }
     Ok(atom.into())
