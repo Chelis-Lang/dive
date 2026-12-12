@@ -292,6 +292,9 @@ fn a_constant_substituted_by_a_closed_expression_is_read_as_it() -> Checked {
     assert_eq!(status, Status::Unsupported, "{row:?}");
     let (status, row) = folder.check(&slots("Int", "Counted"), CFG)?;
     assert_eq!(status, Status::Unsupported, "{row:?}");
-    assert!(text(&row, "reason").contains("standard operator NaturalsInt"), "{row:?}");
+    assert!(
+        text(&row, "reason").contains("standard operator NaturalsInt"),
+        "{row:?}"
+    );
     Ok(())
 }

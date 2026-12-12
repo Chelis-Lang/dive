@@ -75,23 +75,17 @@ fn same_closed(ir: &Ir, a: ExprId, b: ExprId) -> bool {
         p.len() == q.len() && p.iter().zip(q).all(|(&i, &j)| same_closed(ir, i, j))
     };
     match (&x.expr, &y.expr) {
-        (
-            Expr::Apply { callee: f, args: p },
-            Expr::Apply { callee: g, args: q },
-        ) => {
+        (Expr::Apply { callee: f, args: p }, Expr::Apply { callee: g, args: q }) => {
             f == g
                 && p.len() == q.len()
                 && p.iter().zip(q.iter()).all(|pair| match pair {
-                    (
-                        Arg::Expr { expr: i, pass: m },
-                        Arg::Expr { expr: j, pass: n },
-                    ) => m == n && same_closed(ir, *i, *j),
+                    (Arg::Expr { expr: i, pass: m }, Arg::Expr { expr: j, pass: n }) => {
+                        m == n && same_closed(ir, *i, *j)
+                    }
                     _ => false,
                 })
         }
-        (Expr::Builtin { op: f, args: p }, Expr::Builtin { op: g, args: q }) => {
-            f == g && all(p, q)
-        }
+        (Expr::Builtin { op: f, args: p }, Expr::Builtin { op: g, args: q }) => f == g && all(p, q),
         (Expr::SetEnum(p), Expr::SetEnum(q)) | (Expr::Tuple(p), Expr::Tuple(q)) => all(p, q),
         (Expr::Bool(_) | Expr::Num(_) | Expr::Str(_) | Expr::Const(_), _) => x.expr == y.expr,
         _ => false,
