@@ -217,18 +217,18 @@ fn agrees_on_violation(folder: &Folder, module: &str, cfg: &str, bound: u32) -> 
     let (status, row) = folder.check(module, cfg, bound)?;
     let core = core(folder)?;
     assert_eq!(core["verdict"], "invariant-violation", "{core}");
-    let states = core["counterexample"]["trace"]["states"]
+    let length = core["counterexample"]["trace"]["states"]
         .as_array()
         .map(Vec::len)
         .ok_or_else(|| format!("no trace in {core}"))?;
     assert_eq!(status, Status::Violation, "{row:?}");
-    assert_eq!(depth(&row), i64::try_from(states - 1).ok(), "{row:?}");
+    assert_eq!(depth(&row), i64::try_from(length - 1).ok(), "{row:?}");
     assert_eq!(row.get("trace_validated"), Some(&Json::Bool(true)));
     folder.replay()
 }
 
 const PATHS: &str = r#"---- MODULE Model ----
-EXTENDS Sequences
+EXTENDS Naturals, Sequences
 VARIABLE s
 Init == s = <<>> \/ s = <<"b", "a">>
 Next == \/ s = <<>> /\ s' = Append(s, "a")
@@ -332,7 +332,7 @@ Inv == s # <<"b", "b">>"#,
 }
 
 /// Two processes and FIFO channels between them, in the shape of
-/// LamportMutex: a request is appended to the channel, the head is received
+/// `LamportMutex`: a request is appended to the channel, the head is received
 /// and acknowledged, and the claim is that no process ever holds two
 /// acknowledgements.
 const FIFO: &str = r#"---- MODULE Model ----

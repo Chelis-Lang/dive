@@ -36,6 +36,9 @@ class PathModel(SourceModel):
         self.inferred = inferred
         self.escapes = {}
         self.layout_domain = None
+        # By reason, the states on which a partial operator's bad alternative
+        # is evaluated; a layer that reaches one is refused by that reason.
+        self.partials = {}
         super().__init__(doc, type_invariant, manager)
 
     value_layout = PropertyModel.value_layout
@@ -62,6 +65,14 @@ class PathModel(SourceModel):
             # Every refusal of the reader, as the Rust engine reads them.
             return PropertyModel.initial_layout(self)
 
+    def partial(self, guard, reason):
+        if not self.infer_layout:
+            super().partial(guard, reason)
+            return
+        live = guard if self.context is None else guard & self.context
+        if live != self.b.false:
+            self.partials[reason] = self.partials.get(reason, self.b.false) | live
+
     def layout_escape(self, path, outside, guard, reason):
         if guard is None:
             super().layout_escape(path, outside, guard, reason)
@@ -71,9 +82,17 @@ class PathModel(SourceModel):
             PropertyModel.record_escapes(self, path, outside, guard)
 
 
+def undefined(model, states):
+    # The first partial operator, in the order first recorded, whose bad
+    # alternative some state of states evaluates.
+    for reason, live in getattr(model, "partials", {}).items():
+        require(states & live == model.b.false, reason)
+
+
 def image(model, layer):
     admitted = layer & model.constraint
     require(admitted & model.invalid_sources == model.b.false, OUTSIDE_LAYOUT)
+    undefined(model, admitted)
     return model.any(model.image(admitted, guard, parts) for guard, parts in model.actions)
 
 
@@ -94,6 +113,7 @@ def induction_step(model, length):
                               for bits, choices in model.layout.values() if choices
                               for index, key in enumerate(choices) if model.padding(key))
     legal &= model.canonical_sequences()
+    undefined(model, legal)
     frontier = legal & safe
     for depth in range(1, length + 1):
         frontier = image(model, frontier)
@@ -119,6 +139,7 @@ def solve(model, bounds, induction):
             # and revisits. Only admitted source states can take another step.
             layers.append(image(model, layers[-1]))
         layer = layers[-1]
+        undefined(model, layer)
         for name, safe in model.properties:
             bad = layer & ~safe
             if bad != model.b.false:

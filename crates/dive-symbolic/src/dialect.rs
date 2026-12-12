@@ -153,6 +153,18 @@ pub trait Dialect {
         Ok(false)
     }
 
+    /// Accounts for a partial operator whose bad alternative holds on
+    /// `live`, the states where it is evaluated (`partial`). `true` when
+    /// handled; otherwise it is refused by `reason`.
+    ///
+    /// # Errors
+    ///
+    /// A stop.
+    fn partial(&self, cx: &mut Cx<'_>, live: &Bdd, reason: &str) -> Result<bool, Error> {
+        let _ = (cx, live, reason);
+        Ok(false)
+    }
+
     /// Accounts for an assignment that leaves the layout at `path`: the
     /// escaping alternatives with their conditions, under `guard` (none while
     /// reading `Init`). `true` when handled.

@@ -127,7 +127,9 @@ pub fn atom(cx: &mut Cx<'_>, key: &Key) -> Result<Value, Error> {
 /// Refuses `reason` for a partial operator whose bad alternative holds
 /// under `guard`, when TLC can reach it: where `guard` meets the
 /// evaluation context ([`Cx::context`]). Outside the context TLC never
-/// evaluates the operator there, and the caller drops the alternative.
+/// evaluates the operator there, and the caller drops the alternative. A
+/// dialect may instead record those states and refuse only when a search
+/// reaches one ([`Dialect::partial`](crate::dialect::Dialect::partial)).
 ///
 /// # Errors
 ///
@@ -137,7 +139,14 @@ pub fn partial(cx: &mut Cx<'_>, guard: &Bdd, reason: &str) -> Result<(), Error> 
         Some(context) => cx.manager.and(guard, &context)?,
         None => guard.clone(),
     };
-    require(cx.manager.is_false(&live), reason)
+    if cx.manager.is_false(&live) {
+        return Ok(());
+    }
+    let dialect = cx.dialect;
+    if dialect.partial(cx, &live, reason)? {
+        return Ok(());
+    }
+    Err(Error::refusal(reason))
 }
 
 /// Runs `body` with the evaluation context narrowed by `condition`, then
