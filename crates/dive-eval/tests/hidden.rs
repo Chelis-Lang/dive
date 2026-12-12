@@ -139,7 +139,8 @@ fn a_counter_the_view_drops_stays_hidden() {
         assert!(matches!(next[0][h], Some(Abs::Hidden)));
         assert!(matches!(&next[0][x], Some(Abs::Known(Value::Int(1)))));
         assert_covers(b, &next, &concrete_successors(b, s0));
-    });
+    })
+    .expect("the test thread");
 }
 
 const GUARDED: &str = "---- MODULE Guarded ----
@@ -162,7 +163,8 @@ fn a_decision_on_hidden_data_is_undecided() {
             .expect("mask");
         let r = masked_successors(b, &session, &masked);
         assert!(matches!(r, Err(Fail::Undecided { .. })), "{r:?}");
-    });
+    })
+    .expect("the test thread");
 }
 
 const MAIL: &str = "---- MODULE Mail ----
@@ -237,7 +239,8 @@ fn record_fields_the_view_drops_stay_hidden_and_known_fields_decide() {
             }
             assert!(matches!(t[var(b, "clock")], Some(Abs::Hidden)));
         }
-    });
+    })
+    .expect("the test thread");
 }
 
 #[test]
@@ -254,7 +257,8 @@ fn a_predicate_reading_a_dropped_field_is_undecided() {
         let Ok(Abs::Hidden) = r else {
             panic!("a comparison with a dropped field is hidden: {r:?}");
         };
-    });
+    })
+    .expect("the test thread");
 }
 
 const STEP: &str = "---- MODULE Step ----
@@ -294,7 +298,8 @@ fn a_step_is_decided_by_the_known_parts_of_its_subscript() {
         // The Tick step changes only h: whether vars changed depends on it.
         let r = session.eval(&ticked.scope(), ticked.expr(), &masked, Some(&next[1]));
         assert!(matches!(r, Err(Fail::Undecided { .. })), "{r:?}");
-    });
+    })
+    .expect("the test thread");
 }
 
 const ENABLED: &str = "---- MODULE Enabled ----
@@ -324,7 +329,8 @@ fn enabled_is_decided_when_the_guards_read_known_data() {
         let can = &b.invariants[0].pred;
         let r = session.eval(&can.scope(), can.expr(), &masked, None);
         assert!(matches!(r, Ok(Abs::Known(Value::Bool(true)))), "{r:?}");
-    });
+    })
+    .expect("the test thread");
 }
 
 #[test]
@@ -338,5 +344,6 @@ fn a_state_with_nothing_hidden_has_the_concrete_successors() {
         let next = masked_successors(b, &session, &masked).expect("decided");
         assert!(next.iter().all(|t| t.iter().all(|v| v.as_ref().is_some_and(Abs::is_known))));
         assert_covers(b, &next, &concrete_successors(b, s0));
-    });
+    })
+    .expect("the test thread");
 }
