@@ -22,6 +22,7 @@
 //! | another disjunction | each arm's, every one of which must assign |
 //! | a conjunction | the product of the items', left to right |
 //! | `\E` | each binding's body, every witness of which must assign |
+//! | `IF` or `CASE` | the first arm's whose condition holds, each under its condition and the earlier ones' negation |
 //! | `UNCHANGED` | one, assigning the current values |
 //! | `x \in S` in `Init` | one per member of `S` |
 //! | `x' \in S` in an action, `x'` not yet assigned | one per member of `S` |
@@ -147,7 +148,8 @@ fn recurse(
 /// action guard: <tag>`, `nondeterministic standard action guard`,
 /// `UNCHANGED in Init`, `UNCHANGED of non-variable`, `duplicate assignment
 /// <name>`, `choice without assignment in action guard`, `unsupported action
-/// guard: overlapping boolean alternatives`), the evaluator's refusals, a
+/// guard: overlapping boolean alternatives`, `CASE with no conditions
+/// true`), the evaluator's refusals, a
 /// stop, or `emit`'s error.
 #[allow(
     clippy::too_many_lines,
@@ -222,6 +224,13 @@ pub fn base(cx: &mut Cx<'_>, call: &Call<'_>, emit: &mut EmitBranch<'_>) -> Resu
                 cx.nested(|cx| action_alternatives(cx, &arm, emit))
             });
         }
+        Expr::If { cond, then, other } => {
+            return selected(cx, call, [(*cond, *then)], Some(*other), emit);
+        }
+        Expr::Case { arms, other } => {
+            let arms = arms.iter().map(|arm| (arm.guard, arm.value));
+            return selected(cx, call, arms, *other, emit);
+        }
         Expr::Unchanged(operand) => return unchanged(cx, call, *operand, emit),
         Expr::Builtin {
             op: BuiltinOp::In,
@@ -286,6 +295,122 @@ pub fn base(cx: &mut Cx<'_>, call: &Call<'_>, emit: &mut EmitBranch<'_>) -> Resu
     )?;
     yield_guard(cx, call, emit)
 }
+
+/// The witnesses of `IF` or `CASE`: each arm's formula, walked where its
+/// condition holds and no earlier one does, then `other` where none holds.
+///
+/// TLC's `getNextStates` (`OPCODE_ite`, `OPCODE_case`) evaluates the
+/// conditions in order in each state and walks only the first arm whose
+/// condition is true, so the arms' guards are disjoint and each state's
+/// witnesses are its arm's. Once every state has taken an arm, no later
+/// condition is read. A `CASE` without `OTHER` that can fall through in the
+/// layout is an evaluation error in TLC, refused here by name.
+///
+/// Kept out of [`base`] so its frame does not grow the walk's recursion.
+#[inline(never)]
+fn selected(
+    cx: &mut Cx<'_>,
+    call: &Call<'_>,
+    arms: impl IntoIterator<Item = (ExprId, ExprId)>,
+    other: Option<ExprId>,
+    emit: &mut EmitBranch<'_>,
+) -> Result<(), Error> {
+    let mut rest = call.guard.clone();
+    for (condition, formula) in arms {
+        if cx.manager.is_false(&rest) {
+            return Ok(());
+        }
+        let value = eval::eval(cx, condition, call.env, call.assigned)?;
+        let holds = dialect::boolean(cx, &value)?;
+        let taken = cx.manager.and(&rest, &holds)?;
+        walk_arm(cx, call, formula, taken, emit)?;
+        let fails = cx.manager.not(&holds)?;
+        rest = cx.manager.and(&rest, &fails)?;
+    }
+    if let Some(formula) = other {
+        return walk_arm(cx, call, formula, rest, emit);
+    }
+    if !cx.manager.is_false(&rest) {
+        let legal = legal_codes(cx)?;
+        rest = cx.manager.and(&rest, &legal)?;
+    }
+    require(cx.manager.is_false(&rest), "CASE with no conditions true")
+}
+
+/// The states in which no field takes one of its padding codes: the only
+/// states a search can reach.
+fn legal_codes(cx: &mut Cx<'_>) -> Result<Bdd, Error> {
+    let mut terms = Vec::new();
+    let leaves: Vec<_> = cx
+        .model
+        .layout
+        .values()
+        .filter_map(|leaf| Some((leaf.bits.clone(), leaf.choices.clone()?)))
+        .collect();
+    for (bits, choices) in leaves {
+        let currents = bits
+            .iter()
+            .map(|&bit| cx.manager.current(bit))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (code, key) in choices.iter().enumerate() {
+            if key.is_padding() {
+                let code = u64::try_from(code)
+                    .map_err(|_| Error::Bug("a layout code beyond 2^64".to_owned()))?;
+                let spare = cx.manager.encoding(&currents, code)?;
+                terms.push(cx.manager.not(&spare)?);
+            }
+        }
+    }
+    cx.manager.conjunction(&terms)
+}
+
+/// `self.branches(...)` on one arm of `IF` or `CASE` under `guard`, one
+/// level of [`Cx::nested`](crate::model::Cx::nested) deeper.
+///
+/// A `FALSE` arm (`IF c THEN A ELSE FALSE`, also through definitions
+/// without arguments such as `ELSE Stop` with `Stop == FALSE`) has no
+/// witnesses: TLC takes no step from a state that selects it, so it is not
+/// walked, as an empty witness of a whole `Next` would not encode.
+fn walk_arm(
+    cx: &mut Cx<'_>,
+    call: &Call<'_>,
+    formula: ExprId,
+    guard: Bdd,
+    emit: &mut EmitBranch<'_>,
+) -> Result<(), Error> {
+    if false_arm(cx, call, formula)? {
+        return Ok(());
+    }
+    let arm = Call {
+        expr: formula,
+        env: call.env,
+        init: call.init,
+        guard,
+        assigned: call.assigned,
+        action_conjunct: false,
+    };
+    cx.nested(|cx| dialect::branches(cx, &arm, emit))
+}
+
+/// Whether `formula` is the literal `FALSE`, through at most
+/// [`FALSE_ARM_DEPTH`] definitions without arguments that the configuration
+/// does not replace. Anything else, a deeper chain included, is walked.
+fn false_arm(cx: &mut Cx<'_>, call: &Call<'_>, formula: ExprId) -> Result<bool, Error> {
+    let mut target = formula;
+    for _ in 0..FALSE_ARM_DEPTH {
+        match &eval::node(cx.ir, target)?.expr {
+            Expr::Bool(false) => return Ok(true),
+            Expr::Def(def) if !cx.model.overrides.contains_key(def) => {
+                target = core::call(cx, *def, &[], call.env, call.assigned)?.0;
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(false)
+}
+
+/// The most definitions [`false_arm`] follows.
+const FALSE_ARM_DEPTH: usize = 64;
 
 /// One witness that assigns nothing, guarded by the formula's value.
 fn yield_guard(cx: &mut Cx<'_>, call: &Call<'_>, emit: &mut EmitBranch<'_>) -> Result<(), Error> {
