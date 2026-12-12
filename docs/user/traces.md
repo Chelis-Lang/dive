@@ -48,8 +48,14 @@ last; the last too for a deadlock or `Next` error, which TLC finds while
 expanding it. An action property reads the level of the step's source, so its
 last state may have been reached before. An invariant is checked only on a
 state TLC has not recorded, so its last state must be first reached at its
-position or excluded there by the constraints. A state reached at another
-level makes the trace `invalid`.
+position or excluded there by the constraints. For the same reason an
+action-property trace may end in a state on which an invariant that reads the
+level is false at its position: TLC never checked it there. The validator then
+accepts the trace only if its search recorded that state at an earlier level,
+through a step the constraints admit, and every invariant holds on it at that
+level. A state first reached at the step's own level is not accepted, since
+whether TLC recorded it first depends on its queue order. A state reached at
+another level makes the trace `invalid`.
 The claim is `unsupported`, naming the reason, when the search exceeds 100,000
 states, fails, or cannot be repeated from the states alone: under `VIEW` or
 `SYMMETRY`, with a `<-` substitution, or when `Init`, `Next` or a constraint

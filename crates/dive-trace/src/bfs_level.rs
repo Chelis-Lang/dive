@@ -47,6 +47,19 @@ pub(crate) enum Levels {
         /// Its discovery level, if it is at most its position's.
         level: Option<usize>,
     },
+    /// [`Last::Seen`]: every earlier state is at its position's level, and
+    /// the last state was first discovered at `level`, no later than its
+    /// source's, through a step the constraints admit.
+    Seen {
+        /// The last state's discovery level.
+        level: usize,
+    },
+    /// [`Last::Seen`]: the last state is not discovered by its source's
+    /// level, so TLC would record it as new and check its invariants.
+    New,
+    /// [`Last::Seen`]: the constraints exclude the step into the last state,
+    /// so TLC would check its invariants without recording it.
+    Excluded,
     /// The search could not be regenerated, and why.
     Unproven(String),
 }
@@ -67,6 +80,13 @@ pub(crate) enum Last {
     /// source's level, whether or not the state is new, so only the earlier
     /// states need their levels.
     Successor,
+    /// As [`Last::Successor`], and an invariant that reads the level is false
+    /// on the last state at its position's level. TLC checks invariants only
+    /// on a successor it has not recorded, so the trace stands only if the
+    /// last state was recorded already: first discovered no later than its
+    /// source's level, with the step into it inside the constraints. The
+    /// search then expands every level through the source's.
+    Seen,
 }
 
 /// Regenerates TLC's breadth-first search through level `states.len()` and
@@ -83,10 +103,15 @@ pub(crate) fn prove(
     last: Last,
     control: Option<&dyn HostControl>,
 ) -> Result<Levels, EvalError> {
+    let full = states;
+    let seen_mode = last == Last::Seen;
+    if seen_mode && full.len() < 2 {
+        return Ok(Levels::Unproven("an action property needs a step".to_owned()));
+    }
     let (states, last_excluded) = match last {
         Last::Expanded => (states, false),
         Last::Checked => (states, true),
-        Last::Successor => (&states[..states.len().saturating_sub(1)], false),
+        Last::Successor | Last::Seen => (&states[..states.len().saturating_sub(1)], false),
     };
     let (inits, next) = match actions(model) {
         Ok(Ok(actions)) => actions,
@@ -138,7 +163,9 @@ pub(crate) fn prove(
         if level == states.len() {
             break;
         }
-        if level == last {
+        // A seen last state may be at any level through its source's, so
+        // that mode expands every level in full.
+        if level == last && !seen_mode {
             // Every state at `last` or below is known, so the last state is
             // first reached at `last + 1` exactly when its own step admits
             // it there (another source's admission is at the same level, and
@@ -174,6 +201,24 @@ pub(crate) fn prove(
             }
         }
         frontier = reached;
+    }
+    if seen_mode {
+        // Every state at the source's level or below is known, so the last
+        // state was recorded before this step exactly when the search has
+        // it. TLC records nothing at the successor's level before checking.
+        let (source, target) = (&full[states.len() - 1], &full[states.len()]);
+        let Some(&level) = search.seen.get(target) else {
+            return Ok(Levels::New);
+        };
+        poll()?;
+        return Ok(
+            match search.admit(target.clone(), Some(source), states.len() + 1, false, false)? {
+                Admit::Seen => Levels::Seen { level },
+                Admit::Excluded => Levels::Excluded,
+                Admit::Unproven(why) => Levels::Unproven(why),
+                Admit::New(_) => Levels::Unproven("the search lost a recorded state".to_owned()),
+            },
+        );
     }
     Ok(Levels::Proven)
 }
