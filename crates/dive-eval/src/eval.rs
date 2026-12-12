@@ -585,7 +585,10 @@ impl Core {
             Expr::Except { base, updates } => self.eval_except(env, st, *base, updates, e),
             Expr::ExceptAt => match &env.dynamic.at {
                 Some(v) => Ok(Ev::V(v.clone())),
-                None => Err(EvalError::bug("@ outside EXCEPT")),
+                None => {
+                    crate::hidden::note_missing();
+                    Err(EvalError::bug("@ outside EXCEPT"))
+                }
             },
             Expr::Let { defs, body } => {
                 // Tool.evalImplLetInKind: each zero-arity definition becomes a
@@ -739,7 +742,7 @@ impl Core {
             .map_or_else(|| self.loc(e), |origin| self.ir.location(&origin))
     }
 
-    fn field_atoms(&self, e: ExprId) -> Result<&[dive_value::Atom]> {
+    pub(crate) fn field_atoms(&self, e: ExprId) -> Result<&[dive_value::Atom]> {
         self.fields[e.index()]
             .as_deref()
             .ok_or_else(|| EvalError::bug("record node without interned fields"))
@@ -752,7 +755,10 @@ impl Core {
     pub(crate) fn slot<'a>(&self, env: &'a Env, lr: LocalRef) -> Result<&'a Sv> {
         env.frame_up(lr.up)
             .and_then(|f| f.slots.get(lr.slot.index()))
-            .ok_or_else(|| EvalError::bug(format!("unbound slot {lr:?}")))
+            .ok_or_else(|| {
+                crate::hidden::note_missing();
+                EvalError::bug(format!("unbound slot {lr:?}"))
+            })
     }
 
     /// Forces what a name is bound to (`Tool.evalAppl`, the `LazyValue` branch).
@@ -790,7 +796,10 @@ impl Core {
                 let op = op.clone();
                 self.apply_op(&op, env, st, &[], e)
             }
-            Sv::Unset => Err(EvalError::bug("read of an unbound slot")),
+            Sv::Unset => {
+                crate::hidden::note_missing();
+                Err(EvalError::bug("read of an unbound slot"))
+            }
         }
     }
 
@@ -3046,7 +3055,7 @@ impl Core {
 
     /// `\cup`, `\cap` and `\` as TLC chooses between its eager
     /// (`Reducible`) and lazy forms.
-    fn set_op(self: &Arc<Self>, op: BuiltinOp, a: Value, b: Value) -> Result<Value> {
+    pub(crate) fn set_op(self: &Arc<Self>, op: BuiltinOp, a: Value, b: Value) -> Result<Value> {
         let lazy = |kind, a, b| {
             Value::deferred(
                 Arc::new(SetOp {
