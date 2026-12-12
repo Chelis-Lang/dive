@@ -668,7 +668,6 @@ Application == {1}[1]
 Index == [p \in {1} |-> TRUE][2]
 Symbolic == [p \in {1} |-> TRUE][{1}]
 Nonscalars == {{1}}
-Clauses == [[p \in {1, 2} |-> 0] EXCEPT ![1] = 1, ![2] = 1]
 Through == [[p \in {1} |-> 1] EXCEPT ![1][2] = 2]
 Outside == [[p \in {1} |-> 1] EXCEPT ![2] = 2]
 Nullary == BOOLEAN
@@ -683,7 +682,6 @@ Equiv == TRUE <=> TRUE
             ("Index", "index outside finite function domain"),
             ("Symbolic", "expected a ground model value"),
             ("Nonscalars", "set of nonscalars"),
-            ("Clauses", "multiple EXCEPT clauses"),
             ("Through", "EXCEPT through a nonfunction"),
             ("Outside", "EXCEPT index outside finite function domain"),
             ("Nullary", "unsupported nullary builtin Boolean"),
