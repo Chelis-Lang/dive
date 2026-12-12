@@ -495,7 +495,7 @@ fn record_function(cx: &Cx<'_>, fields: &[(String, Key)]) -> Value {
         value.0.insert(key.clone(), truth.clone());
         function.insert(Key::Str(name.clone()), Value::Atom(value));
     }
-    Value::Function(Function(function))
+    Value::Function(Function(function).into())
 }
 
 /// The disjunction over `records` of each condition and `test` of its
