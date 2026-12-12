@@ -215,3 +215,257 @@ fn controlled_reads(model: &SpecModel, config: &std::path::Path, doc: &TraceDoc)
     }
     Ok(())
 }
+
+/// #1700: an incomplete successor of the initial state is reported (2109)
+/// only where TLC's temporal work on the initial states cannot fail
+/// first; where `Live` divides by zero on `x = 0`, TLC reports that error
+/// first, and both profiles refuse by name. An incomplete successor of a
+/// later state is refused in both profiles until `dive-trace` confirms it.
+#[test]
+fn an_incomplete_successor_behind_an_initial_tableau_error_is_refused() -> TestResult {
+    let corpus = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../conformance/corpus/next-error-temporal/specifications");
+    for compat_tlc in [false, true] {
+        for workers in [1, 4] {
+            for (name, refused) in [
+                ("PartialErringLive", true),
+                ("PartialFirstLive", false),
+                ("PartialLaterLive", true),
+            ] {
+                let file = corpus.join(name).join(format!("{name}.tla"));
+                let report = check_file(&CheckRequest {
+                    file: file.clone(),
+                    config: Some(file.with_extension("cfg")),
+                    compat_tlc,
+                    seed: Some(0),
+                    fp: Some(0),
+                    workers: Some(workers),
+                    ..CheckRequest::default()
+                })?;
+                let json = report.to_json();
+                if refused {
+                    assert_eq!(report.exit_code(), 3, "{name}: {json}");
+                    assert_eq!(json["verdict"], "unsupported", "{json}");
+                    assert!(json["counterexample"].is_null(), "{json}");
+                    assert!(
+                        json["notes"]
+                            .to_string()
+                            .contains("Observed incomplete successor"),
+                        "{json}"
+                    );
+                } else {
+                    assert_eq!(json["verdict"], "incomplete-state", "{json}");
+                    assert_eq!(json["tlc"]["code"], 2109, "{json}");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A spec over `x` and `y` for #1700: name, Init, Next, Spec, Live, the
+/// CONSTRAINT (empty for none) and Core's verdict in both profiles.
+type Case = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+);
+
+const INIT: &str = "Init == x = 0 /\\ y = 0";
+const TWO: &str = "Init == x \\in {0, 1} /\\ y = 0";
+const NEXT: &str = "Next == x' = x + 1";
+const SPEC: &str = "Spec == Init /\\ [][Next]_v";
+const FAIR: &str = "Spec == Init /\\ [][Next]_v /\\ WF_v(x' = 1 \\div x)";
+
+/// Where pinned TLC reports a temporal error on the initial states before
+/// an incomplete successor (exit 255), Core refuses by name; where TLC
+/// reports the incomplete successor (2109, exit 75) or the temporal error
+/// itself, Core reports the same.
+const CASES: &[Case] = &[
+    (
+        "ErrSecond",
+        TWO,
+        NEXT,
+        SPEC,
+        "<>(1 \\div (1 - x) = 1)",
+        "",
+        "unsupported",
+    ),
+    (
+        "ErrSecondSet",
+        "Init == x \\in {{}, {1}} /\\ y = 0",
+        "Next == x' = x",
+        SPEC,
+        "<>(1 \\div (1 - Cardinality(x)) = 1)",
+        "",
+        "unsupported",
+    ),
+    (
+        "NonBooleanSecond",
+        TWO,
+        NEXT,
+        SPEC,
+        "<>(IF x = 0 THEN FALSE ELSE 7)",
+        "",
+        "unsupported",
+    ),
+    (
+        "EnabledErr",
+        INIT,
+        NEXT,
+        SPEC,
+        "<>(ENABLED (x' = 1 \\div x))",
+        "",
+        "unsupported",
+    ),
+    (
+        "LeadsErr",
+        INIT,
+        NEXT,
+        SPEC,
+        "(1 \\div x = 1) ~> (x = 5)",
+        "",
+        "unsupported",
+    ),
+    (
+        "BoxOrErr",
+        INIT,
+        NEXT,
+        SPEC,
+        "[]<>(x = 5) \\/ [](1 \\div x = 1)",
+        "",
+        "unsupported",
+    ),
+    (
+        "StringSecond",
+        "Init == x \\in {\"b\", \"a\"} /\\ y = 0",
+        "Next == IF x = \"b\" THEN x' = x ELSE x' = x /\\ y' = y",
+        SPEC,
+        "<>(x = \"c\")",
+        "",
+        "unsupported",
+    ),
+    (
+        "TwoInit",
+        TWO,
+        NEXT,
+        SPEC,
+        "<>(x = 5)",
+        "",
+        "incomplete-state",
+    ),
+    (
+        "FairEnabledErr",
+        INIT,
+        NEXT,
+        FAIR,
+        "<>(x = 5)",
+        "",
+        "incomplete-state",
+    ),
+    (
+        "DiamondBoxErr",
+        INIT,
+        NEXT,
+        SPEC,
+        "<>[](1 \\div x = 1)",
+        "",
+        "incomplete-state",
+    ),
+    (
+        "BoxDiamondErr",
+        INIT,
+        NEXT,
+        SPEC,
+        "[]<>(1 \\div x = 1) /\\ <>(x = 5)",
+        "",
+        "incomplete-state",
+    ),
+    (
+        "ConstrainedOut",
+        TWO,
+        NEXT,
+        SPEC,
+        "<>(1 \\div (1 - x) = 1)",
+        "x = 0",
+        "incomplete-state",
+    ),
+    (
+        "StringFirst",
+        "Init == x \\in {\"b\", \"a\"} /\\ y = 0",
+        "Next == IF x = \"a\" THEN x' = x ELSE x' = x /\\ y' = y",
+        SPEC,
+        "<>(x = \"c\")",
+        "",
+        "incomplete-state",
+    ),
+    // Live divides by zero on the initial state, and TLC reports that
+    // error (2179, exit 75) before any successor; Core does too.
+    (
+        "BoxFairErr",
+        INIT,
+        NEXT,
+        "Spec == Init /\\ [][Next]_v /\\ WF_v(Next)",
+        "[](1 \\div x = 1)",
+        "",
+        "evaluation-error",
+    ),
+];
+
+fn check_case(dir: &std::path::Path, case: &Case) -> TestResult {
+    let &(name, init, next, spec, live, constraint, verdict) = case;
+    let file = dir.join(format!("{name}.tla"));
+    let constraint_def = if constraint.is_empty() {
+        String::new()
+    } else {
+        format!("C == {constraint}\n")
+    };
+    std::fs::write(
+        &file,
+        format!(
+            "---- MODULE {name} ----\nEXTENDS Naturals, FiniteSets\nVARIABLES x, y\n\
+             v == <<x, y>>\n{init}\n{next}\n{spec}\nLive == {live}\n{constraint_def}====\n"
+        ),
+    )?;
+    let constraint_cfg = if constraint.is_empty() {
+        ""
+    } else {
+        "CONSTRAINT C\n"
+    };
+    std::fs::write(
+        file.with_extension("cfg"),
+        format!("SPECIFICATION Spec\nPROPERTY Live\n{constraint_cfg}"),
+    )?;
+    for compat_tlc in [false, true] {
+        let report = check_file(&CheckRequest {
+            file: file.clone(),
+            config: Some(file.with_extension("cfg")),
+            compat_tlc,
+            seed: Some(0),
+            fp: Some(0),
+            workers: Some(1),
+            ..CheckRequest::default()
+        })?;
+        let json = report.to_json();
+        assert_eq!(json["verdict"], verdict, "{name} ({compat_tlc}): {json}");
+        if verdict == "incomplete-state" {
+            assert_eq!(json["tlc"]["code"], 2109, "{name}: {json}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn incomplete_successors_follow_tlcs_initial_temporal_order() -> TestResult {
+    let dir = std::env::temp_dir().join(format!("dive-incomplete-temporal-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    for case in CASES {
+        check_case(&dir, case)?;
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
