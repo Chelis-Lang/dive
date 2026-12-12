@@ -12,5 +12,12 @@ through = "end"
 # The bounded path agrees through its last layer; its row's query is the v2
 # receipt Python cannot write (normalize/T1.toml, `path-receipt-v2`).
 [[gate]]
-entries = ["record-functions-path", "record-functions-inferred"]
+entries = ["record-functions-path"]
 through = "layer"
+
+# The inferred path grows its layout and answers in its third trial; it agrees
+# through that trial's last layer under the same declared receipt difference.
+[[gate]]
+entries = ["record-functions-inferred"]
+through = "layer"
+trial = 2
