@@ -34,6 +34,9 @@ reproduce TLC:
   sampled trace is still validated independently.
 - Temporal checking uses dive's own schedule and validated counterexamples;
   TLC's `-lncheck off` and `-lncheck final` behavior is not reproduced.
+- `JavaTime` is one value for the whole run, as in the default profile;
+  TLC reads the clock at every evaluation
+  ([D-054](#d-054-one-javatime-per-run)).
 - PlusCal rejects a call followed by a goto to an unknown label, which TLC's
   translator accepts (`CallGoto`).
 - Multi-worker results equal the one-worker result; TLC's multi-worker queue
@@ -1021,7 +1024,7 @@ dive refuses by name where it cannot match TLC. These are the refusals.
     `dive analyze` does not re-translate (`dive translate` does), so it could accept
     such a module. No corpus module or mutant has shown this.
 - **Evaluation refusals.** The evaluator refuses, naming the feature, instead of guessing:
-  - a Java-overridden operator dive does not implement: `JavaTime`, Json file operations and representation-dependent Array/Object entry points, most of `TLCExt` (`AssertError`, `TLCCache`, `TLCFP`, ...), `Randomization!RandomSubsetSet`, and the CommunityModules operators `FiniteSetsExt!kSubset`, `Combinatorics`, `Statistics!ChiSquare`, `VectorClocks!CausalOrder`, `GraphViz`, SVG layout and element serialization. `SVG!PointOnLine` works on literal stored records, as described in [modules](user/modules.md); other SVG argument forms refuse. TLC never uses these operators' TLA+ definitions, so dive does not either;
+  - a Java-overridden operator dive does not implement: Json file operations and representation-dependent Array/Object entry points, most of `TLCExt` (`AssertError`, `TLCCache`, `TLCFP`, ...), `Randomization!RandomSubsetSet`, and the CommunityModules operators `FiniteSetsExt!kSubset`, `Combinatorics`, `Statistics!ChiSquare`, `VectorClocks!CausalOrder`, `GraphViz`, SVG layout and element serialization. `SVG!PointOnLine` works on literal stored records, as described in [modules](user/modules.md); other SVG argument forms refuse. TLC never uses these operators' TLA+ definitions, so dive does not either;
   - cases of implemented overrides whose TLC result depends on something dive does not track: TLC-order `BagsExt!FoldBag` on a bag of two or more elements, `Bags!BagOfAll` with an operator that has side effects, and the error a few `Bags`, `Functions` and `IsInjective`/`AntiFunction` cases raise when values TLC cannot compare meet in an order dive does not know;
   - `TLCGet` keys that read TLC's internal description of the run (`"spec"`, `"action"`, `"revision"`) or its JVM (`"-D..."`), the live counters (`"generated"`, `"distinct"`, `"queue"`, `"diameter"`, `"stats"`, `"duration"`) while states are being checked (they are provided while assumptions are checked), and `TLCSet("pause", TRUE)`;
   - the random operators when the evaluator runs without a model checker providing a random stream (for example `ASSUME`s evaluated on their own);
@@ -2125,3 +2128,33 @@ reading and error. The Examples `Disruptor/APDisruptor_*.cfg` files use
 **TLC's behavior in dive.** `--compat=tlc` rejects the file as TLC does.
 With `DIVE_COMPAT=tlc` the symbolic strategies read the file as TLC does
 too, and refuse it as an invalid configuration.
+
+## D-054: One JavaTime per run
+
+**Kind:** different answer. **Status:** default in both profiles.
+
+```tla
+VARIABLE x
+Init == x = JavaTime
+Next == x' = JavaTime
+Same == x = JavaTime
+```
+
+**TLC's behavior.** `JavaTime` returns the clock's milliseconds, masked to
+31 bits, each time it is evaluated. `INVARIANT Same` can fail when the clock
+ticks between two evaluations, and no seed reproduces a run that uses
+`JavaTime`.
+
+**What dive does.** `TLC.tla` defines `JavaTime == CHOOSE n : n \in Nat`,
+one natural number. dive reads the clock once at start-up, or takes
+`--java-time N` (`0` to `2147483647`), and every evaluation, worker and
+simulated trace sees that value, so `Same` holds. The report gives it as
+`options.java_time` (with `java_time_source` under `dive check`, and
+`java_time_given` under `dive simulate` and `dive dfid`). A trace document of
+a specification that uses `JavaTime` records it as `java_time`, and
+`dive validate-trace` replays it; `--java-time` overrides it. Run with the
+reported seed and `--java-time` to reproduce a run. A checkpoint refuses a
+specification that uses `JavaTime`.
+
+**TLC's behavior in dive.** `--compat=tlc` fixes one value too; reading the
+clock at every evaluation is a [compat gap](#compat-gaps).

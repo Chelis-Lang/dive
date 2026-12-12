@@ -142,6 +142,7 @@ pub(super) fn certify_invariant(
             let validation = std::thread::scope(|scope| {
                 dive_core::spawn_worker(scope, || {
                     Session::new(recipe, Some(run_config(options)))
+                        .with_java_time(options.java_time)
                         .invariant_error_class(&document, Some(control.clone()))
                 })
                 .map_err(|error| Verdict::InternalError {
@@ -248,6 +249,7 @@ fn verify_document(
     let validation = std::thread::scope(|scope| {
         dive_core::spawn_worker(scope, || {
             Session::new(recipe, Some(run_config(options)))
+                .with_java_time(options.java_time)
                 .read_controlled(&document, control.clone())
         })
         .map_err(|error| Verdict::InternalError {
