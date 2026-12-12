@@ -374,15 +374,18 @@ fn an_incomplete_successor_of_the_first_initial_state_validates_under_a_temporal
                  Next == IF x < 2 THEN x' = x + 1 /\\ y' = y ELSE x' = x\n\
                  Spec == Init /\\ [][Next]_<<x, y>>\nLive == <>(x = 5)";
     for compat_tlc in [false, true] {
-        let (result, validation) = incomplete_under_temporal("PartialFirstLive", first, compat_tlc)?;
+        let (result, validation) =
+            incomplete_under_temporal("PartialFirstLive", first, compat_tlc)?;
         assert_eq!(result["tlc"]["code"], 2109, "{result}");
         assert_eq!(validation, Some(Validation::Valid), "{result}");
-        let (result, validation) = incomplete_under_temporal("PartialErringLive", erring, compat_tlc)?;
+        let (result, validation) =
+            incomplete_under_temporal("PartialErringLive", erring, compat_tlc)?;
         assert!(
             !matches!(validation, Some(Validation::Valid)) || result["tlc"]["code"] != 2109,
             "{result}"
         );
-        let (result, validation) = incomplete_under_temporal("PartialLaterLive", later, compat_tlc)?;
+        let (result, validation) =
+            incomplete_under_temporal("PartialLaterLive", later, compat_tlc)?;
         if result["tlc"]["code"] == 2109 {
             assert!(
                 matches!(validation, Some(Validation::Unsupported(_))),
