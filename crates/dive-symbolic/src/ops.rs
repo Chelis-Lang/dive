@@ -487,6 +487,36 @@ pub fn contains(cx: &mut Cx<'_>, value: &Value, space: &Value) -> Result<Bdd, Er
             }
             cx.manager.and(&domain, &inside)
         }
+        Value::RecordSpace(records) => {
+            // A record is the function on its field names.
+            let Value::Function(function) = value else {
+                return Err(Error::refusal("record-set element kind"));
+            };
+            let truth = cx.manager.constant(true);
+            let domain: Members = function
+                .0
+                .keys()
+                .map(|key| (key.clone(), truth.clone()))
+                .collect();
+            let names: Members = records
+                .0
+                .iter()
+                .map(|(key, _)| (key.clone(), truth.clone()))
+                .collect();
+            let domain = dialect::same(cx, &Value::from(domain), &Value::from(names))?;
+            if cx.manager.is_false(&domain) {
+                return Ok(domain);
+            }
+            let mut inside = truth;
+            for (key, field) in &records.0 {
+                let member = function.0.get(key).ok_or_else(|| {
+                    Error::Bug("a record without a field of its domain".to_owned())
+                })?;
+                let term = cx.nested(|cx| dialect::contains(cx, member, field))?;
+                inside = cx.manager.and(&inside, &term)?;
+            }
+            cx.manager.and(&domain, &inside)
+        }
         Value::PowerSet(subsets) => subset(cx, value, &subsets.domain),
         _ => {
             let (Value::Members(set), Value::Atom(atom)) = (space, value) else {
