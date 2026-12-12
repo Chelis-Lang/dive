@@ -184,7 +184,7 @@ impl Dialect for InferredPathDialect {
     }
 
     fn partial(&self, cx: &mut Cx<'_>, live: &Bdd, reason: &str) -> Result<bool, Error> {
-        let before = self.partials.borrow().get(reason).cloned();
+        let before = self.partials.borrow().get(&reason.to_owned()).cloned();
         let joined = match before {
             Some(before) => cx.manager.or(&before, live)?,
             None => live.clone(),
