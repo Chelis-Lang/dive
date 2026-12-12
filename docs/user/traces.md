@@ -343,6 +343,11 @@ the same first incomplete candidate. Earlier complete candidates get the same
 ordered checks; `RoActions` and `SplitThrows` are examples. A resource or
 control failure returns no completed validation report.
 
+Under a temporal property, an incomplete successor of the first initial
+state validates when every temporal formula evaluates on the initial states,
+the rule for a `Next` error there; otherwise, and for an incomplete successor
+of a later state, the replay refuses by name.
+
 An incomplete Init keeps `counterexample` null and gives an `error_witness`
 instead; extract that in the example above and use `ErInitIncomplete`. Its
 error exits 255, and the version-3 word has no complete rows, logical length

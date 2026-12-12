@@ -15,9 +15,22 @@ pub(crate) fn replay(
 ) -> Result<Validation, EvalError> {
     let poll = || control.map_or(Ok(()), |c| c.check().map_err(EvalError::interrupted));
     poll()?;
-    if let Some(refusal) =
-        crate::next_error::actions_preflight(model, endpoint.initial(), control, Some(host))?
+    // As for a Next error: an incomplete successor of the first initial state
+    // precedes TLC's temporal work once `first_source` admits that work.
+    let temporal_first =
+        !endpoint.initial() && terminal == 1 && crate::next_temporal::needed(model);
+    if temporal_first
+        && let Some(refusal) = crate::next_temporal::first_source(model, state, control)?
     {
+        return Ok(refusal);
+    }
+    if let Some(refusal) = crate::next_error::actions_preflight_for(
+        model,
+        endpoint.initial(),
+        control,
+        Some(host),
+        temporal_first,
+    )? {
         return Ok(refusal);
     }
     let variables = crate::variables(model);
