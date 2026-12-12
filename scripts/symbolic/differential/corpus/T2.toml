@@ -143,3 +143,29 @@ NEXT Next
 INVARIANT Few
 CHECK_DEADLOCK FALSE
 '''
+
+# Tail of the empty sequence is taken only from <<>>, which violates Inv:
+# the action's partial operator leaves that violation to be reported.
+[[entry]]
+id = "path-seq-tail"
+kind = "path"
+revisions = [["Seqs.tla", "Seqs.cfg"]]
+[entry.options]
+path_bound = [4]
+[entry.files."Seqs.tla"]
+text = '''
+---- MODULE Seqs ----
+EXTENDS Naturals, Sequences
+VARIABLE s
+Init == s = <<1>>
+Next == s' = Tail(s)
+Inv == s # <<>>
+====
+'''
+[entry.files."Seqs.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+'''

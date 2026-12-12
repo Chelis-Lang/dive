@@ -361,3 +361,22 @@ fn a_fifo_violation_decodes_and_replays() -> Checked {
     let cfg = "INIT Init\nNEXT Next\nINVARIANT Few\nCHECK_DEADLOCK FALSE\n";
     agrees_on_violation(&folder, FIFO, cfg, 8)
 }
+
+const TAIL: &str = r"---- MODULE Model ----
+EXTENDS Naturals, Sequences
+VARIABLE s
+Init == s = <<1>>
+Next == s' = Tail(s)
+Inv == s # <<>>
+====
+";
+
+/// An action's partial operator on a reached state does not hide that
+/// state's violation: `Tail(<<>>)` is only taken from `<<>>`, which already
+/// violates `Inv`. Core reports the violation at the second state.
+#[test]
+fn an_action_partial_leaves_the_violation_it_reaches() -> Checked {
+    let folder = Folder::new("tail")?;
+    let cfg = "INIT Init\nNEXT Next\nINVARIANT Inv\nCHECK_DEADLOCK FALSE\n";
+    agrees_on_violation(&folder, TAIL, cfg, 4)
+}

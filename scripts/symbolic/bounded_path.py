@@ -36,9 +36,13 @@ class PathModel(SourceModel):
         self.inferred = inferred
         self.escapes = {}
         self.layout_domain = None
-        # By reason, the states on which a partial operator's bad alternative
-        # is evaluated; a layer that reaches one is refused by that reason.
+        # By reason, the states on which a partial operator of Init, a
+        # constraint or an invariant evaluates its bad alternative; a layer
+        # that reaches one is refused by that reason before its invariants
+        # are checked. action_partials holds those of Next's actions, refused
+        # only on an admitted source that would take the step.
         self.partials = {}
+        self.action_partials = {}
         super().__init__(doc, type_invariant, manager)
 
     value_layout = PropertyModel.value_layout
@@ -73,7 +77,8 @@ class PathModel(SourceModel):
             return
         live = guard if self.context is None else guard & self.context
         if live != self.b.false:
-            self.partials[reason] = self.partials.get(reason, self.b.false) | live
+            partials = self.action_partials if self.reading_next else self.partials
+            partials[reason] = partials.get(reason, self.b.false) | live
 
     def layout_escape(self, path, outside, guard, reason):
         if guard is None:
@@ -84,17 +89,17 @@ class PathModel(SourceModel):
             PropertyModel.record_escapes(self, path, outside, guard)
 
 
-def undefined(model, states):
-    # The first partial operator, in the order first recorded, whose bad
-    # alternative some state of states evaluates.
-    for reason, live in getattr(model, "partials", {}).items():
+def undefined(model, states, actions=False):
+    # The first partial operator, of Next's actions or of the rest, in the
+    # order first recorded, whose bad alternative some state of states evaluates.
+    for reason, live in getattr(model, "action_partials" if actions else "partials", {}).items():
         require(states & live == model.b.false, reason)
 
 
 def image(model, layer):
     admitted = layer & model.constraint
     require(admitted & model.invalid_sources == model.b.false, OUTSIDE_LAYOUT)
-    undefined(model, admitted)
+    undefined(model, admitted, actions=True)
     return model.any(model.image(admitted, guard, parts) for guard, parts in model.actions)
 
 

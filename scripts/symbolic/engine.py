@@ -180,6 +180,7 @@ class SourceModel(FiniteRelation):
         self.state = {}
         self.record_paths = set()
         self.reading_init = True
+        self.reading_next = False
         for index, (name, expr) in enumerate(doc["assumptions"], 1):
             # Only ground operators implemented by this interpreter can discharge
             # an assumption. A false or unevaluable premise never yields Holds.
@@ -228,6 +229,8 @@ class SourceModel(FiniteRelation):
         self.constraint = self.conjunction(self.boolean(self.eval(expr, {}, {})) for expr in doc["constraints"])
         self.properties = [(name, self.boolean(self.eval(expr, {}, {}))) for name, expr in doc["invariants"]]
         updates = []
+        # A partial operator met from here on is an action's.
+        self.reading_next = True
         for index, (guard, assigns) in enumerate(self.branches(doc["next"], {}, False, self.b.true, {})):
             if self.refining and index and index % 64 == 0:
                 gc.collect()

@@ -342,7 +342,8 @@ of length L over E elements takes about L times the bits of one element
 instead of one alternative per whole sequence. Each trial can add one to the
 longest length; past 16 positions, or when trials run out, the check is
 refused by name. `Head`, `Tail`, `s[i]` and other partial operators are
-refused only when a reached state takes the bad branch.
+refused only when a reached state takes the bad branch. In an action, the
+state is checked first, so its own invariant violation is still reported.
 
 `--k-induction K` adds a step check from any K consecutive states that satisfy
 the invariants and, when deadlock is checked, are not deadlocked. When both

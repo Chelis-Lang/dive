@@ -29,3 +29,8 @@ trial = 1
 entries = ["path-seq-fifo"]
 through = "layer"
 trial = 4
+
+[[gate]]
+entries = ["path-seq-tail"]
+through = "layer"
+trial = 0
