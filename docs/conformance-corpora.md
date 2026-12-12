@@ -86,6 +86,15 @@ at `x = 3`. Its one-worker report has one state left on the queue. The
 `GenError` cases exercise a recurrence whose atom evaluates on the later
 state.
 
+`PartialErringLive` and `PartialFirstLive` leave `y` unassigned in the
+successor of the initial state `x = 0`. In `PartialErringLive`, `Live`
+divides by zero on `x = 0`, and pinned TLC reports that error first (GENERAL,
+exit 255; one state generated). Core refuses it by name in both profiles. In
+`PartialFirstLive`, `Live` evaluates on `x = 0`, and pinned TLC and Core
+report the incomplete successor (2109, exit 75). In `PartialLaterLive` the
+incomplete successor follows `x = 2`; Core refuses it by name in both
+profiles until `dive-trace` can confirm that no temporal error comes first.
+
 ## Level-dependent deadlocks
 
 `bfs-level-deadlock` holds two deadlocks whose `Next` reads `TLCGet("level")`

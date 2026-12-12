@@ -650,6 +650,7 @@ fn check_configured_inner(
     }
     dive_runtime::capture::refuse_unproved_temporal_next_error(&model, &mut safety);
     dive_runtime::capture::refuse_next_error_behind_initial_tableau_error(&model, &mut safety);
+    dive_runtime::capture::refuse_later_incomplete_successor_under_temporal(&model, &mut safety);
     refuse_next_error_behind_later_tableau(&model, &mut safety, &control);
     if safety.verdict != Verdict::Success {
         record_metrics(run, &graph, &values, &atoms);

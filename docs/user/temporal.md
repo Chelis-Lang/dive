@@ -319,6 +319,14 @@ fails on that state and dive cannot establish that its tableau state
 predicates evaluate to Booleans, the check reports a named refusal with the
 observed search counts.
 
+The same holds on an initial state. TLC evaluates the tableau's state
+predicates on the initial states before it expands `Next`, so a predicate that
+fails there is reported first. dive reports a `Next` error, or a successor
+that leaves a variable unassigned (2109), on an initial state only when it is
+the first initial state and every temporal state predicate evaluates to a
+Boolean on every initial state. Otherwise both profiles refuse by name.
+An incomplete successor of a later state is refused by name in both profiles.
+
 A quiet earlier action may reach a later state error; an earlier failing action
 takes priority. Unknown source order, targets other than the source itself,
 effects, `VIEW` or symmetry, cached values and any other action error with pending temporal obligations refuse, with their counters,

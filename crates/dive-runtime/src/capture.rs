@@ -76,9 +76,53 @@ pub fn refuse_unproved_temporal_next_error(model: &Model, result: &mut CheckResu
     true
 }
 
-/// Refuses a Next error on an initial state unless it is the first initial
-/// state and every state predicate of the temporal properties is proved to
-/// evaluate on every initial state.
+/// Refuses an incomplete successor of a state after Init under a temporal
+/// property, in both profiles. TLC's temporal work on the states before it
+/// may report another error first, and `dive-trace` does not yet confirm
+/// which comes first (#1700), so the 2109 report is withheld.
+///
+/// ```no_run
+/// # fn stopped(model: &dive_model::Model, result: &mut dive_runtime::CheckResult) {
+/// if dive_runtime::capture::refuse_later_incomplete_successor_under_temporal(model, result) {
+///     assert!(!result.verdict.is_verdict());
+/// }
+/// # }
+/// ```
+pub fn refuse_later_incomplete_successor_under_temporal(
+    model: &Model,
+    result: &mut CheckResult,
+) -> bool {
+    if model.temporals.is_empty() && model.implied_temporals.is_empty() {
+        return false;
+    }
+    let Verdict::NotCompletelySpecified {
+        initial: false,
+        message,
+        ..
+    } = &result.verdict
+    else {
+        return false;
+    };
+    let later = result
+        .counterexample
+        .as_ref()
+        .is_some_and(|word| word.states.len() > 2);
+    if !later {
+        return false;
+    }
+    let observed = format!("Observed incomplete successor: {message}");
+    result.verdict = Verdict::Unsupported {
+        feature: "an incomplete successor of a state after Init under a temporal property (TLC's temporal work on earlier states may report another error first)".into(),
+    };
+    result.tlc_prints_stats = false;
+    result.counterexample = None;
+    result.notes.push(observed);
+    true
+}
+
+/// Refuses a Next error on an initial state, or an incomplete successor of
+/// one, unless it is the first initial state and every state predicate of the
+/// temporal properties is proved to evaluate on every initial state.
 ///
 /// TLC evaluates the tableau's state predicates on an initial state before it
 /// evaluates Next on any of them, so a failing predicate is its primary error
@@ -101,23 +145,36 @@ pub fn refuse_next_error_behind_initial_tableau_error(
     if model.temporals.is_empty() && model.implied_temporals.is_empty() {
         return false;
     }
-    let Verdict::EvaluationError { site, cause, .. } = &result.verdict else {
-        return false;
-    };
-    if !matches!(
-        site,
-        crate::ErrorSite::Next
-            | crate::ErrorSite::ActionConstraint
-            | crate::ErrorSite::ImpliedAction
-    ) {
-        return false;
-    }
-    let Some([first]) = result
+    let states = result
         .counterexample
         .as_ref()
-        .map(|word| word.states.as_slice())
-    else {
-        return false;
+        .map(|word| word.states.as_slice());
+    // The initial state whose Next expansion failed, and what was observed:
+    // an evaluation error on the state itself, or a successor that leaves a
+    // variable unassigned (#1700).
+    let (first, observed) = match (&result.verdict, states) {
+        (Verdict::EvaluationError { site, cause, .. }, Some([first]))
+            if matches!(
+                site,
+                crate::ErrorSite::Next
+                    | crate::ErrorSite::ActionConstraint
+                    | crate::ErrorSite::ImpliedAction
+            ) =>
+        {
+            (
+                first,
+                format!("Observed {site:?} evaluation error: {}", cause.tool_text()),
+            )
+        }
+        (
+            Verdict::NotCompletelySpecified {
+                initial: false,
+                message,
+                ..
+            },
+            Some([first, _]),
+        ) => (first, format!("Observed incomplete successor: {message}")),
+        _ => return false,
     };
     let state: std::sync::Arc<[Option<dive_value::Value>]> =
         first.values.iter().cloned().map(Some).collect();
@@ -130,7 +187,6 @@ pub fn refuse_next_error_behind_initial_tableau_error(
     {
         return false;
     }
-    let observed = format!("Observed {site:?} evaluation error: {}", cause.tool_text());
     result.verdict = Verdict::Unsupported {
         feature: "a Next error on an initial state that is not the first one, or where the state predicates of the temporal properties are not proved to evaluate on every initial state (TLC reports a temporal error first)".into(),
     };
