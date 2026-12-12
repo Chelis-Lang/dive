@@ -764,16 +764,16 @@ impl<'a> Run<'a> {
                             Ok(false) | Err(Stop::Invalid(_)) if read => {
                                 seen_invariants.push(index);
                             }
-                            Err(stop) => return Err(stop),
+                            Err(other) => return Err(other),
                             Ok(false) => {
                                 return Err(invalid(
-                                k,
-                                Check::Invariant,
-                                format!(
-                                    "invariant {} is false here, so the search would have stopped at this state",
-                                    inv.name
-                                ),
-                            ));
+                                    k,
+                                    Check::Invariant,
+                                    format!(
+                                        "invariant {} is false here, so the search would have stopped at this state",
+                                        inv.name
+                                    ),
+                                ));
                             }
                         }
                     }

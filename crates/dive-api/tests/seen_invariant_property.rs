@@ -264,7 +264,11 @@ fn an_invariant_that_errors_at_discovery_too_is_rejected() {
         let control = inline(&OFF_PATH.replace("LIMIT", "4"), cfg, compat_tlc);
         for lossy in [false, true] {
             let word = claim(&[0, 2, 3, 1], lossy);
-            assert_eq!(control.validate(&word).validation, Validation::Valid, "lossy={lossy}");
+            assert_eq!(
+                control.validate(&word).validation,
+                Validation::Valid,
+                "lossy={lossy}"
+            );
             let validation = model.validate(&word).validation;
             let (state, check, detail) = invalid_at(&validation).expect("invalid");
             assert_eq!((state, check), (3, Check::Invariant), "{validation:?}");
