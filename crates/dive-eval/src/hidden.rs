@@ -2649,7 +2649,7 @@ impl Session {
             Expr::Def(_)
             | Expr::Local(_)
             | Expr::Const(_)
-            | Expr::SubstRef { primed: false, .. } => match self.zero_target(env, e)? {
+            | Expr::SubstRef { primed: false, .. } => match self.zero_target(env, e) {
                 Some((env1, body)) => self.en_unchanged(body, acts, &env1, s0, s1),
                 // Any other value of a zero-arity name is unchanged.
                 None => self.econt(acts, s0, s1),
@@ -2787,8 +2787,8 @@ impl Session {
 
     /// What a zero-arity name in `UNCHANGED` leads to (`Core::zero_arity_target`):
     /// an expression to follow, or `None` for a value.
-    fn zero_target(&self, env: &AEnv, e: ExprId) -> R<Option<(AEnv, ExprId)>> {
-        Ok(match &self.core.ir.node(e).expr {
+    fn zero_target(&self, env: &AEnv, e: ExprId) -> Option<(AEnv, ExprId)> {
+        match &self.core.ir.node(e).expr {
             Expr::Def(d) => self.def_follow(env, *d),
             Expr::Local(lr) => match env.slot(*lr) {
                 Some(ASlot::Thunk(t)) => Some((t.env.clone(), t.expr)),
@@ -2805,7 +2805,7 @@ impl Session {
                 _ => None,
             },
             _ => None,
-        })
+        }
     }
 
     /// `Core::op_target`: a definition is followed, a lazy value is
@@ -2819,7 +2819,6 @@ impl Session {
             Expr::Def(d) => self.def_target(env, st, *d, &[], e),
             Expr::Apply { callee, args } => match callee {
                 OpRef::Def(d) => self.def_target(env, st, *d, args, e),
-                OpRef::Std(_) => value(self),
                 OpRef::Param(lr) => match env.slot(*lr).cloned() {
                     Some(ASlot::Op {
                         def,
