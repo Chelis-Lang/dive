@@ -329,6 +329,16 @@ says `CHECK_DEADLOCK FALSE`, deadlock. Each answer is an entry of
 `invariant-violation` or `deadlock` with a validated trace and its
 `path_depth`. Only `Next` steps count toward length.
 
+Without `--type-invariant` and without a `TypeInvariant` operator, the layout
+is read from the values `Init` assigns and grown, one trial at a time, by the
+values a reachable step leaves it for. A variable or function cell that holds
+sequences is laid out as a length and one field per position, so a sequence
+of length L over E elements takes about L times the bits of one element
+instead of one alternative per whole sequence. Each trial can add one to the
+longest length; past 16 positions, or when trials run out, the check is
+refused by name. `Head`, `Tail`, `s[i]` and other partial operators are
+refused only when a reached state takes the bad branch.
+
 `--k-induction K` adds a step check from any K consecutive states that satisfy
 the invariants and, when deadlock is checked, are not deadlocked. When both
 the base and the step hold, the verdict is `inductive-safety` with
