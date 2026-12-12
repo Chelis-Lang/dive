@@ -2,7 +2,8 @@
 //! action-property trace whose last state was recorded at an earlier level
 //! validates even when an invariant that reads `TLCGet("level")` is false
 //! there at its position's level; a trace whose last state is new at that
-//! level, or whose step the constraints exclude, does not (#1621).
+//! level, or whose step the constraints exclude, does not (#1621). The same
+//! holds for an invariant that errors or is not a Boolean there.
 #![allow(clippy::expect_used, reason = "pinned finite oracle controls")]
 
 use std::path::PathBuf;
@@ -193,6 +194,81 @@ fn a_recorded_last_state_outside_the_action_constraint_is_rejected() {
             let (state, check, detail) = invalid_at(&validation).expect("invalid");
             assert_eq!((state, check), (3, Check::Invariant), "{validation:?}");
             assert!(detail.contains("constraints exclude"), "{detail}");
+        }
+    }
+}
+
+/// `SeenInvProp` with `Inv` replaced by `inv`.
+fn with_inv(inv: &str, compat_tlc: bool) -> SpecModel {
+    let src = std::fs::read_to_string(spec())
+        .expect("spec")
+        .replace("MODULE SeenInvProp", "MODULE Lv")
+        .replace(
+            "Inv == x = 1 => TLCGet(\"level\") <= 2",
+            &format!("Inv == {inv}"),
+        );
+    inline(
+        &src,
+        "INIT Init\nNEXT Next\nINVARIANT Inv\nPROPERTY Prop\n",
+        compat_tlc,
+    )
+}
+
+#[test]
+fn an_invariant_that_fails_otherwise_on_a_recorded_state_validates() {
+    // At level 4 the first errors and the second is not a Boolean; at the
+    // discovery level 2, where TLC checked them, both hold.
+    for inv in [
+        "x = 1 => 10 \\div (4 - TLCGet(\"level\")) > 0",
+        "IF x = 1 /\\ TLCGet(\"level\") = 4 THEN 7 ELSE TRUE",
+    ] {
+        for compat_tlc in [false, true] {
+            let model = with_inv(inv, compat_tlc);
+            for lossy in [false, true] {
+                assert_eq!(
+                    model.validate(&claim(&[0, 1, 2, 1], lossy)).validation,
+                    Validation::Valid,
+                    "{inv} compat_tlc={compat_tlc} lossy={lossy}"
+                );
+            }
+        }
+    }
+}
+
+const OFF_PATH: &str = r#"---- MODULE Lv ----
+EXTENDS Naturals, TLC
+VARIABLE x
+Init == x = 0
+\* 1 is recorded at level 2 from 0, off the path 0, 2, 3, 1.
+Next == \/ x = 0 /\ x' \in {1, 2}
+        \/ x = 2 /\ x' = 3
+        \/ x = 3 /\ x' = 1
+Inv == x = 1 => 10 \div (LIMIT - TLCGet("level")) > 0
+Prop == [][~(x = 3 /\ x' = 1)]_x
+====
+"#;
+
+#[test]
+fn an_invariant_that_errors_at_discovery_too_is_rejected() {
+    let cfg = "INIT Init\nNEXT Next\nINVARIANT Inv\nPROPERTY Prop\n";
+    for compat_tlc in [false, true] {
+        // On the path: TLC stops with the error where it first records 1.
+        let model = with_inv("x = 1 => 10 \\div (2 - TLCGet(\"level\")) > 0", compat_tlc);
+        for lossy in [false, true] {
+            let validation = model.validate(&claim(&[0, 1, 2, 1], lossy)).validation;
+            let (state, check, _) = invalid_at(&validation).expect("invalid");
+            assert_eq!((state, check), (1, Check::Invariant), "{validation:?}");
+        }
+        // Off the path: only the discovery-level check sees the error.
+        let model = inline(&OFF_PATH.replace("LIMIT", "2"), cfg, compat_tlc);
+        let control = inline(&OFF_PATH.replace("LIMIT", "4"), cfg, compat_tlc);
+        for lossy in [false, true] {
+            let word = claim(&[0, 2, 3, 1], lossy);
+            assert_eq!(control.validate(&word).validation, Validation::Valid, "lossy={lossy}");
+            let validation = model.validate(&word).validation;
+            let (state, check, detail) = invalid_at(&validation).expect("invalid");
+            assert_eq!((state, check), (3, Check::Invariant), "{validation:?}");
+            assert!(detail.contains("at level 2"), "{detail}");
         }
     }
 }

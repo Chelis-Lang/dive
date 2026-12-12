@@ -743,26 +743,30 @@ impl<'a> Run<'a> {
                 }
                 (Goal::ImpliedAction(_), true) if path_level.is_some() => {
                     // TLC checks invariants only on a successor it has not
-                    // recorded. One that reads the level and is false here
-                    // leaves the trace standing only if this state was
-                    // recorded already, which the search proves below.
+                    // recorded. One that reads the level and fails here
+                    // (false, not a Boolean, or an evaluation error) leaves
+                    // the trace standing only if this state was recorded
+                    // already, which the search proves below, and the
+                    // invariant holds at its discovery level.
                     for (index, inv) in m.invariants.iter().enumerate() {
                         let watch = path_level.as_ref();
                         let before = watch.is_some_and(LevelWatch::read);
                         if let Some(watch) = watch {
                             watch.reset();
                         }
-                        let holds = self.holds(&inv.pred, &here, k, Check::Invariant)?;
+                        let holds = self.holds(&inv.pred, &here, k, Check::Invariant);
                         let read = watch.is_some_and(LevelWatch::read);
                         if let Some(watch) = watch.filter(|_| before) {
                             watch.mark();
                         }
-                        if holds {
-                            self.passed += 1;
-                        } else if read {
-                            seen_invariants.push(index);
-                        } else {
-                            return Err(invalid(
+                        match holds {
+                            Ok(true) => self.passed += 1,
+                            Ok(false) | Err(Stop::Invalid(_)) if read => {
+                                seen_invariants.push(index);
+                            }
+                            Err(stop) => return Err(stop),
+                            Ok(false) => {
+                                return Err(invalid(
                                 k,
                                 Check::Invariant,
                                 format!(
@@ -770,6 +774,7 @@ impl<'a> Run<'a> {
                                     inv.name
                                 ),
                             ));
+                            }
                         }
                     }
                 }
@@ -1721,7 +1726,7 @@ impl<'a> Run<'a> {
                     last,
                     Check::Invariant,
                     format!(
-                        "invariant {} is false here, and breadth-first search does not record this state before level {}, so TLC would check it and stop at this state",
+                        "invariant {} fails here, and breadth-first search does not record this state before level {}, so TLC would check it and stop at this state",
                         names(),
                         last + 1
                     ),
@@ -1732,7 +1737,7 @@ impl<'a> Run<'a> {
                     last,
                     Check::Invariant,
                     format!(
-                        "invariant {} is false here, and the constraints exclude the step into this state, so TLC would check it and stop at this state",
+                        "invariant {} fails here, and the constraints exclude the step into this state, so TLC would check it and stop at this state",
                         names()
                     ),
                 ));

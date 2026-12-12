@@ -50,7 +50,8 @@ last state may have been reached before. An invariant is checked only on a
 state TLC has not recorded, so its last state must be first reached at its
 position or excluded there by the constraints. For the same reason an
 action-property trace may end in a state on which an invariant that reads the
-level is false at its position: TLC never checked it there. The validator then
+level fails at its position (is false, errors or is not a Boolean): TLC never
+checked it there. The validator then
 accepts the trace only if its search recorded that state at an earlier level,
 through a step the constraints admit, and every invariant holds on it at that
 level. A state first reached at the step's own level is not accepted, since
