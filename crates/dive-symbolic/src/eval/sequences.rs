@@ -23,6 +23,8 @@ use crate::ordered::OrderedMap;
 use crate::pyrepr::Key;
 use crate::value::{Atom, Value};
 
+use super::structural;
+
 /// The most alternatives a sequence operator may produce.
 pub const SEQUENCE_LIMIT: usize = 16_384;
 
@@ -106,6 +108,22 @@ fn join(
 /// empty sequence, of `SubSeq` outside a live sequence, and of more than
 /// [`SEQUENCE_LIMIT`] alternatives; a stop.
 pub fn apply(cx: &mut Cx<'_>, op: StdOp, name: &str, args: &[Value]) -> Result<Value, Error> {
+    match (op, args) {
+        (StdOp::SequencesLen, [Value::Sequence(s)]) => return Ok(structural::len(s)),
+        (StdOp::SequencesHead, [Value::Sequence(s)]) => return structural::head(cx, s, name),
+        (StdOp::SequencesTail, [Value::Sequence(s)]) => return structural::tail(cx, s, name),
+        (StdOp::SequencesAppend, [Value::Sequence(s), e]) => {
+            return structural::append(cx, s, e);
+        }
+        _ => {}
+    }
+    if args.iter().any(|arg| matches!(arg, Value::Sequence(_))) {
+        let whole = args
+            .iter()
+            .map(|arg| structural::whole(cx, arg))
+            .collect::<Result<Vec<_>, _>>()?;
+        return apply(cx, op, name, &whole);
+    }
     let mut out: OrderedMap<Key, Bdd> = OrderedMap::new();
     match (op, args) {
         (StdOp::SequencesLen, [s]) => {
@@ -226,6 +244,7 @@ pub fn select_seq(
         ));
     };
     let s = eval::eval(cx, *expr, env, assigned)?;
+    let s = structural::whole(cx, &s)?;
     require(
         !cx.model.overrides.contains_key(test),
         "operator or layout body replaced by a value",

@@ -478,6 +478,11 @@ pub fn fcn_apply(
             let key = ops::key(cx, &argument)?;
             return super::records::component(cx, &tuples, &key);
         }
+        Value::Sequence(sequence) => {
+            let argument = eval::eval(cx, arg, env, assigned)?;
+            let key = ops::key(cx, &argument)?;
+            return super::structural::apply(cx, &sequence, &key);
+        }
         _ => return Err(Error::refusal("function application")),
     };
     let argument = eval::eval(cx, arg, env, assigned)?;
@@ -552,6 +557,16 @@ fn replace(
         scope.at = Some(value);
         return eval::eval(cx, update, &scope, assigned);
     };
+    if let Value::Sequence(sequence) = &value {
+        let position = super::structural::position(cx, sequence, key)?;
+        let Some(member) = sequence.slots.get(position) else {
+            return Ok(value);
+        };
+        let replaced = replace(cx, member.clone(), rest, update, env, assigned)?;
+        let mut copy = (**sequence).clone();
+        copy.slots[position] = super::structural::scalar(cx, &replaced)?.into();
+        return Ok(copy.into());
+    }
     let Value::Function(function) = value else {
         return Err(Error::refusal("EXCEPT through a nonfunction"));
     };

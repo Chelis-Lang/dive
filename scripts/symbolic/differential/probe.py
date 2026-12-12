@@ -152,6 +152,11 @@ class Stream:
             return {"function_space": [self.value(value.domain), self.value(value.codomain)]}
         if isinstance(value, engine.PowerSet):
             return {"powerset": self.value(value.domain)}
+        if isinstance(value, engine.Sequence):
+            return {"sequence": [{"atom": [[repr(k), self.bdd(v)] for k, v in value.length.items()]},
+                                 [self.value(slot) for slot in value.slots]]}
+        if isinstance(value, engine.SeqSpace):
+            return {"seq_space": [value.capacity, self.value(value.element)]}
         if isinstance(value, property_proof.IntegerUpdate):
             return {"integer_update": [value.relative, value.value]}
         return {"python": repr(value)}

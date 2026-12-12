@@ -26,6 +26,7 @@ use num_traits::ToPrimitive;
 
 use crate::bdd::Bdd;
 use crate::dialect;
+use crate::eval::structural;
 use crate::error::{Error, require};
 use crate::model::Cx;
 use crate::ordered::OrderedMap;
@@ -446,6 +447,14 @@ pub fn same(cx: &mut Cx<'_>, left: &Value, right: &Value) -> Result<Bdd, Error> 
         }
         _ => right,
     };
+    if matches!(left, Value::Sequence(_)) || matches!(right, Value::Sequence(_)) {
+        let a = structural::as_sequence(cx, left)?;
+        let b = structural::as_sequence(cx, right)?;
+        let (Some(a), Some(b)) = (a, b) else {
+            return Err(Error::refusal("mixed-type equality"));
+        };
+        return structural::same(cx, &a, &b);
+    }
     require(left.same_kind(right), "mixed-type equality")?;
     match (left, right) {
         (Value::Atom(a), Value::Atom(b)) => {
@@ -579,6 +588,14 @@ fn choose(
 /// A refusal of values of different kinds, of functions with different
 /// domains, and of function spaces and powersets.
 pub fn select(cx: &mut Cx<'_>, cond: &Bdd, then: &Value, other: &Value) -> Result<Value, Error> {
+    if matches!(then, Value::Sequence(_)) || matches!(other, Value::Sequence(_)) {
+        let a = structural::as_sequence(cx, then)?;
+        let b = structural::as_sequence(cx, other)?;
+        let (Some(a), Some(b)) = (a, b) else {
+            return Err(Error::refusal("mixed-type IF"));
+        };
+        return Ok(structural::select(cx, cond, &a, &b)?.into());
+    }
     require(then.same_kind(other), "mixed-type IF")?;
     match (then, other) {
         (Value::Atom(a), Value::Atom(b)) => Ok(Atom(choose(cx, cond, &a.0, &b.0)?).into()),

@@ -176,6 +176,10 @@ impl Dialect for InferredPathDialect {
         "path"
     }
 
+    fn structural_sequences(&self) -> bool {
+        true
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -537,6 +541,7 @@ fn induction_step(cx: &mut Cx<'_>, length: u32, deadlocked: Option<&Bdd>) -> Res
             }
         }
     }
+    terms.push(crate::eval::structural::canonical(cx)?);
     let legal = cx.manager.conjunction(&terms)?;
     let mut frontier = cx.manager.and(&legal, &safe)?;
     for depth in 1..=length {

@@ -32,6 +32,9 @@ pub const INIT_LIMIT: usize = crate::encode::INIT_LIMIT;
 /// The most alternatives a grown layout may give one field.
 pub const FIELD_LIMIT: usize = 256;
 
+/// The longest sequence a grown structural layout may hold.
+pub const SEQUENCE_CAPACITY: usize = 16;
+
 /// The alternatives enabled assignments escape an inferred layout to, by
 /// variable name, each in the order first found.
 pub type Escapes = OrderedMap<String, Vec<Key>>;
@@ -127,6 +130,10 @@ pub fn value_layout(cx: &mut Cx<'_>, value: &Value) -> Result<Value, Error> {
                 .collect();
             Ok(match value {
                 Value::Members(_) => Value::powerset(domain.into()),
+                _ if cx.dialect.structural_sequences() => match sequence_space(&domain)? {
+                    Some(space) => space,
+                    None => domain.into(),
+                },
                 _ => domain.into(),
             })
         }
@@ -150,10 +157,74 @@ pub fn value_layout(cx: &mut Cx<'_>, value: &Value) -> Result<Value, Error> {
                 codomain.unwrap_or_else(|| Members::default().into()),
             ))
         }
-        Value::FunctionSpace(_) | Value::PowerSet(_) | Value::IntegerUpdate(_) => {
-            Err(Error::refusal("unsupported value in inferred Init layout"))
-        }
+        Value::FunctionSpace(_)
+        | Value::PowerSet(_)
+        | Value::IntegerUpdate(_)
+        | Value::Sequence(_)
+        | Value::SeqSpace(_) => Err(Error::refusal("unsupported value in inferred Init layout")),
     })
+}
+
+/// The structural layout of the sequences `domain` holds, when every
+/// alternative is a sequence and the elements are of one kind: lengths up
+/// to the longest, each position over the elements in first-seen order.
+/// `None` otherwise, and for no alternatives.
+///
+/// # Errors
+///
+/// [`Error::Bug`] only.
+fn sequence_space(domain: &Members) -> Result<Option<Value>, Error> {
+    if domain.items.is_empty() {
+        return Ok(None);
+    }
+    let mut capacity = 0;
+    let mut element = Members::default();
+    for key in domain.items.keys() {
+        let Key::Tuple(items) = key else {
+            return Ok(None);
+        };
+        capacity = capacity.max(items.len());
+        for item in items {
+            if !element.items.contains_key(item) {
+                element.items.insert(item.clone(), true_of(domain)?);
+            }
+        }
+    }
+    if crate::ops::comparable([element.items.keys()]).is_err() {
+        return Ok(None);
+    }
+    Ok(Some(Value::seq_space(capacity, element.into())))
+}
+
+/// The truth condition every member of an inferred `domain` carries.
+fn true_of(domain: &Members) -> Result<Bdd, Error> {
+    domain
+        .items
+        .values()
+        .next()
+        .cloned()
+        .ok_or_else(|| Error::Bug("an empty inferred domain".to_owned()))
+}
+
+/// `value` as a structural sequence layout: itself, or a set of sequence
+/// alternatives with elements of one kind; `None` otherwise. An empty set
+/// is the layout of no sequence.
+fn as_space(value: &Value) -> Result<Option<(usize, Members)>, Error> {
+    match value {
+        Value::SeqSpace(space) => match &space.element {
+            Value::Members(element) => Ok(Some((space.capacity, (**element).clone()))),
+            _ => Err(Error::Bug("a sequence layout without element set".to_owned())),
+        },
+        Value::Members(members) if members.items.is_empty() => Ok(Some((0, Members::default()))),
+        Value::Members(members) => match sequence_space(members)? {
+            Some(Value::SeqSpace(space)) => match &space.element {
+                Value::Members(element) => Ok(Some((space.capacity, (**element).clone()))),
+                _ => Err(Error::Bug("a sequence layout without element set".to_owned())),
+            },
+            _ => Ok(None),
+        },
+        _ => Ok(None),
+    }
 }
 
 /// The layout of two layouts of one shape: the union of their alternatives,
@@ -164,6 +235,22 @@ pub fn value_layout(cx: &mut Cx<'_>, value: &Value) -> Result<Value, Error> {
 /// The refusals `inconsistent shapes in inferred layout` and `changing
 /// function domain in inferred layout`, or a stop.
 pub fn join_layout(cx: &mut Cx<'_>, left: &Value, right: &Value) -> Result<Value, Error> {
+    if matches!(left, Value::SeqSpace(_)) || matches!(right, Value::SeqSpace(_)) {
+        let (Some((capacity, known)), Some((longest, more))) =
+            (as_space(left)?, as_space(right)?)
+        else {
+            return Err(Error::refusal("inconsistent shapes in inferred layout"));
+        };
+        let element = join_layout(cx, &known.into(), &more.into())?;
+        let Value::Members(members) = &element else {
+            return Err(Error::Bug("a joined element set changed shape".to_owned()));
+        };
+        require(
+            crate::ops::comparable([members.items.keys()]).is_ok(),
+            "inconsistent shapes in inferred layout",
+        )?;
+        return Ok(Value::seq_space(capacity.max(longest), element));
+    }
     require(
         left.same_kind(right),
         "inconsistent shapes in inferred layout",
@@ -255,7 +342,8 @@ pub fn escape(
     Ok(())
 }
 
-/// The states no scalar field of which holds a spare bit pattern.
+/// The states no scalar field of which holds a spare bit pattern, and
+/// whose structural sequences hold their one encoding.
 fn layout_domain(cx: &mut Cx<'_>) -> Result<Bdd, Error> {
     let fields: Vec<_> = cx
         .model
@@ -282,7 +370,8 @@ fn layout_domain(cx: &mut Cx<'_>) -> Result<Bdd, Error> {
             }
         }
     }
-    Ok(domain)
+    let canonical = crate::eval::structural::canonical(cx)?;
+    cx.manager.and(&domain, &canonical)
 }
 
 /// `grow_layout`: the layout of the next trial, `types` with each escaped
@@ -327,6 +416,24 @@ fn grow(cx: &mut Cx<'_>, bound: &Value, keys: &[Key]) -> Result<Value, Error> {
             .map(|key| (key.clone(), truth.clone()))
             .collect::<Members>()
             .into();
+        if let Value::SeqSpace(_) = bound {
+            let learned = join_layout(cx, bound, &domain)?;
+            let Value::SeqSpace(space) = &learned else {
+                return Err(Error::Bug("a grown sequence layout changed shape".to_owned()));
+            };
+            let Value::Members(element) = &space.element else {
+                return Err(Error::Bug("a sequence layout without element set".to_owned()));
+            };
+            require(
+                element.items.len() <= FIELD_LIMIT,
+                "inferred layout exceeds 256 alternatives at one field",
+            )?;
+            require(
+                space.capacity <= SEQUENCE_CAPACITY,
+                "inferred sequence layout exceeds 16 elements",
+            )?;
+            return Ok(learned);
+        }
         let extra = match bound {
             Value::PowerSet(_) => Value::powerset(domain),
             _ => domain,

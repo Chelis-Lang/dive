@@ -107,6 +107,24 @@ class PowerSet:
     domain: Members
 
 
+@dataclass(eq=False)
+class Sequence:
+    """A sequence read from a structural layout: its length, an integer Atom,
+    and the value at positions 1, 2, ..., which holds where the length reaches
+    it. Every position up to the longest length has a value."""
+    length: Atom
+    slots: list
+
+
+@dataclass
+class SeqSpace:
+    """The layout of a sequence field of an inferred layout: lengths up to
+    capacity, each position over element. A position past the length holds
+    the first element alternative, so each sequence has one encoding."""
+    capacity: int
+    element: Members
+
+
 def merged_keys(a, b):
     """Keys of both mappings in a defined order: those of a, then the new ones of b."""
     return [*a, *(k for k in b if k not in a)]

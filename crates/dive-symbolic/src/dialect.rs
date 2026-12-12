@@ -93,6 +93,13 @@ pub trait Dialect {
         false
     }
 
+    /// Whether an inferred layout keeps a field of sequences as its length
+    /// and positions ([`SeqSpace`](crate::value::SeqSpace)) rather than as
+    /// whole tuple alternatives (`structural_sequences`).
+    fn structural_sequences(&self) -> bool {
+        false
+    }
+
     /// Whether a constant the configuration leaves unassigned binds to no
     /// value instead of refusing the document (`literal`). Only an orbit
     /// proof admits one; it refuses every read of it.
