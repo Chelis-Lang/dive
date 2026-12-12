@@ -147,6 +147,10 @@ def require_index_permutation(condition, reason):
 
 class SourceModel(FiniteRelation):
     cluster_record_fields = False
+    # An inferred layout keeps a field of sequences as its length and
+    # positions (SeqSpace) under a dialect that sets this, rather than as
+    # whole tuple alternatives.
+    structural_sequences = False
 
     def __init__(self, doc, type_invariant, manager=None, order_by_path=False, single_partition=False,
                  learned=None, table_order="inner", state_bit_limit=512):

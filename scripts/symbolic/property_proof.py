@@ -91,11 +91,6 @@ class PropertyModel(SourceModel):
             return FunctionSpace(Members((k, self.b.true) for k in value), codomain or Members())
         raise ValueError("unsupported value in inferred Init layout")
 
-    # An inferred layout keeps a field of sequences as its length and
-    # positions (SeqSpace) under a dialect that sets this, rather than as
-    # whole tuple alternatives.
-    structural_sequences = False
-
     def sequence_space(self, domain):
         # Every alternative a sequence and the elements of one kind: lengths
         # up to the longest, each position over the elements in first-seen
