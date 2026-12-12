@@ -144,9 +144,15 @@ Use plain conventional commits (`feat:`, `fix:`, `docs:`, `chore:`, `test:`,
 and PR bodies must not contain Claude, Codex, Copilot or other AI attribution,
 AI co-authorship trailers, "Generated with" lines, or links to AI sessions.
 This is enforced by `.githooks/commit-msg` (installed with
-`cargo xtask install-hooks`, once per clone), by the CI job
-`No AI authorship markers` (`scripts/check-ai-markers.sh`), and by
-`.claude/settings.json`. Never bypass hooks with `--no-verify`.
+`cargo xtask install-hooks`, once per clone; it runs the shared `ai-markers`
+binary from PATH or `~/.local/bin` and exits 2 without it), by the CI job
+`No AI authorship markers` (the pinned `tools/bin/ai-markers`, through
+`scripts/check-ai-markers.sh`), and by `.claude/settings.json`. Never bypass
+hooks with `--no-verify`.
+
+No new shell scripts: port shell to Python or Rust with tests that pin its
+behaviour; `tools/check_shell.py` (in the pre-commit hook) fails on shell
+outside `tools/shell-allowlist.txt`, which only shrinks.
 
 ## Workflow mode
 
