@@ -39,6 +39,7 @@ class PathModel(SourceModel):
         super().__init__(doc, type_invariant, manager)
 
     value_layout = PropertyModel.value_layout
+    same_shape = PropertyModel.same_shape
     join_layout = PropertyModel.join_layout
     grow_layout = PropertyModel.grow_layout
 
