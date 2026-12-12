@@ -629,13 +629,13 @@ impl Session {
             Expr::Apply { callee, args } => self.apply(env, st, callee, args, e),
             Expr::Builtin { op, args } => {
                 let mut vals = Vec::with_capacity(args.len());
-                for a in &*args {
+                for a in args {
                     vals.push(self.eval_in(env, st, *a)?);
                 }
                 self.builtin(*op, &vals, e)
             }
             Expr::Junction { kind, items, .. } => {
-                for item in &*items {
+                for item in items {
                     let b = self.decide(env, st, *item, "a junction operand")?;
                     match kind {
                         JunctionKind::And if !b => return Ok(Abs::Known(Value::FALSE)),
@@ -665,7 +665,7 @@ impl Session {
                 }
             }
             Expr::Case { arms, other } => {
-                for arm in &*arms {
+                for arm in arms {
                     if self.decide(env, st, arm.guard, "a CASE guard")? {
                         return self.eval_in(env, st, arm.value);
                     }
@@ -786,7 +786,7 @@ impl Session {
             }
             Expr::SetEnum(items) => {
                 let mut out = Vec::with_capacity(items.len());
-                for i in &*items {
+                for i in items {
                     match self.eval_in(env, st, *i)? {
                         Abs::Known(v) => out.push(v),
                         _ => return Ok(Abs::Hidden),
@@ -827,7 +827,7 @@ impl Session {
             }
             Expr::Except { base, updates } => {
                 let mut value = self.eval_in(env, st, *base)?;
-                for u in &*updates {
+                for u in updates {
                     let mut path = Vec::with_capacity(u.path.len());
                     for p in &*u.path {
                         match self.eval_in(env, st, *p)? {
@@ -844,7 +844,7 @@ impl Session {
                 what: "@ outside EXCEPT",
             }),
             Expr::Let { defs, body } => {
-                for &d in &*defs {
+                for &d in defs {
                     let def = ir.def(d);
                     if let DefScope::LetValue { slot, pass, .. } = def.scope {
                         let s = match pass {
@@ -864,7 +864,7 @@ impl Session {
             Expr::Subst { bindings, body } => {
                 let outer = env.clone();
                 let mut inner = env.clone();
-                for b in &*bindings {
+                for b in bindings {
                     let s = match &b.value {
                         Arg::Expr { expr, .. } => ASlot::Thunk(Arc::new(AThunk {
                             expr: *expr,
@@ -1659,7 +1659,7 @@ impl Session {
             Expr::Junction { kind, items, .. } => match kind {
                 JunctionKind::And => {
                     let mut branches = vec![s1];
-                    for item in &*items {
+                    for item in items {
                         let mut next = Vec::new();
                         for b in branches {
                             next.extend(self.act(env, s0, b, *item)?);
@@ -1673,7 +1673,7 @@ impl Session {
                 }
                 JunctionKind::Or => {
                     let mut out = Vec::new();
-                    for item in &*items {
+                    for item in items {
                         out.extend(self.act(env, s0, s1.clone(), *item)?);
                     }
                     Ok(out)
@@ -1729,7 +1729,7 @@ impl Session {
                 }
             }
             Expr::Case { arms, other } => {
-                for arm in &*arms {
+                for arm in arms {
                     if self.decide(env, &st, arm.guard, "a CASE guard")? {
                         return self.act(env, s0, s1, arm.value);
                     }
@@ -1742,7 +1742,7 @@ impl Session {
             Expr::Label { body, .. } | Expr::Selected(body) => self.act(env, s0, s1, *body),
             Expr::Let { defs, body } => {
                 let mut inner = env.clone();
-                for &d in &*defs {
+                for &d in defs {
                     let def = ir.def(d);
                     if let DefScope::LetValue { slot, .. } = def.scope {
                         inner.bind(
@@ -1782,7 +1782,7 @@ impl Session {
             Expr::Subst { bindings, body } => {
                 let outer = env.clone();
                 let mut inner = env.clone();
-                for b in &*bindings {
+                for b in bindings {
                     let s = match &b.value {
                         Arg::Expr { expr, .. } => ASlot::Thunk(Arc::new(AThunk {
                             expr: *expr,
