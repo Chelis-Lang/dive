@@ -1219,10 +1219,15 @@ class SourceModel(FiniteRelation):
         if not outside:
             return
         invalid = self.any(outside.values())
-        if guard is None or not self.refining:
+        if guard is None:
             require(invalid == self.b.false, reason)
-        else:
+        elif self.refining:
             self.invalid_sources |= guard & invalid
+        else:
+            # In an action, an alternative outside the layout matters only
+            # where the witness's guard holds: elsewhere TLC never takes the
+            # step, as in `count < 2 /\ count' = count + 1` at the bound.
+            require(guard & invalid == self.b.false, reason)
 
     def decode(self, point):
         def scalar(key):
