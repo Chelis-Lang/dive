@@ -29,7 +29,12 @@ impl Drop for Model {
 fn model(name: &str, module: &str, cfg: &str) -> Model {
     let dir = std::env::temp_dir().join(format!("dive-hidden-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
-    let path = dir.join(format!("{name}.tla"));
+    let header = module
+        .split_whitespace()
+        .skip_while(|w| *w != "MODULE")
+        .nth(1)
+        .expect("a module header");
+    let path = dir.join(format!("{header}.tla"));
     std::fs::write(&path, module).expect("write module");
     let loaded = harness::load(&path, &[]).expect("load");
     let cfg = dive_config::parse(cfg).into_config().expect("cfg");
@@ -180,7 +185,7 @@ Send == /\\ n < 2
         /\\ n' = n + 1
 Recv == /\\ \\E j \\in 1..Len(inbox) :
               /\\ inbox[j].type = \"pl\"
-              /\\ clock' = IF inbox[j].vc > clock THEN inbox[j].vc ELSE clock
+              /\\ clock' = clock + inbox[j].vc
               /\\ inbox' = [k \\in 1..(Len(inbox) - 1) |-> IF k < j THEN inbox[k] ELSE inbox[k + 1]]
         /\\ UNCHANGED n
 Pass == /\\ \\E j \\in 1..Len(inbox) :
@@ -269,8 +274,7 @@ Init == x = 0 /\\ h = 0
 Move == x' = 1 - x /\\ h' = h + 1
 Tick == x' = x /\\ h' = h + 1
 Next == Move \\/ Tick
-Moved == <<Move>>_vars
-Ticked == <<Tick>>_vars
+Changed == vars' # vars
 ====
 ";
 
@@ -280,7 +284,7 @@ fn a_step_is_decided_by_the_known_parts_of_its_subscript() {
         let m = model(
             "Step",
             STEP,
-            "INIT Init\nNEXT Next\nACTION_CONSTRAINT Moved\nACTION_CONSTRAINT Ticked\n",
+            "INIT Init\nNEXT Next\nACTION_CONSTRAINT Changed\n",
         );
         let b = &m.b;
         let session = b.ev.hidden_session();
@@ -290,14 +294,17 @@ fn a_step_is_decided_by_the_known_parts_of_its_subscript() {
             .expect("mask");
         let next = masked_successors(b, &session, &masked).expect("decided");
         assert_eq!(next.len(), 2);
-        let moved = &b.action_constraints[0].pred;
-        let ticked = &b.action_constraints[1].pred;
+        let changed = &b.action_constraints[0].pred;
+        let x = var(b, "x");
+        let moves = |t: &Masked| matches!(&t[x], Some(Abs::Known(Value::Int(1))));
+        let mv = next.iter().find(|t| moves(t)).expect("a Move step");
+        let tick = next.iter().find(|t| !moves(t)).expect("a Tick step");
         // The Move step changes x, so it is a step of vars whatever h is.
-        let r = session.eval(&moved.scope(), moved.expr(), &masked, Some(&next[0]));
+        let r = session.eval(&changed.scope(), changed.expr(), &masked, Some(mv));
         assert!(matches!(r, Ok(Abs::Known(Value::Bool(true)))), "{r:?}");
         // The Tick step changes only h: whether vars changed depends on it.
-        let r = session.eval(&ticked.scope(), ticked.expr(), &masked, Some(&next[1]));
-        assert!(matches!(r, Err(Fail::Undecided { .. })), "{r:?}");
+        let r = session.eval(&changed.scope(), changed.expr(), &masked, Some(tick));
+        assert!(matches!(r, Ok(Abs::Hidden)), "{r:?}");
     })
     .expect("the test thread");
 }
