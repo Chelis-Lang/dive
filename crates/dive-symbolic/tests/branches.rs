@@ -78,6 +78,7 @@ fn document(source: &str, constants: &[serde_json::Value]) -> Outcome<SymbolicIn
         }],
         next: body(&ir, "Next")?,
         overrides: BTreeMap::new(),
+        profile: dive_symbolic::input::Profile::Tlc,
         specification: None,
         step_properties: None,
         symmetry: None,

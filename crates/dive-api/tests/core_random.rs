@@ -351,6 +351,163 @@ fn subset_draws_outside_init_and_next_refuse_by_name() {
     std::fs::remove_dir_all(dir).expect("cleanup");
 }
 
+/// A random helper that no role reaches is never evaluated, so a temporal
+/// property's graph is captured. A draw that a role reaches, in the role's
+/// own body, through a helper, through a configured redirect or through an
+/// instantiated module's substituted constant, still refuses graph capture
+/// by name (#1666).
+#[test]
+#[allow(clippy::too_many_lines, reason = "one table of cases")]
+fn an_unused_random_helper_does_not_refuse_graph_capture() {
+    let dir = std::env::temp_dir().join(format!("dive-core-random-unused-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("private directory");
+    let init = "Init == x = 0\n";
+    let next = "Next == \\E i \\in {0, 1} : x' = i\n";
+    let prop = "Prop == []<>(x = 0)\n";
+    let spec_cfg = "SPECIFICATION Spec\nPROPERTY Prop\n";
+    let plain_cfg = "INIT Init\nNEXT Next\nPROPERTY Prop\n";
+    let helper = "RInit == x \\in RandomSubset(1, {0, 1})\n";
+    let fair = "Spec == Init /\\ [][Next]_x /\\ WF_x(Next)\n";
+    let capture = Some("graph capture with random operators");
+    // Name, definitions, configuration, and the refusal's words, if any. A
+    // property makes graph capture the first check a draw meets.
+    let cases: Vec<(&str, String, String, Option<&str>)> = vec![
+        (
+            "RsUnused",
+            format!("{init}{helper}{next}{fair}{prop}"),
+            spec_cfg.into(),
+            None,
+        ),
+        (
+            "RsInProperty",
+            format!("{init}{next}{fair}Prop == []<>(x \\in RandomSubset(1, {{0, 1}}))\n"),
+            spec_cfg.into(),
+            capture,
+        ),
+        (
+            "RsPropertyBody",
+            format!(
+                "{init}Next == x' = 1 - x\nProp == []<>(RandomElement({{TRUE, FALSE}}) \\/ x = 0)\n"
+            ),
+            plain_cfg.into(),
+            capture,
+        ),
+        (
+            "RsPropertySubset",
+            format!("{init}{next}Prop == []<>(x \\in RandomSubset(1, {{0, 1}}))\n"),
+            plain_cfg.into(),
+            capture,
+        ),
+        (
+            "RsPropertyHelper",
+            format!("{init}{next}{helper}Prop == []<>RInit\n"),
+            plain_cfg.into(),
+            capture,
+        ),
+        (
+            "RsInitBody",
+            format!("Init == x = RandomElement({{0, 1}})\n{next}{prop}"),
+            plain_cfg.into(),
+            capture,
+        ),
+        (
+            "RsNextBody",
+            format!("{init}Next == x' = RandomElement({{0, 1}})\n{prop}"),
+            plain_cfg.into(),
+            capture,
+        ),
+        (
+            "RsRedirect",
+            format!(
+                "CONSTANT Pick(_)\nD(v) == RandomElement({{v, 1 - v}})\n{init}\
+                 Next == x' = Pick(x)\n{prop}"
+            ),
+            format!("{plain_cfg}CONSTANT Pick <- D\n"),
+            capture,
+        ),
+        (
+            "RsSubstOperator",
+            format!(
+                "CONSTANT F(_)\nINSTANCE Inner\nD(v) == RandomElement({{v, 1 - v}})\n{init}\
+                 Next == Step\n{prop}"
+            ),
+            format!("{plain_cfg}CONSTANT F <- D\n"),
+            capture,
+        ),
+        (
+            "RsSubstNamed",
+            format!(
+                "CONSTANT F(_)\nI == INSTANCE Inner\nD(v) == RandomElement({{v, 1 - v}})\n{init}\
+                 Next == I!Step\n{prop}"
+            ),
+            format!("{plain_cfg}CONSTANT F <- D\n"),
+            capture,
+        ),
+        (
+            "RsNativeRedirect",
+            format!(
+                "Card(S) == RandomElement({{1, 2}})\n{init}\
+                 Next == x' = Cardinality({{x}}) - 1\n{prop}"
+            ),
+            format!("{plain_cfg}CONSTANT Cardinality <- Card\n"),
+            capture,
+        ),
+        (
+            "RsConstraint",
+            format!(
+                "{init}{next}{prop}Con == RandomElement({{TRUE, FALSE}}) \\/ x \\in {{0, 1}}\n"
+            ),
+            format!("{plain_cfg}CONSTRAINT Con\n"),
+            capture,
+        ),
+        (
+            "RsAlias",
+            format!("{init}{next}{prop}Al == [x |-> x, r |-> RandomElement(1..1000)]\n"),
+            format!("{plain_cfg}ALIAS Al\n"),
+            capture,
+        ),
+        (
+            "RsView",
+            format!("{init}{next}{prop}Vw == <<x, RandomElement({{0, 1}})>>\n"),
+            format!("{plain_cfg}VIEW Vw\n"),
+            Some("randomness under VIEW is not supported"),
+        ),
+    ];
+    // A module whose constant operator the cases above substitute.
+    std::fs::write(
+        dir.join("Inner.tla"),
+        "---- MODULE Inner ----\nEXTENDS Naturals\nCONSTANT F(_)\nVARIABLE x\nStep == x' = F(x)\n====\n",
+    )
+    .expect("instantiated module");
+    for (name, body, cfg, refusal) in cases {
+        let spec = dir.join(format!("{name}.tla"));
+        let module = format!(
+            "---- MODULE {name} ----\nEXTENDS Naturals, FiniteSets, TLC, Randomization\nVARIABLE x\n{body}====\n"
+        );
+        std::fs::write(&spec, module).expect("module");
+        std::fs::write(spec.with_extension("cfg"), cfg).expect("config");
+        for compat in [false, true] {
+            let report = run(&spec, compat, 0, 1);
+            if let Some(words) = refusal {
+                assert_eq!(
+                    report["verdict"], "unsupported",
+                    "{name} {compat}: {report:#}"
+                );
+                assert!(
+                    report["message"]
+                        .as_str()
+                        .is_some_and(|m| m.contains(words)),
+                    "{name} {compat}: {report:#}"
+                );
+            } else {
+                assert_eq!(report["verdict"], "success", "{name} {compat}: {report:#}");
+                assert_eq!(report["statistics"]["distinct"], 2, "{report:#}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).expect("cleanup");
+}
+
 /// The independent validation of `document` against `spec`.
 fn validation(spec: &Path, compat_tlc: bool, document: &Value) -> dive_api::trace::Validation {
     let model = dive_api::trace::SpecModel::load(

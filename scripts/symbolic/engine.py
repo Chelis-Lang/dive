@@ -24,7 +24,7 @@ except ImportError:
     print(json.dumps(dict(verdict="unsupported", reason="install dd==0.6.0 with its CUDD extension")))
     sys.exit(2)
 from finite_relation import FiniteRelation
-from worker_process import Stopped, limit_memory, run_helper
+from worker_process import Stopped, limit_memory, profiled, replay_options, run_helper
 import induction
 
 
@@ -43,6 +43,32 @@ class ChangedRelation(Exception):
 def require(condition, message):
     if not condition:
         raise Unsupported(message)
+
+
+# Every JSON reader holds the integers up to 2**53 exactly; beyond, a value
+# integer is written {"int": "<digits>"} (dive_trace::value_json).
+EXACT_INTEGER = 2**53
+
+
+def exact_integer(value):
+    """The trace value form of the integer `value`."""
+    return value if abs(value) <= EXACT_INTEGER else {"int": str(value)}
+
+
+def read_integer(value):
+    """The integer of a trace value form (a bare integer or {"int": digits}), or None."""
+    if type(value) is int:
+        return value
+    if isinstance(value, dict) and set(value) == {"int"}:
+        text = value["int"]
+        digits = text[1:] if isinstance(text, str) and text.startswith("-") else text
+        # Canonical digits only: no leading zero, and not -0.
+        require(isinstance(digits, str) and digits.isascii() and digits.isdigit()
+                and (digits == "0" or not digits.startswith("0")) and text != "-0", "malformed exact integer")
+        # int() refuses more than 4300 digits; no profile admits such a value.
+        require(len(digits) <= 4300, "integer outside the nominal TLC range")
+        return int(text)
+    return None
 
 
 # Atom alternatives and set membership have Boolean characteristic functions.
@@ -106,7 +132,8 @@ class SourceModel(FiniteRelation):
 
     def __init__(self, doc, type_invariant, manager=None, order_by_path=False, single_partition=False,
                  learned=None, table_order="inner", state_bit_limit=512):
-        require(doc["format"] == "dive-symbolic-input-v2", "incompatible bound IR exporter")
+        require(doc["format"] == "dive-symbolic-input-v3" and doc.get("profile") in ("tlc", "dive"),
+                "incompatible bound IR exporter")
         self.doc = doc
         self.ir = doc["ir"]
         self.b = cudd.BDD(memory_estimate=512 << 20) if manager is None else manager
@@ -522,8 +549,9 @@ class SourceModel(FiniteRelation):
     def literal(self, value):
         if isinstance(value, bool):
             return self.b.true if value else self.b.false
-        if type(value) is int:
-            return self.atom(self.integer(value))
+        number = read_integer(value)
+        if number is not None:
+            return self.atom(self.integer(number))
         if isinstance(value, str):
             return self.atom(("string", value))
         require(isinstance(value, dict), "unsupported configuration value")
@@ -1519,7 +1547,7 @@ class SourceModel(FiniteRelation):
             if key[0] == "tuple":
                 return {"seq": [scalar(item) for item in key[1]]}
             require(key[0] in ("string", "int"), "invalid encoded scalar in witness")
-            return key[1]
+            return exact_integer(key[1]) if key[0] == "int" else key[1]
 
         def read(schema, path):
             if isinstance(schema, Function):
@@ -2152,7 +2180,7 @@ def refine_one(args, worker, module, config, hints, trace, last):
                    learned_members=len(learned) if selected is None else len(current),
                    initial_hint_members=0 if discarded_hints else len(hints.keys() & current.keys()),
                    seconds=round(time.monotonic() - started, 6))
-        print(json.dumps(row), flush=True)
+        print(json.dumps(profiled(row)), flush=True)
         return (1 if status == 11 else status), current
 
 
@@ -2230,11 +2258,7 @@ def validate_finding(args, module, config, row, trace, save_trace):
             "/dev/stdin",
             "--config",
             config,
-            "--compat=tlc",
-            "--seed",
-            "0",
-            "--fp",
-            "0",
+            *replay_options(),
             "--output",
             "json",
         ],
@@ -2315,7 +2339,7 @@ def check_revisions(args, revisions, owner):
             )
             if whole:
                 row.update(encoding="whole-values", authorized_closure=authorized)
-            print(json.dumps(row), flush=True)
+            print(json.dumps(profiled(row)), flush=True)
             if failed:
                 return 2
             continue
@@ -2343,7 +2367,7 @@ def check_revisions(args, revisions, owner):
             violated = True
         row.update(format="dive-symbolic-report-v1", module=str(module), config=str(config))
         row["seconds"] = round(time.monotonic() - start, 6)
-        print(json.dumps(row), flush=True)
+        print(json.dumps(profiled(row)), flush=True)
         if args.refine_domains and trace is not None:
             return 1
         previous = None if whole else model
@@ -2364,17 +2388,17 @@ def main():
         print(json.dumps(sorted(extra, key=repr)), flush=True)
         return 6
     except Stopped as err:
-        print(json.dumps(dict(verdict="stopped", reason=str(err))), flush=True)
+        print(json.dumps(profiled(dict(verdict="stopped", reason=str(err)))), flush=True)
         return 4
     except MemoryError:
-        print(json.dumps(dict(verdict="stopped", reason="memory exhausted")), flush=True)
+        print(json.dumps(profiled(dict(verdict="stopped", reason="memory exhausted"))), flush=True)
         return 4
     except (Unsupported, ValueError, KeyError, IndexError, TypeError, OSError, RecursionError) as err:
-        print(json.dumps(dict(verdict="unsupported", reason=str(err))), flush=True)
+        print(json.dumps(profiled(dict(verdict="unsupported", reason=str(err)))), flush=True)
         return 2
     except Exception as err:
         # An internal or CUDD failure can never publish a safety verdict.
-        print(json.dumps(dict(verdict="error", reason=f"{type(err).__name__}: {err}")), flush=True)
+        print(json.dumps(profiled(dict(verdict="error", reason=f"{type(err).__name__}: {err}"))), flush=True)
         return 3
 
 

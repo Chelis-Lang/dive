@@ -166,7 +166,7 @@ impl SpecModel {
             path: cfg.display().to_string(),
             error,
         })?;
-        let (_, parsed) = dive_config::parse_bytes(&text);
+        let (_, parsed) = dive_config::parse_bytes_with(&text, cfg_options(opts));
         Self::bind_hosted(&shown, &analysis, parsed, opts, host)
     }
 
@@ -182,7 +182,12 @@ impl SpecModel {
         opts: &TraceOptions,
     ) -> Result<Self, ApiError> {
         let analysis = dive_sema::analyze_source(file, source, &sema_options(opts));
-        Self::bind(file, &analysis, dive_config::parse(cfg), opts)
+        Self::bind(
+            file,
+            &analysis,
+            dive_config::parse_with(cfg, cfg_options(opts)),
+            opts,
+        )
     }
 
     fn bind(
@@ -662,6 +667,15 @@ impl SpecModel {
     }
 }
 
+/// How the checked run's profile reads the cfg file.
+fn cfg_options(opts: &TraceOptions) -> dive_config::Options {
+    if opts.compat_tlc {
+        dive_config::Options::tlc()
+    } else {
+        dive_config::Options::dive()
+    }
+}
+
 fn sema_options(opts: &TraceOptions) -> dive_sema::Options {
     dive_sema::Options {
         search: dive_sema::SearchPath {
@@ -720,9 +734,7 @@ pub(crate) fn finite_witness(
 
 pub(crate) fn on_big_stack<T: Send>(f: impl FnOnce() -> T + Send) -> Result<T, ApiError> {
     std::thread::scope(|s| {
-        std::thread::Builder::new()
-            .stack_size(dive_eval::RECOMMENDED_STACK)
-            .spawn_scoped(s, f)
+        dive_core::spawn_worker(s, f)
             .ok()
             .and_then(|h| h.join().ok())
     })

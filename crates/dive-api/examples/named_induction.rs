@@ -180,6 +180,7 @@ pub fn parse(args: &[OsString]) -> Result<NamedInduction, Refusal> {
     request.candidate = name("--candidate")?;
     request.property = name("--property")?;
     request.obligation_cache = value("--obligation-cache").map(PathBuf::from);
+    request.profile = symbolic::environment_profile().map_err(Refusal::Usage)?;
     let mut run = NamedInduction::new(request);
     run.save = save.map(PathBuf::from);
     run.verify = verify.map(PathBuf::from);

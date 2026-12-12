@@ -5,8 +5,8 @@
 //! compiler is needed at run time (#1411). A violation of one invariant on
 //! its first failing layer gets its word from the packed witness pass; a
 //! deadlock, or several invariants failing on one layer, asks Core for the
-//! word ([`core_search::core_witness`]). Every word is replayed with
-//! [`Replay::Tlc`] before it is reported.
+//! word ([`core_search::core_witness`]). Every word is replayed in
+//! the request's profile ([`Replay::of`]) before it is reported.
 //!
 //! The whole check runs on the engine's stack ([`on_engine_stack`]) and
 //! delivers one row. A stop of the deadline or the cancel flag is the
@@ -149,8 +149,13 @@ fn check(
     watch: &Watch,
 ) -> Result<(Row, Status, Option<files::StagedWrite>), Error> {
     let limits = watch.limits();
-    let input = export_file(&revision.module, &revision.config, InputFormat::Safety)
-        .map_err(|error| Error::refusal(format!("{FRONTEND}{}", error.message())))?;
+    let input = export_file(
+        &revision.module,
+        &revision.config,
+        InputFormat::Safety,
+        request.profile(),
+    )
+    .map_err(|error| Error::refusal(format!("{FRONTEND}{}", error.message())))?;
     limits.check()?;
     let type_invariant = request
         .type_invariant
@@ -211,8 +216,12 @@ pub(super) fn search_bound(
             ) = (invariant, deadlock)
             {
                 let trace = compiled_witness(cx, program, depth, property)?;
-                let replayed =
-                    validate::validate_trace(revision, &trace.to_json(), Replay::Tlc).is_ok();
+                let replayed = validate::validate_trace(
+                    revision,
+                    &trace.to_json(),
+                    Replay::of(request.profile()),
+                )
+                .is_ok();
                 let row = finding(
                     trace.ending.verdict(),
                     &trace.ending.to_json(),
@@ -228,9 +237,15 @@ pub(super) fn search_bound(
                     ),
                     ("deadlock", layer(deadlock)?),
                 ];
-                let found =
-                    core_search::core_witness(revision, &depths, request.budget.cancel.clone())?;
-                let replayed = validate::replay_value(revision, &found.trace, Replay::Tlc).is_ok();
+                let found = core_search::core_witness(
+                    revision,
+                    request.profile(),
+                    &depths,
+                    request.budget.cancel.clone(),
+                )?;
+                let replayed =
+                    validate::replay_value(revision, &found.trace, Replay::of(request.profile()))
+                        .is_ok();
                 let trace = validate::from_value(&found.trace);
                 let states = found
                     .trace
@@ -483,9 +498,10 @@ Mixed == \/ /\ \A id \in IDs : got[id] = {}
             Self::run(&self.request(workers))
         }
 
-        /// Core's exact search in the TLC profile.
+        /// Core's exact search in the default profile, the requests' own.
         fn core(&self) -> Result<Value, Error> {
-            core_search::search(&self.revision, Replay::Tlc).map(|report| report.report)
+            core_search::search(&self.revision, dive_symbolic::Profile::Default)
+                .map(|report| report.report)
         }
     }
 
@@ -555,6 +571,7 @@ Mixed == \/ /\ \A id \in IDs : got[id] = {}
                 "module",
                 "config",
                 "seconds",
+                "profile",
             ]
         );
         Ok(())
@@ -582,13 +599,13 @@ Mixed == \/ /\ \A id \in IDs : got[id] = {}
         assert!(text.ends_with("}\n"), "{text}");
         let mut written: Value = serde_json::from_str(&text)?;
         assert_eq!(
-            validate::replay_value(&model.revision, &written, Replay::Tlc),
+            validate::replay_value(&model.revision, &written, Replay::Default),
             Ok(())
         );
         if let Some(states) = written["states"].as_array_mut() {
             states.remove(0);
         }
-        assert!(validate::replay_value(&model.revision, &written, Replay::Tlc).is_err());
+        assert!(validate::replay_value(&model.revision, &written, Replay::Default).is_err());
 
         let mut order = Vec::new();
         check(&request, &mut |row| {
@@ -685,7 +702,7 @@ Mixed == \/ /\ \A id \in IDs : got[id] = {}
             assert_eq!(published, raw);
             let word = serde_json::from_str(&published)?;
             assert_eq!(
-                validate::replay_value(&model.revision, &word, Replay::Tlc),
+                validate::replay_value(&model.revision, &word, Replay::Default),
                 Ok(())
             );
         }
@@ -713,7 +730,7 @@ Mixed == \/ /\ \A id \in IDs : got[id] = {}
         assert_eq!(
             names,
             [
-                "verdict", "reason", "format", "strategy", "module", "config", "seconds"
+                "verdict", "reason", "format", "strategy", "module", "config", "seconds", "profile"
             ]
         );
         assert!(destination.is_dir());
@@ -748,7 +765,7 @@ Mixed == \/ /\ \A id \in IDs : got[id] = {}
         assert_eq!(status, Status::Stopped);
         assert_eq!(
             row,
-            serde_json::json!({"verdict": "stopped", "reason": "time limit"})
+            serde_json::json!({"verdict": "stopped", "reason": "time limit", "profile": "dive"})
         );
 
         // An exporter refusal is the worker's row.
@@ -831,7 +848,7 @@ Mixed == \/ /\ \A id \in IDs : got[id] = {}
             (row["witness_strategy"].as_str(), row["depth"].as_u64()),
             (Some("core"), Some(2))
         );
-        let ordinary = core_search::search(&model.revision, Replay::Tlc)?;
+        let ordinary = core_search::search(&model.revision, dive_symbolic::Profile::Default)?;
         assert_eq!(ordinary.status, 10);
         assert_eq!(
             row["ending"],

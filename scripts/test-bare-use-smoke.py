@@ -23,17 +23,16 @@ SPEC.loader.exec_module(SMOKE)
 
 class RefusalTests(unittest.TestCase):
     def test_only_exact_ewd_cases_are_admitted(self):
-        report = {
-            "verdict": "unsupported",
-            "engine": "core",
-            "message": "an operator parameter of a recursive operator (M1 core)",
-        }
+        report = {"verdict": "unsupported", "engine": "core", "message": SMOKE.VIEW_REFUSAL}
         self.assertTrue(SMOKE.expected_ewd_refusal("ewd998/EWD998ChanID", 3, report))
         for model in SMOKE.MODELS:
             if model != "ewd998/EWD998ChanID":
                 self.assertFalse(SMOKE.expected_ewd_refusal(model, 3, report))
         for field, value in [
             ("message", "another unsupported feature"),
+            # Refusals Core no longer gives for this model.
+            ("message", "a recursive function used other than applied (M1 core)"),
+            ("message", "an operator parameter of a recursive operator (M1 core)"),
             ("message", report["message"] + " with unproved context"),
             ("verdict", "evaluation-error"),
             ("engine", "auto"),
@@ -66,8 +65,7 @@ class ArchiveSmokeTests(unittest.TestCase):
             results.append(subprocess.CompletedProcess([], 0, '{"accepted": true}', ""))
             verdict = {"verdict": "success", "engine": "core"}
             if model == "ewd998/EWD998ChanID":
-                verdict.update(verdict="unsupported",
-                               message="an operator parameter of a recursive operator (M1 core)")
+                verdict.update(verdict="unsupported", message=SMOKE.VIEW_REFUSAL)
                 results.append(subprocess.CompletedProcess([], 3, json.dumps(verdict), ""))
             else:
                 results.append(subprocess.CompletedProcess([], 0, json.dumps(verdict), ""))

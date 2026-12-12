@@ -9,10 +9,10 @@ from pathlib import Path
 import time
 
 from dd import cudd
-from engine import Atom, Enumeration, Function, FunctionSpace, Members, PowerSet, SourceModel, Unsupported, require
+from engine import Atom, Enumeration, Function, FunctionSpace, Members, PowerSet, SourceModel, Unsupported, exact_integer, require
 import induction
 import obligation_receipt
-from worker_process import run_helper
+from worker_process import profiled, run_helper
 
 
 @dataclass(frozen=True)
@@ -54,6 +54,9 @@ class PropertyModel(SourceModel):
             return super().layout_types("TypeInvariant" if name is None else name)
         if self.inferred is not None:
             return self.inferred
+        return self.initial_layout()
+
+    def initial_layout(self):
         found = {}
         for index, (guard, values) in enumerate(self.branches(self.doc["init"], {}, True, self.b.true, {})):
             require(index < 100000, "Init exceeds 100000 expanded witnesses")
@@ -96,6 +99,9 @@ class PropertyModel(SourceModel):
         if not self.infer_layout or guard is None:
             super().layout_escape(path, outside, guard, reason)
             return
+        self.record_escapes(path, outside, guard)
+
+    def record_escapes(self, path, outside, guard):
         if not outside:
             return
         if self.layout_domain is None:
@@ -133,6 +139,10 @@ class PropertyModel(SourceModel):
 
     def complete_layout(self, found):
         self.counters = set(self.names) - found.keys()
+        # A counter is not bounded by the layout, where TLC's integers stop at 2^31 - 1: the TLC profile refuses every one.
+        counters = [name for name in self.names if name in self.counters]
+        require(not counters or self.doc["profile"] != "tlc",
+                f"projected integer counter {counters[0] if counters else ''} in the TLC profile")
         # Keep a singleton coordinate for trace decoding and completeness of each
         # assignment. Only the base, step and UNCHANGED rules below may assign it.
         for name in self.names:
@@ -311,7 +321,7 @@ class PropertyModel(SourceModel):
                       if self.b.let(points[0], cube) == self.b.true), None)
         require(first is not None and first.keys() == self.counters, "missing initial counter values")
         integers = {name: update.value for name, update in first.items()}
-        trace["states"][0]["values"].update(integers)
+        trace["states"][0]["values"].update({name: exact_integer(value) for name, value in integers.items()})
         for index, (old, new) in enumerate(zip(points, points[1:]), 1):
             for guard, change, updates in self.step_recipes:
                 if self.b.let(old, guard) != self.b.true:
@@ -321,7 +331,7 @@ class PropertyModel(SourceModel):
                     continue
                 for name, update in updates.items():
                     integers[name] = integers[name] + update.value if update.relative else update.value
-                trace["states"][index]["values"].update(integers)
+                trace["states"][index]["values"].update({name: exact_integer(value) for name, value in integers.items()})
                 break
             else:
                 raise ValueError("missing transition for concrete counter trace")
@@ -522,7 +532,7 @@ def check_revisions(args, manager):
                            reused_obligations=len(actions & checked) if actions is not None else 0,
                            transition_obligations=len(actions) if actions is not None else None,
                            seconds=round(time.monotonic() - start, 6))
-                print(json.dumps(row), flush=True)
+                print(json.dumps(profiled(row)), flush=True)
                 return 0 if actions is not None else 2
         if actions is not None:
             reused = len(actions & checked)
@@ -549,7 +559,7 @@ def check_revisions(args, manager):
                     row["trace_file"] = str(args.trace)
                 else:
                     row["trace"] = trace
-                print(json.dumps(row), flush=True)
+                print(json.dumps(profiled(row)), flush=True)
                 return 1
             if actions is None:
                 failed, actions = certify(model, states, set())
@@ -561,6 +571,6 @@ def check_revisions(args, manager):
         row.update(proof="inductive-safety", failed_obligation=None,
                    transition_obligations=len(actions), reused_obligations=reused,
                    seconds=round(time.monotonic() - start, 6))
-        print(json.dumps(row), flush=True)
+        print(json.dumps(profiled(row)), flush=True)
         previous, checked = model, actions
     return 0

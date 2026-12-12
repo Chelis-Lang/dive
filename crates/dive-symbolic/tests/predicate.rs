@@ -589,6 +589,7 @@ fn document(
             .collect(),
         next: body("Next"),
         overrides: BTreeMap::new(),
+        profile: dive_symbolic::input::Profile::Tlc,
         specification: None,
         step_properties: None,
         symmetry: None,

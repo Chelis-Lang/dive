@@ -20,7 +20,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use dive_ir::{ExprId, Ir};
-use dive_symbolic::input::{InputFormat, NamedExpr, SymbolicInput};
+use dive_symbolic::input::{InputFormat, NamedExpr, Profile, SymbolicInput};
 use dive_symbolic::probe::Silent;
 use dive_symbolic::pyjson::{self, Json, Style};
 use dive_symbolic::whole::search::{self as whole_search, Checked};
@@ -70,6 +70,7 @@ fn document(source: &str, invariants: &[&str], check_deadlock: bool) -> Symbolic
             .collect(),
         next: body(&ir, "Next"),
         overrides: BTreeMap::new(),
+        profile: dive_symbolic::input::Profile::Tlc,
         specification: None,
         step_properties: None,
         symmetry: None,
@@ -320,6 +321,27 @@ fn values_sort_as_python_orders_them() {
         powerset(&WValue::from(1)),
         Err(Error::refusal("SUBSET of a non-set"))
     );
+}
+
+/// A numeral beyond TLC's 32-bit integers binds in the default profile and
+/// is refused by name in the TLC profile.
+#[test]
+fn numerals_follow_the_profile() {
+    on_stack(|| {
+        let source = "---- MODULE Wide ----\nVARIABLES r, x\n\
+                      TypeInvariant == r \\in [i : {0, 1}] /\\ x \\in {0, 2147483648}\n\
+                      Init == TypeInvariant\nNext == UNCHANGED <<r, x>>\n====\n";
+        let mut doc = document(source, &["TypeInvariant"], true);
+        doc.profile = Profile::Default;
+        let bound = whole::bind(&doc, layout(&doc), &Limits::default(), &mut Silent);
+        assert!(bound.is_ok(), "{:?}", bound.err());
+        doc.profile = Profile::Tlc;
+        let refused = whole::bind(&doc, layout(&doc), &Limits::default(), &mut Silent);
+        assert_eq!(
+            refused.map(|_| ()),
+            Err(Error::refusal("integer outside the nominal TLC range"))
+        );
+    });
 }
 
 #[test]

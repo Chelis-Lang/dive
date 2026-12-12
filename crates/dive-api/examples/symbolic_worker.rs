@@ -31,8 +31,8 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::Duration;
 
 use dive_api::symbolic::{
-    self, CheckRequest, Flags, Json, Mode, Outcome, PathReceipt, Replay, Revision, Row, Strategy,
-    StrategyKind,
+    self, CheckRequest, Flags, Json, Mode, Outcome, PathReceipt, Profile, Replay, Revision, Row,
+    Strategy, StrategyKind,
 };
 
 fn main() -> ExitCode {
@@ -349,8 +349,9 @@ pub fn request(parsed: &Parsed) -> Result<CheckRequest, String> {
         None if flags.prove_inductive => Mode::ProveInductive,
         None => Mode::Search,
     };
-    // finite_certificate.py reads the profile from the environment.
-    request.compat_tlc = std::env::var("DIVE_COMPAT").is_ok_and(|profile| profile != "dive");
+    // The profile comes from `DIVE_COMPAT`, by the rule `dive check` uses.
+    request.compat_tlc =
+        dive_api::compat_tlc_from_env(None).map_err(|unknown| unknown.to_string())?;
     request.type_invariant.clone_from(&parsed.type_invariant);
     request.refine_domains = flags.refine_domains;
     request.write_predicate.clone_from(&parsed.write_predicate);
@@ -492,7 +493,17 @@ fn core(
             let Some(revision) = request.revisions.first() else {
                 return fail("error", "missing TLA+ module".to_owned(), 3, out);
             };
-            let replay = Replay::default_seeded(u64::from_ne_bytes(seed.to_ne_bytes()));
+            let profile = row
+                .get("options")
+                .and_then(|options| options.get("profile"))
+                .and_then(Json::as_str);
+            let profile = if profile == Some("tlc") {
+                Profile::Tlc
+            } else {
+                Profile::Default
+            };
+            // auto.py replays with `--fp 0`.
+            let replay = Replay::seeded(profile, u64::from_ne_bytes(seed.to_ne_bytes()), 0);
             if symbolic::validate_trace(revision, trace, replay).is_err() {
                 let tail: String = {
                     let skip = stdout.chars().count().saturating_sub(500);

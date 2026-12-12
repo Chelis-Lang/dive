@@ -54,6 +54,11 @@ reproduce TLC:
 - A formal parameter forced by an earlier conjunct is still expanded when it
   is used as an action ([D-047](#d-047-forced-boolean-formals)).
   `ForcedFormal` generates 3 states instead of TLC's 2.
+- `--strategy symbolic --property-proof` refuses every projected integer
+  counter under `DIVE_COMPAT=tlc` ("projected integer counter n in the TLC
+  profile"), including one whose values stay within TLC's 32 bits, such as
+  `n' = n + 1` taken once. TLC checks such a model. The default profile proves
+  it.
 - Temporal `CASE` and an action-guarded temporal `IF`, which TLC rejects with
   2213 and 2214, refuse by name instead of reporting TLC's error. The `<=>`
   and `<><<A>>_v` shapes of
@@ -1025,6 +1030,7 @@ dive refuses by name where it cannot match TLC. These are the refusals.
   - applying a function of 32 or more arguments to a value TLC cannot compare with its domain.
 
   An evaluation nested deeper than the depth limit is a resource limit, as TLC's stack overflow is.
+- **Deep successor generation.** A rule of Next whose continuation runs more than once, such as `\/` or `\E` in the body of a conjunct `\A`, nests once per element. dive refuses by name when the nesting would use more than three quarters of its 1 GiB stack, past about 400,000 elements. TLC overflows its Java stack long before that. A `\A` body that only tests runs in a loop at any size, where TLC also overflows.
 - **Successor-generation refusals.** The successor generator refuses, naming the case, instead of guessing the successors TLC would generate:
   - `x' \in S` where `S` is a lazily represented set (for example `[a : S] \cup [a : T]`, or a set filter or `UNION` built from one) whose TLC enumeration lists an element twice, or in an order other than the normalized one. TLC's answer depends on whether it has already compared, sized or fingerprinted that same set object (see [under consideration](#under-consideration));
   - applying, as an action, a lazily evaluated function that has pending `EXCEPT`s or an argument outside its domain;
@@ -2096,3 +2102,26 @@ reports the physical worker count. dive's `num` stays a total rather than a
 per-worker count, so `traces` is the total dive samples, not TLC's
 `workers * num` ([compat gaps](#compat-gaps)).
 
+## D-052: Negative integers in cfg files
+
+**Kind:** different answer. **Status:** default.
+
+```
+CONSTANTS
+  Size = 4
+  NULL = -1
+```
+
+**TLC's behavior.** TLC's cfg reader has no negative literals: `-` becomes a
+model value and `1` starts another entry, so TLC stops with
+`CFG_EXPECTED_SYMBOL` (5006), exit 151. The usual workaround is a definition
+in the module and `NULL <- MinusOne` in the cfg.
+
+**What dive does.** `-1` is the integer -1, in a value or a set element such
+as `{-1, 0}`. The `-` must be followed directly by digits: `- 1` keeps TLC's
+reading and error. The Examples `Disruptor/APDisruptor_*.cfg` files use
+`NULL = -1`.
+
+**TLC's behavior in dive.** `--compat=tlc` rejects the file as TLC does.
+With `DIVE_COMPAT=tlc` the symbolic strategies read the file as TLC does
+too, and refuse it as an invalid configuration.

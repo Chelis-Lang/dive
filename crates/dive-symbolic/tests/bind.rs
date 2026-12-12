@@ -116,6 +116,7 @@ fn document(source: &str, config: &Config<'_>) -> Outcome<SymbolicInput> {
         invariants: named(&ir, config.invariants)?,
         next,
         overrides: BTreeMap::new(),
+        profile: dive_symbolic::input::Profile::Tlc,
         specification: config.specification.map(str::to_owned),
         step_properties: None,
         symmetry: config.symmetry.clone(),

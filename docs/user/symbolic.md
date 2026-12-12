@@ -59,6 +59,18 @@ The row reports `verdict: "success"` with 8 distinct states, 21 generated
 states including the initial state, and depth 4: the same counts as
 `dive check Receipts.tla --workers 1 --store exact --compat=tlc`.
 
+A symbolic check runs in the profile of the invocation: the default profile,
+or TLC's under `DIVE_COMPAT=tlc`. The profile decides how the cfg file is
+read and how constants are evaluated, and every counterexample is replayed
+in it. Under `DIVE_COMPAT=tlc`, numerals of the whole-values model outside
+TLC's 32-bit integers are refused by name. So is every projected integer
+counter of `--property-proof`, including one that never grows past 32 bits,
+such as `n' = n + 1` taken once; run such a proof in the default profile
+([compat gaps](../tlc-differences.md#compat-gaps)).
+`DIVE_COMPAT` must be exactly `tlc` or `dive`; an empty one is unset, and any
+other value is a usage error. Every row names its profile as
+`"profile": "dive"` or `"profile": "tlc"`.
+
 The configuration defaults to the module name with a `.cfg` extension;
 `--config FILE` names another. Each strategy prints one JSON object per line,
 one line per check, and exits with the [codes below](#exit-codes). Use
@@ -297,8 +309,8 @@ current model.
 
 The row has format `dive-finite-induction-report-v1` and reports
 `transition_obligations`, `reused_obligations`, `action_inventory` and
-`freshly_checked`. Finite induction uses the default profile and refuses
-`DIVE_COMPAT=tlc`. It also refuses modules whose operators depend on how
+`freshly_checked`. Finite induction uses the default profile and refuses the
+TLC profile, `--compat=tlc` or `DIVE_COMPAT=tlc`. It also refuses modules whose operators depend on how
 values are represented.
 
 ## Bounded paths and k-induction
@@ -350,7 +362,11 @@ liveness word is also replayed independently and carries
 `counterexample.validation: "valid"`. Evaluation errors, assertions and
 incomplete states are Core's report unchanged.
 Core gets what is left of `--time-limit` after the finite attempt. `auto`
-checks one configuration exhaustively; it refuses `--trace`, `--recheck`, predicates and `--refine-domains`. Without
+checks one configuration exhaustively. `--type-invariant NAME` selects the
+finite layout; Core checks every configured invariant and does not read it.
+`auto` refuses, by name, the options only another strategy reads, such as
+`--trace`, `--recheck`, predicates, `--refine-domains`, `--max-orbits` and
+`--path-bound`. Without
 `--max-memory`, its finite strategies use at most half of physical memory.
 Options owned by Core, such as `--store`, `--compat`, `--seed` and human output,
 route directly to Core. That route prints `dive: auto selected Core` and uses
@@ -478,16 +494,17 @@ feature:
   operators and expressions outside the supported fragment;
 - configuration substitutions other than `CONSTANT C <- D` for a pure,
   constant-level, zero-arity definition `D` of a module that is not
-  instantiated. `C` gets the value `dive check` gives it. A `D` whose value
-  depends on the value order, such as `CHOOSE s \in {"b", "a"} : TRUE`, is
-  refused.
+  instantiated. `C` gets the value `dive check` gives it in the same
+  profile, so a `CHOOSE` takes that profile's value order. A
+  `D` with an intermediate result beyond 32 bits is refused under
+  `DIVE_COMPAT=tlc`, where `dive check` reports TLC's overflow.
   Module-scoped bindings (`C <- [M] D`), constant operators and
   `Op <- Other` for a definition are refused;
 - a state value outside the declared layout, an unbounded set in Init, and an
   Init choice whose duplicates TLC's enumeration would count differently;
 - a configuration the selected strategy does not admit, such as constraints
   for `compiled` or symmetry for `symbolic-path`;
-- `DIVE_COMPAT=tlc` with `--strategy finite-induction`;
+- the TLC profile with `--strategy finite-induction`;
 - option combinations that ask for two different checks, such as
   `--prove-inductive` with `--write-predicate`. A worker count is accepted
   with `symbolic`, `compiled` and `auto`. Invalid combinations print the

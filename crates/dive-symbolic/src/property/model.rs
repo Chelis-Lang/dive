@@ -61,7 +61,7 @@ use crate::encode;
 use crate::error::{Error, require};
 use crate::eval;
 use crate::eval::core;
-use crate::input::SymbolicInput;
+use crate::input::{Profile, SymbolicInput};
 use crate::layout;
 use crate::limits::Limits;
 use crate::model::{Assigned, Bits, Bound, Cx, Env, Point, Types};
@@ -545,6 +545,19 @@ impl Dialect for Property {
             if !found.contains_key(&var) {
                 counters.insert(var);
             }
+        }
+        // A counter's values are not bounded by the layout, where TLC's
+        // integers stop at 2^31 - 1; the TLC profile refuses every one.
+        if let Some(&var) = counters.first()
+            && cx.model.doc.profile == Profile::Tlc
+        {
+            let name = usize::try_from(var.0)
+                .ok()
+                .and_then(|index| cx.model.names.get(index))
+                .map_or("", String::as_str);
+            return Err(Error::refusal(format!(
+                "projected integer counter {name} in the TLC profile"
+            )));
         }
         // A singleton coordinate keeps trace decoding and every assignment
         // complete. Only the base, step and UNCHANGED rules assign it.

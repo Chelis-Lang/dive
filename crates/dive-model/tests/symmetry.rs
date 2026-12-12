@@ -1,7 +1,7 @@
 //! Direct pinned-kernel controls, without enabling model reduction.
 #![allow(clippy::unwrap_used, reason = "test assertions")]
 
-use dive_model::symmetry::{Error, Group, Limits, Mode};
+use dive_model::symmetry::{Error, Group, Limits, Mode, Permutation};
 
 fn generators(text: &str) -> Vec<Vec<(usize, usize)>> {
     if text.is_empty() {
@@ -208,4 +208,28 @@ fn every_resource_refuses_without_exposing_a_partial_group() {
         .unwrap_err(),
         Error::Limit("work")
     );
+}
+
+#[test]
+fn a_closed_declaration_keeps_its_order_and_needs_no_pairwise_closure() {
+    // All six permutations of three values, identity among them: TLC's
+    // closure adds nothing, so the maps stay in declaration order.
+    let input =
+        generators("0:1,1:2,2:0;0:0,1:1,2:2;0:1,1:0,2:2;0:2,1:0,2:1;0:0,1:2,2:1;0:2,1:1,2:0");
+    let order = [[1, 2, 0], [1, 0, 2], [2, 0, 1], [0, 2, 1], [2, 1, 0]];
+    // Composing every pair would cost more work than reading the maps.
+    let limits = Limits {
+        work: 6 * (1 + 3 + 3 + 3 + 3),
+        ..Limits::default()
+    };
+    for mode in [Mode::Tlc, Mode::Checked] {
+        let group = Group::from_generators(3, &input, mode, limits).unwrap();
+        let maps: Vec<&[usize]> = group.maps().iter().map(Permutation::images).collect();
+        assert_eq!(maps, order);
+    }
+    // Without one of them the closure restores it, last.
+    let open = generators("0:1,1:2,2:0;0:1,1:0,2:2;0:2,1:0,2:1;0:0,1:2,2:1");
+    let group = Group::from_generators(3, &open, Mode::Checked, Limits::default()).unwrap();
+    assert_eq!(group.maps().len(), 5);
+    assert_eq!(group.maps()[4].images(), [2, 1, 0]);
 }

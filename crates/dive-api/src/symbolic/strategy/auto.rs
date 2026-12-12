@@ -59,7 +59,7 @@ fn check(
     workers: u8,
     watch: &Watch,
 ) -> Result<Checked, Error> {
-    let input = match super::symbolic::export(revision) {
+    let input = match super::symbolic::export(request, revision) {
         Ok(input) => input,
         Err(Error::Refusal(reason)) => {
             return Ok(Checked::Core(
@@ -69,6 +69,7 @@ fn check(
         Err(error) => return Err(error),
     };
     let limits = watch.limits();
+    let replay = Replay::of(input.profile);
     let admitted = select::admit(&input, limits, budget::bounded(request.budget.max_memory))?;
     limits.check()?;
     match admitted {
@@ -79,7 +80,7 @@ fn check(
         }
         Admitted::WholeValues { mut model, .. } => {
             let (row, trace) = whole::step(&mut model, false, &mut Silent)?;
-            symbolic_finding(revision, row, trace)
+            symbolic_finding(revision, replay, row, trace)
         }
         Admitted::Bits { model, .. } => {
             let Bits {
@@ -105,7 +106,7 @@ fn check(
                 return Ok(Checked::Finite("compiled", row, status));
             }
             let (row, trace) = search::step(&mut cx)?;
-            symbolic_finding(revision, row, trace)
+            symbolic_finding(revision, replay, row, trace)
         }
         _ => Err(Error::Bug("unknown automatic representation".to_owned())),
     }
@@ -113,12 +114,13 @@ fn check(
 
 fn symbolic_finding(
     revision: &Revision,
+    replay: Replay,
     mut row: Row,
     trace: Option<Trace>,
 ) -> Result<Checked, Error> {
     let status = if let Some(trace) = trace {
-        let trace = trace.to_json();
-        if let Err(report) = validate::validate_trace(revision, &trace, Replay::Tlc) {
+        let trace = validate::candidate(revision, trace.to_json());
+        if let Err(report) = validate::validate_trace(revision, &trace, replay) {
             return Err(Error::refusal(format!(
                 "{}{}",
                 validate::FAILED,

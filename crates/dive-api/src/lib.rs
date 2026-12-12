@@ -37,9 +37,11 @@
 
 mod config;
 pub mod host_inputs;
+mod profile;
 /// Shared whole-run policy for symmetry combined with temporal properties.
 pub use dive_model::SymmetryLiveness;
 pub use host_inputs::HostAccess;
+pub use profile::{UnknownProfile, compat_tlc, compat_tlc_from_env};
 mod publication;
 pub use publication::{
     OriginalAstWriteReport, TranslationPublication, prepare_translation_file,

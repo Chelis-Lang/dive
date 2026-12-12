@@ -46,6 +46,7 @@ fn auto_symbolic_report() -> Result<(), Box<dyn std::error::Error>> {
             "strategy": "symbolic",
             "module": module,
             "config": config,
+            "profile": "dive",
         })
     );
     Ok(())

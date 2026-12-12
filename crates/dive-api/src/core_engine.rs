@@ -536,16 +536,23 @@ impl SymmetryEnd {
 
 const SYMMETRY_NOTE: &str = "The default profile canonicalizes symmetry keys in canonical value order. A non-invariant VIEW or asymmetric specification may differ under --compat=tlc; order relevance is not yet detected.";
 
+/// The symmetry group's bounds for a run with `memory` bytes, or the
+/// machine's memory when the run has no memory budget.
+pub(crate) fn symmetry_limits(memory: Option<u64>) -> dive_model::symmetry::Limits {
+    dive_model::symmetry::Limits::for_memory(memory.or_else(dive_runtime::budget::physical_bytes))
+}
+
 fn symmetry(
     model: &mut dive_model::Model,
     config: &dive_config::ModelConfig,
     profile_tlc: bool,
+    memory: Option<u64>,
 ) -> Result<Symmetry, SymmetryEnd> {
     let prepared = model
         .prepare_symmetry(
             config,
             dive_model::symmetry::Mode::Checked,
-            dive_model::symmetry::Limits::default(),
+            symmetry_limits(memory),
         )
         .map_err(|e| SymmetryEnd::Model(Verdict::from(&e)))?;
     let mut out = Symmetry::default();
@@ -746,7 +753,7 @@ fn prepare_observed(
     }
     let mut sym = Symmetry::default();
     if model.symmetry.is_some() && model.implied_temporals.is_empty() {
-        match symmetry(&mut model, config, profile_tlc) {
+        match symmetry(&mut model, config, profile_tlc, options.budget.memory) {
             Ok(s) => sym = s,
             Err(r) => return Err(Box::new(r.into_result(options, ir))),
         }
@@ -1900,20 +1907,18 @@ fn temporal_on_stack(
     run: &mut CoreRun,
 ) -> CoreOutcome {
     let joined = std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .stack_size(dive_eval::RECOMMENDED_STACK)
-            .spawn_scoped(scope, || {
-                crate::core_temporal::check(
-                    ir,
-                    config,
-                    options,
-                    (profile_tlc, core_opts),
-                    prepared,
-                    route,
-                    run,
-                )
-            })
-            .map(std::thread::ScopedJoinHandle::join)
+        dive_core::spawn_worker(scope, || {
+            crate::core_temporal::check(
+                ir,
+                config,
+                options,
+                (profile_tlc, core_opts),
+                prepared,
+                route,
+                run,
+            )
+        })
+        .map(std::thread::ScopedJoinHandle::join)
     });
     match joined {
         Ok(Ok(outcome)) => outcome,

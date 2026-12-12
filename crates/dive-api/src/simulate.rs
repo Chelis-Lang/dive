@@ -123,7 +123,10 @@ impl SimulateReport {
     /// Versioned JSON. `exhaustive` and `model_proved` are always false.
     ///
     /// This builds every trace document as a JSON tree; [`Self::write_json`]
-    /// writes the same text without building it.
+    /// writes the same text without building it. Every integer is exact: the
+    /// entries write one past 2^53 in magnitude as `{"int": "<digits>"}`
+    /// (ADR 0171), so parsing them back never rounds. `--trace-format json`
+    /// files, which keep TLC's bare numbers, never enter the report.
     #[must_use]
     pub fn to_json(&self) -> Value {
         let mut document = self.document.clone();
@@ -481,7 +484,9 @@ pub fn simulate_file(req: &SimulateRequest) -> Result<SimulateReport, crate::Api
     let mut symmetry_warnings = Vec::new();
     if let Some(outcome) = dive_sim::preflight(model.model(), &options) {
         setup_failure = Some(outcome);
-    } else if let Err(outcome) = prepare_symmetry(&model, &mut symmetry_warnings) {
+    } else if let Err(outcome) =
+        prepare_symmetry(&model, run_budget.budget.memory, &mut symmetry_warnings)
+    {
         setup_failure = Some(outcome);
     } else {
         match crate::core_modes::Native::probe(
@@ -514,34 +519,32 @@ pub fn simulate_file(req: &SimulateRequest) -> Result<SimulateReport, crate::Api
         crate::core_modes::preflight_report(outcome)
     } else {
         let executed = std::thread::scope(|scope| {
-            std::thread::Builder::new()
-                .stack_size(dive_eval::RECOMMENDED_STACK)
-                .spawn_scoped(scope, || {
-                    let poll = || run_budget.budget.poll() != Ok(None);
-                    if let Some(native) = &mut native {
-                        native.simulate(
-                            model.model(),
-                            &options,
-                            &runtime,
-                            &poll,
-                            trace_dir
-                                .as_ref()
-                                .map(|dir| dir as &dyn crate::core_modes::sample::TraceExport),
-                        )
-                    } else {
-                        crate::core_modes::preflight_report(Outcome::Internal(
-                            "Core simulation was neither prepared nor refused".to_owned(),
-                        ))
-                    }
-                })
-                .map_err(|e| (0_u8, format!("cannot start simulation worker: {e}")))?
-                .join()
-                .map_err(|_| {
-                    (
-                        1_u8,
-                        "simulation worker failed internally; statistics unavailable".to_owned(),
+            dive_core::spawn_worker(scope, || {
+                let poll = || run_budget.budget.poll() != Ok(None);
+                if let Some(native) = &mut native {
+                    native.simulate(
+                        model.model(),
+                        &options,
+                        &runtime,
+                        &poll,
+                        trace_dir
+                            .as_ref()
+                            .map(|dir| dir as &dyn crate::core_modes::sample::TraceExport),
                     )
-                })
+                } else {
+                    crate::core_modes::preflight_report(Outcome::Internal(
+                        "Core simulation was neither prepared nor refused".to_owned(),
+                    ))
+                }
+            })
+            .map_err(|e| (0_u8, format!("cannot start simulation worker: {e}")))?
+            .join()
+            .map_err(|_| {
+                (
+                    1_u8,
+                    "simulation worker failed internally; statistics unavailable".to_owned(),
+                )
+            })
         });
         match executed {
             Ok(result) => result,
@@ -1026,7 +1029,11 @@ impl TraceVerdict {
 
 /// Prepares a `SYMMETRY` declaration exactly as `dive check` does at
 /// startup, for its errors and warnings; simulation then uses no reduction.
-fn prepare_symmetry(spec: &SpecModel, warnings: &mut Vec<(u32, String)>) -> Result<(), Outcome> {
+fn prepare_symmetry(
+    spec: &SpecModel,
+    memory: Option<u64>,
+    warnings: &mut Vec<(u32, String)>,
+) -> Result<(), Outcome> {
     let model = spec.model();
     if model.symmetry.is_none() {
         return Ok(());
@@ -1035,7 +1042,7 @@ fn prepare_symmetry(spec: &SpecModel, warnings: &mut Vec<(u32, String)>) -> Resu
         .prepare_symmetry(
             spec.config(),
             dive_model::symmetry::Mode::Checked,
-            dive_model::symmetry::Limits::default(),
+            crate::core_engine::symmetry_limits(memory),
         )
         .map_err(|error| match &error.kind {
             dive_model::ErrorKind::Tlc(_) | dive_model::ErrorKind::Eval { .. } => Outcome::Error {

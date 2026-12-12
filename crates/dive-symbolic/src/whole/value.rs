@@ -26,7 +26,7 @@ use super::eval;
 use super::search::State;
 use crate::error::{Error, require};
 use crate::ordered::OrderedMap;
-use crate::pyjson::Json;
+use crate::pyjson::{self, Json};
 
 /// The largest set whose subsets the model enumerates.
 pub const MAX_POWERSET: usize = 16;
@@ -142,7 +142,7 @@ impl WValue {
     #[must_use]
     pub fn concrete(&self) -> Json {
         match self {
-            Self::Int(value) => Json::Int(value.clone()),
+            Self::Int(value) => pyjson::integer(value),
             Self::Str(text) => Json::from(&**text),
             Self::Set(items) => Json::object([(
                 "set",
@@ -570,7 +570,7 @@ pub fn infer_alphabets(model: &mut State) -> Result<OrderedMap<usize, Vec<WValue
                 continue;
             }
             let literal = match ir.expr(right) {
-                Expr::Num(digits) => eval::number(digits)?,
+                Expr::Num(digits) => eval::number(digits, model.doc.profile)?,
                 Expr::Str(text) => WValue::from(&**text),
                 _ => continue,
             };

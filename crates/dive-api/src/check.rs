@@ -521,11 +521,37 @@ pub fn check_file_checkpoint(
     check_file_in(req, Some(checkpoint), false, None, InitialStates::All)
 }
 
+pub(crate) fn check_file_in(
+    req: &CheckRequest,
+    checkpoint: Option<&dive_runtime::checkpoint::Request>,
+    config_first: bool,
+    core_switches: Option<&str>,
+    initial_states: InitialStates,
+) -> Result<CheckReport, crate::ApiError> {
+    // Core's successor generation nests on the stack up to its depth limit
+    // (#1654), so the check runs on a thread with the stack it needs rather
+    // than the caller's.
+    // A thread that cannot be created leaves the check on the caller's
+    // stack, with no generation budget, as before.
+    std::thread::scope(|scope| {
+        match dive_core::spawn_worker(scope, || {
+            check_file_on_stack(req, checkpoint, config_first, core_switches, initial_states)
+        }) {
+            Ok(thread) => thread
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            Err(_) => {
+                check_file_on_stack(req, checkpoint, config_first, core_switches, initial_states)
+            }
+        }
+    })
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "single ordered loader dispatch for ordinary and native recovery admission"
 )]
-pub(crate) fn check_file_in(
+fn check_file_on_stack(
     req: &CheckRequest,
     checkpoint: Option<&dive_runtime::checkpoint::Request>,
     config_first: bool,
@@ -728,7 +754,7 @@ pub(crate) fn check_file_in(
     // TLC's Spec constructor parses ModelConfig before creating SpecProcessor
     // (tlaplus 94d0c50). Keep the file API's existing module-first order.
     let config = if config_first {
-        let cfg = crate::parse_config_file(&cfg_path)?;
+        let cfg = crate::config::parse_config_file_in(&cfg_path, profile)?;
         if !cfg.accepted() {
             report.phase = Phase::ConfigRejected(Box::new(cfg));
             return Ok(report);
@@ -758,7 +784,7 @@ pub(crate) fn check_file_in(
     }
     let cfg = match config {
         Some(cfg) => cfg,
-        None => crate::parse_config_file(&cfg_path)?,
+        None => crate::config::parse_config_file_in(&cfg_path, profile)?,
     };
     let Some(model) = cfg.config().cloned() else {
         report.phase = Phase::ConfigRejected(Box::new(cfg));
@@ -1791,7 +1817,30 @@ impl CheckReport {
                 doc["tlc"] = json!({"code": 3002, "name": "TLC_PARSING_FAILED", "exit_status": 150, "verified": true});
             }
             Phase::ConfigRejected(c) => {
-                doc["diagnostics"] = c.to_json()["diagnostics"].clone();
+                let diagnostics = c.to_json()["diagnostics"].clone();
+                // Under `--compat=tlc`, TLC's class of the first error, as
+                // the pinned TLC's cfg reader reports it for the same file
+                // (`dive-config`'s `tlc_oracle` compares the code, exit status
+                // and line). The default reader can reject what TLC reads
+                // (D-052), and an error only dive has carries no class; then
+                // none is claimed. Only the classes that exit 151, as dive
+                // does, are claimed here.
+                let first = diagnostics.as_array().and_then(|all| {
+                    all.iter()
+                        .find(|d| d["severity"] == "error")
+                        .map(|d| d["tlc"].clone())
+                });
+                if self.profile == Profile::Tlc
+                    && let Some(tlc) = first.filter(|t| t["exit_code"] == 151)
+                {
+                    doc["tlc"] = json!({
+                        "code": tlc["code"],
+                        "name": tlc["name"],
+                        "exit_status": tlc["exit_code"],
+                        "verified": true,
+                    });
+                }
+                doc["diagnostics"] = diagnostics;
             }
             Phase::Unlowered(why) => doc["message"] = Value::from(why.as_str()),
             Phase::Temporal(r) => {
@@ -2031,7 +2080,7 @@ impl CheckReport {
                                 .filter_map(|&k| {
                                     let name = r.var_names.get(k)?.clone();
                                     let v = s.values.get(k)?;
-                                    let j = dive_value::json::to_tlc_json(v, ctx)
+                                    let j = dive_value::json::to_tlc_json_exact(v, ctx)
                                         .ok()
                                         .and_then(|t| serde_json::from_str(&t).ok())
                                         .unwrap_or(Value::Null);

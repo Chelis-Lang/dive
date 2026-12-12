@@ -74,7 +74,7 @@ pub(super) fn parallel(
         for (machine, choices) in machines.iter_mut().zip(groups) {
             let product = &product;
             let poll = ex.poll;
-            let thread = thread::Builder::new().spawn_scoped(scope, move || {
+            let thread = dive_core::spawn_worker(scope, move || {
                 product.generate(machine, plan, action, choices, poll)
             });
             if let Ok(thread) = thread {

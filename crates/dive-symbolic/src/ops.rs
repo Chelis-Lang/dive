@@ -29,6 +29,7 @@ use crate::dialect;
 use crate::error::{Error, require};
 use crate::model::Cx;
 use crate::ordered::OrderedMap;
+use crate::pyjson;
 use crate::pyrepr::{self, Key};
 use crate::value::{Atom, Enumeration, Function, Members, Value};
 
@@ -42,19 +43,14 @@ use crate::value::{Atom, Enumeration, Function, Members, Value};
 /// range, strings, untyped model values and finite sets of those.
 pub fn literal(cx: &mut Cx<'_>, value: &serde_json::Value) -> Result<Value, Error> {
     use serde_json::Value as J;
+    // A JSON integer or `{"int": "<digits>"}`; a number written as a float
+    // is not a value.
+    if let Some(number) = pyjson::read_integer(value)? {
+        let key = integer(&number)?;
+        return dialect::atom(cx, &key);
+    }
     match value {
         J::Bool(truth) => Ok(Value::Bool(cx.manager.constant(*truth))),
-        J::Number(number) => {
-            // A JSON integer; a number written as a float is not a value.
-            let key = if let Some(small) = number.as_i64() {
-                integer(&BigInt::from(small))?
-            } else if let Some(large) = number.as_u64() {
-                integer(&BigInt::from(large))?
-            } else {
-                return Err(Error::refusal("unsupported configuration value"));
-            };
-            dialect::atom(cx, &key)
-        }
         J::String(text) => dialect::atom(cx, &Key::Str(text.clone())),
         J::Object(fields) => {
             let mut entries = fields.iter();
@@ -88,7 +84,9 @@ pub fn literal(cx: &mut Cx<'_>, value: &serde_json::Value) -> Result<Value, Erro
                 )),
             }
         }
-        J::Null | J::Array(_) => Err(Error::refusal("unsupported configuration value")),
+        J::Null | J::Number(_) | J::Array(_) => {
+            Err(Error::refusal("unsupported configuration value"))
+        }
     }
 }
 

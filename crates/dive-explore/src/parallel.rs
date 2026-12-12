@@ -691,9 +691,7 @@ fn run_workers(
     // A single ordinary machine reaches this scheduler only for candidate storage.
     if !temporal && let [machine] = machines {
         let result = std::thread::scope(|scope| {
-            std::thread::Builder::new()
-                .spawn_scoped(scope, || work(machine))
-                .map(|handle| handle.join().ok())
+            dive_core::spawn_worker(scope, || work(machine)).map(|handle| handle.join().ok())
         });
         return Ok(match result {
             Ok(slot) => (vec![slot], 1),
@@ -703,6 +701,8 @@ fn run_workers(
     if matches!(team, WorkerTeam::Unstarted) {
         *team = match rayon_core::ThreadPoolBuilder::new()
             .num_threads(machines.len())
+            .stack_size(dive_core::WORKER_STACK)
+            .start_handler(|_| dive_core::declare_stack(dive_core::WORKER_STACK))
             .build()
         {
             Ok(pool) => {

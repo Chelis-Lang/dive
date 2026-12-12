@@ -440,17 +440,23 @@ heap in its provenance; no file was edited after generation.
 | `specifications/SlushProtocol/SlushLarge.cfg` | 3 | 244,335,240 | 59 | 265 min |
 
 The remaining 9 models have no reference and stay in scope, without
-agreement credit. A run reports each of them as `oracle-error` (no golden):
+agreement credit. A run reports each of them as `oracle-error` (no golden).
+The pinned TLC does not finish any of them in the eight-hour pass. A later
+15-minute probe with a 12 GB heap still had a growing queue on eight of them
+and had not finished the `ASSUME` of the ninth, which enumerates
+`[1..5 -> 1..121]`:
 
-- `specifications/CarTalkPuzzle/CarTalkPuzzle.toolbox/Model_3/MC.cfg`
-- `specifications/KeyValueStore/MCKVSSafetyLarge.cfg`
-- `specifications/TLC/TestMCReachability.cfg`
-- `specifications/byzpaxos/BPConProof.cfg`
-- `specifications/c1cs/c1cs.cfg`
-- `specifications/dag-consensus/TLCSailfish2.cfg`
-- `specifications/detector_chan96/EnvironmentController.cfg`
-- `specifications/diskpaxos/MC_HDiskSynod.cfg`
-- `specifications/ewd998/EWD998.cfg`
+| Model | Distinct states after 15 min | Queue |
+|-------|----------------------------:|------:|
+| `specifications/CarTalkPuzzle/CarTalkPuzzle.toolbox/Model_3/MC.cfg` | (still in `ASSUME`) | |
+| `specifications/KeyValueStore/MCKVSSafetyLarge.cfg` | 22,626,619 | 12,016,116 |
+| `specifications/TLC/TestMCReachability.cfg` | 17,566,493 | 6,695,795 |
+| `specifications/byzpaxos/BPConProof.cfg` | 72,375,000 | 72,313,035 |
+| `specifications/c1cs/c1cs.cfg` | 3,343,593 | 1,620,979 |
+| `specifications/dag-consensus/TLCSailfish2.cfg` | 4,910,226 | 3,975,152 |
+| `specifications/detector_chan96/EnvironmentController.cfg` | 1,328,656 | 157,661 |
+| `specifications/diskpaxos/MC_HDiskSynod.cfg` | 8,173,551 | 3,271,900 |
+| `specifications/ewd998/EWD998.cfg` | 9,288,352 | 3,663,171 |
 
 The full tier now has 208 in-scope model references (including the two
 `configured-temporal-operators` models), 9 missing references and the same
@@ -975,3 +981,15 @@ The [frozen correction record](../conformance/reports/core/2026-11-04-set-diagno
 binds the runtime source, artifacts, focused checks and both-engine/profile panels.
 This bounded addition changes no historical qualification totals or earlier
 rejection records.
+
+## Action disjunction order
+
+`action-disjunct-order` pins where TLC splits an action-level `\/` into
+branches. With `q = <<>>`, `Next == q' = q /\ n' = n /\ (q = <<>> \/ Head(q) = 1)`
+succeeds: once every variable is assigned, TLC evaluates the trailing
+disjunction as an expression and stops at the true first disjunct. The same
+disjunction before the assignments is explored disjunct by disjunct, and the
+second applies `Head` to the empty sequence (2184, exit 255). Core gives both
+results in both profiles. The harness reports the second as `unsupported`
+only because it does not yet compare the TLC error class of a next-state
+evaluation error.

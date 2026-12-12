@@ -52,7 +52,7 @@ impl Folder {
         let text = std::fs::read_to_string(self.file("word.json"))?;
         let word = json(&serde_json::from_str(&text)?);
         let revision = Revision::new(self.file("Wrap.tla"), self.file("Wrap.cfg"));
-        symbolic::validate_trace(&revision, &word, Replay::Tlc)?;
+        symbolic::validate_trace(&revision, &word, Replay::Default)?;
         Ok(())
     }
 }
@@ -203,6 +203,7 @@ fn the_exported_document_has_no_substitution_left() -> Checked {
         Path::new(&folder.file("Wrap.tla")),
         Path::new(&folder.file("Wrap.cfg")),
         symbolic::InputFormat::Safety,
+        symbolic::Profile::Default,
     )?;
     let names: Vec<_> = input.invariants.iter().map(|i| i.name.as_str()).collect();
     assert_eq!(names, ["TypeOK", "Safe"]);

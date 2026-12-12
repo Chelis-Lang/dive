@@ -5,9 +5,9 @@
 //! here and nowhere else.
 
 /// The bound safety question ([`InputFormat::Safety`](crate::InputFormat)).
-pub const INPUT: &str = "dive-symbolic-input-v2";
+pub const INPUT: &str = "dive-symbolic-input-v3";
 /// The orbit-proof question ([`InputFormat::OrbitProof`](crate::InputFormat)).
-pub const ORBIT_INPUT: &str = "dive-orbit-proof-input-v1";
+pub const ORBIT_INPUT: &str = "dive-orbit-proof-input-v2";
 /// Rows of the symbolic, compiled and auto strategies.
 pub const REPORT: &str = "dive-symbolic-report-v1";
 /// Rows of a property proof.
@@ -48,7 +48,7 @@ pub const TRACE_VERSION: u32 = 1;
 /// The single source of [`EPOCH`], so that [`IMPLEMENTATION`] can spell it.
 macro_rules! epoch {
     () => {
-        45
+        49
     };
 }
 
@@ -103,7 +103,7 @@ pub const EPOCH_EXCLUDES: &str = "crates/dive-symbolic/src/formats.rs";
 /// `seal::digest` of the `[path, text]` pairs in path order.
 /// `crates/dive-symbolic/tests/formats.rs` recomputes it and prints the new
 /// value when a covered file changes.
-pub const EPOCH_SOURCES: &str = "fb12993673835203f23f4796a7b76c0a8db265da2f13cdc07cae15c6f5f23395";
+pub const EPOCH_SOURCES: &str = "53de6fcd29680fcd89c69e661f0b54d43926a76af2214a64177426f2e69fb981";
 
 /// The capabilities callers may probe for: the names the retired Python
 /// worker's installation listed under `libexec/dive-symbolic/capabilities/`.

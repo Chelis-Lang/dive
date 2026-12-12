@@ -10,6 +10,10 @@
 //! - **Values** follow TLC's narrow grammar ([`ConfigValue`]): 32-bit
 //!   non-negative decimal integers, strings kept verbatim, `TRUE`/`FALSE`,
 //!   sets, and model values. Any other token is a model value.
+//! - **Negative integers.** TLC cannot read `N = -1`: `-` is a model value
+//!   and `1` starts the next entry. [`parse_with`] and [`Options::dive`]
+//!   read `-<digits>` as the TLA+ integer instead, as dive's default
+//!   profile does (divergence D-052); [`parse`] is TLC's reader.
 //! - **Errors** stop at the first problem, in TLC's order. Each carries a
 //!   stable `DIVE-Cnnnn` code and TLC's own `EC` code, exit status and line
 //!   ([`TlcError`]). A lexical error anywhere TLC reads it rejects the file
@@ -109,11 +113,56 @@ impl ConfigParse {
     }
 }
 
-/// Reads cfg text.
+/// How to read the parts of the format where dive's default profile reads
+/// a cfg differently from TLC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Options {
+    /// Read `-` directly followed by decimal digits as a negative integer,
+    /// as TLA+ reads `-1`. TLC reads `-` as a model value there and rejects
+    /// the file (5006). A `-` with a space after it stays a model value.
+    pub negative_integers: bool,
+}
+
+impl Options {
+    /// TLC's reader, used by `--compat=tlc`.
+    #[must_use]
+    pub const fn tlc() -> Self {
+        Self {
+            negative_integers: false,
+        }
+    }
+
+    /// dive's default profile.
+    #[must_use]
+    pub const fn dive() -> Self {
+        Self {
+            negative_integers: true,
+        }
+    }
+}
+
+/// Reads cfg text as TLC does ([`Options::tlc`]).
 ///
 /// Never panics. Inputs of 4 GiB or more are refused with `DIVE-C0031`.
 #[must_use]
 pub fn parse(source: &str) -> ConfigParse {
+    parse_with(source, Options::tlc())
+}
+
+/// Reads cfg text with `options`.
+///
+/// ```
+/// use dive_config::{ConfigValue, ConstantEntry, Options};
+///
+/// let parsed = dive_config::parse_with("CONSTANT N = -1\nINIT Init\n", Options::dive());
+/// let cfg = parsed.config().expect("accepted");
+/// let Some(ConstantEntry::Assignment { value, .. }) = cfg.constants.first() else {
+///     panic!("an assignment");
+/// };
+/// assert_eq!(value.value, ConfigValue::Int(-1));
+/// ```
+#[must_use]
+pub fn parse_with(source: &str, options: Options) -> ConfigParse {
     if u32::try_from(source.len()).is_err() {
         return ConfigParse {
             config: None,
@@ -125,7 +174,7 @@ pub fn parse(source: &str) -> ConfigParse {
             )],
         };
     }
-    let (config, diagnostics) = parser::read(source);
+    let (config, diagnostics) = parser::read(source, options);
     ConfigParse {
         config,
         diagnostics,
@@ -138,11 +187,17 @@ pub fn parse(source: &str) -> ConfigParse {
 /// that was parsed, which spans refer to.
 #[must_use]
 pub fn parse_bytes(bytes: &[u8]) -> (String, ConfigParse) {
+    parse_bytes_with(bytes, Options::tlc())
+}
+
+/// [`parse_bytes`] with `options`.
+#[must_use]
+pub fn parse_bytes_with(bytes: &[u8], options: Options) -> (String, ConfigParse) {
     match std::str::from_utf8(bytes) {
-        Ok(s) => (s.to_owned(), parse(s)),
+        Ok(s) => (s.to_owned(), parse_with(s, options)),
         Err(e) => {
             let text = String::from_utf8_lossy(bytes).into_owned();
-            let mut parsed = parse(&text);
+            let mut parsed = parse_with(&text, options);
             let at = TextSize::try_from(e.valid_up_to()).unwrap_or_default();
             parsed.diagnostics.insert(
                 0,

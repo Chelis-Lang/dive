@@ -47,9 +47,9 @@ Regenerate this document with `python3 scripts/symbolic/differential/declared.py
 - `nested-links`. paths resolve through at most 1000 symbolic links nested in one another, then are refused as "cannot resolve symbolic input or output path: more than 1000 nested symbolic links". Python stops at its recursion limit (about 992 links, a RecursionError), so chains of 993 to 1000 links resolve in Rust and are refused in Python.
 - `integer-range`. integer options are read with Python's int() grammar (ASCII digits only; non-ASCII digits are refused). A value outside the 64-bit integers is refused as "argument OPTION: VALUE is outside the 64-bit integers dive accepts", where Python accepts it or refuses it with a later rule; --path-bound and --k-induction above 2^32 - 1 are refused where Python accepts them.
 - `time-limit-underscores`. --time-limit reads a plain float; `1_0` is refused where Python's float() reads 10.
-- `capped-json-read`. files.rs reports a file that is not JSON with its own byte position, where Python quotes json.JSONDecodeError; it reads nesting up to 1000 levels and refuses deeper documents by name.
+- `capped-json-read`. files.rs reports a file that is not JSON with its own byte position, where Python quotes json.JSONDecodeError; it reads nesting up to 1000 levels and refuses deeper documents by name. An integer token beyond 64 bits is refused as "JSON integer beyond 64 bits", where json.loads reads it exactly; an exact one is written {"int": "..."}.
 - `validation-tail`. a rejected candidate quotes the validator's JSON report (its last 1500 characters on the engine route), as `dive validate-trace` prints it; when the model cannot be loaded or replayed, the reason is dive-api's message, where Python quotes the validator's empty stdout.
-- `validation-profile-environment`. Python's property-proof and finite- induction replays omit --compat and so inherit DIVE_COMPAT; the Rust profiles (Replay::Default, Replay::DefaultSeeded) never read it.
+- `validation-profile-environment`. Python reads the profile of each replay from DIVE_COMPAT when it runs dive validate-trace, the Rust checker from its request; both take the profile the worker example reads from DIVE_COMPAT. Auto's Core counterexample replays in the profile Core reports on the Rust engine and in DIVE_COMPAT's on Python.
 - `core-search-load-error`. a Core-assisted search that cannot load the model is refused with dive-api's message; Python fails to parse an empty report.
 - `usage-messages`. `dive check --strategy ...` on the Rust engine words a combination of strategy selectors and --property-proof as "--property-proof cannot be combined with another strategy" (Python's launcher passes both to argparse). The worker example keeps argparse's messages, prefixed `symbolic_worker: error:` instead of the usage line.
 - `auto-core-format`. on the Rust engine, `dive check --strategy auto` prints Core's own JSON report (with counterexample.validation) when it falls back to Core; the Python worker re-dumps it with Python's separators.
@@ -97,6 +97,10 @@ Regenerate this document with `python3 scripts/symbolic/differential/declared.py
 - `preview-receipts`. a v1 receipt (the Python preview's) verifies when its binding has exactly the v1 members, its source digests, layout invariant, bounds and induction length equal the query's, and the result equals the fresh check's. Its exporter and input digests cannot be recomputed and are not compared; the full check stands in for them. Python reads no v2 receipt.
 - `receipt-read`. the receipt is read as json.loads reads bytes (UTF-8, UTF-16 or UTF-32, a UTF-8 BOM, NaN), with exact integers; Python opens it as UTF-8 text, so a UTF-16, UTF-32 or BOM-prefixed file is refused there. A file that is not JSON is "unreadable path receipt: ..." with the reader's position, where Python quotes JSONDecodeError. A file over 16 MiB is refused as "path receipt exceeds the file limit"; Python has no limit.
 - `receipt-equality`. `bound_by` and `same_receipt` compare as Python's == does (true == 1 == 1.0, members in any order).
+
+## [T2](../../scripts/symbolic/differential/normalize/T2.toml)
+
+- `path-inferred-receipt-v2` (probe). Python behaviour — query is dive-symbolic-path-receipt-v1: the digest of the exporter's stdout and of its binary. Rust behaviour — query is dive-symbolic-path-receipt-v2: the canonical digest of the document, no exporter digest.
 
 ## [X1](../../scripts/symbolic/differential/normalize/X1.toml)
 

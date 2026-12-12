@@ -18,7 +18,7 @@
 //! # Example
 //!
 //! ```
-//! use dive_api::symbolic::{self, InputFormat, SymbolicInput};
+//! use dive_api::symbolic::{self, InputFormat, Profile, SymbolicInput};
 //!
 //! let analysis = dive_api::dive_sema::analyze_source(
 //!     "Flag.tla",
@@ -34,6 +34,7 @@
 //!     &analysis,
 //!     "INIT Init\nNEXT Next\nINVARIANT TypeOK\n",
 //!     InputFormat::Safety,
+//!     Profile::Default,
 //! )?;
 //! assert_eq!(input.invariants[0].name, "TypeOK");
 //! assert!(input.check_deadlock);
@@ -52,7 +53,9 @@ use dive_eval::ConstBinding;
 
 pub use dive_ir::{DefId, ExprId, Ir};
 use dive_symbolic::input::sorted_ir;
-pub use dive_symbolic::input::{Constant, InputFormat, NamedExpr, SymbolicInput, Symmetry};
+pub use dive_symbolic::input::{
+    Constant, InputFormat, NamedExpr, Profile, SymbolicInput, Symmetry,
+};
 pub use dive_symbolic::{Json, Row};
 
 mod budget;
@@ -97,20 +100,20 @@ pub fn capabilities() -> &'static [&'static str] {
 /// prints.
 ///
 /// ```
-/// use dive_api::symbolic::{self, ExportError, InputFormat};
+/// use dive_api::symbolic::{self, ExportError, InputFormat, Profile};
 ///
 /// let analysis = dive_api::dive_sema::analyze_source(
 ///     "Flag.tla",
 ///     "---- MODULE Flag ----\nVARIABLE on\nInit == on = FALSE\nNext == on' = ~on\n====\n",
 ///     &dive_api::dive_sema::Options::default(),
 /// );
-/// let refused = symbolic::export(&analysis, "INIT Init\nNEXT Next\nVIEW on\n", InputFormat::Safety);
+/// let refused = symbolic::export(&analysis, "INIT Init\nNEXT Next\nVIEW on\n", InputFormat::Safety, Profile::Default);
 /// let Err(ExportError::Unsupported { feature }) = refused else {
 ///     return Err("expected a named refusal".into());
 /// };
 /// assert_eq!(feature, "symbolic checking admits safety invariants and deadlock only");
 ///
-/// let rejected = symbolic::export(&analysis, "INIT Missing\nNEXT Next\n", InputFormat::Safety);
+/// let rejected = symbolic::export(&analysis, "INIT Missing\nNEXT Next\n", InputFormat::Safety, Profile::Default);
 /// assert!(matches!(rejected, Err(ExportError::Rejected { .. })));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -408,31 +411,10 @@ fn check_config(cfg: &dive_config::ModelConfig, orbits: bool) -> Result<(), Expo
     Ok(())
 }
 
-/// The model bound again in dive's default profile, for a `C <- D` whose
-/// value must not depend on the profile's value order.
-type Rebind<'a> = &'a dyn Fn() -> Result<dive_model::Model, ExportError>;
-
-/// `ir` bound to `cfg` in dive's default profile.
-fn rebind_default(
-    ir: &Arc<Ir>,
-    cfg: &dive_config::ModelConfig,
-) -> Result<dive_model::Model, ExportError> {
-    dive_model::bind_reachable(ir.clone(), cfg, &dive_model::BindOptions::dive()).map_err(|e| {
-        unsupported(format!(
-            "constant substitution: binding in the default profile failed: {e:?}"
-        ))
-    })
-}
-
-fn constants(
-    m: &dive_model::Model,
-    orbits: bool,
-    rebind: Rebind<'_>,
-) -> Result<Vec<Constant>, ExportError> {
+fn constants(m: &dive_model::Model, orbits: bool) -> Result<Vec<Constant>, ExportError> {
     // A constant of an instantiated module that every instance renames is
     // no longer read; it is written with the value of its target.
     let renamed = m.ir.renamed_constants();
-    let mut canonical = None;
     let mut constants = Vec::new();
     for &decl in m.ir.consts() {
         let c = m.ir.decl(decl);
@@ -447,13 +429,7 @@ fn constants(
                 dive_trace::value_json::to_json(&v, m.evaluator.options().ctx)
                     .map_err(unsupported)?,
             ),
-            Some(ConstBinding::Def(target)) => {
-                if canonical.is_none() {
-                    canonical = Some(rebind()?);
-                }
-                let canonical = canonical.as_ref().ok_or_else(|| internal("rebinding"))?;
-                Constant::Value(substituted(m, canonical, &c.name, target)?)
-            }
+            Some(ConstBinding::Def(target)) => Constant::Value(substituted(m, &c.name, target)?),
             None if orbits => Constant::Unbound {
                 unbound: c.name.clone(),
             },
@@ -480,14 +456,11 @@ fn constants(
 /// as are a `D` the configuration also assigns a value, an evaluation
 /// error and output.
 ///
-/// `m` is bound in TLC's profile, as the symbolic routes replay. A `D` such
-/// as `CHOOSE s \in {"b", "a"} : TRUE` has another value in dive's default
-/// value order, where `dive check` evaluates it, so `D` is also evaluated in
-/// `canonical`, the model bound in the default profile, and refused unless
-/// both values are equal.
+/// `m` is bound in the document's profile, so `D` takes the value Core gives
+/// it in that profile: TLC's value order and 32-bit integer range under
+/// `--compat=tlc`, dive's canonical order and range otherwise.
 fn substituted(
     m: &dive_model::Model,
-    canonical: &dive_model::Model,
     name: &str,
     target: DefId,
 ) -> Result<serde_json::Value, ExportError> {
@@ -551,26 +524,7 @@ fn substituted(
     if !m.evaluator.take_output().is_empty() || m.evaluator.external_input_refusal().is_some() {
         return Err(refuse("evaluation produced output or read external input"));
     }
-    let json =
-        dive_trace::value_json::to_json(&value, m.evaluator.options().ctx).map_err(unsupported)?;
-    let other = &canonical.evaluator;
-    let default = other
-        .eval_def(other.redirected(target), &dive_eval::St::constant())
-        .map_err(|e| refuse(&format!("evaluation error in the default profile: {e}")))?;
-    if !other.take_output().is_empty() || other.external_input_refusal().is_some() {
-        return Err(refuse("evaluation produced output or read external input"));
-    }
-    let read = dive_trace::value_json::from_json(&json, &canonical.names, other.options().ctx)
-        .map_err(unsupported)?;
-    let same = other
-        .equal_values(&default, &read)
-        .map_err(|e| refuse(&format!("comparison error: {e}")))?;
-    if !same {
-        return Err(refuse(
-            "its value depends on the profile's value order (CHOOSE or enumeration order)",
-        ));
-    }
-    Ok(json)
+    dive_trace::value_json::to_json(&value, m.evaluator.options().ctx).map_err(unsupported)
 }
 
 fn value_overrides(
@@ -611,13 +565,30 @@ fn safety_only(ir: &Ir, m: &dive_model::Model, orbits: bool) -> Result<(), Expor
     Ok(())
 }
 
-fn bind(ir: &Arc<Ir>, config: &str, format: InputFormat) -> Result<SymbolicInput, ExportError> {
+/// How `profile` reads a cfg file and binds a model.
+fn profile_options(profile: Profile) -> (dive_config::Options, dive_model::BindOptions) {
+    match profile {
+        Profile::Tlc => (dive_config::Options::tlc(), dive_model::BindOptions::tlc()),
+        Profile::Default => (
+            dive_config::Options::dive(),
+            dive_model::BindOptions::dive(),
+        ),
+    }
+}
+
+fn bind(
+    ir: &Arc<Ir>,
+    config: &str,
+    format: InputFormat,
+    profile: Profile,
+) -> Result<SymbolicInput, ExportError> {
     let orbits = format == InputFormat::OrbitProof;
-    let cfg = dive_config::parse(config)
+    let (reading, binding) = profile_options(profile);
+    let cfg = dive_config::parse_with(config, reading)
         .into_config()
         .ok_or_else(|| rejected("invalid configuration"))?;
     check_config(&cfg, orbits)?;
-    let m = dive_model::bind_reachable(ir.clone(), &cfg, &dive_model::BindOptions::tlc())
+    let m = dive_model::bind_reachable(ir.clone(), &cfg, &binding)
         .map_err(|e| rejected(format!("{e:?}")))?;
     let symmetry = m
         .prepare_symmetry(
@@ -683,7 +654,7 @@ fn bind(ir: &Arc<Ir>, config: &str, format: InputFormat) -> Result<SymbolicInput
             .collect(),
         maps: r.maps().iter().map(|map| map.images().to_vec()).collect(),
     });
-    let constants = constants(&m, orbits, &|| rebind_default(ir, &cfg))?;
+    let constants = constants(&m, orbits)?;
     let overrides = value_overrides(&m)?;
     let step_properties = if orbits {
         Some(named(&m, &exported, &m.implied_actions)?)
@@ -702,6 +673,7 @@ fn bind(ir: &Arc<Ir>, config: &str, format: InputFormat) -> Result<SymbolicInput
         ir: exported,
         next,
         overrides,
+        profile,
         specification: cfg.specification.as_ref().map(|n| n.text.clone()),
         step_properties,
         symmetry,
@@ -720,8 +692,34 @@ fn lower(analysis: &dive_sema::Analysis) -> Result<Arc<Ir>, ExportError> {
     ))
 }
 
+/// The profile `DIVE_COMPAT` selects, by the rule of `dive check`'s
+/// `--compat` ([`compat_tlc_from_env`](crate::compat_tlc_from_env)):
+/// exactly `tlc` or `dive`, the default profile when it is unset or empty.
+///
+/// ```no_run
+/// use dive_api::symbolic::{self, Profile};
+///
+/// let profile = symbolic::environment_profile()?;
+/// println!("{}", if profile == Profile::Tlc { "TLC profile" } else { "default profile" });
+/// # Ok::<(), String>(())
+/// ```
+///
+/// # Errors
+///
+/// For any other value, such as `TLC` or `none`: "`DIVE_COMPAT` expects
+/// `tlc` or `dive`, not `TLC`".
+pub fn environment_profile() -> Result<Profile, String> {
+    match crate::compat_tlc_from_env(None) {
+        Ok(true) => Ok(Profile::Tlc),
+        Ok(false) => Ok(Profile::Default),
+        Err(unknown) => Err(unknown.to_string()),
+    }
+}
+
 /// Builds the document for an analysed specification and the text of its
-/// model configuration.
+/// model configuration, bound in `profile`: the cfg file is read and the
+/// constants are evaluated as a check in that profile does, and the
+/// document's counterexamples replay in it.
 ///
 /// # Errors
 ///
@@ -735,7 +733,7 @@ fn lower(analysis: &dive_sema::Analysis) -> Result<Arc<Ir>, ExportError> {
 /// that starts with a warning.
 ///
 /// ```
-/// use dive_api::symbolic::{self, Constant, InputFormat};
+/// use dive_api::symbolic::{self, Constant, InputFormat, Profile};
 ///
 /// let analysis = dive_api::dive_sema::analyze_source(
 ///     "Pick.tla",
@@ -751,6 +749,7 @@ fn lower(analysis: &dive_sema::Analysis) -> Result<Arc<Ir>, ExportError> {
 ///     &analysis,
 ///     "INIT Init\nNEXT Next\nCONSTANT Values = {a, b}\n",
 ///     InputFormat::Safety,
+///     Profile::Tlc,
 /// )?;
 /// assert_eq!(
 ///     input.constants,
@@ -762,8 +761,9 @@ pub fn export(
     analysis: &dive_sema::Analysis,
     config: &str,
     format: InputFormat,
+    profile: Profile,
 ) -> Result<SymbolicInput, ExportError> {
-    bind(&lower(analysis)?, config, format)
+    bind(&lower(analysis)?, config, format, profile)
 }
 
 /// Reads a module and a model configuration from disk and builds the
@@ -775,13 +775,14 @@ pub fn export(
 /// A file cannot be read, or [`export`] refuses the model.
 ///
 /// ```no_run
-/// use dive_api::symbolic::{self, InputFormat};
+/// use dive_api::symbolic::{self, InputFormat, Profile};
 /// use std::path::{Path, PathBuf};
 ///
 /// let input = symbolic::export_file(
 ///     Path::new("Spec.tla"),
 ///     Path::new("Spec.cfg"),
 ///     InputFormat::Safety,
+///     Profile::Tlc,
 /// )?;
 /// println!("{}", serde_json::to_string(&input)?);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -790,10 +791,11 @@ pub fn export_file(
     module: &Path,
     config: &Path,
     format: InputFormat,
+    profile: Profile,
 ) -> Result<SymbolicInput, ExportError> {
     let analysis = dive_sema::analyze_file(module, &dive_sema::Options::default())
         .map_err(|e| io(module, &e))?;
     let ir = lower(&analysis)?;
     let text = std::fs::read_to_string(config).map_err(|e| io(config, &e))?;
-    bind(&ir, &text, format)
+    bind(&ir, &text, format, profile)
 }

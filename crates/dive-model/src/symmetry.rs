@@ -12,7 +12,7 @@ pub use liveness::{SymmetryLiveness, SymmetryLivenessResolution};
 
 pub use prepare::{Prepared, Reduction};
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -68,7 +68,7 @@ impl Model {
     /// parameterized declarations. Domain/range
     /// validation, warning construction and kernel exceptions are later stages.
     pub fn symmetry_declaration(&self) -> Result<Option<Declaration>, BindError> {
-        self.read_symmetry(Limits::default().work)
+        self.read_symmetry(Limits::default().entries)
     }
 
     fn read_symmetry(&self, work: usize) -> Result<Option<Declaration>, BindError> {
@@ -209,6 +209,9 @@ pub struct Limits {
     pub cells: usize,
     /// Maximum input-pair, dense-row and composition work units.
     pub work: usize,
+    /// Maximum function entries the `SYMMETRY` definition may build with
+    /// `Permutations`, checked before they are built.
+    pub entries: usize,
 }
 
 impl Default for Limits {
@@ -218,6 +221,45 @@ impl Default for Limits {
             maps: 4096,
             cells: 1_000_000,
             work: 32_000_000,
+            entries: 32_000_000,
+        }
+    }
+}
+
+impl Limits {
+    /// The bytes a run holds per permutation entry while it checks with
+    /// symmetry: the declaration's value, the closure's dense rows and the
+    /// checker's copy of the maps. Core peaks near 100 bytes per entry with
+    /// the 3,628,800 maps of ten values; this leaves a quarter more.
+    pub const BYTES_PER_ENTRY: u64 = 128;
+
+    /// The limits of a run with `bytes` of memory: any group whose entries
+    /// fit in it, at [`Self::BYTES_PER_ENTRY`] each, is built; a larger one
+    /// is refused before its maps are allocated. `None` (no known budget)
+    /// gives [`Limits::default`].
+    ///
+    /// ```
+    /// use dive_model::symmetry::Limits;
+    /// // All 3,628,800 permutations of ten values fit in 32 GiB.
+    /// assert!(Limits::for_memory(Some(32 << 30)).entries >= 10 * 3_628_800);
+    /// // Those of twelve values (5.7 billion entries) do not.
+    /// assert!(Limits::for_memory(Some(32 << 30)).entries < 12 * 479_001_600);
+    /// ```
+    #[must_use]
+    pub fn for_memory(bytes: Option<u64>) -> Self {
+        let Some(bytes) = bytes else {
+            return Self::default();
+        };
+        let entries = usize::try_from(bytes / Self::BYTES_PER_ENTRY)
+            .unwrap_or(usize::MAX)
+            .max(1 << 16);
+        Self {
+            model_values: 4096,
+            maps: entries,
+            cells: entries,
+            // Closing a group composes each map with a few generators.
+            work: entries.saturating_mul(64),
+            entries,
         }
     }
 }
@@ -353,6 +395,11 @@ impl Group {
             }
             builder.insert(row)?;
         }
+        // A declared group, such as `Permutations(S)`, is already closed: TLC's
+        // closure below would add nothing, after composing every pair.
+        if closed(&builder.maps) {
+            return Ok(Self { maps: builder.maps });
+        }
         let generators = builder.maps.len();
         let mut begin = 0;
         loop {
@@ -381,6 +428,75 @@ impl Group {
     pub fn maps(&self) -> &[Permutation] {
         &self.maps
     }
+}
+
+/// Whether `maps` with the identity are closed under composition. Their
+/// closure is generated from the maps not generated so far, each composed
+/// with every element after it is found, so the cost is the closure's size
+/// times the few generators needed. It stops as soon as the closure holds a
+/// map not in `maps`, and holds only indices into `maps`.
+fn closed(maps: &[Permutation]) -> bool {
+    let index: HashMap<&[usize], usize> = maps
+        .iter()
+        .enumerate()
+        .map(|(at, map)| (map.images(), at))
+        .collect();
+    let mut found = vec![false; maps.len()];
+    let mut elements: Vec<usize> = Vec::new();
+    let mut generators: Vec<usize> = Vec::new();
+    let mut row = Vec::new();
+    // Records `row` as found; `false` when it is outside `maps`.
+    let visit = |row: &[usize], found: &mut [bool], elements: &mut Vec<usize>| {
+        if row.iter().enumerate().all(|(i, &image)| i == image) {
+            return true;
+        }
+        let Some(&at) = index.get(row) else {
+            return false;
+        };
+        if !found[at] {
+            found[at] = true;
+            elements.push(at);
+        }
+        true
+    };
+    for (at, map) in maps.iter().enumerate() {
+        if found[at] {
+            continue;
+        }
+        generators.push(at);
+        let old = elements.len();
+        if !visit(map.images(), &mut found, &mut elements) {
+            return false;
+        }
+        for k in 0..old {
+            compose(maps[elements[k]].images(), map.images(), &mut row);
+            if !visit(&row, &mut found, &mut elements) {
+                return false;
+            }
+        }
+        let mut next = old;
+        while next < elements.len() {
+            let element = elements[next];
+            for &generator in &generators {
+                compose(maps[element].images(), maps[generator].images(), &mut row);
+                if !visit(&row, &mut found, &mut elements) {
+                    return false;
+                }
+            }
+            next += 1;
+        }
+    }
+    true
+}
+
+/// `first` then `second`, into `out`.
+fn compose(first: &[usize], second: &[usize], out: &mut Vec<usize>) {
+    out.clear();
+    out.extend(
+        first
+            .iter()
+            .map(|&image| second.get(image).copied().unwrap_or(image)),
+    );
 }
 
 struct Builder {

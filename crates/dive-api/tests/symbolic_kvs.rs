@@ -212,7 +212,8 @@ fn kvs_small_and_medium_have_the_golden_counts() -> Checked {
                 "format",
                 "module",
                 "config",
-                "seconds"
+                "seconds",
+                "profile"
             ]
         );
         assert_eq!(
@@ -246,10 +247,10 @@ fn the_bad_invariant_ends_with_a_validated_trace() -> Checked {
     assert_eq!(field(row, "trace_validated")?, &Json::from(true));
     let trace = field(row, "trace")?.clone();
     let revision = Revision::new(folder.0.join("MCKVS.tla"), folder.0.join("bad.cfg"));
-    assert_eq!(
-        symbolic::validate_trace(&revision, &trace, Replay::Tlc),
-        Ok(())
-    );
+    // A KVS word is a behaviour in both profiles.
+    for replay in [Replay::Tlc, Replay::Default] {
+        assert_eq!(symbolic::validate_trace(&revision, &trace, replay), Ok(()));
+    }
 
     // In the trace file, which holds the same document as Python's
     // `json.dumps` writes it, and the row names it.
@@ -278,7 +279,9 @@ fn the_bad_invariant_ends_with_a_validated_trace() -> Checked {
         states.remove(1);
     }
     let skipped = from_serde(&skipped);
-    assert!(symbolic::validate_trace(&revision, &skipped, Replay::Tlc).is_err());
+    for replay in [Replay::Tlc, Replay::Default] {
+        assert!(symbolic::validate_trace(&revision, &skipped, replay).is_err());
+    }
     Ok(())
 }
 
@@ -310,7 +313,7 @@ fn a_view_config_is_refused_by_the_frontend() -> Checked {
     assert_eq!(
         lines,
         [
-            r#"{"verdict": "unsupported", "reason": "Dive frontend: symbolic checking admits safety invariants and deadlock only"}"#
+            r#"{"verdict": "unsupported", "reason": "Dive frontend: symbolic checking admits safety invariants and deadlock only", "profile": "dive"}"#
         ]
     );
     Ok(())
@@ -380,7 +383,7 @@ fn nesting_to_the_depth_limit_runs_on_the_engine_stack() -> Checked {
         assert_eq!(
             lines,
             [
-                r#"{"verdict": "unsupported", "reason": "expression nesting exceeds the depth limit"}"#
+                r#"{"verdict": "unsupported", "reason": "expression nesting exceeds the depth limit", "profile": "dive"}"#
             ],
             "{level}"
         );
@@ -417,7 +420,8 @@ fn set_domain_refinement_refuses_before_exporting() -> Checked {
             "refinement_rounds",
             "learned_members",
             "initial_hint_members",
-            "seconds"
+            "seconds",
+            "profile"
         ]
     );
     assert_eq!(
@@ -441,7 +445,7 @@ fn set_domain_refinement_refuses_before_exporting() -> Checked {
         assert_eq!(
             lines,
             [
-                r#"{"verdict": "unsupported", "reason": "set-domain refinement supports reachability and validated traces"}"#
+                r#"{"verdict": "unsupported", "reason": "set-domain refinement supports reachability and validated traces", "profile": "dive"}"#
             ]
         );
     }
@@ -459,6 +463,9 @@ fn a_refusal_after_the_deadline_is_the_time_limit() -> Checked {
     let (outcome, rows) = run(&request)?;
     assert_eq!(outcome, Outcome::Done(Status::Stopped));
     let lines: Vec<String> = rows.iter().map(Row::dumps).collect::<Result<_, _>>()?;
-    assert_eq!(lines, [r#"{"verdict": "stopped", "reason": "time limit"}"#]);
+    assert_eq!(
+        lines,
+        [r#"{"verdict": "stopped", "reason": "time limit", "profile": "dive"}"#]
+    );
     Ok(())
 }

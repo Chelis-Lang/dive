@@ -1,7 +1,7 @@
 //! The symbolic engine: `--strategy symbolic`.
 //!
 //! Exports each revision, steps one engine session over them, replays
-//! every counterexample with [`Replay::Tlc`], and publishes the trace and
+//! every counterexample in the request's profile, and publishes the trace and
 //! predicate files. `--prove-inductive`, `--verify-predicate`,
 //! `--refine-domains` and `--recheck` are options of the same session.
 //!
@@ -80,7 +80,7 @@ fn session(request: &CheckRequest, rows: &mpsc::Sender<Row>) -> Result<Outcome, 
         let started = Instant::now();
         let module = printed(index, &revision.module);
         let config = printed(index, &revision.config);
-        let input = match export(revision) {
+        let input = match export(request, revision) {
             Ok(input) => input,
             Err(error) => {
                 let error = settle(&watch, error);
@@ -188,9 +188,17 @@ pub(super) fn options(request: &CheckRequest) -> Result<Options, Error> {
 }
 
 /// The document of `revision`, or the exporter's refusal.
-pub(super) fn export(revision: &Revision) -> Result<dive_symbolic::SymbolicInput, Error> {
-    export_file(&revision.module, &revision.config, InputFormat::Safety)
-        .map_err(|error: ExportError| Error::refusal(format!("{FRONTEND}{}", error.message())))
+pub(super) fn export(
+    request: &CheckRequest,
+    revision: &Revision,
+) -> Result<dive_symbolic::SymbolicInput, Error> {
+    export_file(
+        &revision.module,
+        &revision.config,
+        InputFormat::Safety,
+        request.profile(),
+    )
+    .map_err(|error: ExportError| Error::refusal(format!("{FRONTEND}{}", error.message())))
 }
 
 /// The first bytes of the predicate file at `path`, one more than the file
@@ -226,7 +234,7 @@ pub(super) fn os_error(error: &io::Error, path: &Path) -> String {
     }
 }
 
-/// Replays `finding` with the validator in the TLC profile and records it
+/// Replays `finding` with the validator in the request's profile and records it
 /// in `row`: `validate_finding`. The session's first counterexample goes
 /// to the request's trace file, when it has one; the others stay in their
 /// rows.
@@ -236,8 +244,8 @@ fn validated(
     row: &mut Row,
     finding: &Finding,
 ) -> Result<(), Error> {
-    let trace = finding.trace.to_json();
-    if let Err(report) = validate::validate_trace(revision, &trace, Replay::Tlc) {
+    let trace = validate::candidate(revision, finding.trace.to_json());
+    if let Err(report) = validate::validate_trace(revision, &trace, Replay::of(request.profile())) {
         return Err(Error::refusal(format!(
             "{}{}",
             validate::FAILED,

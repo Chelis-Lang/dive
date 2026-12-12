@@ -7,7 +7,7 @@ from math import prod
 from pathlib import Path
 
 from dd import cudd
-from engine import SourceModel, Unsupported, require, unpack
+from engine import SourceModel, Unsupported, exact_integer, require, unpack
 import induction
 from obligation_receipt import implementation, local_key, pack
 
@@ -68,7 +68,7 @@ def order(value):
 
 
 def supported_configuration(document):
-    return document["format"] == "dive-symbolic-input-v2" and not any(
+    return document["format"] == "dive-symbolic-input-v3" and not any(
         document[key]
         for key in ("specification", "constraints", "overrides", "assumptions", "symmetry", "constants")
     )
@@ -249,7 +249,7 @@ class FiniteValueModel(SourceModel):
                     continue
                 kind, value = unpack(self.ir["exprs"][right]["expr"])
                 if kind in ("Num", "Str") and (var["primed"] or expr in initial_terms):
-                    literals.add(int(value) if kind == "Num" else value)
+                    literals.add(self.number(value) if kind == "Num" else value)
                     anchored |= not var["primed"] and expr in initial_terms
             require(anchored, "Init does not bound " + self.names[index])
             domains[index] = literals
@@ -285,6 +285,12 @@ class FiniteValueModel(SourceModel):
         for value in sorted(allowed, key=order):
             yield allowed[value], env | {bound["vars"][0]: value}
 
+    def number(self, digits):
+        value = int(digits)
+        require(self.doc["profile"] != "tlc" or -(2**31) <= value < 2**31,
+                "integer outside the nominal TLC range")
+        return value
+
     def value(self, expr, env):
         tag, term = self.node(expr)
 
@@ -292,7 +298,7 @@ class FiniteValueModel(SourceModel):
             return self.value(child, env)
 
         if tag in ("Num", "Str"):
-            return {int(term) if tag == "Num" else term: self.b.true}
+            return {self.number(term) if tag == "Num" else term: self.b.true}
         if tag == "Local":
             require(term["up"] == 0, "captured local")
             return {env[term["slot"]]: self.b.true}
@@ -551,7 +557,7 @@ class FiniteValueModel(SourceModel):
                 return {"set": [concrete(item) for item in sorted(value, key=order)]}
             if isinstance(value, tuple):
                 return {"record": {field: concrete(item) for field, item in value}}
-            return value
+            return exact_integer(value) if type(value) is int else value
 
         result = {}
         for index, name in enumerate(self.names):

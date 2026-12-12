@@ -388,26 +388,7 @@ impl Dialect for Induction {
 /// `value` as the engine's JSON, as `json.loads` reads the text
 /// `serde_json` writes for it.
 fn from_serde(value: &serde_json::Value) -> Json {
-    match value {
-        serde_json::Value::Null => Json::Null,
-        serde_json::Value::Bool(flag) => Json::Bool(*flag),
-        serde_json::Value::Number(number) => {
-            if let Some(small) = number.as_i64() {
-                Json::from(small)
-            } else if let Some(large) = number.as_u64() {
-                Json::from(large)
-            } else {
-                Json::Float(number.as_f64().unwrap_or(f64::NAN))
-            }
-        }
-        serde_json::Value::String(text) => Json::Str(text.clone()),
-        serde_json::Value::Array(items) => Json::Array(items.iter().map(from_serde).collect()),
-        serde_json::Value::Object(members) => Json::object(
-            members
-                .iter()
-                .map(|(key, member)| (key.clone(), from_serde(member))),
-        ),
-    }
+    crate::pyjson::from_serde(value)
 }
 
 /// The document `input` is, as the Python engine reads it from the
@@ -818,6 +799,7 @@ fn certify(
                 Json::from(question.property),
                 member("constants"),
                 member("overrides"),
+                member("profile"),
                 layout_rows(cx)?,
             ]);
             ObligationCache::open(cache.key, &namespace, cache.file)?

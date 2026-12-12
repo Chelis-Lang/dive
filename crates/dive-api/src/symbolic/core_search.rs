@@ -3,7 +3,7 @@
 //! The compiled strategy finds that a deadlock or a second invariant is
 //! violated but not its word, and finite induction needs a reachable
 //! failure. Both ask Core for an exact search: exact store, one worker,
-//! seed 0, fingerprint 0. Compiled searches in the TLC profile, finite
+//! seed 0, fingerprint 0. Compiled searches in its request's profile, finite
 //! induction in the default one.
 //!
 //! Ported from `scripts/symbolic/compiled.py` (`core_witness`) and
@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use dive_symbolic::{Error, StopReason};
+use dive_symbolic::{Error, Profile, StopReason};
 
 use super::request::{Replay, Revision};
 use super::validate;
@@ -55,29 +55,51 @@ pub(super) struct SearchLimits {
     pub(super) observer: Option<Arc<dyn dive_core::debug::Observer>>,
 }
 
-/// Runs Core's exact search of `revision` in the profile of `replay`: the
-/// TLC profile for [`Replay::Tlc`], the default one otherwise.
+/// Core's own time and memory limits in a search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CoreBudget {
+    /// No Core limits: the compiled strategy's supervisor owns the budget,
+    /// as `compiled.py` lifts Core's limits.
+    Lifted,
+    /// Core's default limits: finite induction's reachable failure.
+    Core,
+}
+
+/// Runs Core's exact search of `revision` in `profile`, with Core's limits
+/// lifted.
 ///
 /// # Errors
 ///
 /// The reason Core gives when it cannot load or check the model, as a
 /// refusal.
 #[cfg(test)]
-pub(super) fn search(revision: &Revision, replay: Replay) -> Result<CoreReport, Error> {
-    search_within(revision, replay, SearchLimits::default())
+pub(super) fn search(revision: &Revision, profile: Profile) -> Result<CoreReport, Error> {
+    search_within(
+        revision,
+        profile,
+        CoreBudget::Lifted,
+        SearchLimits::default(),
+    )
 }
 
-/// Runs the exact Core check under its caller's time and cancellation limits.
+/// Runs the exact Core check in `profile` with `budget` under its caller's
+/// time and cancellation limits. The budget does not follow the profile.
 fn search_within(
     revision: &Revision,
-    replay: Replay,
+    profile: Profile,
+    budget: CoreBudget,
     limits: SearchLimits,
 ) -> Result<CoreReport, Error> {
-    let compat_tlc = replay == Replay::Tlc;
+    fn core_limit<T>(budget: CoreBudget) -> BudgetSetting<T> {
+        match budget {
+            CoreBudget::Lifted => BudgetSetting::Unlimited,
+            CoreBudget::Core => BudgetSetting::Default,
+        }
+    }
     let request = CheckRequest {
         file: revision.module.clone(),
         config: Some(revision.config.clone()),
-        compat_tlc,
+        compat_tlc: profile == Profile::Tlc,
         store: Store::Exact,
         seed: Some(0),
         fp: Some(0),
@@ -85,19 +107,10 @@ fn search_within(
         cancel: limits.cancel,
         #[cfg(test)]
         debugger: limits.observer,
-        // compiled.py lifts Core's own limits; its supervisor owns the budget.
-        time_limit: if let Some(limit) = limits.time {
-            BudgetSetting::Explicit(limit)
-        } else if compat_tlc {
-            BudgetSetting::Unlimited
-        } else {
-            BudgetSetting::Default
-        },
-        max_memory: if compat_tlc {
-            BudgetSetting::Unlimited
-        } else {
-            BudgetSetting::Default
-        },
+        time_limit: limits
+            .time
+            .map_or_else(|| core_limit(budget), BudgetSetting::Explicit),
+        max_memory: core_limit(budget),
         ..CheckRequest::default()
     };
     let report = check_file(&request).map_err(|error| Error::refusal(error.to_string()))?;
@@ -132,8 +145,8 @@ fn depth(trace: &Value) -> Option<usize> {
     trace.get("states").and_then(Value::as_array).map(Vec::len)
 }
 
-/// `compiled.py`'s `core_witness`: the counterexample Core finds in the TLC
-/// profile, which must be a finding the compiled search reported at the
+/// `compiled.py`'s `core_witness`: the counterexample Core finds in
+/// `profile`, which must be a finding the compiled search reported at the
 /// same layer. `depths` gives the layer of each verdict the compiled search
 /// found, `0` for one it did not. The trace is not yet validated.
 ///
@@ -142,12 +155,14 @@ fn depth(trace: &Value) -> Option<usize> {
 /// A stop when Core stopped, and an error when Core found something else.
 pub(super) fn core_witness(
     revision: &Revision,
+    profile: Profile,
     depths: &[(&str, usize)],
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<Finding, Error> {
     let checked = search_within(
         revision,
-        Replay::Tlc,
+        profile,
+        CoreBudget::Lifted,
         SearchLimits {
             cancel,
             ..SearchLimits::default()
@@ -195,7 +210,9 @@ pub(super) fn reachable_failure(
     limits: SearchLimits,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Finding, Error> {
-    let checked = search_within(revision, Replay::Default, limits);
+    // Finite induction refuses the TLC profile, so its failure is always
+    // searched and replayed in the default one.
+    let checked = search_within(revision, Profile::Default, CoreBudget::Core, limits);
     checkpoint()?;
     let checked = checked?;
     let (verdict, trace) = counterexample(&checked.report);
@@ -229,7 +246,7 @@ pub(super) mod tests {
     use super::super::request::{Replay, Revision};
     use super::super::validate::{FAILED, replay_value};
     use super::{SearchLimits, core_witness, reachable_failure};
-    use dive_symbolic::Error;
+    use dive_symbolic::{Error, Profile};
 
     type Checked = Result<(), Box<dyn std::error::Error>>;
 
@@ -298,40 +315,45 @@ pub(super) mod tests {
 
     #[test]
     fn the_compiled_route_gets_a_witness_at_its_layer_that_replays() -> Checked {
-        let revision = kvs("compiled", Some(KEEPS_WRITES))?;
-        let found = core_witness(
-            &revision,
-            &[("invariant-violation", 4), ("deadlock", 0)],
-            None,
-        )?;
-        assert_eq!(found.verdict, "invariant-violation");
-        assert_eq!(states(&found.trace), 4);
-        assert_eq!(found.trace["ending"]["name"], "TxLifecycle");
-        assert_eq!(replay_value(&revision, &found.trace, Replay::Tlc), Ok(()));
+        for profile in [Profile::Tlc, Profile::Default] {
+            let replay = Replay::of(profile);
+            let revision = kvs("compiled", Some(KEEPS_WRITES))?;
+            let found = core_witness(
+                &revision,
+                profile,
+                &[("invariant-violation", 4), ("deadlock", 0)],
+                None,
+            )?;
+            assert_eq!(found.verdict, "invariant-violation");
+            assert_eq!(states(&found.trace), 4);
+            assert_eq!(found.trace["ending"]["name"], "TxLifecycle");
+            assert_eq!(replay_value(&revision, &found.trace, replay), Ok(()));
 
-        // Another layer than the compiled search reported is a bug.
-        assert_eq!(
-            core_witness(&revision, &[("invariant-violation", 3)], None),
-            Err(Error::Bug(
-                "RuntimeError: Core did not reproduce the compiled finding at its layer \
-                 (invariant-violation)"
-                    .to_owned()
-            ))
-        );
-        remove(&revision);
+            // Another layer than the compiled search reported is a bug.
+            assert_eq!(
+                core_witness(&revision, profile, &[("invariant-violation", 3)], None),
+                Err(Error::Bug(
+                    "RuntimeError: Core did not reproduce the compiled finding at its layer \
+                     (invariant-violation)"
+                        .to_owned()
+                ))
+            );
+            remove(&revision);
 
-        let revision = kvs("deadlock", Some(NEVER_OPENS))?;
-        let found = core_witness(
-            &revision,
-            &[("invariant-violation", 0), ("deadlock", 1)],
-            None,
-        )?;
-        assert_eq!(
-            (found.verdict.as_str(), states(&found.trace)),
-            ("deadlock", 1)
-        );
-        assert_eq!(replay_value(&revision, &found.trace, Replay::Tlc), Ok(()));
-        remove(&revision);
+            let revision = kvs("deadlock", Some(NEVER_OPENS))?;
+            let found = core_witness(
+                &revision,
+                profile,
+                &[("invariant-violation", 0), ("deadlock", 1)],
+                None,
+            )?;
+            assert_eq!(
+                (found.verdict.as_str(), states(&found.trace)),
+                ("deadlock", 1)
+            );
+            assert_eq!(replay_value(&revision, &found.trace, replay), Ok(()));
+            remove(&revision);
+        }
         Ok(())
     }
 

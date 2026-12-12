@@ -50,6 +50,15 @@ use super::{Flags, budget, files, strategy, usage};
 pub fn check(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Outcome, UsageError> {
     request.validate()?;
     files::separate_paths(request)?;
+    // Every row names the profile, as Core's report does in
+    // `options.profile`.
+    let profile = request.profile().as_str();
+    let outer = rows;
+    let rows = &mut |row: &Row| {
+        let mut row = row.clone();
+        row.insert("profile", profile);
+        outer(&row);
+    };
     let result = budget::supervise(request, rows, dispatch).map(|finished| match finished {
         Finished::Ordinary(outcome) => outcome,
         Finished::Compiled(completion) => completion.deliver(rows),
@@ -89,14 +98,14 @@ fn dispatch(request: &CheckRequest, rows: &mut dyn FnMut(&Row)) -> Result<Finish
 /// Constants and overrides use the same JSON depth limit as symbolic files.
 ///
 /// ```
-/// use dive_api::symbolic::{self, CheckOptions, InputFormat, Status};
+/// use dive_api::symbolic::{self, CheckOptions, InputFormat, Profile, Status};
 /// let analysis = dive_api::dive_sema::analyze_source(
 ///     "Flag.tla",
 ///     "---- MODULE Flag ----\nVARIABLE on\nTypeInvariant == on \\in {\"no\", \"yes\"}\n\
 ///      Init == on = \"no\"\nNext == on' = IF on = \"no\" THEN \"yes\" ELSE \"no\"\n====\n",
 ///     &dive_api::dive_sema::Options::default(),
 /// );
-/// let input = symbolic::export(&analysis, "INIT Init\nNEXT Next\nINVARIANT TypeInvariant\n", InputFormat::Safety)?;
+/// let input = symbolic::export(&analysis, "INIT Init\nNEXT Next\nINVARIANT TypeInvariant\n", InputFormat::Safety, Profile::Default)?;
 /// let (status, row) = symbolic::check_input(&input, &CheckOptions::default());
 /// assert_eq!(status, Status::Success);
 /// assert_eq!(row.get("distinct"), Some(&symbolic::Json::from(2_u64)));

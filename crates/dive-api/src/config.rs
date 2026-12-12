@@ -16,17 +16,18 @@ pub struct ConfigReport {
     parse: ConfigParse,
 }
 
-/// Reads cfg text. `file` names it in reports.
+/// Reads cfg text in the default profile. `file` names it in reports.
 #[must_use]
 pub fn parse_config_source(file: &str, source: &str) -> ConfigReport {
     ConfigReport {
         file: file.to_owned(),
         source: source.to_owned(),
-        parse: dive_config::parse(source),
+        parse: dive_config::parse_with(source, dive_config::Options::dive()),
     }
 }
 
-/// Reads and parses a cfg file, as TLC's `-config` does.
+/// Reads and parses a cfg file, as TLC's `-config` does, in the default
+/// profile: `N = -1` is the integer -1 (D-052), which TLC rejects.
 ///
 /// Malformed UTF-8 is read as U+FFFD, like TLC's reader, with a
 /// `DIVE-C0004` warning.
@@ -37,6 +38,15 @@ pub fn parse_config_source(file: &str, source: &str) -> ConfigReport {
 /// [`ApiError::Unsupported`] for a configuration embedded in a `.tla` file
 /// (TLC reads those through `MonolithSpecExtractor`; dive does not yet).
 pub fn parse_config_file(path: &Path) -> Result<ConfigReport, ApiError> {
+    parse_config_file_in(path, dive_eval::Profile::Dive)
+}
+
+/// [`parse_config_file`] in `profile`: `--compat=tlc` reads the file exactly
+/// as TLC does.
+pub(crate) fn parse_config_file_in(
+    path: &Path,
+    profile: dive_eval::Profile,
+) -> Result<ConfigReport, ApiError> {
     let shown = path.display().to_string();
     if path.extension().is_some_and(|e| e == "tla") {
         return Err(ApiError::Unsupported {
@@ -47,7 +57,7 @@ pub fn parse_config_file(path: &Path) -> Result<ConfigReport, ApiError> {
         path: shown.clone(),
         error,
     })?;
-    let (source, parse) = dive_config::parse_bytes(&bytes);
+    let (source, parse) = dive_config::parse_bytes_with(&bytes, cfg_options(profile));
     Ok(ConfigReport {
         file: shown,
         source,
@@ -255,6 +265,14 @@ impl ConfigReport {
             "constants": constants,
             "model_values": c.model_values,
         })
+    }
+}
+
+/// How `profile` reads a cfg file.
+pub(crate) fn cfg_options(profile: dive_eval::Profile) -> dive_config::Options {
+    match profile {
+        dive_eval::Profile::Dive => dive_config::Options::dive(),
+        dive_eval::Profile::Tlc => dive_config::Options::tlc(),
     }
 }
 

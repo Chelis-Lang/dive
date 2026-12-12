@@ -19,6 +19,52 @@ mod framed_choices;
 
 const NONE: u32 = u32::MAX;
 
+/// The stack a thread running successor generation reserves. It is address
+/// space; pages are used only as the stack grows.
+pub const WORKER_STACK: usize = 1 << 30;
+
+std::thread_local! {
+    /// The stack size declared for this thread ([`declare_stack`]).
+    static THREAD_STACK: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Declares that the current thread has a stack of `bytes`. Successor
+/// generation on it then refuses by name once it nests through three
+/// quarters of that stack, instead of exhausting it: a rule whose
+/// continuation runs more than once, such as `\/`, `\E` or `x' \in S`,
+/// nests the rest of the action inside it, so a long chain of them, as in
+/// the body of a conjunct `\A` over a large set, grows the stack with each
+/// element. The last quarter is left for the evaluation the deepest rule runs
+/// and for the frames below generation. On a thread that declares nothing,
+/// generation has no budget.
+pub fn declare_stack(bytes: usize) {
+    THREAD_STACK.with(|stack| stack.set(Some(bytes)));
+}
+
+/// The stack successor generation may use on this thread, in bytes.
+fn generation_budget() -> Option<usize> {
+    THREAD_STACK
+        .with(std::cell::Cell::get)
+        .map(|bytes| bytes / 4 * 3)
+}
+
+/// Spawns `f` on a scoped thread with a [`WORKER_STACK`] stack, declared
+/// with [`declare_stack`].
+///
+/// # Errors
+/// The thread could not be created.
+pub fn spawn_worker<'scope, T: Send + 'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    f: impl FnOnce() -> T + Send + 'scope,
+) -> std::io::Result<std::thread::ScopedJoinHandle<'scope, T>> {
+    std::thread::Builder::new()
+        .stack_size(WORKER_STACK)
+        .spawn_scoped(scope, move || {
+            declare_stack(WORKER_STACK);
+            f()
+        })
+}
+
 /// A pending item of the continuation list.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Item {
@@ -225,46 +271,207 @@ impl Machine {
         }
     }
 
-    fn cont(&mut self, code: &Code, acts: u32, sink: &mut dyn Sink) -> Result<(), Error> {
-        if acts == NONE {
-            return sink.emit(self, code);
-        }
-        if self.warn && self.assigned == self.s1.len() {
-            return self.fast(code, acts, sink);
-        }
-        let Some(&c) = self.conts.get(acts as usize) else {
-            return Err(Error::internal("continuation out of range"));
-        };
-        match c.item {
-            Item::Conj(g, _) => self.gen_node(code, g, c.next, sink),
-            Item::Unch { g, from } => self.unchanged(code, g, from, c.next, sink),
-            Item::Changed(same) => {
-                if self.changed(code, same)? {
-                    self.cont(code, c.next, sink)
-                } else {
-                    Ok(())
+    /// Runs the continuation `acts`. A run of boolean conjuncts, `\A` bodies
+    /// under their later bindings and `CHANGED` items is evaluated in a loop,
+    /// as the tail calls of their generator rules, so a conjunct `\A` over a
+    /// large domain needs no stack frame per element (#1654).
+    fn cont(&mut self, code: &Code, mut acts: u32, sink: &mut dyn Sink) -> Result<(), Error> {
+        loop {
+            if acts == NONE {
+                return sink.emit(self, code);
+            }
+            if self.warn && self.assigned == self.s1.len() {
+                return self.fast(code, acts, sink);
+            }
+            let Some(&c) = self.conts.get(acts as usize) else {
+                return Err(Error::internal("continuation out of range"));
+            };
+            match c.item {
+                Item::Conj(g, _) => {
+                    if !self.plain(code, g) {
+                        return self.gen_node(code, g, c.next, sink);
+                    }
+                    if !self.holds(code, g, &*sink)? {
+                        return Ok(());
+                    }
+                }
+                Item::Unch { g, from } => return self.unchanged(code, g, from, c.next, sink),
+                Item::Changed(same) => {
+                    if !self.changed(code, same)? {
+                        return Ok(());
+                    }
+                }
+                Item::Under { g, vals } => {
+                    let binds = forall_binds(code, g)?;
+                    let slots: Vec<u32> =
+                        binds.iter().flat_map(|b| b.slots.iter().copied()).collect();
+                    let body = match code.gnodes.get(g as usize) {
+                        Some(GNode::Forall { body, .. }) => *body,
+                        _ => return Err(Error::internal("continuation of a non-\\A node")),
+                    };
+                    let mark = self.save(slots.iter().copied());
+                    for (k, &s) in slots.iter().enumerate() {
+                        let v = self
+                            .cvals
+                            .get(vals as usize + k)
+                            .copied()
+                            .unwrap_or(Handle::EMPTY);
+                        self.set_slot(s, v);
+                    }
+                    if !self.plain(code, body) {
+                        let r = self.gen_node(code, body, c.next, sink);
+                        self.restore(mark, slots.iter().copied());
+                        return r;
+                    }
+                    let held = self.holds(code, body, &*sink);
+                    self.restore(mark, slots.iter().copied());
+                    if !held? {
+                        return Ok(());
+                    }
                 }
             }
-            Item::Under { g, vals } => {
-                let binds = forall_binds(code, g)?;
+            acts = c.next;
+        }
+    }
+
+    /// Whether generator node `g` only tests: a guard, or a conjunction,
+    /// `\A`, `IF`, `CASE`, `=>`, label test or `LET`/operator scope of such
+    /// nodes. Its rule continues at most once, with the state unchanged, so
+    /// [`Self::holds`] can run it without the continuation. Not under a
+    /// debugger, which observes each step.
+    fn plain(&self, code: &Code, g: G) -> bool {
+        if self.debugger.is_some() {
+            return false;
+        }
+        match code.gnodes.get(g as usize) {
+            Some(GNode::Guard(_) | GNode::LabelGuard(..)) => true,
+            Some(GNode::Conj(items) | GNode::LabelArm(items, _)) => {
+                items.iter().all(|&(gi, _)| self.plain(code, gi))
+            }
+            Some(
+                GNode::Forall { body, .. }
+                | GNode::Scope { body, .. }
+                | GNode::Implies { rhs: body, .. },
+            ) => self.plain(code, *body),
+            Some(GNode::If { then, other, .. }) => {
+                self.plain(code, *then) && self.plain(code, *other)
+            }
+            Some(GNode::Case { arms, other }) => {
+                arms.iter().all(|&(_, gi)| self.plain(code, gi))
+                    && other.is_none_or(|o| self.plain(code, o))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the [`Self::plain`] node `g` continues: its rule in
+    /// [`Self::gen_node_inner`] run with the continuation cut off, evaluating
+    /// and charging what the rule does, in its order.
+    #[allow(clippy::too_many_lines, reason = "one arm per generator rule")]
+    fn holds(&mut self, code: &Code, g: G, sink: &dyn Sink) -> Result<bool, Error> {
+        if self.fuel != u64::MAX {
+            self.charge(1)?;
+        }
+        match code.gnodes.get(g as usize) {
+            Some(GNode::Guard(p)) => self.eval_bool(code, *p),
+            Some(GNode::LabelGuard(p, test)) => {
+                if self.fuel == u64::MAX && self.debugger.is_none() && sink.exhaustive() {
+                    self.label_matches(code, *p, *test)
+                } else {
+                    self.eval_bool(code, *p)
+                }
+            }
+            Some(GNode::LabelArm(_, test))
+                if self.fuel == u64::MAX
+                    && self.debugger.is_none()
+                    && sink.exhaustive()
+                    && self
+                        .known_label(*test, self.slot(test.slot))
+                        .is_some_and(|value| value != test.label) =>
+            {
+                Ok(false)
+            }
+            Some(GNode::Conj(items) | GNode::LabelArm(items, _)) => {
+                for &(gi, _) in items {
+                    if !self.holds(code, gi, sink)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            Some(GNode::If { cond, then, other }) => {
+                let branch = if self.eval_bool(code, *cond)? {
+                    *then
+                } else {
+                    *other
+                };
+                self.holds(code, branch, sink)
+            }
+            Some(GNode::Implies { lhs, rhs }) => {
+                if self.eval_bool(code, *lhs)? {
+                    self.holds(code, *rhs, sink)
+                } else {
+                    Ok(true)
+                }
+            }
+            Some(GNode::Case { arms, other }) => {
+                if sink.constructive() {
+                    return Err(Error::unsupported(
+                        "constructive generation of CASE actions",
+                    ));
+                }
+                for &(p, gi) in arms {
+                    if self.eval_bool(code, p)? {
+                        return self.holds(code, gi, sink);
+                    }
+                }
+                match other {
+                    Some(o) => self.holds(code, *o, sink),
+                    None => Err(Error::eval(
+                        "TLC encountered a CASE with no conditions true",
+                    )),
+                }
+            }
+            Some(GNode::Scope { reset, body }) => {
+                let mark = self.save(reset.iter().copied());
+                for &s in reset {
+                    self.set_slot(s, Handle::EMPTY);
+                }
+                let r = self.holds(code, *body, sink);
+                self.restore(mark, reset.iter().copied());
+                r
+            }
+            Some(GNode::Forall { binds, body, .. }) => {
+                self.charge(binds.iter().map(|b| b.slots.len()).sum())?;
                 let slots: Vec<u32> = binds.iter().flat_map(|b| b.slots.iter().copied()).collect();
                 let mark = self.save(slots.iter().copied());
-                for (k, &s) in slots.iter().enumerate() {
-                    let v = self
-                        .cvals
-                        .get(vals as usize + k)
-                        .copied()
-                        .unwrap_or(Handle::EMPTY);
-                    self.set_slot(s, v);
-                }
-                let body = match code.gnodes.get(g as usize) {
-                    Some(GNode::Forall { body, .. }) => *body,
-                    _ => return Err(Error::internal("continuation of a non-\\A node")),
-                };
-                let r = self.gen_node(code, body, c.next, sink);
+                let r = (|| {
+                    let mut contexts: Vec<Vec<Handle>> = Vec::new();
+                    self.for_each_binding(code, binds, &mut |machine| {
+                        machine.charge(slots.len() + 1)?;
+                        contexts.push(slots.iter().map(|&s| machine.slot(s)).collect());
+                        Ok(true)
+                    })?;
+                    for ctx in contexts.iter().skip(1) {
+                        self.charge(ctx.len() + 1)?;
+                    }
+                    // The generator runs the first binding, then the others
+                    // from the last, as it pushed them.
+                    let order = contexts.iter().take(1).chain(contexts.iter().skip(1).rev());
+                    for ctx in order {
+                        for (&s, &v) in slots.iter().zip(ctx) {
+                            self.set_slot(s, v);
+                        }
+                        if !self.holds(code, *body, sink)? {
+                            return Ok(false);
+                        }
+                    }
+                    Ok(true)
+                })();
                 self.restore(mark, slots.iter().copied());
                 r
             }
+            _ => Err(Error::internal("a generator node that is not plain")),
         }
     }
 
@@ -385,6 +592,38 @@ impl Machine {
     }
 
     fn gen_node(&mut self, code: &Code, g: G, acts: u32, sink: &mut dyn Sink) -> Result<(), Error> {
+        let here = std::ptr::addr_of!(acts).addr();
+        if self.gen_depth == 0 {
+            self.gen_base = here;
+            self.gen_budget = generation_budget();
+        } else if let Some(budget) = self.gen_budget
+            && self.gen_base.abs_diff(here) > budget
+        {
+            return Err(Error::unsupported(format!(
+                "Core successor-generation stack budget ({} MiB): {} generator rules nest, \
+                 each continuing into the rest of the action",
+                budget >> 20,
+                self.gen_depth
+            )));
+        }
+        self.gen_depth += 1;
+        let r = if self.debugger.is_some() {
+            self.gen_node_observed(code, g, acts, sink)
+        } else {
+            self.gen_node_inner(code, g, acts, sink)
+        };
+        self.gen_depth -= 1;
+        r
+    }
+
+    #[inline(never)]
+    fn gen_node_observed(
+        &mut self,
+        code: &Code,
+        g: G,
+        acts: u32,
+        sink: &mut dyn Sink,
+    ) -> Result<(), Error> {
         let Some(observer) = &self.debugger else {
             return self.gen_node_inner(code, g, acts, sink);
         };
@@ -1070,5 +1309,32 @@ fn forall_binds(code: &Code, g: G) -> Result<&[Bind], Error> {
     match code.gnodes.get(g as usize) {
         Some(GNode::Forall { binds, .. }) => Ok(binds),
         _ => Err(Error::internal("continuation of a non-\\A node")),
+    }
+}
+
+#[cfg(test)]
+mod stack_budget_tests {
+    use super::{WORKER_STACK, declare_stack, generation_budget, spawn_worker};
+
+    #[test]
+    fn the_generation_budget_follows_the_declared_thread_stack() {
+        std::thread::scope(|scope| {
+            let undeclared = scope.spawn(generation_budget).join().ok().flatten();
+            assert_eq!(undeclared, None);
+            let declared = scope
+                .spawn(|| {
+                    declare_stack(8 << 20);
+                    generation_budget()
+                })
+                .join()
+                .ok()
+                .flatten();
+            assert_eq!(declared, Some(6 << 20));
+            let worker = spawn_worker(scope, generation_budget)
+                .ok()
+                .and_then(|thread| thread.join().ok())
+                .flatten();
+            assert_eq!(worker, Some(WORKER_STACK / 4 * 3));
+        });
     }
 }

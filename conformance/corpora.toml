@@ -171,6 +171,14 @@ path = "conformance/corpus/json-runtime-names"
 license = "MIT"
 layout = "examples-manifest"
 
+# A trailing action disjunction after every assignment is evaluated as an
+# expression; the same disjunction first is split into branches (#1659).
+[[corpus]]
+id = "action-disjunct-order"
+path = "conformance/corpus/action-disjunct-order"
+license = "MIT"
+layout = "examples-manifest"
+
 # Primary-first source-only SelectSeq binder and retained-capture controls.
 [[corpus]]
 id = "selectseq-captures"
@@ -519,6 +527,13 @@ manifest = "conformance/holdout/holdout-kafka.json"
 path = "kraft/kip_996/model_liveness.cfg"
 reason = "pinned TLC does not finish in 600 s at one worker (8103 distinct states, 7946 on queue at the cap, 2026-11-08)"
 oracle_timeout = true
+
+# A signed decimal cfg constant (`NULL = -1`): TLC rejects it, the default profile reads an integer (D-052, #1563).
+[[corpus]]
+id = "cfg-signed-integer"
+path = "conformance/corpus/cfg-signed-integer"
+license = "MIT"
+layout = "examples-manifest"
 
 # A configured Boolean can replace a parameterized action without demanding its arguments.
 [[corpus]]

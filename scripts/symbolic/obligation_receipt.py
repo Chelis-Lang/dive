@@ -79,7 +79,7 @@ class ObligationReceipt:
             return sha256(b"B" + node.var.encode("ascii") + identity(node.low) + identity(node.high)).digest()
 
         layout = [(path, [bit.var for bit in fields], choices) for path, (fields, choices) in model.layout.items()]
-        bindings = [model.doc["constants"], model.doc["overrides"], sorted(model.counters)]
+        bindings = [model.doc["constants"], model.doc["overrides"], sorted(model.counters), model.doc["profile"]]
         self.context = sha256(pack([
             "dive-closure-obligations-v1", implementation(args.exporter), model.names, layout, bindings,
             args.property_proof, identity(candidate).hex(), identity(model.constraint).hex(),

@@ -484,6 +484,7 @@ fn for_candidate(
                 .map(|name| Json::from(name.as_str()))
                 .collect(),
         ),
+        Json::from(cx.model.doc.profile.as_str()),
     ]);
     let mut effects = Vec::with_capacity(cx.model.effects.len());
     for (guard, update) in cx.model.effects.keys() {
@@ -512,28 +513,7 @@ fn for_candidate(
 /// A part of the bound document as JSON, or `None` when it has no JSON
 /// form.
 fn document(value: &impl serde::Serialize) -> Option<Json> {
-    serde_json::to_value(value).ok().map(json)
-}
-
-/// `serde_json`'s value as a [`Json`].
-fn json(value: serde_json::Value) -> Json {
-    use serde_json::Value as J;
-    match value {
-        J::Null => Json::Null,
-        J::Bool(flag) => Json::Bool(flag),
-        J::Number(number) => {
-            if let Some(int) = number.as_i64() {
-                Json::from(int)
-            } else if let Some(int) = number.as_u64() {
-                Json::from(int)
-            } else {
-                Json::Float(number.as_f64().unwrap_or(f64::NAN))
-            }
-        }
-        J::String(text) => Json::Str(text),
-        J::Array(items) => Json::Array(items.into_iter().map(json).collect()),
-        J::Object(members) => {
-            Json::object(members.into_iter().map(|(key, item)| (key, json(item))))
-        }
-    }
+    serde_json::to_value(value)
+        .ok()
+        .map(|value| crate::pyjson::from_serde(&value))
 }

@@ -23,7 +23,7 @@ use crate::error::Error;
 use crate::eval;
 use crate::model::{Bits, Cx, Point};
 use crate::ordered::OrderedMap;
-use crate::pyjson::Json;
+use crate::pyjson;
 use crate::value::IntegerUpdate;
 use crate::witness::Trace;
 
@@ -69,8 +69,9 @@ fn numeral(text: &str) -> Result<BigInt, Error> {
 /// for a counter `var` named `name`: a numeral, or in an action the counter
 /// plus a numeral.
 ///
-/// The value is not bounded: a counter never enters the bits, so the
-/// nominal TLC range does not apply to it.
+/// The value is not bounded: a counter never enters the bits. The TLC
+/// profile, whose integers stop at 2^31 - 1, refuses counters when the
+/// layout is completed.
 ///
 /// # Errors
 ///
@@ -249,7 +250,7 @@ fn write(
         let name = cx.model.names.get(var.index()).cloned().ok_or_else(|| {
             Error::Bug(format!("state variable {} is outside the document", var.0))
         })?;
-        values.insert(name, Json::Int(value.clone()));
+        values.insert(name, pyjson::integer(value));
     }
     Ok(())
 }

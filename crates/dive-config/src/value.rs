@@ -29,8 +29,10 @@ pub struct Spanned<T> {
 /// and any other single token becomes a model value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigValue {
-    /// A decimal integer literal in `0..=2^31-1`. Negative literals do not
-    /// exist: in `N = -1`, `-` is a model value.
+    /// A decimal integer literal in `0..=2^31-1`. TLC has no negative
+    /// literals: in `N = -1`, `-` is a model value. With
+    /// [`Options::negative_integers`](crate::Options::negative_integers),
+    /// `-1` is the integer, down to `-2^31`.
     Int(i32),
     /// A string literal's contents between the quotes, verbatim. TLC does
     /// not process escapes here, so `"a\nb"` is four characters.

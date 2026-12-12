@@ -43,6 +43,7 @@ fn a_preview_occupancy_support_reads_and_verifies_as_python_did() {
         &models.join("Arm.tla"),
         &models.join("Arm.cfg"),
         InputFormat::Safety,
+        symbolic::Profile::Default,
     )
     .expect("an exported model");
     let model = source::admit(&input, "Bounds").expect("an occupancy model");
@@ -119,9 +120,12 @@ fn rows(request: &symbolic::CheckRequest) -> (symbolic::Outcome, Vec<serde_json:
     (outcome, printed)
 }
 
-/// The stable fields of a row, as `make_python_preview.py` keeps them.
+/// The stable fields of a row, as `make_python_preview.py` keeps them. The
+/// preview's rows predate the `profile` member, which this run names as
+/// the default profile.
 fn stable(row: &serde_json::Value) -> serde_json::Value {
     let mut fields = row.as_object().expect("an object").clone();
+    assert_eq!(fields.remove("profile"), Some("dive".into()), "{row}");
     fields.retain(|key, _| key != "module" && key != "config" && !key.ends_with("seconds"));
     serde_json::Value::Object(fields)
 }
@@ -167,6 +171,51 @@ fn a_preview_closure_predicate_verifies_and_is_written_as_python_wrote_it() {
     assert_eq!(written["root"], preview["root"]);
     assert!(written.get("closure_receipt").is_none());
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// An obligation cache written in one profile is not reused in the other,
+/// in either direction, and is reused in its own.
+#[test]
+fn an_obligation_cache_is_bound_to_its_profile() {
+    use dive_api::symbolic::{
+        NamedInduction, ObligationRequest, Profile, ProofKey, Revision, Status,
+    };
+
+    let models = fixtures().join("python-preview/models");
+    let work = std::env::temp_dir().join(format!("dive-named-profiles-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).expect("a scratch directory");
+    for name in ["Bounds.tla", "Bounds.cfg"] {
+        std::fs::copy(models.join(name), work.join(name)).expect("a copied model");
+    }
+    let input = |profile: Profile, cache: &str| {
+        let mut request = ObligationRequest::new(Revision::new(
+            work.join("Bounds.tla"),
+            work.join("Bounds.cfg"),
+        ));
+        request.layout = Some("Layout".to_owned());
+        request.candidate = Some("All".to_owned());
+        request.property = Some("Safety".to_owned());
+        request.proof_key = ProofKey::Bytes([7; 32]);
+        request.obligation_cache = Some(work.join(cache));
+        request.profile = profile;
+        let (status, row) = symbolic::named_induction(&NamedInduction::new(request));
+        assert_eq!(status, Status::Success, "{row:?}");
+        // The reuse report's `input`: new, authenticated or incompatible.
+        format!("{:?}", row.get("reuse").expect("a reuse report"))
+    };
+    for (written, read) in [
+        (Profile::Default, Profile::Tlc),
+        (Profile::Tlc, Profile::Default),
+    ] {
+        let cache = format!("cache-{}.json", written.as_str());
+        assert!(input(written, &cache).contains("\"new\""));
+        assert!(input(read, &cache).contains("\"incompatible\""));
+    }
+    let cache = "cache-again.json";
+    assert!(input(Profile::Default, cache).contains("\"new\""));
+    assert!(input(Profile::Default, cache).contains("\"authenticated\""));
+    let _ = std::fs::remove_dir_all(&work);
 }
 
 #[test]
@@ -221,9 +270,15 @@ fn a_preview_named_induction_certificate_is_reproduced() {
     assert_eq!(without_input(&saved), without_input(&python));
     assert_eq!(saved["format"], formats::NAMED_INDUCTION);
 
-    // The cache namespace is the one VerifiedObligations was opened with:
-    // the file's context is that namespace under this implementation.
-    let namespace = &manifest["artifacts"]["cache"]["namespace"];
+    // The cache namespace is the one VerifiedObligations was opened with,
+    // with the profile after the overrides: the file's context is that
+    // namespace under this implementation.
+    let mut namespace = manifest["artifacts"]["cache"]["namespace"].clone();
+    namespace
+        .as_array_mut()
+        .expect("a namespace")
+        .insert(8, serde_json::json!("dive"));
+    let namespace = &namespace;
     let cache: serde_json::Value =
         serde_json::from_slice(&std::fs::read(work.join("cache.json")).expect("a cache"))
             .expect("JSON");

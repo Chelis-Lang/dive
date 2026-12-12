@@ -2,7 +2,7 @@
 //!
 //! Exports the revision, solves the path bounds over one relation
 //! ([`dive_symbolic::path`]), replays a counterexample with
-//! [`Replay::Tlc`], and verifies and writes the path receipt
+//! the request's profile, and verifies and writes the path receipt
 //! ([`dive_symbolic::formats::PATH_RECEIPT`]). The row is `bounded_path.py`'s: the
 //! solver's result, `receipt_rechecked` or the validated trace, then the
 //! query and the size and timings of the relation. It has no `format`,
@@ -20,7 +20,6 @@ use dive_symbolic::limits::on_engine_stack;
 use dive_symbolic::path::{self as engine, Query};
 use dive_symbolic::predicate;
 use dive_symbolic::probe::{self, Silent};
-use dive_symbolic::session::DEFAULT_TYPE_INVARIANT;
 use dive_symbolic::{Error, InputFormat, Row, Status, SymbolicInput, pyjson, pyrepr};
 
 use super::super::budget::{self, Watch};
@@ -71,17 +70,14 @@ fn check(
         .first()
         .ok_or_else(|| Error::Bug("a check without a revision".to_owned()))?;
     let sources = digests(revision).map_err(stop)?;
-    let input = export(revision).map_err(stop)?;
+    let input = export(request, revision).map_err(stop)?;
     let again = digests(revision).map_err(stop)?;
     if again != sources {
         return Err(stop(Error::refusal(CHANGED)));
     }
     watch.limits().check().map_err(stop)?;
     let query = Query {
-        type_invariant: request
-            .type_invariant
-            .as_deref()
-            .unwrap_or(DEFAULT_TYPE_INVARIANT),
+        type_invariant: engine::layout_invariant(&input, request.type_invariant.as_deref()),
         bounds,
         k_induction,
     };
@@ -129,8 +125,10 @@ fn solve(
         row.insert("receipt_rechecked", true);
     }
     if let Some(trace) = &answer.trace {
-        let trace = trace.to_json();
-        if let Err(report) = validate::validate_trace(revision, &trace, Replay::Tlc) {
+        let trace = validate::candidate(revision, trace.to_json());
+        if let Err(report) =
+            validate::validate_trace(revision, &trace, Replay::of(request.profile()))
+        {
             return Err(Error::refusal(format!(
                 "{}{}",
                 validate::FAILED,
@@ -196,9 +194,14 @@ fn digests(revision: &Revision) -> Result<Vec<String>, Error> {
 }
 
 /// The document of `revision`, or the exporter's refusal.
-fn export(revision: &Revision) -> Result<SymbolicInput, Error> {
-    export_file(&revision.module, &revision.config, InputFormat::Safety)
-        .map_err(|error: ExportError| Error::refusal(format!("{FRONTEND}{}", error.message())))
+fn export(request: &CheckRequest, revision: &Revision) -> Result<SymbolicInput, Error> {
+    export_file(
+        &revision.module,
+        &revision.config,
+        InputFormat::Safety,
+        request.profile(),
+    )
+    .map_err(|error: ExportError| Error::refusal(format!("{FRONTEND}{}", error.message())))
 }
 
 /// `str(OSError)` for an error on `path`: `[Errno 2] No such file or

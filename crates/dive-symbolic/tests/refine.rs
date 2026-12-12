@@ -81,6 +81,7 @@ fn document(revision: &Revision<'_>) -> Outcome<SymbolicInput> {
         invariants,
         next: body(&ir, revision.next)?,
         overrides: BTreeMap::new(),
+        profile: dive_symbolic::input::Profile::Tlc,
         specification: None,
         step_properties: None,
         symmetry: None,

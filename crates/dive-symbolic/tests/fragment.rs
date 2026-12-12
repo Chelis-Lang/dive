@@ -105,6 +105,7 @@ const OVERRIDES: &[(&str, &str, Home)] = &[
     ("InductionModel", "branches", hook("branches")),
     // bounded_path.py
     ("PathModel", "layout_escape", hook("layout_escape")),
+    ("PathModel", "layout_types", hook("layout_types")),
     // engine.py
     ("PermutedModel", "counts", hook("counts")),
     (
@@ -564,6 +565,7 @@ fn replay_tiny() -> Result<SymbolicInput, String> {
         }],
         next: body("Next")?,
         overrides: BTreeMap::new(),
+        profile: dive_symbolic::input::Profile::Tlc,
         specification: None,
         step_properties: None,
         symmetry: Some(Symmetry {

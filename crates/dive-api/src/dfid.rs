@@ -247,27 +247,25 @@ pub fn dfid_file(req: &DfidRequest) -> Result<DfidReport, crate::ApiError> {
     document["engine_fallback"] = Value::Null;
     document["options"]["execution_scope"] = json!("compiled-plan-dfid");
     let executed = std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .stack_size(dive_eval::RECOMMENDED_STACK)
-            .spawn_scoped(scope, || {
-                if let Some(failure) = setup_failure {
-                    crate::core_modes::dfid::empty(failure)
-                } else if let Some(native) = &mut native {
-                    native.dfid(model.model(), &options)
-                } else {
-                    crate::core_modes::dfid::empty(Outcome::Internal(
-                        "Core DFID was neither prepared nor refused".to_owned(),
-                    ))
-                }
-            })
-            .map_err(|e| (0u8, format!("cannot start DFID worker: {e}")))?
-            .join()
-            .map_err(|_| {
-                (
-                    1u8,
-                    "DFID worker failed internally; statistics unavailable".to_owned(),
-                )
-            })
+        dive_core::spawn_worker(scope, || {
+            if let Some(failure) = setup_failure {
+                crate::core_modes::dfid::empty(failure)
+            } else if let Some(native) = &mut native {
+                native.dfid(model.model(), &options)
+            } else {
+                crate::core_modes::dfid::empty(Outcome::Internal(
+                    "Core DFID was neither prepared nor refused".to_owned(),
+                ))
+            }
+        })
+        .map_err(|e| (0u8, format!("cannot start DFID worker: {e}")))?
+        .join()
+        .map_err(|_| {
+            (
+                1u8,
+                "DFID worker failed internally; statistics unavailable".to_owned(),
+            )
+        })
     });
     let report = match executed {
         Ok(report) => report,

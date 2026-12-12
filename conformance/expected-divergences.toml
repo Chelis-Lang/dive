@@ -684,3 +684,17 @@ fields = [
 exit_code_pair = { expected = 12, actual = 0 }
 justification = "D-050: s is one value per binding, so x is 2 or 4 and Inv holds. TLC draws s again at each use and reaches x = 3. Under --compat=tlc Core refuses the second use by name."
 link = "docs/divergences.md#d-050-one-value-per-let-bound-draw"
+
+# D-052: the default profile reads `-1` in a cfg as the integer; TLC rejects the file.
+[[divergence]]
+id = "d052-signed-cfg-default"
+pattern = "specifications/CfgSignedInteger/CfgSignedInteger.cfg"
+profile = "dive"
+expected_verdict = "success"
+fields = [
+  "verdict", "error_class", "counts.distinct_states", "counts.states_generated",
+  "counts.states_left_on_queue", "counts.depth",
+]
+exit_code_pair = { expected = 151, actual = 0 }
+justification = "D-052: NULL = -1 is the integer -1, so x = 0 satisfies x # NULL. TLC reads - as a model value and rejects the next entry (CFG_EXPECTED_SYMBOL 5006, exit 151). Under --compat=tlc dive reports TLC's rejection."
+link = "docs/divergences.md#d-052-negative-cfg-integers"

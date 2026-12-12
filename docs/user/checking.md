@@ -9,6 +9,11 @@ dive check docs/user/examples/Counter.tla --seed 7 --workers auto --output json
 dive check docs/user/examples/Counter.tla --compat=tlc --seed 7 --fp 0 --workers 8 --store exact --output json
 ```
 
+`--compat=tlc`, `--compat tlc` or `DIVE_COMPAT=tlc` selects the TLC profile,
+and `dive` in any of these forms selects the default profile. The flag wins
+over the environment. Any other value, such as `TLC` or `none`, is a usage
+error (exit 2). The symbolic strategies read the profile the same way.
+
 For message types written as unions of finite record sets, Core can check
 membership directly against the fields. This also works inside a containing
 record or a powerset, such as `MessagePool \in SUBSET Message`. Asking for the
@@ -297,7 +302,12 @@ into an exact-state proof. Safety checks support ordered frontier spill and
 predecessor-log spill under their budgets; disk seen sets and `--chaos` are
 not supported here (see [disk seen-state checking](disk-seen-safety.md)).
 Inspect `statistics`, `collision`, `counterexample`, `warnings`, `notes` and
-the resolved `options` in the JSON report. `core.metrics.store.memory` lists
+the resolved `options` in the JSON report. Every integer in the report is
+exact: one beyond 2^53 in magnitude is `{"int": "<digits>"}`, a smaller one a
+JSON number. That holds for a counterexample's `states[i].values` (TLC's
+display form otherwise: sets and sequences as arrays) and its `trace` (the
+[trace value form](traces.md)), and for the labeled graph, `ALIAS`
+renderings and `dive simulate` documents. `core.metrics.store.memory` lists
 the known allocations of the state store; its
 `known_retained_bytes_lower_bound` leaves out allocator overhead and other
 regions, so it is a lower bound. Core reports a permanently unsupported option even
@@ -516,6 +526,18 @@ from base elements whose singletons passed, in the same order. Powersets, Cartes
 products, function sets and record sets of concrete finite components also
 yield candidates one at a time; `SUBSET ({1, TRUE} \X {})` yields the empty
 set without comparing the dead mixed column.
+
+A `\A` conjunct in Next whose body only tests, such as
+`\A i \in 1..100000 : P(i)`, is checked one element after another, at any
+domain size. The body may combine conditions with `/\`, `IF`, `CASE`, `=>`,
+`LET`, operators and further such `\A`. TLC runs out of Java stack on these
+shapes. A body with `\/` or `\E` runs the rest of the action once for each way
+it holds, so the generator nests one step deeper per element. Checks,
+simulation and their workers run on a 1 GiB stack, which holds at least
+400,000 elements of `\A i \in S : i = 0 \/ i > 0` or
+`\A i \in S : \E j \in {i} : j > 0`. Past three quarters of the stack dive
+refuses by name (`Core successor-generation stack budget`, exit 3) rather
+than exhausting it.
 
 Candidate loops poll the run budget even when every candidate is rejected, so
 a time limit can stop a search such as `x' \in 0..50000000 /\ FALSE`. A
@@ -827,9 +849,12 @@ A few TLC error codes need care:
   profile a mixed set can give a different explanatory message with the same
   class. Effectful,
   state-dependent and parameterized symmetry declarations refuse.
-- If `Permutations(S)` would exceed the configured symmetry generator work
-  limit, dive reports `SYMMETRY generator work limit` before constructing
-  the permutation maps. The limit counts one work unit per function entry.
+- A `SYMMETRY` group may be as large as the run's memory budget
+  (`--max-memory`, by default half of physical memory) holds at 128 bytes per
+  map entry: `Permutations` of ten values (3,628,800 maps) needs about 4.6 GB
+  and runs. A larger `Permutations(S)` reports `SYMMETRY generator work limit`
+  before any map is built; twelve values do so at once. Several
+  `Permutations` calls in one declaration share the budget.
 - The finite temporal 2116/exit 12 runtime case refuses; TLC statuses do not
   change that.
 

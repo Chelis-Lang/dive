@@ -4,7 +4,7 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
-use dive_api::symbolic::{Replay, Revision, Row};
+use dive_api::symbolic::{Profile, Replay, Revision, Row};
 
 // Only a single explicit selector may be removed. Leave duplicates for the
 // regular strategy parser to reject, even when the first selector is auto.
@@ -55,6 +55,55 @@ pub(super) fn finite_request(args: &[String]) -> bool {
         }
     }
     true
+}
+
+/// The options only the finite strategies read. `auto` takes
+/// `--type-invariant` and leaves it out of a Core fallback; it refuses the
+/// others by name, since Core cannot read them.
+pub(super) const FINITE_ONLY: [&str; 13] = [
+    "--type-invariant",
+    "--property-proof",
+    "--write-predicate",
+    "--verify-predicate",
+    "--trace",
+    "--max-orbits",
+    "--path-bound",
+    "--k-induction",
+    "--write-path-receipt",
+    "--verify-path-receipt",
+    "--recheck",
+    "--prove-inductive",
+    "--refine-domains",
+];
+
+/// `args` without `--type-invariant NAME`, which only selects the finite
+/// layout: Core checks every configured invariant without it.
+pub(super) fn for_core(args: &[String]) -> Vec<String> {
+    let mut core = Vec::with_capacity(args.len());
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        if arg == "--type-invariant" {
+            it.next();
+        } else if !arg.starts_with("--type-invariant=") {
+            core.push(arg.clone());
+        }
+    }
+    core
+}
+
+/// Why auto refuses `args`: the first option only another finite strategy
+/// reads, which Core cannot take either.
+pub(super) fn refusal(args: &[String]) -> Option<String> {
+    let option = args.iter().find_map(|arg| {
+        let key = arg.split_once('=').map_or(arg.as_str(), |(key, _)| key);
+        FINITE_ONLY
+            .iter()
+            .find(|option| **option == key && **option != "--type-invariant")
+    })?;
+    Some(format!(
+        "--strategy auto does not take {option}: auto checks one configuration \
+         exhaustively, and Core does not read it; choose the strategy that does"
+    ))
 }
 
 pub(super) fn ordinary(
@@ -149,16 +198,21 @@ pub(super) fn use_core(
     let seed = report["options"]["seed"]
         .as_i64()
         .map(|seed| u64::from_ne_bytes(seed.to_ne_bytes()));
+    let profile = if report["options"]["profile"] == "tlc" {
+        Profile::Tlc
+    } else {
+        Profile::Default
+    };
     let counterexample = &mut report["counterexample"];
     if let Some(trace) = counterexample
         .get("trace")
         .filter(|trace| REPLAYED.contains(&trace["ending"]["kind"].as_str().unwrap_or_default()))
     {
-        let trace = super::to_json(trace);
+        let trace = dive_api::symbolic::Json::from(trace);
         let replayed = dive_api::symbolic::validate_trace(
             revision,
             &trace,
-            Replay::default_seeded(seed.unwrap_or(0)),
+            Replay::seeded(profile, seed.unwrap_or(0), 0),
         );
         if let Err(reason) = replayed {
             let mut row = Row::new();

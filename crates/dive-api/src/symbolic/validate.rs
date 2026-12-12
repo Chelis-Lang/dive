@@ -10,18 +10,20 @@
 //! `dive validate-trace` as a child; this replays in process with the
 //! options each call gave on its command line:
 //!
-//! | profile | command-line options | routes |
-//! | --- | --- | --- |
-//! | [`Replay::Tlc`] | `--compat=tlc --seed 0 --fp 0` | symbolic, compiled, occupancy, symbolic-path |
-//! | [`Replay::Default`] | none | property proof, finite induction |
-//! | [`Replay::DefaultSeeded`] | `--seed N --fp 0` | auto's Core counterexample |
+//! | replay | command-line options |
+//! | --- | --- |
+//! | [`Replay::Tlc`] | `--compat=tlc --seed 0 --fp 0` |
+//! | [`Replay::Default`] | none |
+//! | [`Replay::Seeded`] | the profile, `--seed N --fp F` |
 //!
-//! The Python routes without `--compat` inherit `DIVE_COMPAT` from the
-//! environment; these profiles do not read it (`normalize/K7.toml`).
+//! Each route replays in the profile of its request
+//! ([`Replay::of`]); finite induction refuses the TLC profile, and auto's
+//! Core counterexample replays with the profile, seed and fingerprint
+//! index Core reported. The cfg file is read in the replay's profile.
 
 use serde_json::Value;
 
-use dive_symbolic::Json;
+use dive_symbolic::{Json, Profile};
 
 use super::request::{Replay, Revision};
 use crate::trace::{SpecModel, TraceDoc, TraceOptions, Validation, report_json};
@@ -63,15 +65,16 @@ pub(super) fn replay_value(
     replay: Replay,
 ) -> Result<(), String> {
     let options = TraceOptions {
-        compat_tlc: replay == Replay::Tlc,
+        compat_tlc: replay.profile() == Profile::Tlc,
         run: match replay {
             Replay::Tlc => Some((0, 0)),
             Replay::Default => None,
-            Replay::DefaultSeeded { seed } => Some((i64::from_ne_bytes(seed.to_ne_bytes()), 0)),
+            Replay::Seeded { seed, fp, .. } => Some((i64::from_ne_bytes(seed.to_ne_bytes()), fp)),
         },
         ..TraceOptions::default()
     };
     let document = TraceDoc::from_json(trace)?;
+    // The cfg is read in the replay's profile, as the route bound it.
     let model = SpecModel::load(&revision.module, &revision.config, &options)
         .map_err(|error| error.to_string())?;
     let report = model
@@ -82,6 +85,33 @@ pub(super) fn replay_value(
     } else {
         Err(format!("{}\n", report_json(&report)))
     }
+}
+
+/// The counterexample candidate a route validates: `trace` itself.
+///
+/// Every route passes its candidate through here just before replaying it,
+/// so a unit test can forge one the validator must reject and prove that the
+/// route refuses it (`tests::each_route_refuses_a_candidate_the_validator_rejects`).
+#[cfg(not(test))]
+pub(super) fn candidate(_revision: &Revision, trace: Json) -> Json {
+    trace
+}
+
+/// The module stem whose candidates are forged under test.
+#[cfg(test)]
+pub(super) const FORGED: &str = "ForgedCandidate";
+
+/// Under test, the candidate of a module named [`FORGED`] loses its last
+/// state, so its ending no longer holds and the validator rejects it.
+#[cfg(test)]
+pub(super) fn candidate(revision: &Revision, mut trace: Json) -> Json {
+    if revision.module.file_stem() == Some(FORGED.as_ref())
+        && let Json::Object(members) = &mut trace
+        && let Some(Json::Array(states)) = members.get_mut(&"states".to_owned())
+    {
+        states.pop();
+    }
+    trace
 }
 
 /// The last [`QUOTED`] characters of `text`, as Python's `text[-1500:]`.
@@ -128,32 +158,85 @@ pub(super) fn to_value(json: &Json) -> Result<Value, String> {
 
 /// `value` as the engine's JSON. Object members keep `serde_json`'s order.
 pub(super) fn from_value(value: &Value) -> Json {
-    match value {
-        Value::Null => Json::Null,
-        Value::Bool(flag) => Json::Bool(*flag),
-        Value::Number(number) => {
-            if let Some(small) = number.as_i64() {
-                Json::from(small)
-            } else if let Some(large) = number.as_u64() {
-                Json::from(large)
-            } else {
-                Json::Float(number.as_f64().unwrap_or(f64::NAN))
-            }
-        }
-        Value::String(text) => Json::Str(text.clone()),
-        Value::Array(items) => Json::Array(items.iter().map(from_value).collect()),
-        Value::Object(members) => Json::object(
-            members
-                .iter()
-                .map(|(key, value)| (key.clone(), from_value(value))),
-        ),
-    }
+    dive_symbolic::pyjson::from_serde(value)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{QUOTED, from_value, tail, to_value};
-    use dive_symbolic::Json;
+    #![allow(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "test code: a failed expectation is a test failure"
+    )]
+
+    use super::{FAILED, FORGED, QUOTED, from_value, tail, to_value};
+    use dive_symbolic::{Json, Row, Status};
+
+    use super::super::check;
+    use super::super::request::{CheckRequest, Outcome, PathReceipt, Strategy};
+
+    const MODEL: &str = r"EXTENDS Naturals
+VARIABLE x
+Init == x = 0
+Next == \/ x = 0 /\ x' = 1
+        \/ x = 1 /\ x' = 2
+        \/ x = 2 /\ x' = 3
+TypeOK == x \in 0..3
+Safe == x # 2
+====
+";
+    const CFG: &str = "INIT Init\nNEXT Next\nINVARIANTS TypeOK Safe\nCHECK_DEADLOCK FALSE\n";
+
+    /// The status and row of `strategy` on `MODEL` saved as module `name`.
+    fn route(name: &str, strategy: Strategy) -> (Status, Row) {
+        let folder = std::env::temp_dir().join(format!(
+            "dive-forged-{name}-{}-{}",
+            strategy.name(),
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).expect("a test directory");
+        let module = folder.join(format!("{name}.tla"));
+        let config = folder.join(format!("{name}.cfg"));
+        std::fs::write(&module, format!("---- MODULE {name} ----\n{MODEL}")).expect("the module");
+        std::fs::write(&config, CFG).expect("the configuration");
+        let mut request = CheckRequest::new(module, config, strategy);
+        request.type_invariant = Some("TypeOK".to_owned());
+        let mut printed = Vec::new();
+        let outcome = check(&request, &mut |row| printed.push(row.clone()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let Ok(Outcome::Done(status)) = outcome else {
+            panic!("no row: {outcome:?}");
+        };
+        assert_eq!(printed.len(), 1, "{printed:?}");
+        (status, printed.remove(0))
+    }
+
+    #[test]
+    fn each_route_refuses_a_candidate_the_validator_rejects() {
+        let strategies = || {
+            [
+                Strategy::Symbolic,
+                Strategy::auto(1),
+                Strategy::symbolic_path(vec![3], None, PathReceipt::default()),
+            ]
+        };
+        for strategy in strategies() {
+            let (status, row) = route("Honest", strategy);
+            assert_eq!(status, Status::Violation, "{row:?}");
+            assert_eq!(
+                row.get("trace_validated"),
+                Some(&Json::Bool(true)),
+                "{row:?}"
+            );
+        }
+        for strategy in strategies() {
+            let (status, row) = route(FORGED, strategy);
+            assert_eq!(status, Status::Unsupported, "{row:?}");
+            let reason = row.get("reason").and_then(Json::as_str).unwrap_or_default();
+            assert!(reason.starts_with(FAILED), "{row:?}");
+        }
+    }
 
     #[test]
     fn the_quoted_tail_counts_characters() {

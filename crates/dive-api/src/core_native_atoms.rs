@@ -942,14 +942,14 @@ fn admit_plan(plan: &dive_core::plan::Plan, heap: &dive_core::Heap) -> Result<()
     if plan.effects.any {
         return Err(Rejection::Effects);
     }
-    // `ToString` prints through the reference name table, so it could add a
-    // name there that the skipped reference call would not; the Heap's
-    // existing-strings mode covers every other string builder.
+    // `ToString` and `ToJson` print through the reference name table, so
+    // they could add a name there that the skipped reference call would not;
+    // the Heap's existing-strings mode covers every other string builder.
     if plan.code.nodes.iter().any(|node| {
         matches!(
             node,
             dive_core::plan::Node::Lib {
-                op: dive_ir::StdOp::TlcToString,
+                op: dive_ir::StdOp::TlcToString | dive_ir::StdOp::JsonToJson,
                 ..
             }
         )

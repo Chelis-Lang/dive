@@ -33,7 +33,32 @@ use crate::value::{FcnRepr, SetRepr, Value};
 /// value type tlc2.value.impl.UserValue`), and enumeration errors.
 pub fn to_tlc_json(v: &Value, ctx: Ctx) -> Result<String> {
     let mut out = String::new();
-    write_json(v, ctx, &mut out)?;
+    write_json(v, ctx, false, &mut out)?;
+    Ok(out)
+}
+
+/// The largest magnitude [`to_tlc_json_exact`] writes as a JSON number,
+/// 2^53: every JSON reader holds the integers up to it exactly, including
+/// those that read numbers as IEEE doubles.
+pub const EXACT_JSON_INTEGER: u64 = 1 << 53;
+
+/// [`to_tlc_json`], except that an integer beyond 2^53 in magnitude is
+/// `{"int": "<digits>"}`, so that no reader rounds it. dive's reports use
+/// this form for display; TLC's own output is [`to_tlc_json`].
+///
+/// ```
+/// use dive_value::{Ctx, Value, json::to_tlc_json_exact};
+/// let ctx = Ctx::dive();
+/// let pair = Value::tuple(vec![Value::Int(7), Value::Int(1 << 60)]);
+/// assert_eq!(to_tlc_json_exact(&pair, ctx)?, r#"[7,{"int":"1152921504606846976"}]"#);
+/// # Ok::<(), dive_value::ValueError>(())
+/// ```
+///
+/// # Errors
+/// As for [`to_tlc_json`].
+pub fn to_tlc_json_exact(v: &Value, ctx: Ctx) -> Result<String> {
+    let mut out = String::new();
+    write_json(v, ctx, true, &mut out)?;
     Ok(out)
 }
 
@@ -63,15 +88,21 @@ pub fn json_string(s: &str) -> String {
     out
 }
 
-fn write_json(v: &Value, ctx: Ctx, out: &mut String) -> Result<()> {
+fn write_json(v: &Value, ctx: Ctx, exact: bool, out: &mut String) -> Result<()> {
     let _guard = crate::depth::Guard::enter()?;
     match v {
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Int(i) => {
+        Value::Int(i) if !exact || i.unsigned_abs() <= EXACT_JSON_INTEGER => {
             let _ = write!(out, "{i}");
         }
-        Value::BigInt(b) => {
+        Value::Int(i) => {
+            let _ = write!(out, "{{\"int\":\"{i}\"}}");
+        }
+        Value::BigInt(b) if !exact => {
             let _ = write!(out, "{b}");
+        }
+        Value::BigInt(b) => {
+            let _ = write!(out, "{{\"int\":\"{b}\"}}");
         }
         Value::Str(a) | Value::Model(a) => out.push_str(&json_string(a.as_str())),
         Value::Fcn(f) => {
@@ -81,7 +112,7 @@ fn write_json(v: &Value, ctx: Ctx, out: &mut String) -> Result<()> {
                     if i > 0 {
                         out.push(',');
                     }
-                    write_json(x, ctx, out)?;
+                    write_json(x, ctx, exact, out)?;
                 }
                 out.push(']');
             } else {
@@ -91,6 +122,7 @@ fn write_json(v: &Value, ctx: Ctx, out: &mut String) -> Result<()> {
                 if f.order() != ctx.order {
                     pairs.sort_by(|a, b| a.0.cmp_with(&b.0, ctx.order));
                 }
+                let mut keys = std::collections::BTreeSet::new();
                 for (i, (d, x)) in pairs.iter().enumerate() {
                     if i > 0 {
                         out.push(',');
@@ -99,9 +131,20 @@ fn write_json(v: &Value, ctx: Ctx, out: &mut String) -> Result<()> {
                         Value::Str(a) => a.as_str().to_owned(),
                         _ => to_tlc_string(d, ctx)?,
                     };
+                    // TLC's Gson object keeps one entry per key, with a value
+                    // that depends on the domain's order: refuse instead.
+                    if !keys.insert(key.clone()) {
+                        return Err(ValueError::new(
+                            ErrorKind::Unsupported,
+                            format!(
+                                "two domain elements with the same JSON key {}",
+                                json_string(&key)
+                            ),
+                        ));
+                    }
                     out.push_str(&json_string(&key));
                     out.push(':');
-                    write_json(x, ctx, out)?;
+                    write_json(x, ctx, exact, out)?;
                 }
                 out.push('}');
             }
@@ -121,7 +164,7 @@ fn write_json(v: &Value, ctx: Ctx, out: &mut String) -> Result<()> {
                 if i > 0 {
                     out.push(',');
                 }
-                write_json(x, ctx, out)?;
+                write_json(x, ctx, exact, out)?;
             }
             out.push(']');
         }

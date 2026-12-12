@@ -124,7 +124,7 @@ fn a_small_memory_budget_stops_without_counts() -> Checked {
     assert_eq!(Status::Stopped.exit_code(), 4);
     assert_eq!(
         rows,
-        [r#"{"verdict": "stopped", "reason": "memory exhausted"}"#]
+        [r#"{"verdict": "stopped", "reason": "memory exhausted", "profile": "dive"}"#]
     );
     Ok(())
 }
@@ -168,14 +168,20 @@ fn a_spent_time_limit_stops_before_the_files_are_read() -> Checked {
     checked.budget.time_limit = Some(Duration::ZERO);
     let (outcome, rows) = run(&checked)?;
     assert_eq!(outcome, Outcome::Done(Status::Stopped));
-    assert_eq!(rows, [r#"{"verdict": "stopped", "reason": "time limit"}"#]);
+    assert_eq!(
+        rows,
+        [r#"{"verdict": "stopped", "reason": "time limit", "profile": "dive"}"#]
+    );
 
     let folder = kvs("time-limit")?;
     let mut checked = request(&folder.0, "medium.cfg");
     checked.budget.time_limit = Some(Duration::from_millis(1));
     let (outcome, rows) = run(&checked)?;
     assert_eq!(outcome, Outcome::Done(Status::Stopped));
-    assert_eq!(rows, [r#"{"verdict": "stopped", "reason": "time limit"}"#]);
+    assert_eq!(
+        rows,
+        [r#"{"verdict": "stopped", "reason": "time limit", "profile": "dive"}"#]
+    );
     Ok(())
 }
 
@@ -206,7 +212,7 @@ fn an_interrupt_keeps_the_rows_printed_before_it() -> Checked {
     );
     assert_eq!(
         stopped,
-        r#"{"verdict": "stopped", "reason": "interrupted"}"#
+        r#"{"verdict": "stopped", "reason": "interrupted", "profile": "dive"}"#
     );
     Ok(())
 }
@@ -222,6 +228,7 @@ fn polled(
         &folder.join("MCKVS.tla"),
         &folder.join(config),
         InputFormat::Safety,
+        symbolic::Profile::Default,
     )
     .map_err(|error| Error::Bug(error.message().to_owned()))?;
     let polls = Arc::new(AtomicUsize::new(0));

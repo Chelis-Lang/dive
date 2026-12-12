@@ -12,6 +12,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from worker_process import profile, profiled
+
 
 def positive_seconds(value):
     number = float(value)
@@ -85,6 +87,10 @@ def main():
     parser.add_argument("--max-memory", type=positive_mib, metavar="MIB",
                         help="virtual address-space limit inherited by the worker and each child")
     args = parser.parse_args()
+    try:
+        profile()
+    except ValueError as error:
+        parser.error(str(error))
     if args.finite_induction and any((args.type_invariant, args.recheck, args.refine_domains, args.prove_inductive,
                                       args.order_by_path, args.single_partition, args.workers, args.max_orbits)):
         parser.error("finite induction accepts only a fresh finite safety question or a portable predicate")
@@ -98,7 +104,9 @@ def main():
             parser.error("symbolic-path uses one source relation and its configured invariants")
     elif any((args.path_bound, args.k_induction is not None, args.write_path_receipt, args.verify_path_receipt)):
         parser.error("path bounds, k-induction and path receipts require symbolic-path")
-    if args.type_invariant is None and not args.property_proof:
+    # A symbolic path without a layout invariant reads TypeInvariant when it
+    # is configured and otherwise infers the layout.
+    if args.type_invariant is None and not args.property_proof and not args.symbolic_path:
         args.type_invariant = "TypeInvariant"
     auto = args.auto_core_args is not None
     if auto and args.max_memory is None and not any(
@@ -201,16 +209,18 @@ def supervise(args):
         if status == 1:
             # Only the worker's private status 11 certifies a validated witness.
             if args.max_memory:
-                print(json.dumps(dict(verdict="stopped", reason="native worker exited under its memory budget")),
+                stopped = dict(verdict="stopped", reason="native worker exited under its memory budget")
+                print(json.dumps(profiled(stopped)),
                       flush=True)
                 return 4
-            print(json.dumps(dict(verdict="error", reason="native worker exited before returning a result")),
+            failed = dict(verdict="error", reason="native worker exited before returning a result")
+            print(json.dumps(profiled(failed)),
                   flush=True)
             return 3
         if status >= 0:
             return status
         reason = "worker terminated by " + signal.Signals(-status).name
-    print(json.dumps(dict(verdict="stopped", reason=reason)), flush=True)
+    print(json.dumps(profiled(dict(verdict="stopped", reason=reason))), flush=True)
     return 4
 
 

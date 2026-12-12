@@ -15,7 +15,7 @@ from dd import cudd
 from engine import SourceModel, Unsupported, require
 from induction import write_atomic
 from packed_codegen import Rust
-from worker_process import Stopped, limit_memory, run_helper
+from worker_process import Stopped, limit_memory, profile, profiled, replay_options, run_helper
 
 TOOLCHAIN = "1.99.0"
 
@@ -41,7 +41,7 @@ def compiler(max_memory):
 
 
 def options(args):
-    return [args.module, "--config", args.config, "--compat=tlc", "--seed", "0", "--fp", "0",
+    return [args.module, "--config", args.config, f"--compat={profile()}", "--seed", "0", "--fp", "0",
             "--output", "json"]
 
 
@@ -62,7 +62,8 @@ def core_witness(args, candidate_depths):
 
 def validate(args, verdict, trace):
     raw = json.dumps(trace) + "\n"
-    validated = run_helper([args.dive, "validate-trace", *options(args), "--trace", "/dev/stdin"],
+    validated = run_helper([args.dive, "validate-trace", args.module, "--config", args.config, *replay_options(),
+                            "--output", "json", "--trace", "/dev/stdin"],
                            "independent trace replay", args.max_memory, input=raw)
     if validated.returncode or json.loads(validated.stdout).get("result") != "valid":
         raise RuntimeError("independent trace replay did not validate the compiled finding")
@@ -185,7 +186,7 @@ def main():
         row, status = dict(verdict="error", reason=f"{type(error).__name__}: {error}"), 3
     row.update(format="dive-symbolic-report-v1", strategy="compiled", module=args.module,
                config=args.config, seconds=round(time.monotonic() - start, 6))
-    print(json.dumps(row), flush=True)
+    print(json.dumps(profiled(row)), flush=True)
     return status
 
 

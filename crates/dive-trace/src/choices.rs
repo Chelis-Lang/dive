@@ -584,7 +584,7 @@ impl Choices {
                 .flatten()
         };
         startup
-            .and_then(J::as_i64)
+            .and_then(crate::value_json::int64)
             .and_then(offset)
             .or_else(|| {
                 self.hints
