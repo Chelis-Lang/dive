@@ -293,7 +293,7 @@ pub(crate) fn actions_preflight(
 
 /// `temporal_proved`: [`crate::next_temporal::first_source`] has admitted this
 /// model's temporal obligations, so they are not a reason to refuse.
-fn actions_preflight_for(
+pub(crate) fn actions_preflight_for(
     model: &Model,
     initial: bool,
     control: Option<&dyn dive_eval::HostControl>,

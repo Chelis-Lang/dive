@@ -25,6 +25,7 @@ are in git history.
 
 ### Fixed
 
+- `dive validate-trace` confirms dive's own `incomplete-state` trace (exit 75) under a temporal property when the incomplete successor comes from the first initial state and every temporal formula evaluates on the initial states, as it already did for a `Next` error there. It answered `unsupported`. See [partial candidates](docs/user/traces.md#partial-candidates).
 - `dive simulate` and `dive validate-trace` now validate a trace of a module that extends `Randomization` when an action assigns an instance's variable through a substitution, such as `z' = T` with `INSTANCE Inner WITH z <- x`. Validation failed with an internal evaluator error saying `x` is undefined.
 - `dive check` refuses by name (`unsupported`, exit 3) wherever a model needs it to enumerate a set larger than its limit of 2^31−1 elements, in both profiles. In the default profile, reaching the limit while evaluating an `ASSUME` was reported as a failed assumption (exit 10). See [where dive is more limited](docs/tlc-differences.md#where-dive-is-currently-more-limited-than-tlc).
 - Under `--compat=tlc`, `dive check --output json` names TLC's class of a rejected `.cfg` file in its top-level `tlc` object, as it does for a rejected spec, for example `CFG_EXPECTED_SYMBOL` (5006) for `CONSTANT N = -1` under `--compat=tlc`. The object was missing, so the class appeared only in the diagnostic.

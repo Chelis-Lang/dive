@@ -313,3 +313,85 @@ fn initial_candidate_level_proves_earlier_property_priority() -> TestResult {
     }
     Ok(())
 }
+
+/// Checks `body` (Init and Next over `x` and `y`, with `Spec` and `Live`) and
+/// returns the report and the validator's answer on its trace, when it has one.
+fn incomplete_under_temporal(
+    name: &str,
+    body: &str,
+    compat_tlc: bool,
+) -> Result<(serde_json::Value, Option<Validation>), Box<dyn std::error::Error>> {
+    let dir = std::env::temp_dir().join(format!("dive-partial-temporal-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let file = dir.join(format!("{name}.tla"));
+    std::fs::write(
+        &file,
+        format!("---- MODULE {name} ----\nEXTENDS Naturals\nVARIABLES x, y\n{body}\n====\n"),
+    )?;
+    std::fs::write(
+        file.with_extension("cfg"),
+        "SPECIFICATION Spec\nPROPERTY Live\n",
+    )?;
+    let result = check_file(&CheckRequest {
+        file: file.clone(),
+        config: Some(file.with_extension("cfg")),
+        compat_tlc,
+        workers: Some(1),
+        seed: Some(0),
+        fp: Some(0),
+        ..CheckRequest::default()
+    })?
+    .to_json();
+    let wire = &result["counterexample"]["trace"];
+    if wire.is_null() {
+        return Ok((result, None));
+    }
+    let model = SpecModel::load(
+        &file,
+        &file.with_extension("cfg"),
+        &TraceOptions {
+            compat_tlc,
+            run: Some((0, 0)),
+            ..TraceOptions::default()
+        },
+    )?;
+    let validation = model.try_validate(&TraceDoc::from_json(wire)?)?.validation;
+    Ok((result, Some(validation)))
+}
+
+#[test]
+fn an_incomplete_successor_of_the_first_initial_state_validates_under_a_temporal_property()
+-> TestResult {
+    // #1699: TLC reports the incomplete successor before any temporal work
+    // once every temporal formula evaluates on the initial states.
+    let first = "Init == x = 0 /\\ y = 0\nNext == x' = x + 1\n\
+                 Spec == Init /\\ [][Next]_<<x, y>>\nLive == <>(x = 5)";
+    // A temporal formula that fails on the initial state may come first.
+    let erring = "Init == x = 0 /\\ y = 0\nNext == x' = x + 1\n\
+                  Spec == Init /\\ [][Next]_<<x, y>>\nLive == <>(1 \\div x = 1)";
+    // A later incomplete successor is outside the first-source proof.
+    let later = "Init == x = 0 /\\ y = 0\n\
+                 Next == IF x < 2 THEN x' = x + 1 /\\ y' = y ELSE x' = x\n\
+                 Spec == Init /\\ [][Next]_<<x, y>>\nLive == <>(x = 5)";
+    for compat_tlc in [false, true] {
+        let (result, validation) =
+            incomplete_under_temporal("PartialFirstLive", first, compat_tlc)?;
+        assert_eq!(result["tlc"]["code"], 2109, "{result}");
+        assert_eq!(validation, Some(Validation::Valid), "{result}");
+        let (result, validation) =
+            incomplete_under_temporal("PartialErringLive", erring, compat_tlc)?;
+        assert!(
+            !matches!(validation, Some(Validation::Valid)) || result["tlc"]["code"] != 2109,
+            "{result}"
+        );
+        let (result, validation) =
+            incomplete_under_temporal("PartialLaterLive", later, compat_tlc)?;
+        if result["tlc"]["code"] == 2109 {
+            assert!(
+                matches!(validation, Some(Validation::Unsupported(_))),
+                "{result}: {validation:?}"
+            );
+        }
+    }
+    Ok(())
+}
