@@ -43,7 +43,7 @@ use std::sync::{Arc, OnceLock};
 
 use dive_ir::{
     Arg, Bound, BuiltinOp, DefScope, Expr, ExprId, JunctionKind, LocalRef, OpRef, Pass, QuantKind,
-    StdOp,
+    StdOp, SubstBinding,
 };
 use dive_value::{Ctx, Value};
 
@@ -388,7 +388,35 @@ pub type Masked = Arc<[Option<Abs>]>;
 struct ASt {
     s0: Option<Masked>,
     s1: Option<Masked>,
+    /// Inside a prime: `s0` is the successor.
     primed: bool,
+    /// The concrete evaluator's control bits (`control::ENABLED`,
+    /// `control::PRIMED`), which decide TLC's substitution cut-off.
+    control: u8,
+}
+
+impl ASt {
+    fn new(s0: Option<Masked>, s1: Option<Masked>, control: u8) -> Self {
+        Self {
+            s0,
+            s1,
+            primed: false,
+            control,
+        }
+    }
+
+    /// Whether `other` is the same pair of states with the same control.
+    fn same(&self, other: &Self) -> bool {
+        let same = |a: &Option<Masked>, b: &Option<Masked>| match (a, b) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        same(&self.s0, &other.s0)
+            && same(&self.s1, &other.s1)
+            && self.primed == other.primed
+            && self.control == other.control
+    }
 }
 
 /// What a slot holds.
@@ -443,6 +471,37 @@ struct ADyn {
     base: Dyn,
     subst: Vec<(dive_ir::DeclId, ASlot)>,
     at: Option<Abs>,
+    /// `Context.branch`: how many of `subst` an `ENABLED` hides from a
+    /// cut-off lookup (with all of `base`).
+    cut: Option<usize>,
+}
+
+impl ADyn {
+    /// `Context.branch`.
+    fn branch(&mut self) {
+        self.cut = Some(self.subst.len());
+    }
+
+    /// `Context.lookup(decl, cutoff)`.
+    fn lookup(&self, decl: dive_ir::DeclId, cutoff: bool) -> Option<ASlot> {
+        let floor = if cutoff { self.cut.unwrap_or(0) } else { 0 };
+        if let Some((_, s)) = self
+            .subst
+            .get(floor..)
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .find(|(d, _)| *d == decl)
+        {
+            return Some(s.clone());
+        }
+        if cutoff && self.cut.is_some() {
+            return None;
+        }
+        self.base
+            .lookup_cut(decl, cutoff)
+            .map(|sv| ASlot::Sv(sv.clone()))
+    }
 }
 
 #[derive(Clone)]
@@ -469,6 +528,7 @@ impl AEnv {
                 base: env.dynamic.clone(),
                 subst: Vec::new(),
                 at: None,
+                cut: None,
             },
         }
     }
@@ -552,11 +612,7 @@ impl Session {
     /// # Errors
     /// [`Fail`].
     pub fn eval(&self, scope: &Scope, expr: ExprId, s0: &Masked, s1: Option<&Masked>) -> R<Abs> {
-        let st = ASt {
-            s0: Some(s0.clone()),
-            s1: s1.cloned(),
-            primed: false,
-        };
+        let st = ASt::new(Some(s0.clone()), s1.cloned(), control::CLEAR);
         self.eval_in(&mut AEnv::from_env(&scope.env), &st, expr)
     }
 
@@ -595,26 +651,12 @@ impl Session {
         sub: Option<ExprId>,
         s0: &Masked,
     ) -> R<bool> {
-        let next = self.successors(scope, expr, s0)?;
-        let Some(sub) = sub else {
-            return Ok(!next.is_empty());
-        };
-        let before = self.eval(scope, sub, s0, None)?;
-        let mut pending = Pending::default();
-        for t in &next {
-            let after = self.eval(scope, sub, t, None)?;
-            let changes = match self.equal(&before, &after)? {
-                Some(same) => Ok(!same),
-                None => Err(Fail::Undecided {
-                    expr: sub,
-                    what: "a step's subscript",
-                }),
-            };
-            if pending.decides(changes, true)? {
-                return Ok(true);
-            }
-        }
-        pending.finish(Abs::Known(Value::FALSE)).map(|_| false)
+        // `Evaluator::enabled_scoped`: TLC's search in a branched context.
+        let mut env = AEnv::from_env(&scope.env);
+        env.dynamic.branch();
+        let acts = sub.and_then(|sub| econs(None, EKind::Changed, sub, &env));
+        let n = self.core.ir.vars().len();
+        self.en(expr, &acts, &env, s0, vec![None; n])
     }
 
     // ---------------------------------------------------------------------
@@ -639,17 +681,19 @@ impl Session {
         St {
             s0: Self::concrete_state(st.s0.as_ref()),
             s1: Self::concrete_state(st.s1.as_ref()),
-            control: control::CLEAR,
+            control: st.control,
         }
     }
 
     fn concrete_slot(s: &ASlot) -> Sv {
         match s {
             ASlot::Sv(sv) => sv.clone(),
-            ASlot::Thunk(t) => match t.value.get() {
-                Some(Ok(Abs::Known(v))) => Sv::Val(v.clone()),
-                _ => Sv::Unset,
-            },
+            // Concretely a lazy value too, whose hidden reads are recorded.
+            ASlot::Thunk(t) => Sv::Thunk(crate::env::Thunk::new(
+                t.expr,
+                Self::concrete_env(&t.env),
+                false,
+            )),
             // An operator closes over its frame, whose hidden slots are
             // unset in the concrete copy.
             ASlot::Op {
@@ -676,8 +720,14 @@ impl Session {
 
     fn concrete_dyn(d: &ADyn) -> Dyn {
         let mut dynamic = d.base.clone();
-        for (decl, s) in &d.subst {
+        for (i, (decl, s)) in d.subst.iter().enumerate() {
+            if d.cut == Some(i) {
+                dynamic.branch();
+            }
             dynamic.push(*decl, Self::concrete_slot(s));
+        }
+        if d.cut == Some(d.subst.len()) {
+            dynamic.branch();
         }
         dynamic.at = match &d.at {
             Some(Abs::Known(v)) => Some(v.clone()),
@@ -752,30 +802,7 @@ impl Session {
         let node = ir.node(e);
         let ctx = self.core.ctx;
         match &node.expr {
-            Expr::Var { var, primed } => {
-                let s = if *primed || st.primed {
-                    if *primed && st.primed {
-                        return Err(Fail::Unsupported {
-                            expr: e,
-                            what: "a doubly primed variable",
-                        });
-                    }
-                    if st.primed {
-                        st.s0.as_ref()
-                    } else {
-                        st.s1.as_ref()
-                    }
-                } else {
-                    st.s0.as_ref()
-                };
-                match s.and_then(|s| s.get(var.index()).cloned()).flatten() {
-                    Some(v) => Ok(v),
-                    None => Err(Fail::Unsupported {
-                        expr: e,
-                        what: "a variable without a value",
-                    }),
-                }
-            }
+            Expr::Var { var, primed } => Self::read_var(st, var.index(), *primed, e),
             Expr::Local(lr) => {
                 let slot = env.slot(*lr).cloned().unwrap_or(ASlot::Unset);
                 self.force(env, st, &slot, e)
@@ -1038,74 +1065,33 @@ impl Session {
                 self.eval_in(env, st, *body)
             }
             Expr::Subst { bindings, body } => {
-                let outer = env.clone();
-                let mut inner = env.clone();
-                for b in bindings {
-                    let s = match &b.value {
-                        Arg::Expr { expr, .. } => ASlot::Thunk(Arc::new(AThunk {
-                            expr: *expr,
-                            env: outer.clone(),
-                            st: st.clone(),
-                            value: OnceLock::new(),
-                        })),
-                        Arg::Op {
-                            op: OpRef::Def(d), ..
-                        } => ASlot::Op {
-                            def: *d,
-                            parent: None,
-                            dynamic: outer.dynamic.clone(),
-                        },
-                        Arg::Op { .. } => {
-                            return Err(Fail::Unsupported {
-                                expr: e,
-                                what: "an operator substitution",
-                            });
-                        }
-                    };
-                    inner.dynamic.subst.push((b.decl, s));
-                }
+                let mut inner = Self::bind_subst(env, st, bindings, e)?;
                 self.eval_in(&mut inner, st, *body)
             }
             Expr::SubstRef { decl, primed } => {
-                let found = env
-                    .dynamic
-                    .subst
-                    .iter()
-                    .rev()
-                    .find(|(d, _)| d == decl)
-                    .map(|(_, s)| s.clone());
+                // `Tool.evalAppl`'s lookup, with `cutoff = isPrimed(control)`
+                // (`Core::eval_subst_ref`).
+                let d = ir.decl(*decl);
+                let cutoff = d.variable
+                    && (st.control & control::PRIMED != 0
+                        || (*primed && st.control & control::ENABLED != 0));
+                let found = env.dynamic.lookup(*decl, cutoff);
+                if found.is_none() && cutoff && d.var.is_none() {
+                    // TLC reads the state by the variable's name.
+                    let var = self.core.root_var_named(&d.name).ok_or(Fail::Unsupported {
+                        expr: e,
+                        what: "a variable of an instantiated module with no root variable of its name",
+                    })?;
+                    return Self::read_var(st, var, *primed, e);
+                }
                 if let Some(s) = found {
                     if *primed {
-                        let st1 = prime(st);
-                        return self.force(env, &st1, &s, e);
+                        return self.force(env, &prime(st), &s, e);
                     }
                     return self.force(env, st, &s, e);
                 }
-                if let Some(Sv::Thunk(t)) = env.dynamic.base.lookup(*decl) {
-                    // A substitution of the scope evaluation started in: its
-                    // expression, in its own context.
-                    let t = t.clone();
-                    let st1 = if *primed { prime(st) } else { st.clone() };
-                    return self.eval_in(&mut AEnv::from_env(&t.env), &st1, t.expr);
-                }
-                if let Some(Sv::Val(v)) = env.dynamic.base.lookup(*decl) {
-                    return Ok(Abs::Known(v.clone()));
-                }
-                let d = ir.decl(*decl);
                 match d.var {
-                    Some(var) => {
-                        let s = if *primed {
-                            st.s1.as_ref()
-                        } else {
-                            st.s0.as_ref()
-                        };
-                        s.and_then(|s| s.get(var.index()).cloned()).flatten().ok_or(
-                            Fail::Unsupported {
-                                expr: e,
-                                what: "a variable without a value",
-                            },
-                        )
-                    }
+                    Some(var) => Self::read_var(st, var.index(), *primed, e),
                     None => Err(Fail::Unsupported {
                         expr: e,
                         what: "a substituted constant",
@@ -1135,9 +1121,16 @@ impl Session {
                         what: "ENABLED without a state",
                     });
                 };
+                let mut env1 = env.clone();
+                env1.dynamic.branch();
                 let n = ir.vars().len();
-                let branches = self.act(env, &s0, vec![None; n], *a)?;
-                Ok(Abs::Known(Value::Bool(!branches.is_empty())))
+                Ok(Abs::Known(Value::Bool(self.en(
+                    *a,
+                    &None,
+                    &env1,
+                    &s0,
+                    vec![None; n],
+                )?)))
             }
             Expr::StepAngle { action, sub } => {
                 let s0 = st.s0.clone().ok_or(Fail::Unsupported {
@@ -1182,6 +1175,62 @@ impl Session {
             _ => Err(Fail::Unsupported {
                 expr: e,
                 what: "this construct",
+            }),
+        }
+    }
+
+    /// `env` with an `INSTANCE`'s substitutions, each a lazy value over `env`.
+    fn bind_subst(env: &AEnv, st: &ASt, bindings: &[SubstBinding], e: ExprId) -> R<AEnv> {
+        let mut inner = env.clone();
+        for b in bindings {
+            let s = match &b.value {
+                Arg::Expr { expr, .. } => ASlot::Thunk(Arc::new(AThunk {
+                    expr: *expr,
+                    env: env.clone(),
+                    st: st.clone(),
+                    value: OnceLock::new(),
+                })),
+                Arg::Op {
+                    op: OpRef::Def(d), ..
+                } => ASlot::Op {
+                    def: *d,
+                    parent: None,
+                    dynamic: env.dynamic.clone(),
+                },
+                Arg::Op { .. } => {
+                    return Err(Fail::Unsupported {
+                        expr: e,
+                        what: "an operator substitution",
+                    });
+                }
+            };
+            inner.dynamic.subst.push((b.decl, s));
+        }
+        Ok(inner)
+    }
+
+    /// The value of variable `var`, primed or not, in `st`.
+    fn read_var(st: &ASt, var: usize, primed: bool, e: ExprId) -> R<Abs> {
+        let s = if primed || st.primed {
+            if primed && st.primed {
+                return Err(Fail::Unsupported {
+                    expr: e,
+                    what: "a doubly primed variable",
+                });
+            }
+            if st.primed {
+                st.s0.as_ref()
+            } else {
+                st.s1.as_ref()
+            }
+        } else {
+            st.s0.as_ref()
+        };
+        match s.and_then(|s| s.get(var).cloned()).flatten() {
+            Some(v) => Ok(v),
+            None => Err(Fail::Unsupported {
+                expr: e,
+                what: "a variable without a value",
             }),
         }
     }
@@ -1333,10 +1382,13 @@ impl Session {
                 Ok(Abs::Known(r?))
             }
             ASlot::Abs(a) => Ok(a.clone()),
-            ASlot::Thunk(t) => t
+            // A lazy value is evaluated in the states it is read in; the
+            // cache holds its value in the states it was made in.
+            ASlot::Thunk(t) if st.same(&t.st) => t
                 .value
                 .get_or_init(|| self.eval_in(&mut t.env.clone(), &t.st, t.expr))
                 .clone(),
+            ASlot::Thunk(t) => self.eval_in(&mut t.env.clone(), st, t.expr),
             ASlot::Op {
                 def,
                 parent,
@@ -1567,6 +1619,7 @@ impl Session {
                             base: dynamic.clone().unwrap_or_else(|| env.dynamic.base.clone()),
                             subst: Vec::new(),
                             at: None,
+                            cut: None,
                         },
                     };
                     self.apply_slot(env, st, &slot, args, e)
@@ -1958,11 +2011,7 @@ impl Session {
     #[allow(clippy::too_many_lines, reason = "one arm per action construct")]
     fn act(&self, env: &mut AEnv, s0: &Masked, s1: Branch, e: ExprId) -> R<Vec<Branch>> {
         let ir = self.core.ir.clone();
-        let st = ASt {
-            s0: Some(s0.clone()),
-            s1: Some(s1.clone().into()),
-            primed: false,
-        };
+        let st = ASt::new(Some(s0.clone()), Some(s1.clone().into()), control::CLEAR);
         match &ir.node(e).expr {
             Expr::Junction { kind, items, .. } => match kind {
                 JunctionKind::And => {
@@ -2088,25 +2137,7 @@ impl Session {
                 self.guard(env, &st, s1, e)
             }
             Expr::Subst { bindings, body } => {
-                let outer = env.clone();
-                let mut inner = env.clone();
-                for b in bindings {
-                    let s = match &b.value {
-                        Arg::Expr { expr, .. } => ASlot::Thunk(Arc::new(AThunk {
-                            expr: *expr,
-                            env: outer.clone(),
-                            st: st.clone(),
-                            value: OnceLock::new(),
-                        })),
-                        Arg::Op { .. } => {
-                            return Err(Fail::Unsupported {
-                                expr: e,
-                                what: "an operator substitution",
-                            });
-                        }
-                    };
-                    inner.dynamic.subst.push((b.decl, s));
-                }
+                let mut inner = Self::bind_subst(env, &st, bindings, e)?;
                 self.act(&mut inner, s0, s1, *body)
             }
             _ => self.guard(env, &st, s1, e),
@@ -2165,11 +2196,7 @@ impl Session {
         let ir = self.core.ir.clone();
         let mut vars = Vec::new();
         if !self.unchanged_vars(&ir, a, &mut vars) {
-            let st = ASt {
-                s0: Some(s0.clone()),
-                s1: Some(s1.clone().into()),
-                primed: false,
-            };
+            let st = ASt::new(Some(s0.clone()), Some(s1.clone().into()), control::CLEAR);
             return self.guard(env, &st, s1, e);
         }
         let mut b = s1;
@@ -2212,6 +2239,714 @@ impl Session {
             Expr::Label { body, .. } | Expr::Selected(body) => self.unchanged_vars(ir, *body, out),
             _ => false,
         }
+    }
+}
+
+// -------------------------------------------------------------------------
+// ENABLED
+// -------------------------------------------------------------------------
+
+/// What an item of TLC's `ActionItemList` checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EKind {
+    /// A conjunct still to be satisfied.
+    Pred,
+    /// `UNCHANGED e`.
+    Unchanged,
+    /// The subscript of `<<A>>_e` changes.
+    Changed,
+}
+
+/// TLC's `ActionItemList`: what an `ENABLED` search must still satisfy.
+struct EItem {
+    kind: EKind,
+    expr: ExprId,
+    env: AEnv,
+    next: EActs,
+}
+
+type EActs = Option<Arc<EItem>>;
+
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "a cons cell is a non-empty list, used where lists are expected"
+)]
+fn econs(acts: EActs, kind: EKind, expr: ExprId, env: &AEnv) -> EActs {
+    Some(Arc::new(EItem {
+        kind,
+        expr,
+        env: env.clone(),
+        next: acts,
+    }))
+}
+
+/// What an operator in an `ENABLED` action leads to (`OpTarget`).
+enum ETarget {
+    /// A definition's body, with its parameters bound.
+    Body(AEnv, ExprId),
+    /// A value.
+    Value(Abs),
+}
+
+/// `ENABLED` over a masked state: the abstraction of the evaluator's
+/// `Enab`, TLC's `enabled` search (`Tool.enabled`), step for step. The
+/// successor is built by variable, as TLC's is by name: a variable of an
+/// instantiated module that an `ENABLED` cuts off its substitution is the
+/// root variable of its name. The search order is TLC's; a branch that
+/// depends on hidden data does not matter once another finds a successor.
+impl Session {
+    fn en_st(s0: &Masked, s1: &Branch) -> ASt {
+        ASt::new(Some(s0.clone()), Some(s1.clone().into()), control::ENABLED)
+    }
+
+    /// The root variable TLC's successor stores `decl` under.
+    fn en_slot(&self, decl: dive_ir::DeclId, e: ExprId) -> R<usize> {
+        let d = self.core.ir.decl(decl);
+        match d.var {
+            Some(v) => Ok(v.index()),
+            None => self.core.root_var_named(&d.name).ok_or(Fail::Unsupported {
+                expr: e,
+                what: "a variable of an instantiated module with no root variable of its name",
+            }),
+        }
+    }
+
+    /// `enabled(acts, s0, s1)`.
+    fn econt(&self, acts: &EActs, s0: &Masked, s1: Branch) -> R<bool> {
+        let Some(item) = acts else {
+            return Ok(true);
+        };
+        match item.kind {
+            EKind::Pred => self.en(item.expr, &item.next, &item.env, s0, s1),
+            EKind::Unchanged => self.en_unchanged(item.expr, &item.next, &item.env, s0, s1),
+            EKind::Changed => {
+                let st0 = ASt::new(Some(s0.clone()), None, control::ENABLED);
+                let st1 = ASt::new(Some(s1.clone().into()), None, control::PRIMED);
+                let v1 = self.eval_in(&mut item.env.clone(), &st0, item.expr)?;
+                let v2 = self.eval_in(&mut item.env.clone(), &st1, item.expr)?;
+                match self.equal(&v1, &v2)? {
+                    Some(true) => Ok(false),
+                    Some(false) => self.econt(&item.next, s0, s1),
+                    None => Err(Fail::Undecided {
+                        expr: item.expr,
+                        what: "a step's subscript",
+                    }),
+                }
+            }
+        }
+    }
+
+    fn en_bool(&self, v: &Abs, acts: &EActs, s0: &Masked, s1: Branch, e: ExprId) -> R<bool> {
+        match v {
+            Abs::Known(Value::Bool(true)) => self.econt(acts, s0, s1),
+            Abs::Known(Value::Bool(false)) => Ok(false),
+            Abs::Known(_) => Err(Fail::Eval(EvalError::coded(
+                crate::error::Ec::ExpectedExpressionInComputing,
+                format!(
+                    "In computing ENABLED, TLC expected a boolean expression.\n{}",
+                    self.core.loc(e)
+                ),
+            ))),
+            _ => Err(Fail::Undecided {
+                expr: e,
+                what: "a conjunct of an ENABLED action",
+            }),
+        }
+    }
+
+    fn en_decide(&self, env: &AEnv, st: &ASt, e: ExprId, what: &'static str) -> R<bool> {
+        self.decide(&mut env.clone(), st, e, what)
+    }
+
+    /// `enabled(pred, acts, c, s0, s1)`.
+    #[allow(clippy::too_many_lines, reason = "one arm per construct, as TLC's")]
+    fn en(&self, e: ExprId, acts: &EActs, env: &AEnv, s0: &Masked, s1: Branch) -> R<bool> {
+        let ir = self.core.ir.clone();
+        let st = Self::en_st(s0, &s1);
+        match &ir.node(e).expr {
+            Expr::Let { defs, body } => {
+                let env1 = self.bind_let(env, &st, defs);
+                self.en(*body, acts, &env1, s0, s1)
+            }
+            Expr::Subst { bindings, body } => {
+                let env1 = Self::bind_subst(env, &st, bindings, e)?;
+                self.en(*body, acts, &env1, s0, s1)
+            }
+            Expr::Label { body, .. } | Expr::Selected(body) => self.en(*body, acts, env, s0, s1),
+            Expr::Def(_)
+            | Expr::Apply { .. }
+            | Expr::Local(_)
+            | Expr::Const(_)
+            | Expr::SubstRef { primed: false, .. } => match self.en_target(env, &st, e)? {
+                ETarget::Body(env1, body) => self.en(body, acts, &env1, s0, s1),
+                ETarget::Value(v) => self.en_bool(&v, acts, s0, s1, e),
+            },
+            Expr::StepAngle { action, sub } => {
+                let acts1 = econs(acts.clone(), EKind::Changed, *sub, env);
+                self.en(*action, &acts1, env, s0, s1)
+            }
+            Expr::Quant {
+                kind: QuantKind::Exists,
+                bounds,
+                body,
+            } if bounds.iter().all(|b| b.domain.is_some()) => {
+                let mut pending = Pending::default();
+                let mut found = false;
+                self.for_each_binding(&mut env.clone(), &st, bounds, e, &mut |this, env1| {
+                    let r = this.en(*body, acts, env1, s0, s1.clone());
+                    if pending.decides(r, true)? {
+                        found = true;
+                        return Ok(false);
+                    }
+                    Ok(true)
+                })?;
+                if found {
+                    return Ok(true);
+                }
+                pending.finish(Abs::Known(Value::FALSE)).map(|_| false)
+            }
+            Expr::Quant {
+                kind: QuantKind::Forall,
+                bounds,
+                body,
+            } if bounds.iter().all(|b| b.domain.is_some()) => {
+                let mut envs: Vec<AEnv> = Vec::new();
+                self.for_each_binding(&mut env.clone(), &st, bounds, e, &mut |_, env1| {
+                    envs.push(env1.clone());
+                    Ok(true)
+                })?;
+                let Some((first, rest)) = envs.split_first() else {
+                    return self.econt(acts, s0, s1);
+                };
+                let mut acts1 = acts.clone();
+                for c2 in rest {
+                    acts1 = econs(acts1, EKind::Pred, *body, c2);
+                }
+                self.en(*body, &acts1, first, s0, s1)
+            }
+            Expr::Quant { .. } => Err(Fail::Unsupported {
+                expr: e,
+                what: "an unbounded quantifier in ENABLED",
+            }),
+            Expr::Case { arms, other } => {
+                for arm in arms {
+                    if self.en_decide(env, &st, arm.guard, "a CASE guard")? {
+                        return self.en(arm.value, acts, env, s0, s1);
+                    }
+                }
+                match other {
+                    Some(o) => self.en(*o, acts, env, s0, s1),
+                    None => Err(Fail::Eval(EvalError::general(format!(
+                        "In computing ENABLED, TLC encountered a CASE with no conditions true.\n{}",
+                        self.core.loc(e)
+                    )))),
+                }
+            }
+            Expr::Junction { kind, items, .. } => match kind {
+                JunctionKind::And => {
+                    let mut acts1 = acts.clone();
+                    for &i in items.iter().skip(1).rev() {
+                        acts1 = econs(acts1, EKind::Pred, i, env);
+                    }
+                    match items.first() {
+                        Some(&f) => self.en(f, &acts1, env, s0, s1),
+                        None => self.econt(acts, s0, s1),
+                    }
+                }
+                JunctionKind::Or => {
+                    let mut pending = Pending::default();
+                    for &i in items {
+                        let r = self.en(i, acts, env, s0, s1.clone());
+                        if pending.decides(r, true)? {
+                            return Ok(true);
+                        }
+                    }
+                    pending.finish(Abs::Known(Value::FALSE)).map(|_| false)
+                }
+            },
+            Expr::FcnApply { fcn, arg } => {
+                let f = self.eval_in(&mut env.clone(), &st, *fcn)?;
+                let a = self.eval_in(&mut env.clone(), &st, *arg)?;
+                let v = self.apply_value(&f, &a, e)?;
+                self.en_bool(&v, acts, s0, s1, e)
+            }
+            Expr::If { cond, then, other } => {
+                let b = self.en_decide(env, &st, *cond, "an IF test")?;
+                self.en(if b { *then } else { *other }, acts, env, s0, s1)
+            }
+            Expr::StepBox { action, sub } => {
+                match self.en(*action, acts, env, s0, s1.clone()) {
+                    Ok(true) => Ok(true),
+                    Ok(false) => self.en_unchanged(*sub, acts, env, s0, s1),
+                    Err(f @ Fail::Undecided { .. }) => {
+                        match self.en_unchanged(*sub, acts, env, s0, s1) {
+                            Ok(true) => Ok(true),
+                            _ => Err(f),
+                        }
+                    }
+                    Err(f) => Err(f),
+                }
+            }
+            Expr::Unchanged(a) => self.en_unchanged(*a, acts, env, s0, s1),
+            Expr::Implies(a, b) => {
+                if self.en_decide(env, &st, *a, "an implication")? {
+                    self.en(*b, acts, env, s0, s1)
+                } else {
+                    self.econt(acts, s0, s1)
+                }
+            }
+            Expr::Builtin {
+                op: op @ (BuiltinOp::Eq | BuiltinOp::In | BuiltinOp::Subseteq),
+                args,
+            } if args.len() == 2 => self.en_assign(*op, args[0], args[1], e, acts, env, s0, s1),
+            Expr::TemporalQuant { .. }
+            | Expr::Sf { .. }
+            | Expr::Wf { .. }
+            | Expr::Always(_)
+            | Expr::Eventually(_)
+            | Expr::LeadsTo(..)
+            | Expr::WhilePlus(..)
+            | Expr::Cdot(..) => Err(Fail::Unsupported {
+                expr: e,
+                what: "a temporal formula or a composition in ENABLED",
+            }),
+            _ => {
+                let v = self.eval_in(&mut env.clone(), &st, e)?;
+                self.en_bool(&v, acts, s0, s1, e)
+            }
+        }
+    }
+
+    /// `LET`'s zero-arity definitions as lazy values, each over the
+    /// context that includes the previous ones.
+    fn bind_let(&self, env: &AEnv, st: &ASt, defs: &[dive_ir::DefId]) -> AEnv {
+        let mut env1 = env.clone();
+        for &d in defs {
+            if let DefScope::LetValue { slot, .. } = self.core.ir.def(d).scope {
+                let t = ASlot::Thunk(Arc::new(AThunk {
+                    expr: self.core.ir.def(d).body,
+                    env: env1.clone(),
+                    st: st.clone(),
+                    value: OnceLock::new(),
+                }));
+                env1.bind(slot.index(), t);
+            }
+        }
+        env1
+    }
+
+    /// `x' = e`, `x' \in S` and `x' \subseteq S` in an `ENABLED` action.
+    #[allow(clippy::too_many_arguments, reason = "TLC's assignment step")]
+    fn en_assign(
+        &self,
+        op: BuiltinOp,
+        lhs: ExprId,
+        rhs: ExprId,
+        e: ExprId,
+        acts: &EActs,
+        env: &AEnv,
+        s0: &Masked,
+        s1: Branch,
+    ) -> R<bool> {
+        let st = Self::en_st(s0, &s1);
+        let Some(decl) = self.en_var(env, lhs, true, 0)? else {
+            let v = self.eval_in(&mut env.clone(), &st, e)?;
+            return self.en_bool(&v, acts, s0, s1, e);
+        };
+        let var = self.en_slot(decl, e)?;
+        let lval = s1.get(var).cloned().flatten();
+        let rval = self.eval_in(&mut env.clone(), &st, rhs)?;
+        let set = |v: &Abs| -> R<Value> {
+            match v {
+                Abs::Known(set @ Value::Set(_)) => Ok(set.clone()),
+                Abs::Known(_) => Err(Fail::Unsupported {
+                    expr: e,
+                    what: "an assignment from a non-set",
+                }),
+                _ => Err(Fail::Undecided {
+                    expr: rhs,
+                    what: "the set a variable is drawn from",
+                }),
+            }
+        };
+        let candidates = match op {
+            BuiltinOp::Eq => match lval {
+                None => {
+                    let mut s2 = s1;
+                    s2[var] = Some(rval);
+                    return self.econt(acts, s0, s2);
+                }
+                Some(l) => {
+                    return match self.equal(&l, &rval)? {
+                        Some(true) => self.econt(acts, s0, s1),
+                        Some(false) => Ok(false),
+                        None => Err(Fail::Undecided {
+                            expr: e,
+                            what: "an assigned variable's equality",
+                        }),
+                    };
+                }
+            },
+            BuiltinOp::In => set(&rval)?,
+            _ => Value::subset(set(&rval)?, self.core.ctx),
+        };
+        if let Some(l) = lval {
+            let member = self.builtin(BuiltinOp::In, &[l, Abs::Known(candidates)], e)?;
+            return self.en_bool(&member, acts, s0, s1, e);
+        }
+        let mut pending = Pending::default();
+        for x in self.elements(&candidates, e)?.iter() {
+            let mut s2 = s1.clone();
+            s2[var] = Some(Abs::Known(x.clone()));
+            let r = self.econt(acts, s0, s2);
+            if pending.decides(r, true)? {
+                return Ok(true);
+            }
+        }
+        pending.finish(Abs::Known(Value::FALSE)).map(|_| false)
+    }
+
+    /// `enabledUnchanged`.
+    fn en_unchanged(
+        &self,
+        e: ExprId,
+        acts: &EActs,
+        env: &AEnv,
+        s0: &Masked,
+        s1: Branch,
+    ) -> R<bool> {
+        let st = Self::en_st(s0, &s1);
+        if let Some(decl) = self.en_var(env, e, false, 0)? {
+            let var = self.en_slot(decl, e)?;
+            let v0 = self.eval_in(&mut env.clone(), &st, e)?;
+            return match s1.get(var).cloned().flatten() {
+                None => {
+                    let mut s2 = s1;
+                    s2[var] = Some(v0);
+                    self.econt(acts, s0, s2)
+                }
+                Some(v1) => match self.equal(&v1, &v0)? {
+                    Some(true) => self.econt(acts, s0, s1),
+                    Some(false) => Ok(false),
+                    None => Err(Fail::Undecided {
+                        expr: e,
+                        what: "UNCHANGED",
+                    }),
+                },
+            };
+        }
+        match &self.core.ir.node(e).expr {
+            Expr::Tuple(items) => {
+                let Some((&first, rest)) = items.split_first() else {
+                    return self.econt(acts, s0, s1);
+                };
+                let mut acts1 = acts.clone();
+                for &i in rest {
+                    acts1 = econs(acts1, EKind::Unchanged, i, env);
+                }
+                self.en_unchanged(first, &acts1, env, s0, s1)
+            }
+            Expr::Def(_)
+            | Expr::Local(_)
+            | Expr::Const(_)
+            | Expr::SubstRef { primed: false, .. } => match self.zero_target(env, e)? {
+                Some((env1, body)) => self.en_unchanged(body, acts, &env1, s0, s1),
+                // Any other value of a zero-arity name is unchanged.
+                None => self.econt(acts, s0, s1),
+            },
+            _ => {
+                let st0 = ASt::new(Some(s0.clone()), None, control::ENABLED);
+                let st1 = ASt::new(Some(s1.clone().into()), None, control::PRIMED);
+                let v0 = self.eval_in(&mut env.clone(), &st0, e)?;
+                let v1 = self.eval_in(&mut env.clone(), &st1, e)?;
+                match self.equal(&v0, &v1)? {
+                    Some(true) => self.econt(acts, s0, s1),
+                    Some(false) => Ok(false),
+                    None => Err(Fail::Undecided {
+                        expr: e,
+                        what: "UNCHANGED",
+                    }),
+                }
+            }
+        }
+    }
+
+    /// `getVar` in `ENABLED` (`Core::var_lookup` with `VariableLookup::Enabled`):
+    /// the declaration `e` denotes, primed if `primed`.
+    fn en_var(
+        &self,
+        env: &AEnv,
+        e: ExprId,
+        primed: bool,
+        depth: u32,
+    ) -> R<Option<dive_ir::DeclId>> {
+        if depth > 256 {
+            return Err(Fail::Unsupported {
+                expr: e,
+                what: "definitions more than 256 levels deep",
+            });
+        }
+        let ir = self.core.ir.clone();
+        match &ir.node(e).expr {
+            Expr::Subst { bindings, body } => {
+                let st = ASt::new(None, None, control::CLEAR);
+                let env1 = Self::bind_subst(env, &st, bindings, e)?;
+                self.en_var(&env1, *body, primed, depth + 1)
+            }
+            Expr::Let { defs, body } => {
+                let st = ASt::new(None, None, control::CLEAR);
+                let env1 = self.bind_let(env, &st, defs);
+                self.en_var(&env1, *body, primed, depth + 1)
+            }
+            Expr::Label { body, .. } => self.en_var(env, *body, primed, depth + 1),
+            Expr::Var { var, primed: p } => Ok((*p == primed).then(|| ir.vars()[var.index()])),
+            Expr::Prime(a) if primed => self.en_var(env, *a, false, depth + 1),
+            Expr::SubstRef { decl, primed: p } => {
+                if *p && !primed {
+                    return Ok(None);
+                }
+                let as_primed = primed && !*p;
+                let d = ir.decl(*decl);
+                match env.dynamic.lookup(*decl, d.variable) {
+                    Some(ASlot::Thunk(t)) => self.en_var(&t.env, t.expr, as_primed, depth + 1),
+                    Some(ASlot::Sv(Sv::Thunk(t))) => {
+                        self.en_var(&AEnv::from_env(&t.env), t.expr, as_primed, depth + 1)
+                    }
+                    Some(_) => Ok(None),
+                    None if d.variable && !as_primed => Ok(Some(*decl)),
+                    None => match d.constant.and_then(|c| self.const_def(c)) {
+                        Some(t) => match self.def_follow(env, t) {
+                            Some((env1, body)) => self.en_var(&env1, body, as_primed, depth + 1),
+                            None => Ok(None),
+                        },
+                        None => Ok(None),
+                    },
+                }
+            }
+            Expr::Def(d) => match self.def_follow(env, *d) {
+                Some((env1, body)) => self.en_var(&env1, body, primed, depth + 1),
+                None => Ok(None),
+            },
+            Expr::Local(lr) => match env.slot(*lr) {
+                Some(ASlot::Thunk(t)) => self.en_var(&t.env, t.expr, primed, depth + 1),
+                Some(ASlot::Sv(Sv::Thunk(t))) => {
+                    self.en_var(&AEnv::from_env(&t.env), t.expr, primed, depth + 1)
+                }
+                _ => Ok(None),
+            },
+            Expr::Const(c) => match self.const_def(*c) {
+                Some(t) => match self.def_follow(env, t) {
+                    Some((env1, body)) => self.en_var(&env1, body, primed, depth + 1),
+                    None => Ok(None),
+                },
+                None => Ok(None),
+            },
+            _ => Ok(None),
+        }
+    }
+
+    /// The definition a constant is bound to by the configuration.
+    fn const_def(&self, c: dive_ir::ConstId) -> Option<dive_ir::DefId> {
+        match self.core.consts.get(c.index()).and_then(Option::as_ref) {
+            Some(crate::ConstBinding::Def(d)) => Some(*d),
+            _ => None,
+        }
+    }
+
+    /// A zero-arity definition TLC's lookup finds as a definition: its body
+    /// in a fresh frame (`Core::def_follow`).
+    fn def_follow(&self, env: &AEnv, d: dive_ir::DefId) -> Option<(AEnv, ExprId)> {
+        let d = self.core.redirect(d);
+        let def = self.core.ir.def(d);
+        if self.core.def_values.contains_key(&d)
+            || def.std.is_some()
+            || (self.core.cacheable(d) && self.core.def_cache[d.index()].get().is_some())
+            || !def.params.is_empty()
+        {
+            return None;
+        }
+        let parent = match def.scope {
+            DefScope::Local { .. } | DefScope::Inline { .. } => {
+                Some(env.frame_at_depth(def.depth.saturating_sub(1))?.clone())
+            }
+            _ => None,
+        };
+        Some((
+            AEnv {
+                frame: Arc::new(AFrame {
+                    def: d,
+                    depth: def.depth,
+                    slots: vec![ASlot::Unset; def.frame.len()],
+                    parent,
+                }),
+                dynamic: env.dynamic.clone(),
+            },
+            def.body,
+        ))
+    }
+
+    /// What a zero-arity name in `UNCHANGED` leads to (`Core::zero_arity_target`):
+    /// an expression to follow, or `None` for a value.
+    fn zero_target(&self, env: &AEnv, e: ExprId) -> R<Option<(AEnv, ExprId)>> {
+        Ok(match &self.core.ir.node(e).expr {
+            Expr::Def(d) => self.def_follow(env, *d),
+            Expr::Local(lr) => match env.slot(*lr) {
+                Some(ASlot::Thunk(t)) => Some((t.env.clone(), t.expr)),
+                Some(ASlot::Sv(Sv::Thunk(t))) => Some((AEnv::from_env(&t.env), t.expr)),
+                _ => None,
+            },
+            Expr::Const(c) => self.const_def(*c).and_then(|d| self.def_follow(env, d)),
+            Expr::SubstRef {
+                decl,
+                primed: false,
+            } => match env.dynamic.lookup(*decl, false) {
+                Some(ASlot::Thunk(t)) => Some((t.env.clone(), t.expr)),
+                Some(ASlot::Sv(Sv::Thunk(t))) => Some((AEnv::from_env(&t.env), t.expr)),
+                _ => None,
+            },
+            _ => None,
+        })
+    }
+
+    /// `Core::op_target`: a definition is followed, a lazy value is
+    /// consulted, anything else is evaluated.
+    fn en_target(&self, env: &AEnv, st: &ASt, e: ExprId) -> R<ETarget> {
+        let ir = self.core.ir.clone();
+        let value = |this: &Self| -> R<ETarget> {
+            Ok(ETarget::Value(this.eval_in(&mut env.clone(), st, e)?))
+        };
+        match &ir.node(e).expr {
+            Expr::Def(d) => self.def_target(env, st, *d, &[], e),
+            Expr::Apply { callee, args } => match callee {
+                OpRef::Def(d) => self.def_target(env, st, *d, args, e),
+                OpRef::Std(_) => value(self),
+                OpRef::Param(lr) => match env.slot(*lr).cloned() {
+                    Some(ASlot::Op {
+                        def,
+                        parent,
+                        dynamic,
+                    }) => self.op_body(env, st, def, parent, &dynamic, args, e),
+                    Some(ASlot::Sv(Sv::Op(op))) => match &*op {
+                        OpVal::Def {
+                            def,
+                            parent,
+                            dynamic,
+                        } => {
+                            let dynamic = ADyn {
+                                base: dynamic.clone().unwrap_or_else(|| env.dynamic.base.clone()),
+                                ..ADyn::default()
+                            };
+                            self.op_body(env, st, *def, parent.as_ref().map(aframe), &dynamic, args, e)
+                        }
+                        _ => value(self),
+                    },
+                    _ => value(self),
+                },
+                _ => value(self),
+            },
+            Expr::Local(lr) => match env.slot(*lr).cloned() {
+                Some(ASlot::Thunk(t)) => Ok(ETarget::Body(t.env.clone(), t.expr)),
+                Some(ASlot::Sv(Sv::Thunk(t))) => Ok(ETarget::Body(AEnv::from_env(&t.env), t.expr)),
+                Some(ASlot::Op {
+                    def,
+                    parent,
+                    dynamic,
+                }) => self.op_body(env, st, def, parent, &dynamic, &[], e),
+                Some(ASlot::Unset) | None => Err(Fail::Unsupported {
+                    expr: e,
+                    what: "an unbound name",
+                }),
+                Some(_) => value(self),
+            },
+            Expr::Const(c) => match self.const_def(*c) {
+                Some(d) => self.def_target(env, st, d, &[], e),
+                None => value(self),
+            },
+            Expr::SubstRef {
+                decl,
+                primed: false,
+            } => match env.dynamic.lookup(*decl, false) {
+                Some(ASlot::Thunk(t)) => Ok(ETarget::Body(t.env.clone(), t.expr)),
+                Some(ASlot::Sv(Sv::Thunk(t))) => Ok(ETarget::Body(AEnv::from_env(&t.env), t.expr)),
+                Some(ASlot::Op {
+                    def,
+                    parent,
+                    dynamic,
+                }) => self.op_body(env, st, def, parent, &dynamic, &[], e),
+                Some(_) => value(self),
+                None => match ir.decl(*decl).constant.and_then(|c| self.const_def(c)) {
+                    Some(d) => self.def_target(env, st, d, &[], e),
+                    None => value(self),
+                },
+            },
+            _ => Err(Fail::Eval(EvalError::bug("op_target on a non-operator"))),
+        }
+    }
+
+    /// An operator argument's body with its parameters bound, in the
+    /// dynamic context it was passed with.
+    #[allow(clippy::too_many_arguments, reason = "an operator value's parts")]
+    fn op_body(
+        &self,
+        env: &AEnv,
+        st: &ASt,
+        def: dive_ir::DefId,
+        parent: Option<Arc<AFrame>>,
+        dynamic: &ADyn,
+        args: &[Arg],
+        e: ExprId,
+    ) -> R<ETarget> {
+        if self.core.ir.def(def).std.is_some() {
+            return Ok(ETarget::Value(self.eval_in(&mut env.clone(), st, e)?));
+        }
+        let mut caller = env.clone();
+        caller.dynamic = dynamic.clone();
+        let env1 = self.callee_env(&mut caller, st, def, parent, args, e)?;
+        Ok(ETarget::Body(env1, self.core.ir.def(def).body))
+    }
+
+    /// `Core::def_target`.
+    fn def_target(
+        &self,
+        env: &AEnv,
+        st: &ASt,
+        d: dive_ir::DefId,
+        args: &[Arg],
+        e: ExprId,
+    ) -> R<ETarget> {
+        let d = self.core.redirect(d);
+        if let Some(v) = self.core.def_values.get(&d) {
+            return Ok(ETarget::Value(Abs::Known(v.clone())));
+        }
+        let def = self.core.ir.def(d);
+        if def.std.is_some() {
+            return Ok(ETarget::Value(self.eval_in(&mut env.clone(), st, e)?));
+        }
+        if args.is_empty() && self.core.cacheable(d) {
+            if let Some(v) = self.core.def_cache[d.index()].get() {
+                return Ok(ETarget::Value(Abs::Known(v.clone())));
+            }
+            // TLC precomputed it at start-up; a constant-level body needs no
+            // state.
+            let mut fresh = Env::new(d, def.depth, def.frame.len(), None, Dyn::default());
+            match self.core.eval(&mut fresh, &St::constant(), def.body) {
+                Ok(crate::env::Ev::V(v)) => {
+                    let _ = self.core.def_cache[d.index()].set(v.clone());
+                    return Ok(ETarget::Value(Abs::Known(v)));
+                }
+                Ok(_) => {
+                    return Err(Fail::Unsupported {
+                        expr: e,
+                        what: "a lazily evaluated constant definition",
+                    });
+                }
+                Err(err) if err.class() == crate::ErrorClass::Eval => {}
+                Err(err) => return Err(Fail::Eval(err)),
+            }
+        }
+        let mut caller = env.clone();
+        let env1 = self.callee_env(&mut caller, st, d, None, args, e)?;
+        Ok(ETarget::Body(env1, def.body))
     }
 }
 
@@ -2286,5 +3021,6 @@ fn prime(st: &ASt) -> ASt {
         s0: st.s1.clone(),
         s1: None,
         primed: true,
+        control: St::primed_if_enabled(st.control),
     }
 }
