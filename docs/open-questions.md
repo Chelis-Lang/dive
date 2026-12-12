@@ -88,7 +88,7 @@ retain a named refusal.
 - **Recursive Boolean action predicates and generated counts (#813), resolved by the owner, 2026-11-06.** Keep the faster default and register the precise predicate-witness count divergence (D-029), with its nominal compat gap. The minimal control generates TLC 3 versus Core 2 states, both 1 distinct at depth 1; original VoteProof generates 318,877 versus 27,727, both 6,962 distinct at depth 14. Those two count controls retain every other observable and independent word-validation obligation. Pure Boolean short-circuiting also avoids unnecessary alternatives; the pinned OrError result is registered separately, without a general error waiver. Plans with compiled effects or unknown calls refuse, and recursive calls/arguments are bounded with budget polling. Lexical-capture, prime, escape, operator and other soundness guards remain. The standing correct/faster ruling covers bookkeeping variants without repeated owner questions, with precise registrations rather than a blanket count waiver.
 
 - **Simulation with liveness, superseded.** The 2026-11-06 answer (a named refusal) is replaced by the owner's request for at least TLC's simulation capability, liveness included; see [ADR 0162](decisions/0162-simulation-liveness-and-scale.md) and [the simulation design](developer/simulation-design.md). The VIEW ruling below concerns exhaustive checking; simulation closes loops only on concrete states, so it needs no VIEW-soundness argument.
-- **VIEW with liveness, answered by the owner, 2026-11-06.** Stays a named refusal past v0.1. The `VIEW` is what makes these state spaces finite, so a sound quotient liveness check first needs a VIEW-soundness argument (#428). Affects `FiniteMonotonic/MCDistributedReplicatedLog` and `ewd998/EWD998ChanID`; the latter is consistent with the R3 ruling above.
+- **VIEW with liveness, superseded.** The 2026-11-06 answer (a named refusal past v0.1) is replaced by the owner's 2026-12-12 decision below ([Liveness under a VIEW](#liveness-under-a-view-answered-by-the-owner-2026-12-12)).
 - **SmokeEWD998_SC, out of scope.** It is a host script that launches a nested TLC through `IOUtils!IOEnvExec`, not a model; it is not counted as a Core refusal.
 
 ## Simulation defaults and semantics (ADR 0162), answered by the owner, 2026-11-20
@@ -215,23 +215,29 @@ Rust at 32 MiB. `test_fragment.py` (`--max-memory 1`) and `test_compiled.py`
 - **Alternative:** stop any check whose budget is below a fixed floor. That
   would reproduce an artifact of the Python process.
 
-## Liveness under a VIEW
+## Liveness under a VIEW, answered by the owner, 2026-12-12
 
 Two Examples models check temporal properties under a `VIEW` that makes an
 infinite state space finite: `FiniteMonotonic/MCDistributedReplicatedLog`
 drops the logs' common prefix, and `ewd998/EWD998ChanID` drops its vector
-clocks. Core refuses both by name. A verdict on the reduced graph is sound only
-if two things hold. The `VIEW` must preserve `Next`: every state has the same
-successor classes as its class's representative. And every property and
-fairness atom must agree on all states of a class. Neither can be checked
-when the concrete space is infinite. A counterexample cannot close on a
-concrete state either. TLC checks neither condition, and its answer depends on
-successor order (corpus `liveness-quotient-primary`). The scoping is on #428.
+clocks. A verdict on the reduced graph is sound only if the `VIEW` is a
+bisimulation on the reachable states: states of one class have the same
+successor classes, action atoms, `ENABLED` values and property values. TLC
+checks none of this, and its answer depends on successor order (corpus
+`liveness-quotient-primary`, #428).
 
-- **Recommended:** keep the named refusal in both profiles.
-- **Alternative:** an opt-in `--view-liveness=assume-bisimulation`, where the
-  user asserts both conditions. dive checks the parts it can see on each
-  generated state, reports the verdict as conditional, and validates a
-  counterexample as a concrete prefix and one concrete pass of the cycle that
-  ends in a state equal to the cycle's start under the `VIEW`. This needs
-  labelled quotient-graph capture and a new trace-validation shape.
+**Decision:** full support in v0.3 (#1695), replacing the 2026-11-06 named
+refusal. In the default profile:
+
+- **Certified VIEW.** Core proves, for every reachable class, that the data the
+  `VIEW` drops never decides a successor, an atom or a property, and checks
+  liveness on the quotient with TLC's counts.
+- **Not certified, finite concrete space.** Core checks liveness on the
+  concrete graph and ignores the `VIEW` for liveness, since a `VIEW` has no
+  TLA+ meaning. The distinct count, and any verdict where TLC's
+  order-dependent quotient differs, are a registered divergence.
+- **Not certified, infinite concrete space or over the memory budget.** A
+  named refusal that gives the dropped position that is still read.
+
+`--compat=tlc` checks only certified VIEWs and refuses the other cases, a
+documented compat gap.
