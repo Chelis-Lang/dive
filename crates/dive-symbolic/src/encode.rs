@@ -146,11 +146,7 @@ fn sequence_field(
             beyond.insert(key.clone(), condition.clone());
         }
     }
-    let longer = Sequence {
-        len: Atom(beyond),
-        slots: sequence.slots.clone(),
-    };
-    let outside = structural::to_atom(cx, &longer)?;
+    let outside = longer_escapes(cx, &beyond, sequence)?;
     dialect::layout_escape(
         cx,
         path,
@@ -281,6 +277,52 @@ fn set_field(
         out.insert(bit, condition);
     }
     Ok(())
+}
+
+/// The escapes of the lengths in `beyond`, past the layout: for each length
+/// `l` and each element `e` at a position, the sequence of `l` copies of
+/// `e`, where the length is `l` and the position holds `e`. Growing by
+/// them gives the layout the length and every element, as the sequences
+/// themselves would, without enumerating them.
+fn longer_escapes(
+    cx: &mut Cx<'_>,
+    beyond: &OrderedMap<Key, Bdd>,
+    sequence: &Sequence,
+) -> Result<OrderedMap<Key, Bdd>, Error> {
+    let mut outside: OrderedMap<Key, Bdd> = OrderedMap::new();
+    for (key, condition) in beyond.iter() {
+        let Key::Int(length) = key else {
+            return Err(Error::Bug("a sequence length that is not an integer".to_owned()));
+        };
+        if cx.manager.is_false(condition) {
+            continue;
+        }
+        let length = usize::try_from(*length)
+            .map_err(|_| Error::Bug("a negative sequence length".to_owned()))?;
+        for position in 0..length {
+            let slot = sequence
+                .slots
+                .get(position)
+                .ok_or_else(|| Error::Bug("a sequence shorter than its length".to_owned()))?;
+            let slot = structural::scalar(cx, slot)?;
+            for (element, holds) in slot.0.iter() {
+                if element.is_padding() {
+                    continue;
+                }
+                let both = cx.manager.and(condition, holds)?;
+                if cx.manager.is_false(&both) {
+                    continue;
+                }
+                let escape = Key::Tuple(vec![element.clone(); length]);
+                let joined = match outside.get(&escape) {
+                    Some(before) => cx.manager.or(before, &both)?,
+                    None => both,
+                };
+                outside.insert(escape, joined);
+            }
+        }
+    }
+    Ok(outside)
 }
 
 /// The bits of the scalar field at `path`: bit `i` holds where the

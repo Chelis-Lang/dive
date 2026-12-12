@@ -1759,7 +1759,21 @@ class SourceModel(FiniteRelation):
             for key, condition in sequence.length.items():
                 fits = self.padding(key) or key[1] <= capacity
                 (within if fits else beyond)[key] = condition
-            outside = self.sequence_atom(Sequence(beyond, sequence.slots))
+            # A length past the layout escapes as l copies of each element at
+            # a position, where the length is l and the position holds it:
+            # growing by them gives the length and every element, without
+            # enumerating the sequences.
+            outside = {}
+            for key, condition in beyond.items():
+                if condition == self.b.false:
+                    continue
+                for position in range(key[1]):
+                    for element, holds in self.sequence_scalar(sequence.slots[position]).items():
+                        both = condition & holds
+                        if self.padding(element) or both == self.b.false:
+                            continue
+                        escape = ("tuple", (element,) * key[1])
+                        outside[escape] = outside.get(escape, self.b.false) | both
             self.layout_escape(path, outside, guard, "scalar assignment outside finite layout")
             scalar_field(within, (*path, ("int", 0)))
             for position in range(capacity):
