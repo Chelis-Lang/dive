@@ -206,7 +206,11 @@ pub(crate) fn prove(
     }
     if seen_mode {
         // Every state at the source's level or below is known.
-        return search.recorded(&full[states.len() - 1], &full[states.len()], states.len() + 1);
+        return search.recorded(
+            &full[states.len() - 1],
+            &full[states.len()],
+            states.len() + 1,
+        );
     }
     Ok(Levels::Proven)
 }
