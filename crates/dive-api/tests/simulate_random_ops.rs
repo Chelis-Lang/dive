@@ -429,7 +429,9 @@ fn a_substituted_variable_assignment_validates() {
         let dir = tempdir::Dir::new("subst-assign");
         std::fs::write(
             dir.0.join("Inner.tla"),
-            format!("---- MODULE Inner ----\nCONSTANT T\nVARIABLE {inner}\nStep == {inner}' = T\n====\n"),
+            format!(
+                "---- MODULE Inner ----\nCONSTANT T\nVARIABLE {inner}\nStep == {inner}' = T\n====\n"
+            ),
         )
         .expect("instantiated module");
         let file = dir.0.join("SubstAssign.tla");
@@ -451,8 +453,15 @@ fn a_substituted_variable_assignment_validates() {
             request.traces = 3;
             request.depth = Some(6);
             let report = run(&request);
-            assert_eq!(report["result"], "sampled", "{inner} {compat_tlc}: {report}");
-            assert_eq!(report["traces"].as_array().map(Vec::len), Some(3), "{report}");
+            assert_eq!(
+                report["result"], "sampled",
+                "{inner} {compat_tlc}: {report}"
+            );
+            assert_eq!(
+                report["traces"].as_array().map(Vec::len),
+                Some(3),
+                "{report}"
+            );
         }
     }
 }
