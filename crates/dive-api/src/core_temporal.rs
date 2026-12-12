@@ -145,7 +145,10 @@ pub(crate) fn static_refusal(
             "temporal properties: concrete pool capture foreign IR or name table (core)".into(),
         );
     }
-    if let Some(reason) = dive_runtime::capture::refusal(&prepared.model, options, width.pool) {
+    // A VIEW's quotient is certified after the search (`crate::core_view`).
+    if let Some(reason) =
+        dive_runtime::capture::refusal_with(&prepared.model, options, width.pool, true)
+    {
         return Some(format!("temporal properties: {reason} (core)"));
     }
     if prepared.plan.effects.prints {
@@ -161,6 +164,11 @@ pub(crate) fn static_refusal(
     }
     None
 }
+
+/// The refusal of a temporal failure under a certified `VIEW`: its
+/// counterexample's cycle closes only up to the `VIEW` (issue #1695).
+const VIEW_FAILURE: &str =
+    "a temporal violation under a VIEW: its counterexample closes up to the VIEW, which Core does not report yet (core)";
 
 /// Runs the temporal check of a prepared model on Core.
 #[allow(
@@ -672,6 +680,41 @@ fn check_configured_inner(
         safety.symmetry_liveness = Some(model.symmetry_liveness().clone());
         return CoreOutcome::Checked(Box::new(safety));
     }
+    if model.view.is_some() {
+        if prefix.is_some() {
+            record_metrics(run, &graph, &values, &atoms);
+            return refused(VIEW_FAILURE, options, ir);
+        }
+        let atoms_of = graph_check.native_predicates();
+        if let Err(stop) = crate::core_view::certify(
+            &model,
+            atoms_of,
+            &graph,
+            &mut values,
+            options,
+            &control,
+        ) {
+            record_metrics(run, &graph, &values, &atoms);
+            return match stop {
+                Ok(reason) => refused(
+                    format!("temporal properties with a VIEW whose classes may differ: {reason} (core)"),
+                    options,
+                    ir,
+                ),
+                Err(verdict @ (Verdict::Stopped(_) | Verdict::BudgetMeasurement { .. })) => {
+                    CoreOutcome::TemporalFailure(Box::new(crate::temporal::core_capture_stop(
+                        verdict,
+                        &safety,
+                        true,
+                        started,
+                        graph_check.periodic_checks(),
+                    )))
+                }
+                Err(Verdict::InternalError { message }) => internal(&message, options, ir),
+                Err(v) => refused(format!("the VIEW certificate on the core: {v:?}"), options, ir),
+            };
+        }
+    }
     let captured_safety = safety.clone();
     let checks = graph_check.periodic_checks();
     let analysis = finish(
@@ -707,6 +750,9 @@ fn check_configured_inner(
             );
         }
     };
+    if model.view.is_some() && analysis.is_err() {
+        return refused(VIEW_FAILURE, options, ir);
+    }
     if analysis.as_ref().is_err_and(|failure| {
         !report_analysis_error(
             &failure.failure.failure().error,

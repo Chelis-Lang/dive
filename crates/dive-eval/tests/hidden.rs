@@ -335,10 +335,10 @@ fn an_action_holds_on_the_steps_it_takes() {
         };
         // `h' = h + 1` holds on both steps, whatever h is; x decides.
         for (i, t, want) in [(0, mv, true), (0, tick, false), (1, mv, false), (1, tick, true)] {
-            let r = holds(i, t);
+            let got = holds(i, t);
             assert!(
-                matches!(r, Ok(Abs::Known(Value::Bool(v))) if v == want),
-                "{i} {want}: {r:?}"
+                matches!(got, Ok(Abs::Known(Value::Bool(holds))) if holds == want),
+                "{i} {want}: {got:?}"
             );
         }
     })
