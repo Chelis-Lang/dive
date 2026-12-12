@@ -81,21 +81,25 @@ fn large_first_witness_false_and_empty_do_not_materialize_an_interval() {
         assert_eq!(ev.take_output(), ["2147483646  TRUE", "2147483647  TRUE"]);
     }
     // Keep ordinary ordering/error fixtures small if streaming regresses.
-    // Wide domains retain the old size-admission error BEFORE the body in both
-    // profiles. Comparing size() directly never allocates the interval, even
-    // if a later regression incorrectly permits its cardinality.
-    for (options, domain, first, first_false) in [
+    // Wide domains retain the size admission BEFORE the body in both
+    // profiles: TLC's own interval-size error under TLC's integers, and the
+    // named refusal of dive's enumeration cap otherwise (#1684). Comparing
+    // size() directly never allocates the interval, even if a later
+    // regression incorrectly permits its cardinality.
+    for (options, domain, first, first_false, class) in [
         (
             Options::tlc(),
             "TlcCapacityDomain",
             "TlcCapacityFirst",
             "TlcCapacityFalse",
+            ErrorClass::Eval,
         ),
         (
             Options::dive(),
             "BigCapacityDomain",
             "BigCapacityFirst",
             "BigCapacityFalse",
+            ErrorClass::Unsupported,
         ),
     ] {
         let ctx = options.ctx;
@@ -106,7 +110,7 @@ fn large_first_witness_false_and_empty_do_not_materialize_an_interval() {
         }
         .expect("interval set");
         let expected = dive_eval::EvalError::from(set.size(ctx).expect_err("old size admission"));
-        assert_eq!(expected.class(), ErrorClass::Eval);
+        assert_eq!(expected.class(), class);
         assert_eq!(expected.ec(), Ec::General);
         for name in [first, first_false] {
             let actual = run(&ev, name).expect_err("size error before deciding body");
@@ -147,27 +151,26 @@ fn default_materialization_ceiling_still_precedes_body_and_later_domains() {
         assert!(count > dive_value::MAX_ENUMERATION);
         // Do not invoke elements() to derive the expectation: a future cap
         // regression must never materialize these enormous domains in a test.
-        let message = format!(
-            "The set\n{printed}\nhas {count} elements, more than dive enumerates (2147483647)."
+        // The cap is an implementation limit, so it refuses by name (#1684).
+        let expected = format!(
+            "a set larger than dive's enumeration limit of 2147483647 elements: \
+             The set {printed} has {count} elements, more than dive enumerates (2147483647)."
         );
-        let expected = dive_eval::EvalError::from(dive_value::ValueError::new(
-            dive_value::ErrorKind::TooLarge,
-            message,
-        ));
         for name in [first, first_false] {
             let actual = run(&ev, name).expect_err("bulk ceiling before body");
-            assert_eq!(actual.class(), ErrorClass::Eval);
+            assert_eq!(actual.class(), ErrorClass::Unsupported);
             assert_eq!(actual.ec(), Ec::General);
-            assert_eq!(actual.message(), expected.message());
+            assert_eq!(actual.message(), expected);
             assert_eq!(ev.take_output(), [] as [String; 0]);
         }
     }
     let actual = run(&ev, "DefaultMidAfterEmpty").expect_err("ceiling before later domain");
-    assert_eq!(actual.class(), ErrorClass::Eval);
+    assert_eq!(actual.class(), ErrorClass::Unsupported);
     assert_eq!(actual.ec(), Ec::General);
     assert_eq!(
         actual.message(),
-        "The set\n0..2147483647\nhas 2147483648 elements, more than dive enumerates (2147483647)."
+        "a set larger than dive's enumeration limit of 2147483647 elements: \
+         The set 0..2147483647 has 2147483648 elements, more than dive enumerates (2147483647)."
     );
     assert_eq!(ev.take_output(), ["11  {}"]);
 }

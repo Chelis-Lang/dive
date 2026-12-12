@@ -63,7 +63,7 @@ pub use atom::{Atom, Interner};
 pub use ctx::{Ctx, IntMode, ValueOrder};
 pub use depth::{MAX_DEPTH, checked_operation_depth};
 pub use enumerate::MAX_ENUMERATION;
-pub use error::{ErrorKind, Result, ValueError};
+pub use error::{ENUMERATION_CAP, ErrorKind, Result, ValueError};
 pub use int::Int;
 pub use names::NameError;
 pub use receiver::{ReceiverDomain, ReceiverFailure, ReceiverMethod};

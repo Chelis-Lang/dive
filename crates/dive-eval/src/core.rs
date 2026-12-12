@@ -439,14 +439,13 @@ impl Core {
     /// their operands (`elements()` without an ordering), which never sizes
     /// the set first. dive's enumeration does, so a set too large to size is
     /// refused here rather than reported with an error TLC does not raise.
+    /// dive's own enumeration cap is already a refusal (#1684).
     pub(crate) fn explore_unsized(&self, set: &dive_value::Set) -> Result<Arc<[Value]>> {
         match self.explore(set) {
             Err(e)
                 if e.is_eval()
-                    && (e
-                        .message()
-                        .starts_with("Overflow when computing the number of elements")
-                        || e.message().contains("more elements than dive enumerates")) =>
+                    && e.message()
+                        .starts_with("Overflow when computing the number of elements") =>
             {
                 Err(EvalError::unsupported(format!(
                     "enumerating, without materializing it, a set too large to size: {}",

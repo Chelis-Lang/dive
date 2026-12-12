@@ -96,6 +96,13 @@ past the first state. Pinned TLC at one worker reports `LevelDeadlock` at
 disabled at its position's level; `dive validate-trace` rejects it because
 breadth-first search first reaches `x = 3` at level 2.
 
+## Enumeration cap in an assumption
+
+`enumeration-cap` holds `EnumerationCapAssume`, whose `ASSUME` filters a set
+of 121^5 functions, more than dive enumerates. Core refuses it by name in both
+profiles (exit 3). It has no golden: the pinned TLC streams the set and did not
+finish in 600 s at one worker (2026-12-11).
+
 ## Constant predicate binding capacity
 
 `constant-predicate-binders` contains two finite Boolean models with a pure

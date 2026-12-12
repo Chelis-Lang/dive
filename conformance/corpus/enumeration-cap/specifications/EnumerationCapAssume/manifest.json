@@ -1,0 +1,1 @@
+{"sources":["https://github.com/jeffreykentjr/dive/issues/1684"],"authors":["dive"],"tags":["probe","enumeration-cap"],"modules":[{"path":"specifications/EnumerationCapAssume/EnumerationCapAssume.tla","features":[],"models":[{"path":"specifications/EnumerationCapAssume/EnumerationCapAssume.cfg","runtime":"unknown","mode":"exhaustive search","result":"unknown"}]}]}

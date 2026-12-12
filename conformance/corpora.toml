@@ -555,3 +555,10 @@ id = "let-random-reuse"
 path = "conformance/corpus/let-random-reuse"
 license = "MIT"
 layout = "examples-manifest"
+
+# dive's enumeration cap reached inside an ASSUME refuses by name (#1684).
+[[corpus]]
+id = "enumeration-cap"
+path = "conformance/corpus/enumeration-cap"
+license = "MIT"
+layout = "examples-manifest"

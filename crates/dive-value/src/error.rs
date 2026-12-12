@@ -197,7 +197,33 @@ impl ValueError {
     pub fn message(&self) -> &str {
         &self.details.message
     }
+
+    /// Whether this is dive's own enumeration cap ([`crate::MAX_ENUMERATION`]
+    /// elements), not an error TLC raises: a [`ErrorKind::TooLarge`] whose
+    /// message names the cap ([`ENUMERATION_CAP`]). TLC's own size errors of
+    /// that kind, such as `Overflow when computing the number of elements`,
+    /// are not.
+    ///
+    /// ```
+    /// use dive_value::{ErrorKind, ValueError};
+    /// let cap = ValueError::new(
+    ///     ErrorKind::TooLarge,
+    ///     "The set\n0..2147483647\nhas 2147483648 elements, more than dive enumerates (2147483647).",
+    /// );
+    /// assert!(cap.is_enumeration_cap());
+    /// let tlc = ValueError::new(ErrorKind::TooLarge, "Overflow when computing the number of elements in:\nS");
+    /// assert!(!tlc.is_enumeration_cap());
+    /// ```
+    #[must_use]
+    pub fn is_enumeration_cap(&self) -> bool {
+        self.kind == ErrorKind::TooLarge && self.details.message.contains(ENUMERATION_CAP)
+    }
 }
+
+/// The words every message of dive's enumeration cap contains:
+/// `has N elements, more than dive enumerates (2147483647).` or `has more
+/// elements than dive enumerates (2147483647).`
+pub const ENUMERATION_CAP: &str = "than dive enumerates (";
 
 impl fmt::Display for ValueError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

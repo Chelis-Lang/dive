@@ -937,7 +937,10 @@ impl<'a> Binder<'a> {
         input_refusal: Option<String>,
     ) -> R<()> {
         self.propagate_interruption(e)?;
-        if e.class() == ErrorClass::Eval {
+        // dive's enumeration cap is swallowed too: the checking path
+        // evaluates the definition again, where it may stream the set as TLC
+        // does, and refuses by name if it reaches the cap there (#1684).
+        if e.class() == ErrorClass::Eval || e.is_enumeration_cap() {
             self.ev().restore_external_input_refusal(input_refusal);
             return Ok(());
         }
