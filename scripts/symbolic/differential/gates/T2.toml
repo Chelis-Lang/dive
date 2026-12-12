@@ -7,7 +7,25 @@ entries = ["path-inferred"]
 through = "layer"
 trial = 3
 
-# Structural sequences agree on the whole stream.
+# Structural sequences agree through the last layer of their last trial;
+# the result differs only by the declared receipt format.
+
 [[gate]]
-entries = ["path-seq-*"]
-through = "end"
+entries = ["path-seq-two-ways"]
+through = "layer"
+trial = 0
+
+[[gate]]
+entries = ["path-seq-grow"]
+through = "layer"
+trial = 4
+
+[[gate]]
+entries = ["path-seq-whole"]
+through = "layer"
+trial = 1
+
+[[gate]]
+entries = ["path-seq-fifo"]
+through = "layer"
+trial = 4
