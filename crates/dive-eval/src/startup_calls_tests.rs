@@ -18,6 +18,7 @@ Show(x) == PrintT(x)
 Repeated == {Cardinality(Pairs(N)) : i \in 1..50}
 Seed == 1 + 1
 WithPermutations == IF Seed = 2 THEN Permutations(N) ELSE {}
+UnionOfPermutations == Permutations(N) \cup Permutations(N \ {})
 Forms == <<Id(A), Id(B), Id(A)>>
 Printed == Show(N) /\ Show(N)
 Double(y) == y * 2
@@ -169,5 +170,25 @@ fn capped_symmetry_attempt_keeps_neither_root_nor_intermediate_definition() {
             6
         );
         assert_eq!(ev.core.def_cache[seed.index()].get(), Some(&Value::Int(2)));
+    }
+}
+
+#[test]
+fn permutation_calls_in_one_scope_share_its_entry_limit() {
+    for options in [Options::dive(), Options::tlc()] {
+        let ev = evaluator(options);
+        let root = ev.ir().root_def("UnionOfPermutations").expect("definition");
+        // Each call builds the 18 entries of the six permutations of three
+        // atoms: 20 admits one call, and the second refuses before it
+        // allocates.
+        let error = ev
+            .with_permutation_work_limit(20, || ev.precompute(root))
+            .expect_err("two calls exceed the shared limit");
+        assert_eq!(error.class(), crate::ErrorClass::ResourceLimit);
+        assert_eq!(error.message(), Evaluator::PERMUTATION_WORK_LIMIT);
+        let value = ev
+            .with_permutation_work_limit(36, || ev.precompute(root))
+            .expect("both calls fit");
+        assert!(value.is_some());
     }
 }

@@ -177,7 +177,7 @@ impl Model {
         mode: Mode,
         limits: Limits,
     ) -> Result<Option<Prepared>, BindError> {
-        let Some(declaration) = self.read_symmetry(limits.work)? else {
+        let Some(declaration) = self.read_symmetry(limits.entries)? else {
             return Ok(None);
         };
         let args = argument_nodes(self.ir.expr(declaration.predicate.expr))?;
@@ -394,7 +394,7 @@ fn prepare_group(
             work = work.checked_add(1).ok_or_else(|| {
                 BindError::unsupported(dive_eval::Evaluator::PERMUTATION_WORK_LIMIT)
             })?;
-            if work > limits.work {
+            if work > limits.entries {
                 return Err(BindError::unsupported(
                     dive_eval::Evaluator::PERMUTATION_WORK_LIMIT,
                 ));

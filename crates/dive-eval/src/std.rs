@@ -37,6 +37,7 @@ pub(crate) enum StdArg {
 
 struct PermutationLimit {
     core: Weak<Core>,
+    /// The entries the scope's calls may still construct.
     work: usize,
 }
 
@@ -59,9 +60,10 @@ impl crate::Evaluator {
     /// function records.
     pub const PERMUTATION_WORK_LIMIT: &'static str = "SYMMETRY generator work limit";
 
-    /// Bounds the number of function entries a `TLC!Permutations` call may
-    /// construct on this evaluator during `evaluate`. The limit is local to
-    /// this thread and ends with the closure.
+    /// Bounds the number of function entries the `TLC!Permutations` calls on
+    /// this evaluator may construct during `evaluate`, together: each call
+    /// is sized before it allocates and spends its entries from what is
+    /// left. The limit is local to this thread and ends with the closure.
     ///
     /// ```
     /// # use dive_eval::{Evaluator, St};
@@ -84,6 +86,19 @@ impl crate::Evaluator {
 }
 
 impl Core {
+    /// Spends `work` entries from every enclosing permutation limit.
+    fn spend_permutation_work(&self, work: usize) {
+        PERMUTATION_LIMITS.with(|limits| {
+            for limit in limits.borrow_mut().iter_mut() {
+                if std::ptr::eq(self, limit.core.as_ptr()) {
+                    limit.work = limit.work.saturating_sub(work);
+                }
+            }
+        });
+    }
+
+    /// The entries the enclosing permutation limits still allow, or `None`
+    /// outside one.
     pub(crate) fn permutation_work_limit(&self) -> Option<usize> {
         PERMUTATION_LIMITS.with(|limits| {
             limits
@@ -942,11 +957,12 @@ impl Core {
                     work.checked_mul(factor).filter(|&work| work <= limit)
                 })
             });
-            if work.is_none() {
+            let Some(work) = work else {
                 return Err(EvalError::resource_limit(
                     crate::Evaluator::PERMUTATION_WORK_LIMIT,
                 ));
-            }
+            };
+            self.spend_permutation_work(work);
         }
         let elems = set.elements(self.ctx)?;
         let mut domain = elems.to_vec();

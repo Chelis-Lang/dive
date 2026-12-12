@@ -22,6 +22,11 @@ use crate::walk::{file_modules, inner_modules};
 
 pub(crate) type R<T> = Result<T, crate::control::StepError>;
 
+/// The most `Permutations` entries start-up evaluates for a definition
+/// only `SYMMETRY` uses; a larger one waits for symmetry preparation and
+/// its memory-derived bound.
+const OPTIONAL_SYMMETRY_ENTRIES: usize = 1 << 20;
+
 type StartupEvaluation = (dive_eval::Result<Option<Value>>, Option<String>);
 
 /// How the binding stage runs.
@@ -880,13 +885,20 @@ impl<'a> Binder<'a> {
     /// A pure symmetry dependency can be left uncached on a work-limit
     /// refusal. When the definition itself serves both configured roles,
     /// refuse before configuration can use it without the symmetry bound.
+    /// A pure dependency larger than [`OPTIONAL_SYMMETRY_ENTRIES`] is left
+    /// to symmetry preparation, which bounds it by the run's memory.
     fn startup_precompute(&self, def: DefId, symmetry_work: usize) -> R<StartupEvaluation> {
         let ev = self.ev();
         let prior = ev.take_external_input_refusal();
         let shared = self.symmetry_startup.shared_role == Some(def);
         let bounded = shared || self.symmetry_startup.optional.contains(&def);
+        let limit = if shared {
+            symmetry_work
+        } else {
+            symmetry_work.min(OPTIONAL_SYMMETRY_ENTRIES)
+        };
         let result = if bounded {
-            ev.with_permutation_work_limit(symmetry_work, || ev.precompute(def))
+            ev.with_permutation_work_limit(limit, || ev.precompute(def))
         } else {
             ev.precompute(def)
         };
