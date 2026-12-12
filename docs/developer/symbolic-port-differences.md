@@ -99,6 +99,10 @@ Regenerate this document with `python3 scripts/symbolic/differential/declared.py
 - `receipt-read`. the receipt is read as json.loads reads bytes (UTF-8, UTF-16 or UTF-32, a UTF-8 BOM, NaN), with exact integers; Python opens it as UTF-8 text, so a UTF-16, UTF-32 or BOM-prefixed file is refused there. A file that is not JSON is "unreadable path receipt: ..." with the reader's position, where Python quotes JSONDecodeError. A file over 16 MiB is refused as "path receipt exceeds the file limit"; Python has no limit.
 - `receipt-equality`. `bound_by` and `same_receipt` compare as Python's == does (true == 1 == 1.0, members in any order).
 
+## [T2](../../scripts/symbolic/differential/normalize/T2.toml)
+
+- `path-inferred-receipt-v2` (probe). Python behaviour — query is dive-symbolic-path-receipt-v1: the digest of the exporter's stdout and of its binary. Rust behaviour — query is dive-symbolic-path-receipt-v2: the canonical digest of the document, no exporter digest.
+
 ## [X1](../../scripts/symbolic/differential/normalize/X1.toml)
 
 - `memory-stop-reason` (report row). Both checkers stop with exit 4. Python's reason names whichever allocation failed first under its address-space limit (here the exporter, which cannot start below about 384 MiB); Rust's is `memory exhausted`, when the decision diagrams outgrow their share of the budget or the process outgrows the budget.
