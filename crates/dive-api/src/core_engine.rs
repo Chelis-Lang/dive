@@ -396,6 +396,7 @@ pub(crate) fn handoff<'a>(
         ir,
         ctx: ev.options().ctx,
         action_composition: ev.options().action_composition == dive_eval::ActionComposition::Tla,
+        java_time: ev.java_time(),
         constants,
         redirects,
         std_redirects,
@@ -696,10 +697,13 @@ fn prepare_observed(
     } else {
         dive_stdlib::random::RandomMode::Dive
     };
-    let host = Arc::new(dive_stdlib::host::RunHost::new(
-        dive_stdlib::random::Streams::new(options.seed, mode),
-        None,
-    ));
+    let host = Arc::new(
+        dive_stdlib::host::RunHost::new(
+            dive_stdlib::random::Streams::new(options.seed, mode),
+            None,
+        )
+        .with_java_time(options.java_time),
+    );
     let defaults = dive_model::BindOptions::dive();
     let bind_options = |host: &Arc<dive_stdlib::host::RunHost>| dive_model::BindOptions {
         eval: options.eval,

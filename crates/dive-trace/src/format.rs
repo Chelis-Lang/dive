@@ -515,6 +515,10 @@ pub struct TraceDoc {
     /// it never makes a step valid. `None` for a model-checking trace and
     /// for a run that never read the record.
     pub run: Option<SimulationRun>,
+    /// The producing run's `JavaTime` (`"java_time"`, D-054): the validator
+    /// evaluates `TLC!JavaTime` as this value. Like the seed it is a run
+    /// input, not evidence. `None` refuses `JavaTime` by name.
+    pub java_time: Option<u32>,
 }
 
 /// A simulation's `TLCGet("config")` fields that a validator cannot derive
@@ -676,6 +680,7 @@ impl TraceDoc {
             startup_draws: Vec::new(),
             ending_draws: Vec::new(),
             run: None,
+            java_time: None,
         })
     }
 
@@ -721,6 +726,22 @@ impl TraceDoc {
     #[must_use]
     pub fn with_run(mut self, run: SimulationRun) -> Self {
         self.run = Some(run);
+        self
+    }
+
+    /// Records the producing run's `JavaTime` ([`Self::java_time`]).
+    ///
+    /// ```
+    /// use dive_trace::TraceDoc;
+    /// use serde_json::json;
+    /// let doc = TraceDoc::behavior(vec![json!({"x": 0})])?.with_java_time(Some(5));
+    /// assert_eq!(doc.to_json()["java_time"], json!(5));
+    /// assert_eq!(TraceDoc::from_json(&doc.to_json())?.java_time, Some(5));
+    /// # Ok::<(), String>(())
+    /// ```
+    #[must_use]
+    pub fn with_java_time(mut self, java_time: Option<u32>) -> Self {
+        self.java_time = java_time;
         self
     }
 
@@ -935,6 +956,15 @@ impl TraceDoc {
                 None | Some(J::Null) => None,
                 Some(run) => Some(SimulationRun::from_json(run)?),
             },
+            java_time: match j.get("java_time") {
+                None | Some(J::Null) => None,
+                Some(time) => Some(
+                    time.as_u64()
+                        .and_then(|t| u32::try_from(t).ok())
+                        .filter(|t| *t <= dive_eval::JAVA_TIME_MAX)
+                        .ok_or("`java_time` must be an integer in 0..=2147483647")?,
+                ),
+            },
         })
     }
 
@@ -1041,6 +1071,7 @@ impl TraceDoc {
             startup_draws: Vec::new(),
             ending_draws: Vec::new(),
             run: None,
+            java_time: None,
         })
     }
 
@@ -1111,6 +1142,9 @@ impl TraceDoc {
         }
         if let Some(run) = &self.run {
             j["run"] = run.to_json();
+        }
+        if let Some(time) = self.java_time {
+            j["java_time"] = J::from(time);
         }
         j
     }
