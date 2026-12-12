@@ -754,12 +754,18 @@ impl Core {
     // -----------------------------------------------------------------------------
 
     pub(crate) fn slot<'a>(&self, env: &'a Env, lr: LocalRef) -> Result<&'a Sv> {
-        env.frame_up(lr.up)
+        let sv = env
+            .frame_up(lr.up)
             .and_then(|f| f.slots.get(lr.slot.index()))
             .ok_or_else(|| {
                 crate::hidden::note_missing();
                 EvalError::bug(format!("unbound slot {lr:?}"))
-            })
+            })?;
+        if matches!(sv, Sv::Unset) {
+            // A slot a masked evaluation unset: its value is hidden.
+            crate::hidden::note_missing();
+        }
+        Ok(sv)
     }
 
     /// Forces what a name is bound to (`Tool.evalAppl`, the `LazyValue` branch).

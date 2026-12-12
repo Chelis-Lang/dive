@@ -451,18 +451,20 @@ struct AEnv {
     dynamic: ADyn,
 }
 
+/// An abstract frame over a concrete one.
+fn aframe(f: &Arc<Frame>) -> Arc<AFrame> {
+    Arc::new(AFrame {
+        def: f.def,
+        depth: f.depth,
+        slots: f.slots.iter().map(|s| ASlot::Sv(s.clone())).collect(),
+        parent: f.parent.as_ref().map(aframe),
+    })
+}
+
 impl AEnv {
     fn from_env(env: &Env) -> Self {
-        fn frame(f: &Arc<Frame>) -> Arc<AFrame> {
-            Arc::new(AFrame {
-                def: f.def,
-                depth: f.depth,
-                slots: f.slots.iter().map(|s| ASlot::Sv(s.clone())).collect(),
-                parent: f.parent.as_ref().map(frame),
-            })
-        }
         Self {
-            frame: frame(&env.frame),
+            frame: aframe(&env.frame),
             dynamic: ADyn {
                 base: env.dynamic.clone(),
                 subst: Vec::new(),
@@ -648,7 +650,18 @@ impl Session {
                 Some(Ok(Abs::Known(v))) => Sv::Val(v.clone()),
                 _ => Sv::Unset,
             },
-            ASlot::Unset | ASlot::Abs(_) | ASlot::Op { .. } | ASlot::Rec(_) => Sv::Unset,
+            // An operator closes over its frame, whose hidden slots are
+            // unset in the concrete copy.
+            ASlot::Op {
+                def,
+                parent,
+                dynamic,
+            } => Sv::op(OpVal::Def {
+                def: *def,
+                parent: parent.as_deref().map(Self::concrete_frame),
+                dynamic: Some(Self::concrete_dyn(dynamic)),
+            }),
+            ASlot::Unset | ASlot::Abs(_) | ASlot::Rec(_) => Sv::Unset,
         }
     }
 
@@ -661,18 +674,22 @@ impl Session {
         env.frame
     }
 
-    fn concrete_env(env: &AEnv) -> Env {
-        let mut dynamic = env.dynamic.base.clone();
-        for (decl, s) in &env.dynamic.subst {
+    fn concrete_dyn(d: &ADyn) -> Dyn {
+        let mut dynamic = d.base.clone();
+        for (decl, s) in &d.subst {
             dynamic.push(*decl, Self::concrete_slot(s));
         }
-        dynamic.at = match &env.dynamic.at {
+        dynamic.at = match &d.at {
             Some(Abs::Known(v)) => Some(v.clone()),
             _ => None,
         };
+        dynamic
+    }
+
+    fn concrete_env(env: &AEnv) -> Env {
         Env {
             frame: Self::concrete_frame(&env.frame),
-            dynamic,
+            dynamic: Self::concrete_dyn(&env.dynamic),
         }
     }
 
@@ -1538,6 +1555,22 @@ impl Session {
             ASlot::Sv(Sv::Op(op)) => match &**op {
                 OpVal::Std(s) => self.std(env, st, *s, args, e),
                 OpVal::Builtin(b) => self.apply(env, st, &OpRef::Builtin(*b), args, e),
+                OpVal::Def {
+                    def,
+                    parent,
+                    dynamic,
+                } => {
+                    let slot = ASlot::Op {
+                        def: *def,
+                        parent: parent.as_ref().map(aframe),
+                        dynamic: ADyn {
+                            base: dynamic.clone().unwrap_or_else(|| env.dynamic.base.clone()),
+                            subst: Vec::new(),
+                            at: None,
+                        },
+                    };
+                    self.apply_slot(env, st, &slot, args, e)
+                }
                 _ => Err(Fail::Unsupported {
                     expr: e,
                     what: "a concrete operator argument",
