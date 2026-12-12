@@ -21,7 +21,7 @@ use crate::error::{Error, require};
 use crate::model::{Assigned, Cx, Env, Path, Types};
 use crate::ordered::OrderedMap;
 use crate::pyrepr::{self, Key};
-use crate::value::{Members, Value};
+use crate::value::{Members, RecordSpace, Value};
 
 /// The most trials `bind_property` binds before it gives up.
 pub const TRIALS: usize = 8;
@@ -36,7 +36,9 @@ pub const FIELD_LIMIT: usize = 256;
 pub const SEQUENCE_CAPACITY: usize = 16;
 
 /// The alternatives enabled assignments escape an inferred layout to, by
-/// variable name, each in the order first found.
+/// variable name, each in the order first found. Under a record laid out
+/// field by field an alternative is tagged with the fields its path passes
+/// through ([`escape`]).
 pub type Escapes = OrderedMap<String, Vec<Key>>;
 
 /// The layout read from the values of `Init`: the inferred branch of
@@ -137,6 +139,41 @@ pub fn value_layout(cx: &mut Cx<'_>, value: &Value) -> Result<Value, Error> {
                 _ => domain.into(),
             })
         }
+        Value::Function(function)
+            if !function.0.is_empty()
+                && function.0.keys().all(|key| matches!(key, Key::Str(_))) =>
+        {
+            // A record: the layout of each field, laid out field by field
+            // when the fields do not share one shape.
+            let mut fields = Vec::with_capacity(function.0.len());
+            for (key, member) in function.0.iter() {
+                fields.push((key.clone(), value_layout(cx, member)?));
+            }
+            let shared = match fields.split_first() {
+                Some(((_, first), rest)) => rest.iter().all(|(_, bound)| same_shape(first, bound)),
+                None => true,
+            };
+            if !shared {
+                return Ok(Value::RecordSpace(std::rc::Rc::new(RecordSpace(fields))));
+            }
+            let mut codomain: Option<Value> = None;
+            for (_, bound) in fields {
+                codomain = Some(match codomain {
+                    Some(known) => join_layout(cx, &known, &bound)?,
+                    None => bound,
+                });
+            }
+            let truth = cx.manager.constant(true);
+            let domain: Members = function
+                .0
+                .keys()
+                .map(|key| (key.clone(), truth.clone()))
+                .collect();
+            Ok(Value::function_space(
+                domain.into(),
+                codomain.unwrap_or_else(|| Members::default().into()),
+            ))
+        }
         Value::Function(function) => {
             let mut codomain: Option<Value> = None;
             for member in function.0.values() {
@@ -159,10 +196,33 @@ pub fn value_layout(cx: &mut Cx<'_>, value: &Value) -> Result<Value, Error> {
         }
         Value::FunctionSpace(_)
         | Value::PowerSet(_)
+        | Value::RecordSpace(_)
         | Value::IntegerUpdate(_)
         | Value::Sequence(_)
         | Value::SeqSpace(_) => Err(Error::refusal("unsupported value in inferred Init layout")),
     })
+}
+
+/// Whether [`join_layout`] joins `left` and `right`: one kind, the same
+/// function domains and record fields, all the way down.
+fn same_shape(left: &Value, right: &Value) -> bool {
+    if !left.same_kind(right) {
+        return false;
+    }
+    match (left, right) {
+        (Value::FunctionSpace(left), Value::FunctionSpace(right)) => {
+            left.domain == right.domain && same_shape(&left.codomain, &right.codomain)
+        }
+        (Value::RecordSpace(left), Value::RecordSpace(right)) => {
+            left.0.len() == right.0.len()
+                && left
+                    .0
+                    .iter()
+                    .zip(&right.0)
+                    .all(|((mine, one), (yours, other))| mine == yours && same_shape(one, other))
+        }
+        _ => true,
+    }
 }
 
 /// The structural layout of the sequences `domain` holds, when every
@@ -228,7 +288,8 @@ fn as_space(value: &Value) -> Result<Option<(usize, Members)>, Error> {
 }
 
 /// The layout of two layouts of one shape: the union of their alternatives,
-/// member by member through function codomains and powersets.
+/// member by member through function codomains, record fields and
+/// powersets.
 ///
 /// # Errors
 ///
@@ -256,6 +317,22 @@ pub fn join_layout(cx: &mut Cx<'_>, left: &Value, right: &Value) -> Result<Value
         "inconsistent shapes in inferred layout",
     )?;
     cx.nested(|cx| match (left, right) {
+        (Value::RecordSpace(left), Value::RecordSpace(right)) => {
+            require(
+                left.0.len() == right.0.len()
+                    && left
+                        .0
+                        .iter()
+                        .zip(&right.0)
+                        .all(|((mine, _), (yours, _))| mine == yours),
+                "changing record fields in inferred layout",
+            )?;
+            let mut fields = Vec::with_capacity(left.0.len());
+            for ((key, one), (_, other)) in left.0.iter().zip(&right.0) {
+                fields.push((key.clone(), join_layout(cx, one, other)?));
+            }
+            Ok(Value::RecordSpace(std::rc::Rc::new(RecordSpace(fields))))
+        }
         (Value::FunctionSpace(left), Value::FunctionSpace(right)) => {
             require(
                 left.domain == right.domain,
@@ -330,10 +407,11 @@ pub fn escape(
     for (key, predicate) in outside.iter() {
         let bad = cx.manager.and(&active, predicate)?;
         if !cx.manager.is_false(&bad) {
+            let key = escape_key(cx, path, key);
             let mut escapes = escapes.borrow_mut();
             let keys = escapes.get_or_insert_with(name.clone(), Vec::new);
-            if !keys.contains(key) {
-                keys.push(key.clone());
+            if !keys.contains(&key) {
+                keys.push(key);
             }
             drop(escapes);
             cx.model.invalid_sources = cx.manager.or(&cx.model.invalid_sources, &bad)?;
@@ -406,6 +484,36 @@ pub fn grow_layout(cx: &mut Cx<'_>, escapes: &Escapes) -> Result<Types, Error> {
 /// One bound of [`grow_layout`].
 fn grow(cx: &mut Cx<'_>, bound: &Value, keys: &[Key]) -> Result<Value, Error> {
     cx.nested(|cx| {
+        if let Value::RecordSpace(space) = bound {
+            require(
+                keys.iter()
+                    .all(|key| matches!(key, Key::Tuple(items) if items.len() > 1)),
+                "record escape without its field",
+            )?;
+            let mut fields = Vec::with_capacity(space.0.len());
+            for (field, inner) in &space.0 {
+                let mine: Vec<Key> = keys
+                    .iter()
+                    .filter_map(|key| match key {
+                        Key::Tuple(items) if items.first() == Some(field) => {
+                            Some(match items.as_slice() {
+                                [_, only] => only.clone(),
+                                [_, rest @ ..] => Key::Tuple(rest.to_vec()),
+                                [] => return None,
+                            })
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let grown = if mine.is_empty() {
+                    inner.clone()
+                } else {
+                    grow(cx, inner, &pyrepr::sorted(mine)?)?
+                };
+                fields.push((field.clone(), grown));
+            }
+            return Ok(Value::RecordSpace(std::rc::Rc::new(RecordSpace(fields))));
+        }
         if let Value::FunctionSpace(space) = bound {
             let codomain = grow(cx, &space.codomain, keys)?;
             return Ok(Value::function_space(space.domain.clone(), codomain));
@@ -453,6 +561,36 @@ fn grow(cx: &mut Cx<'_>, bound: &Value, keys: &[Key]) -> Result<Value, Error> {
         )?;
         Ok(learned)
     })
+}
+
+/// `key`, tagged with the record fields `path` passes through first: a
+/// record field has its own layout, so its escapes grow only that field.
+/// Under a record the key is the tuple of those fields and the key.
+fn escape_key(cx: &Cx<'_>, path: &Path, key: &Key) -> Key {
+    let mut bound = path.first().and_then(|head| {
+        let Key::Model(name) = head else { return None };
+        let var = cx.model.names.iter().position(|known| known == name)?;
+        let var = dive_ir::VarId(u32::try_from(var).ok()?);
+        cx.model.types.get(&var).cloned()
+    });
+    let mut prefix = Vec::new();
+    for step in path.iter().skip(1) {
+        let Some(Value::RecordSpace(space)) = &bound else {
+            break;
+        };
+        let next = space
+            .0
+            .iter()
+            .find(|(field, _)| field == step)
+            .map(|(_, field)| field.clone());
+        bound = next;
+        prefix.push(step.clone());
+    }
+    if prefix.is_empty() {
+        return key.clone();
+    }
+    prefix.push(key.clone());
+    Key::Tuple(prefix)
 }
 
 /// The refusal of the last trial when assignments still leave its layout.

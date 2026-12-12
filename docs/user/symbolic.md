@@ -86,7 +86,11 @@ state and every successor fits the layout. A bound never silently drops a
 state: a value outside the layout is a named refusal.
 
 Supported state values are integers, strings, model values, records and
-tuples over them, subsets and functions with a fixed finite domain. A
+tuples over them, subsets and functions with a fixed finite domain. A record
+can also hold functions and sets, as in `[slots : [0..3 -> V], readers :
+[0..3 -> SUBSET R]]`; it is the function on its field names, so it equals
+`[f \in {"readers", "slots"} |-> ...]` with the same values. Such a record
+inside a set, or as a function argument, is refused by name. A
 sequence is a tuple: `Append`, `Len`, `Head`, `Tail`, `SubSeq`, `\o` and
 `SelectSeq` with a defined test operator work on sequences the layout
 bounds. `Seq(S)` is refused by name. A partial operator (`Head` or `Tail`
@@ -102,7 +106,8 @@ compared with a function or record that equals it in TLA+, such as
 `<<1>> = [i \in {1} |-> 1]`, is refused by name. Init may choose from
 finite sets, use bounded `\E` and have several branches; each enabled branch
 must assign every variable. `Next` may use bounded choices, disjunction,
-`UNCHANGED`, `IF`, `EXCEPT` through known indices and the usual Boolean,
+`UNCHANGED`, `IF`, `EXCEPT` through known indices and record fields, with
+any number of clauses and the usual Boolean,
 set and arithmetic operators. A primed variable must be assigned before it is
 read. A `\A` or `\E` guard over a finite set, such as
 `\A q \in Proc \ {p} : beats(p, q)`, is walked as TLC walks it while a

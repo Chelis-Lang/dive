@@ -7,6 +7,10 @@
 //! `t[i]` selects a component. Refusals carry the Python engine's text and
 //! come in its order: the symmetry check, then duplicate fields, then every
 //! field or component value in order, then the kinds, then the size.
+//!
+//! A record with a function or set field is the function on its field names
+//! ([`Key::Str`] keys in name order), and a record set with a set of
+//! functions, sets or such records for a field is a [`RecordSpace`].
 
 use dive_ir::{ExprId, Field};
 
@@ -17,7 +21,7 @@ use crate::model::{Assigned, Cx, Env};
 use crate::ops;
 use crate::ordered::OrderedMap;
 use crate::pyrepr::Key;
-use crate::value::{Atom, Enumeration, Members, Value};
+use crate::value::{Atom, Enumeration, Function, Members, RecordSpace, Value};
 
 /// The most alternatives a record or record set may have.
 pub const RECORD_LIMIT: u128 = 16_384;
@@ -41,6 +45,21 @@ pub fn record(
         .iter()
         .map(|value| super::structural::whole(cx, value))
         .collect::<Result<Vec<_>, _>>()?;
+    if !values.iter().all(|value| matches!(value, Value::Atom(_))) {
+        let compound = |value: &Value| matches!(value, Value::Members(_) | Value::Function(_));
+        require(
+            values.iter().any(compound)
+                && values.iter().all(|value| {
+                    compound(value) || matches!(value, Value::Atom(_) | Value::Bool(_))
+                }),
+            NOT_SCALAR,
+        )?;
+        let mut function = Function::default();
+        for (name, value) in names.into_iter().zip(values) {
+            function.0.insert(Key::Str(name), value);
+        }
+        return Ok(function.into());
+    }
     let mut factors = Vec::with_capacity(values.len());
     for value in &values {
         match value {
@@ -70,6 +89,26 @@ pub fn record_set(
     assigned: &Assigned,
 ) -> Result<Value, Error> {
     let (names, values) = fields_of(cx, fields, env, assigned)?;
+    if !values
+        .iter()
+        .all(|value| matches!(value, Value::Members(_)))
+    {
+        let compound = |value: &Value| {
+            matches!(
+                value,
+                Value::FunctionSpace(_) | Value::PowerSet(_) | Value::RecordSpace(_)
+            )
+        };
+        require(
+            values.iter().any(compound)
+                && values
+                    .iter()
+                    .all(|value| compound(value) || matches!(value, Value::Members(_))),
+            NOT_SCALAR,
+        )?;
+        let fields = names.into_iter().map(Key::Str).zip(values).collect();
+        return Ok(Value::RecordSpace(std::rc::Rc::new(RecordSpace(fields))));
+    }
     let mut sets = Vec::with_capacity(values.len());
     for value in &values {
         match value {
@@ -109,6 +148,13 @@ pub fn record_select(
     assigned: &Assigned,
 ) -> Result<Value, Error> {
     let records = eval::eval(cx, record, env, assigned)?;
+    if let Value::Function(function) = &records {
+        return function
+            .0
+            .get(&Key::Str(field.to_owned()))
+            .cloned()
+            .ok_or_else(|| Error::refusal(format!("record lacks field {field}")));
+    }
     let Value::Atom(records) = records else {
         return Err(Error::refusal("field selection on a non-record"));
     };
@@ -262,10 +308,12 @@ pub fn component(cx: &mut Cx<'_>, tuples: &Atom, index: &Key) -> Result<Value, E
 /// The size refusals of records and tuples.
 const RECORD_SIZE: &str = "record domain exceeds 16384 alternatives";
 const TUPLE_SIZE: &str = "tuple domain exceeds 16384 alternatives";
+/// The refusal text of a field value of the wrong kind.
+const NOT_SCALAR: &str = "record fields must have finite scalar values";
 
 /// The refusal of a field value of the wrong kind.
 fn not_scalar() -> Error {
-    Error::refusal("record fields must have finite scalar values")
+    Error::refusal(NOT_SCALAR)
 }
 
 /// The field names in sorted order and their values, evaluated in that

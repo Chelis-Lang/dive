@@ -253,6 +253,16 @@ pub fn value(manager: &mut Manager, probe: &mut dyn Probe, value: &Value) -> Res
                 self::value(manager, probe, &space.element)?,
             ]),
         )]),
+        Value::RecordSpace(space) => {
+            let mut fields = Vec::with_capacity(space.0.len());
+            for (key, field) in &space.0 {
+                fields.push(Json::Array(vec![
+                    Json::from(pyrepr::repr(key)?),
+                    self::value(manager, probe, field)?,
+                ]));
+            }
+            Json::object([("record_space", Json::Array(fields))])
+        }
         Value::IntegerUpdate(update) => Json::object([(
             "integer_update",
             Json::Array(vec![

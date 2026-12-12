@@ -157,6 +157,8 @@ class Stream:
                                  [self.value(slot) for slot in value.slots]]}
         if isinstance(value, engine.SeqSpace):
             return {"seq_space": [value.capacity, self.value(value.element)]}
+        if isinstance(value, engine.RecordSpace):
+            return {"record_space": [[repr(k), self.value(v)] for k, v in value.fields]}
         if isinstance(value, property_proof.IntegerUpdate):
             return {"integer_update": [value.relative, value.value]}
         return {"python": repr(value)}

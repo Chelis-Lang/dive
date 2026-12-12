@@ -142,6 +142,12 @@ pub struct SeqSpace {
     /// The scalar alternatives of a position.
     pub element: Value,
 }
+/// `[f : S, ...]` whose field sets are not all sets of scalars: some field
+/// ranges over functions, sets or such records. Its members are records
+/// whose fields are not all scalars, each the function on its field names
+/// ([`Key::Str`] keys in field-name order). The fields are in that order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordSpace(pub Vec<(Key, Value)>);
 
 /// A projected integer counter's assignment in a property proof: a constant,
 /// or an increment of the counter's own value.
@@ -168,6 +174,8 @@ pub enum Value {
     FunctionSpace(Rc<FunctionSpace>),
     /// A powerset.
     PowerSet(Rc<PowerSet>),
+    /// A set of records whose fields are not all scalars.
+    RecordSpace(Rc<RecordSpace>),
     /// A projected counter's assignment (property proof only).
     IntegerUpdate(IntegerUpdate),
     /// A sequence read from a structural layout.
@@ -262,6 +270,7 @@ impl Value {
             (Self::PowerSet(left), Self::PowerSet(right)) => Rc::ptr_eq(left, right),
             (Self::Sequence(left), Self::Sequence(right)) => Rc::ptr_eq(left, right),
             (Self::SeqSpace(left), Self::SeqSpace(right)) => Rc::ptr_eq(left, right),
+            (Self::RecordSpace(left), Self::RecordSpace(right)) => Rc::ptr_eq(left, right),
             _ => false,
         }
     }
