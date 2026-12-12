@@ -147,7 +147,11 @@ fn a_violation_replays_and_writes_the_record() -> Checked {
         let _ = std::fs::remove_file(dir.0.join("word.json"));
         let (status, row) = symbolic(&dir.0, strategy)?;
         assert_eq!(status, Status::Violation, "{row:?}");
-        assert_eq!(field(&row, "trace_validated")?, &Json::from(true), "{row:?}");
+        assert_eq!(
+            field(&row, "trace_validated")?,
+            &Json::from(true),
+            "{row:?}"
+        );
         if layered {
             assert_eq!(field(&row, "depth")?, &number(&core, "depth")?, "{row:?}");
         }

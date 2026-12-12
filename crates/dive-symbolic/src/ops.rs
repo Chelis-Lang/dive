@@ -509,10 +509,9 @@ pub fn contains(cx: &mut Cx<'_>, value: &Value, space: &Value) -> Result<Bdd, Er
             }
             let mut inside = truth;
             for (key, field) in &records.0 {
-                let member = function
-                    .0
-                    .get(key)
-                    .ok_or_else(|| Error::Bug("a record without a field of its domain".to_owned()))?;
+                let member = function.0.get(key).ok_or_else(|| {
+                    Error::Bug("a record without a field of its domain".to_owned())
+                })?;
                 let term = cx.nested(|cx| dialect::contains(cx, member, field))?;
                 inside = cx.manager.and(&inside, &term)?;
             }

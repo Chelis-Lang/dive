@@ -367,8 +367,14 @@ Scalars == [a |-> {1}] \in [a : {1}]
             ("Other", "record lacks field b"),
             ("Boolean", "record fields must have finite scalar values"),
             ("Spaces", "record fields must have finite scalar values"),
-            ("SpaceAndScalar", "record fields must have finite scalar values"),
-            ("SpaceAndValue", "record fields must have finite scalar values"),
+            (
+                "SpaceAndScalar",
+                "record fields must have finite scalar values",
+            ),
+            (
+                "SpaceAndValue",
+                "record fields must have finite scalar values",
+            ),
             // A record of a set is never compared with, merged into or
             // looked up among scalar records.
             ("Mixed", "mixed-type equality"),
@@ -400,12 +406,18 @@ OtherFields == [a |-> {1}] \in [a : SUBSET {1}, c : {2}]
         };
         let keys: Vec<Key> = record.0.keys().cloned().collect();
         assert_eq!(keys, [Key::Str("a".into()), Key::Str("b".into())]);
-        assert!(matches!(record.0.get(&Key::Str("a".into())), Some(Value::Members(_))));
+        assert!(matches!(
+            record.0.get(&Key::Str("a".into())),
+            Some(Value::Members(_))
+        ));
         assert_eq!(
             record.0.get(&Key::Str("b".into())),
             Some(&Value::from(Atom::from_iter([(int(2), truth.clone())])))
         );
-        assert!(matches!(value(cx, "Nested").map_err(text)?, Value::Function(_)));
+        assert!(matches!(
+            value(cx, "Nested").map_err(text)?,
+            Value::Function(_)
+        ));
         for (name, expected) in [
             ("Same", true),
             ("Differs", false),
@@ -418,9 +430,15 @@ OtherFields == [a |-> {1}] \in [a : SUBSET {1}, c : {2}]
                 return Err(format!("{name} is not a Boolean"));
             };
             assert_eq!(cx.manager.is_true(&holds), expected, "{name}");
-            assert!(cx.manager.is_true(&holds) || cx.manager.is_false(&holds), "{name}");
+            assert!(
+                cx.manager.is_true(&holds) || cx.manager.is_false(&holds),
+                "{name}"
+            );
         }
-        assert!(matches!(value(cx, "Selected").map_err(text)?, Value::Members(_)));
+        assert!(matches!(
+            value(cx, "Selected").map_err(text)?,
+            Value::Members(_)
+        ));
         let Value::Function(updated) = value(cx, "Updated").map_err(text)? else {
             return Err("Updated is not a function".to_owned());
         };

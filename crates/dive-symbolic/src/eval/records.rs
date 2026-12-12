@@ -43,9 +43,9 @@ pub fn record(
         let compound = |value: &Value| matches!(value, Value::Members(_) | Value::Function(_));
         require(
             values.iter().any(compound)
-                && values
-                    .iter()
-                    .all(|value| compound(value) || matches!(value, Value::Atom(_) | Value::Bool(_))),
+                && values.iter().all(|value| {
+                    compound(value) || matches!(value, Value::Atom(_) | Value::Bool(_))
+                }),
             NOT_SCALAR,
         )?;
         let mut function = Function::default();
@@ -81,7 +81,10 @@ pub fn record_set(
     assigned: &Assigned,
 ) -> Result<Value, Error> {
     let (names, values) = fields_of(cx, fields, env, assigned)?;
-    if !values.iter().all(|value| matches!(value, Value::Members(_))) {
+    if !values
+        .iter()
+        .all(|value| matches!(value, Value::Members(_)))
+    {
         let compound = |value: &Value| {
             matches!(
                 value,
