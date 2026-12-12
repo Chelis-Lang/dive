@@ -40,6 +40,7 @@ class PathModel(SourceModel):
 
     value_layout = PropertyModel.value_layout
     same_shape = PropertyModel.same_shape
+    escape_key = PropertyModel.escape_key
     join_layout = PropertyModel.join_layout
     grow_layout = PropertyModel.grow_layout
 
