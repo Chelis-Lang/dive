@@ -200,11 +200,12 @@ Approve a full implementation and its trust contract separately.
 On the Rust symbolic engine, `--max-memory` bounds what the check adds. The
 decision diagrams get half of it as a node budget. The check stops with
 `memory exhausted` once the process has grown by more than the whole budget.
-The Python worker capped its own address space instead, and its interpreter,
-CUDD and the exporter's 64 MiB thread stack all counted against that cap.
+The former Python worker capped its own address space instead, and its
+interpreter, CUDD and the exporter's 64 MiB thread stack all counted against
+that cap.
 Below about 384 MiB it stopped every model before binding, small ones
 included ("Dive frontend could not allocate a binder thread"). For example,
-MCKVS with a small configuration stops in Python at 256 MiB and finishes in
+MCKVS with a small configuration stopped in Python at 256 MiB and finishes in
 Rust at 32 MiB. `test_fragment.py` (`--max-memory 1`) and `test_compiled.py`
 (`--max-memory 32m`) rely on that early stop as their stop control.
 

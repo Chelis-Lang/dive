@@ -1,7 +1,7 @@
 """Local authentication for previously discharged finite Raft obligations.
 
-The cache and key rules come from the symbolic worker's source-obligation
-cache. This copy uses only the standard library and binds the Raft checker
+The cache and key rules follow the source-obligation cache of the former
+Python symbolic worker (removed in #1588). This copy uses only the standard library and binds the Raft checker
 and solver implementation before reusing any signed result.
 """
 

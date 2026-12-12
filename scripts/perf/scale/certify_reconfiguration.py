@@ -173,19 +173,22 @@ def run(args, root):
         print(json.dumps(record), flush=True)
 
 
-def main():
+def parse_args(argv=None):
+    """The command line, with `checker` set to the named-induction command to run."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--exporter", type=Path, required=True)
     parser.add_argument("--dive", type=Path, required=True)
     parser.add_argument("--named-induction", type=Path, help="checker (default: named_induction beside the exporter)")
-    parser.add_argument("--python", help="interpreter for an explicitly supplied Python checker")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     args.source, args.exporter, args.dive = (p.resolve() for p in (args.source, args.exporter, args.dive))
-    if args.python and args.named_induction is None:
-        parser.error("--python requires an explicit --named-induction checker")
     checker = args.named_induction.resolve() if args.named_induction else args.exporter.with_name("named_induction")
-    args.checker = [args.python, checker] if args.python else [checker]
+    args.checker = [checker]
+    return args
+
+
+def main():
+    args = parse_args()
     with tempfile.TemporaryDirectory() as fresh:
         run(args, Path(fresh))
 

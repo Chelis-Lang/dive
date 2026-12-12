@@ -44,8 +44,8 @@ finite-induction | symbolic-path | compiled`) are in the source tree but are
 not part of the 0.2.0 installed product. 0.3.0 ships them working on every
 install route: `cargo install dive-cli`, the Linux x86_64 and aarch64
 archives, a new macOS arm64 archive, and Sail with no `--dive` flag. They run
-in an in-process Rust engine, a port of the Python/CUDD worker in
-`scripts/symbolic/`. The engine is pure Rust, with no CUDD FFI.
+in an in-process Rust engine, a port of the former Python/CUDD worker
+(removed in #1588; git history keeps it). The engine is pure Rust, with no CUDD FFI.
 
 The work is a bake-off of Rust decision-diagram back ends, the port with the
 worker's differential suite as its oracle, versioned report, receipt and

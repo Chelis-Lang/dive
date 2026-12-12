@@ -2817,10 +2817,11 @@ error word and verify it independently.
 ordered BDDs with complement edges (Brace, Rudell and Bryant, "Efficient
 implementation of a BDD package", DAC 1990). It adopts CUDD's canonical form
 (true terminal, regular then-edge) so node counts and the
-`finite-state-predicate-v1` format agree with the Python checker; no CUDD
-source was consulted or translated. The exact model count and the predicate
-export order follow `scripts/symbolic/finite_relation.py` (`state_count`) and
-`scripts/symbolic/induction.py` (`encode`, `decode`).
+`finite-state-predicate-v1` format agree with the former Python checker; no
+CUDD source was consulted or translated. The exact model count and the
+predicate export order follow the former `scripts/symbolic/finite_relation.py`
+(`state_count`) and `scripts/symbolic/induction.py` (`encode`, `decode`),
+which git history keeps.
 
 The image is the relational product with early quantification over a
 conjunctively partitioned transition relation (Burch, Clarke and Long,
@@ -2842,7 +2843,8 @@ dialect hooks where Python subclasses `SourceModel`.
 ### Finite-role orbit proofs
 
 The orbit proof in `crates/dive-symbolic/src/orbit.rs` ports
-`FiniteProof` from `scripts/symbolic/orbit_proof.py`. It reuses the
+`FiniteProof` from the former `scripts/symbolic/orbit_proof.py` (in git
+history). It reuses the
 value-permutation binder's checks of the domains, initial predicate,
 invariants and guarded update multiset. The orbit dialect preserves
 definedness restrictions and checks initial occurrence multiplicities and
