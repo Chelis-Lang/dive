@@ -150,7 +150,7 @@ fn sequence_field(
     dialect::layout_escape(
         cx,
         path,
-        &outside.0,
+        &outside,
         guard,
         "scalar assignment outside finite layout",
     )?;
