@@ -6,3 +6,8 @@
 entries = ["path-inferred"]
 through = "layer"
 trial = 3
+
+# Structural sequences agree on the whole stream.
+[[gate]]
+entries = ["path-seq-*"]
+through = "end"

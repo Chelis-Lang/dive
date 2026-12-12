@@ -26,3 +26,120 @@ INIT Init
 NEXT Next
 INVARIANT Safe
 '''
+
+# Structural sequences: a field of sequences is a length and one scalar per
+# position, a position past the length pinned to its first alternative.
+
+# <<"a">> is reached by Append and by Tail and is one state of layer 1.
+[[entry]]
+id = "path-seq-two-ways"
+kind = "path"
+revisions = [["Seqs.tla", "Seqs.cfg"]]
+[entry.options]
+path_bound = [0, 1, 2]
+[entry.files."Seqs.tla"]
+text = '''
+---- MODULE Seqs ----
+EXTENDS Naturals, Sequences
+VARIABLE s
+Init == s = <<>> \/ s = <<"b", "a">>
+Next == \/ s = <<>> /\ s' = Append(s, "a")
+        \/ s = <<"b", "a">> /\ s' = Tail(s)
+        \/ s = <<"a">> /\ s' = s
+Safe == Len(s) <= 2
+====
+'''
+[entry.files."Seqs.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Safe
+'''
+
+# each trial grows the length by one; Len(s) = 4 at depth 4.
+[[entry]]
+id = "path-seq-grow"
+kind = "path"
+revisions = [["Seqs.tla", "Seqs.cfg"]]
+[entry.options]
+path_bound = [6]
+[entry.files."Seqs.tla"]
+text = '''
+---- MODULE Seqs ----
+EXTENDS Naturals, Sequences
+VARIABLE s
+Init == s = <<>>
+Next == Len(s) < 4 /\ s' = Append(s, "a")
+Short == Len(s) < 4
+====
+'''
+[entry.files."Seqs.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Short
+'''
+
+# \o, SubSeq, SelectSeq and EXCEPT on structural sequences.
+[[entry]]
+id = "path-seq-whole"
+kind = "path"
+revisions = [["Seqs.tla", "Seqs.cfg"]]
+[entry.options]
+path_bound = [6]
+[entry.files."Seqs.tla"]
+text = '''
+---- MODULE Seqs ----
+EXTENDS Naturals, Sequences
+VARIABLE s
+Keep(e) == e # "x"
+Init == s = <<"x", "a">>
+Next == \/ Len(s) < 3 /\ s' = s \o <<"b">>
+        \/ Len(s) > 1 /\ s' = SubSeq(s, 2, Len(s))
+        \/ s' = [s EXCEPT ![1] = "b"]
+Inv == SelectSeq(s, Keep) # <<"b", "b">>
+====
+'''
+[entry.files."Seqs.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+'''
+
+# FIFO channels in the shape of LamportMutex; the violation decodes.
+[[entry]]
+id = "path-seq-fifo"
+kind = "path"
+revisions = [["Seqs.tla", "Seqs.cfg"]]
+[entry.options]
+path_bound = [8]
+[entry.files."Seqs.tla"]
+text = '''
+---- MODULE Seqs ----
+EXTENDS Naturals, Sequences
+Proc == {1, 2}
+VARIABLES network, acks
+Init == /\ network = [p \in Proc |-> [q \in Proc |-> <<>>]]
+        /\ acks = [p \in Proc |-> 0]
+Request(p) == /\ acks[p] < 2
+              /\ network' = [network EXCEPT ![p] = [q \in Proc |->
+                     IF q = p THEN network[p][q] ELSE Append(network[p][q], "req")]]
+              /\ UNCHANGED acks
+Receive(p, q) == /\ network[q][p] # <<>>
+                 /\ LET m == Head(network[q][p]) IN
+                    /\ m = "req"
+                    /\ network' = [network EXCEPT ![q][p] = Tail(@)]
+                    /\ acks' = [acks EXCEPT ![q] = @ + 1]
+Next == \E p \in Proc : Request(p) \/ \E q \in Proc \ {p} : Receive(p, q)
+Few == \A p \in Proc : acks[p] < 2
+====
+'''
+[entry.files."Seqs.cfg"]
+text = '''
+INIT Init
+NEXT Next
+INVARIANT Few
+CHECK_DEADLOCK FALSE
+'''
