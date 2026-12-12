@@ -72,11 +72,11 @@ fn same_closed(ir: &Ir, left: ExprId, right: ExprId) -> bool {
     else {
         return false;
     };
-    let all = |these: &[ExprId], those: &[ExprId]| {
-        these.len() == those.len()
-            && these
+    let all = |mine: &[ExprId], yours: &[ExprId]| {
+        mine.len() == yours.len()
+            && mine
                 .iter()
-                .zip(those)
+                .zip(yours)
                 .all(|(&this, &that)| same_closed(ir, this, that))
     };
     match (&one.expr, &other.expr) {
@@ -116,8 +116,8 @@ fn same_closed(ir: &Ir, left: ExprId, right: ExprId) -> bool {
                 args: args_other,
             },
         ) => op_one == op_other && all(args_one, args_other),
-        (Expr::SetEnum(these), Expr::SetEnum(those)) | (Expr::Tuple(these), Expr::Tuple(those)) => {
-            all(these, those)
+        (Expr::SetEnum(mine), Expr::SetEnum(yours)) | (Expr::Tuple(mine), Expr::Tuple(yours)) => {
+            all(mine, yours)
         }
         (Expr::Bool(_) | Expr::Num(_) | Expr::Str(_) | Expr::Const(_), _) => one.expr == other.expr,
         _ => false,
