@@ -493,9 +493,9 @@ fn record_function(cx: &Cx<'_>, fields: &[(String, Key)]) -> Value {
     for (name, key) in fields {
         let mut value = Atom::default();
         value.0.insert(key.clone(), truth.clone());
-        function.insert(Key::Str(name.clone()), Value::Atom(value));
+        function.insert(Key::Str(name.clone()), Value::from(value));
     }
-    Value::Function(Function(function).into())
+    Value::from(Function(function))
 }
 
 /// The disjunction over `records` of each condition and `test` of its
